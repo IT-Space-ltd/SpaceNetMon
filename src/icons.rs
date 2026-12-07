@@ -80,11 +80,10 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
         }
     }
     for candidate in &candidates {
-        if let Some(icon) = desktop_entries().iter().find_map(|entry| entry.icon_for_candidate(candidate)) {
-            if let Some(image) = load_named_icon(&icon) {
+        if let Some(icon) = desktop_entries().iter().find_map(|entry| entry.icon_for_candidate(candidate))
+            && let Some(image) = load_named_icon(&icon) {
                 return Some(image);
             }
-        }
     }
     for candidate in &candidates {
         if let Some(image) = load_named_icon(candidate) {
@@ -124,22 +123,21 @@ fn name_aliases(value: &str) -> Vec<String> {
     if base.is_empty() {
         return aliases;
     }
-    let punctuation = base.replace('_', "-").replace('.', "-");
+    let punctuation = base.replace(['_', '.'], "-");
     let squashed = punctuation.replace('-', "");
     for alias in [base.clone(), punctuation.clone(), squashed] {
         if !alias.is_empty() && !aliases.contains(&alias) {
             aliases.push(alias);
         }
     }
-    if base.contains('.') {
-        if let Some(tail) = base.rsplit('.').next() {
+    if base.contains('.')
+        && let Some(tail) = base.rsplit('.').next() {
             for alias in [tail.to_string(), tail.replace('_', "-")] {
                 if !alias.is_empty() && !aliases.contains(&alias) {
                     aliases.push(alias);
                 }
             }
         }
-    }
     aliases
 }
 
@@ -278,8 +276,8 @@ fn scan_icons(dir: &Path, depth: usize, index: &mut HashMap<String, PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             scan_icons(&path, depth + 1, index);
-        } else if matches!(path.extension().and_then(|s| s.to_str()), Some("png" | "svg")) {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        } else if matches!(path.extension().and_then(|s| s.to_str()), Some("png" | "svg"))
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 let key = normalize_name(stem);
                 let replace = index
                     .get(&key)
@@ -289,7 +287,6 @@ fn scan_icons(dir: &Path, depth: usize, index: &mut HashMap<String, PathBuf>) {
                     index.insert(key, path);
                 }
             }
-        }
     }
 }
 
@@ -331,11 +328,10 @@ fn bundled_icon(app: &str, exe: &str) -> Option<Image> {
         }
         let mut best: Option<(i32, PathBuf)> = None;
         scan_bundled_icons(ancestor, &canonical, 0, &mut best);
-        if let Some((_, path)) = best {
-            if let Ok(image) = Image::load_from_path(&path) {
+        if let Some((_, path)) = best
+            && let Ok(image) = Image::load_from_path(&path) {
                 return Some(image);
             }
-        }
     }
     None
 }
@@ -392,7 +388,7 @@ fn system_pc_icon() -> Image {
             // monitor body: x 4..28, y 6..21 with rounded corners
             let in_body = (4..28).contains(&x) && (6..22).contains(&y);
             if in_body {
-                let corner = (x < 7 || x >= 25) && (y < 9 || y >= 19);
+                let corner = !(7..25).contains(&x) && !(9..19).contains(&y);
                 if corner {
                     continue;
                 }

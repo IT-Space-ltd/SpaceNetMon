@@ -79,6 +79,8 @@ struct AppState {
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
     last_render_signature: u64,
+    map_zoom: f64,
+    map_center: (f64, f64),
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -122,6 +124,8 @@ impl AppState {
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
             last_render_signature: 0,
+            map_zoom: 1.0,
+            map_center: (20.0, 0.0),
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -951,13 +955,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |x, y, width, height| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            let Some((lat, lon)) = map_position_from_click(x, y, width, height) else {
-                state.selected_map_country = None;
-                render(&app, &mut state, &db, &tray, &panel);
-                return;
-            };
+            let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
+            let (lat, lon) = crate::map::screen_to_geo((x / width) as f64, (y / height) as f64, &view);
             let selected = nearest_map_point(&state, lat, lon).map(|point| point.code.clone());
+            if let Some(code) = &selected
+                && let Some(point) = state.map_points.iter().find(|point| &point.code == code)
+                    && state.map_zoom > 1.0 {
+                        state.map_center = (point.lat, point.lon);
+                    }
             state.selected_map_country = selected;
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_map_zoom({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |delta| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let steps = [1.0_f64, 1.6, 2.4, 3.4];
+            let current = steps.iter().position(|z| (*z - state.map_zoom).abs() < 0.01).unwrap_or(0) as i32;
+            let next = (current + if delta > 0.0 { 1 } else { -1 }).clamp(0, steps.len() as i32 - 1) as usize;
+            state.map_zoom = steps[next];
             render(&app, &mut state, &db, &tray, &panel);
         }
     });
@@ -1702,11 +1725,10 @@ fn chart_visible_history(state: &AppState) -> History {
         for sample in state.history.iter().filter(|sample| sample.at >= start && sample.at <= end) {
             history.push_back(*sample);
         }
-        if history.len() == 1 {
-            if let Some(sample) = history.front().copied() {
+        if history.len() == 1
+            && let Some(sample) = history.front().copied() {
                 history.push_back(sample);
             }
-        }
         history
     } else {
         state.history.clone()
@@ -1802,7 +1824,7 @@ fn map_position_from_click(x: f32, y: f32, width: f32, height: f32) -> Option<(f
     Some((90.0 - ny as f64 * 180.0, nx as f64 * 360.0 - 180.0))
 }
 
-fn nearest_map_point<'a>(state: &'a AppState, lat: f64, lon: f64) -> Option<&'a MapPointInfo> {
+fn nearest_map_point(state: &AppState, lat: f64, lon: f64) -> Option<&MapPointInfo> {
     state.map_points
         .iter()
         .map(|point| {
@@ -1817,6 +1839,7 @@ fn nearest_map_point<'a>(state: &'a AppState, lat: f64, lon: f64) -> Option<&'a 
 
 fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, public_connections: &[&Connection], blacklists: &[crate::models::BlacklistEntry]) {
     let mut countries: HashMap<String, (usize, bool, String, String)> = HashMap::new();
+    let mut incoming_countries: HashMap<String, bool> = HashMap::new();
     for conn in public_connections {
         let geo = state.geo.lookup(&conn.remote_ip);
         if geo.country_code.is_empty() || crate::map::country_centroid(&geo.country_code).is_none() {
@@ -1826,6 +1849,11 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
         let entry = countries.entry(geo.country_code.clone()).or_insert_with(|| (0, false, geo.country_name.clone(), geo.asn_org.clone()));
         entry.0 += 1;
         entry.1 |= malicious;
+        // Incoming when the local side carries the service port (we are the
+        // server); outgoing when we connect out to a service port.
+        if conn.local_port != 0 && conn.local_port <= 1024 && conn.remote_port >= 1024 {
+            incoming_countries.insert(geo.country_code.clone(), true);
+        }
         if entry.3.is_empty() && !geo.asn_org.is_empty() {
             entry.3 = geo.asn_org.clone();
         }
@@ -1843,7 +1871,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
                 count: *count,
                 malicious: *malicious,
                 selected: state.selected_map_country.as_deref() == Some(code.as_str()),
-                incoming: false,
+                incoming: incoming_countries.get(code.as_str()).copied().unwrap_or(false),
             })
         })
         .collect::<Vec<_>>();
@@ -1870,13 +1898,16 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
         .collect();
     let dark = app.get_dark_theme();
     let key = format!(
-        "{}|{:?}|{:?}",
+        "{}|{}|{:?}|{:?}|{:?}",
         dark,
+        state.map_zoom,
+        state.map_center,
         home,
         endpoints.iter().map(|endpoint| format!("{:.3},{:.3},{},{},{}", endpoint.lat, endpoint.lon, endpoint.count, endpoint.malicious, endpoint.selected)).collect::<Vec<_>>().join(";")
     );
     if state.map_key != key || state.map_image.is_none() {
-        state.map_image = Some(crate::map::render_map(dark, &endpoints, home, &crate::map::MapViewport::default()));
+        let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
+        state.map_image = Some(crate::map::render_map(dark, &endpoints, home, &view));
         state.map_key = key;
     }
     if let Some(image) = state.map_image.clone() {
@@ -1916,7 +1947,18 @@ Click a blue endpoint for details. Positions use country-level centroids.")
 Click a blue endpoint for details. Positions use country-level centroids, not exact cities.")
         }
     };
-    app.set_map_detail_text(detail.into());
+    app.set_map_detail_text(detail.clone().into());
+    let popover = state.selected_map_country.as_deref().and_then(|code| state.map_points.iter().find(|point| point.code == code));
+    if let Some(point) = popover {
+        let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
+        let (nx, ny) = crate::map::geo_to_screen(point.lat, point.lon, &view);
+        app.set_map_popover_x(nx as f32);
+        app.set_map_popover_y(ny as f32);
+        app.set_map_popover_text(point.detail.clone().into());
+        app.set_map_popover_visible(true);
+    } else {
+        app.set_map_popover_visible(false);
+    }
 
     let rows = ranked
         .iter()
@@ -2404,7 +2446,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     let mut host_counts: HashMap<String, usize> = HashMap::new();
     let mut service_counts: HashMap<(String, String), usize> = HashMap::new();
     for (app_name, conns) in grouped_for_apps {
-        let dests: HashSet<String> = conns.iter().filter_map(|c| (!c.remote_ip.is_empty()).then(|| c.remote_ip.clone())).collect();
+        let dests: HashSet<String> = conns.iter().filter(|&c| (!c.remote_ip.is_empty())).map(|c| c.remote_ip.clone()).collect();
         let ports: Vec<String> = conns
             .iter()
             .filter(|c| c.remote_port != 0)
@@ -3010,7 +3052,7 @@ fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Imag
         detail_section("Remote endpoint"),
         detail_row("Hostname", &conn.remote_host),
         detail_row("IP address", &conn.remote_ip),
-        detail_row("Country", &format!("{} {}", geo.country_code, geo.country_name).trim()),
+        detail_row("Country", format!("{} {}", geo.country_code, geo.country_name).trim()),
         detail_row("ASN", &geo.asn_org),
         detail_row("Port", &conn.remote_port.to_string()),
         detail_section("Service"),

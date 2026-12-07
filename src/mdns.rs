@@ -180,11 +180,10 @@ pub fn apply_mdns_connection_names(rows: &mut HashMap<String, Connection>, inven
         if conn.remote_host != "-" && !conn.remote_host.is_empty() && conn.remote_host != conn.remote_ip {
             continue;
         }
-        if let Some(device) = guard.get(&conn.remote_ip) {
-            if !device.name.is_empty() {
+        if let Some(device) = guard.get(&conn.remote_ip)
+            && !device.name.is_empty() {
                 conn.remote_host = device.name.clone();
             }
-        }
     }
 }
 

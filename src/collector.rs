@@ -107,11 +107,10 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
         };
         remainder = &remainder[found + part.len()..];
     }
-    if let Some(last) = parts.last() {
-        if !last.is_empty() && !pattern.ends_with('*') && !value.ends_with(last) {
+    if let Some(last) = parts.last()
+        && !last.is_empty() && !pattern.ends_with('*') && !value.ends_with(last) {
             return false;
         }
-    }
     true
 }
 
@@ -199,8 +198,8 @@ impl Collector {
         }
         let ip_string = ip.to_string();
         let now_ts = now_unix();
-        if let Some((cached_host, ts)) = self.db.dns_get_record(&ip_string) {
-            if dns_entry_fresh(&cached_host, ts, now_ts) {
+        if let Some((cached_host, ts)) = self.db.dns_get_record(&ip_string)
+            && dns_entry_fresh(&cached_host, ts, now_ts) {
                 let positive = !cached_host.is_empty();
                 if self.dns_memory.len() > 2000 {
                     self.dns_memory.clear();
@@ -208,7 +207,6 @@ impl Collector {
                 self.dns_memory.insert(ip, DnsMemoryEntry { host: cached_host.clone(), positive, at: Instant::now() });
                 return if positive { cached_host } else { ip_string };
             }
-        }
         if self.dns_pending.insert(ip) {
             let _ = self.dns_tx.send(ip);
         }
@@ -381,7 +379,7 @@ impl Collector {
                 let addresses = network.ip_networks().iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ");
                 let speed = network
                     .transmit_link_speed()
-                    .map(|bits| format_link_speed(bits))
+                    .map(format_link_speed)
                     .unwrap_or_else(|| "unknown".to_string());
                 NetworkInterfaceInfo {
                     name: name.to_string_lossy().into_owned(),
@@ -617,7 +615,7 @@ pub fn read_lan_devices() -> Vec<LanDeviceInfo> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().filter_map(|line| parse_arp_line(line)).collect()
+    text.lines().filter_map(parse_arp_line).collect()
 }
 
 fn parse_arp_line(line: &str) -> Option<LanDeviceInfo> {

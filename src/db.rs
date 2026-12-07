@@ -176,11 +176,10 @@ impl Db {
             )?;
             for line in include_str!("../assets/services.tsv").lines() {
                 let parts: Vec<&str> = line.split('\t').collect();
-                if parts.len() >= 5 {
-                    if let Ok(port) = parts[0].parse::<u16>() {
+                if parts.len() >= 5
+                    && let Ok(port) = parts[0].parse::<u16>() {
                         let _ = stmt.execute(params![port, parts[1], parts[2], parts[3], parts[4]]);
                     }
-                }
             }
             for row in crate::services::MALWARE_PORTS {
                 let _ = stmt.execute(params![row.0, row.1, row.2, row.3, row.4]);
@@ -252,7 +251,7 @@ impl Db {
                 "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)",
                 params![kind, value, source],
             ).unwrap_or(0);
-            added += changed as usize;
+            added += changed;
         }
         let _ = tx.commit();
         added

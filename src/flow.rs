@@ -262,8 +262,8 @@ fn parse_template_flowsets(
                 }
                 templates.templates.insert((exporter, source_id, template_id), fields);
             }
-        } else if set_id > 255 {
-            if let Some(template) = templates.templates.get(&(exporter, source_id, set_id)).cloned() {
+        } else if set_id > 255
+            && let Some(template) = templates.templates.get(&(exporter, source_id, set_id)).cloned() {
                 let record_len = template.iter().map(|field| field.length).sum::<usize>();
                 if record_len > 0 {
                     let mut cursor = pos + 4;
@@ -275,7 +275,6 @@ fn parse_template_flowsets(
                     }
                 }
             }
-        }
         pos = end;
     }
     Ok(records)

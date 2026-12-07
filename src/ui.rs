@@ -643,6 +643,11 @@ slint::slint! {
         callback chart_range_selected(int);
         in-out property <int> chart_range_index: 0;
         callback map_entry_clicked(int);
+        callback map_zoom(float);
+        in-out property <bool> map_popover_visible: false;
+        in-out property <float> map_popover_x: 0.5;
+        in-out property <float> map_popover_y: 0.5;
+        in-out property <string> map_popover_text: "";
         in-out property <[SimpleRow]> map_rows: [];
         callback hide_to_tray();
         callback quit_requested();
@@ -1309,7 +1314,21 @@ slint::slint! {
                                         Text { text: "Connection map"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
                                         LegendDot { dot_color: #5aa4ff; }
-                                        Text { text: "endpoint countries — click a dot or a list row"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "endpoint countries"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                        Rectangle { width: 8px; }
+                                        for zlabel in ["−", "+"]: Rectangle {
+                                            width: 24px;
+                                            height: 20px;
+                                            border-radius: 6px;
+                                            border-width: 1px;
+                                            border-color: Palette.foreground.transparentize(0.8);
+                                            background: zoom_touch.has-hover ? Palette.foreground.transparentize(0.9) : transparent;
+                                            zoom_touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.map_zoom(zlabel == "+" ? 1.0 : -1.0); }
+                                            }
+                                            Text { text: zlabel; color: Palette.foreground; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
                                     }
                                     Rectangle {
                                         vertical-stretch: 1;
@@ -1332,13 +1351,31 @@ slint::slint! {
                                                 root.map_clicked(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
                                             }
                                         }
+                                        if root.map_popover_visible: Rectangle {
+                                            x: max(4px, min(parent.width - 268px, root.map_popover_x * parent.width - 130px));
+                                            y: max(4px, min(parent.height - 96px, root.map_popover_y * parent.height - 108px));
+                                            width: 264px;
+                                            height: 92px;
+                                            border-radius: 9px;
+                                            background: #16233aed;
+                                            border-width: 1px;
+                                            border-color: #5aa4ff;
+                                            VerticalLayout {
+                                                padding: 9px;
+                                                spacing: 3px;
+                                                SelectableText {
+                                                    text: root.map_popover_text;
+                                                    color: #d7e5f7;
+                                                    font-size: 11px;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 1.5px;
+                                                height: max(8px, (root.map_popover_y * parent.height) - (root.y + 92px));
+                                            }
+                                        }
                                     }
-                                    SelectableText {
-                                        height: 64px;
-                                        text: root.map_detail_text;
-                                        color: Palette.foreground.transparentize(0.12);
-                                        font-size: 13px;
-                                    }
+
                                 }
                                 Rectangle {
                                     width: 1px;

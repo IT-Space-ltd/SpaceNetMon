@@ -11,7 +11,7 @@ pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
         }
         let parts = line.split_whitespace().collect::<Vec<_>>();
         let candidates: Vec<&str> = if parts.len() > 1 && parts[0].parse::<IpAddr>().is_ok() {
-            parts[1..].iter().copied().collect()
+            parts[1..].to_vec()
         } else {
             vec![parts[0]]
         };
@@ -20,11 +20,10 @@ pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
             if candidate.is_empty() || candidate.eq_ignore_ascii_case("localhost") {
                 continue;
             }
-            if let Some((kind, value)) = classify_indicator(&candidate) {
-                if !output.iter().any(|existing| existing == &(kind.clone(), value.clone())) {
+            if let Some((kind, value)) = classify_indicator(&candidate)
+                && !output.iter().any(|existing| existing == &(kind.clone(), value.clone())) {
                     output.push((kind, value));
                 }
-            }
         }
     }
     output
@@ -38,11 +37,10 @@ fn normalize_indicator_candidate(value: &str) -> String {
         let without_user = authority.rsplit('@').next().unwrap_or_default();
         value = without_user.to_string();
     }
-    if let Some((host, _port)) = value.rsplit_once(':') {
-        if !host.contains(':') && host.parse::<std::net::IpAddr>().is_err() && host.contains('.') {
+    if let Some((host, _port)) = value.rsplit_once(':')
+        && !host.contains(':') && host.parse::<std::net::IpAddr>().is_err() && host.contains('.') {
             value = host.to_string();
         }
-    }
     value.trim_matches(|c| c == '"' || c == '\'' || c == '%').to_lowercase()
 }
 

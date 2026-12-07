@@ -41,23 +41,19 @@ impl GeoResolver {
     pub fn lookup(&self, ip: &str) -> GeoInfo {
         let Ok(ip) = ip.parse::<IpAddr>() else { return GeoInfo::default() };
         let mut info = GeoInfo::default();
-        if let Some(reader) = &self.country {
-            if let Ok(result) = reader.lookup(ip) {
-                if let Ok(Some(record)) = result.decode::<geoip2::Country>() {
+        if let Some(reader) = &self.country
+            && let Ok(result) = reader.lookup(ip)
+                && let Ok(Some(record)) = result.decode::<geoip2::Country>() {
                     info.country_code = record.country.iso_code.unwrap_or_default().to_string();
                     info.country_name = record.country.names.english.unwrap_or_default().to_string();
                 }
-            }
-        }
-        if let Some(reader) = &self.asn {
-            if let Ok(result) = reader.lookup(ip) {
-                if let Ok(Some(record)) = result.decode::<geoip2::Asn>() {
+        if let Some(reader) = &self.asn
+            && let Ok(result) = reader.lookup(ip)
+                && let Ok(Some(record)) = result.decode::<geoip2::Asn>() {
                     let number = record.autonomous_system_number.map(|value| format!("AS{value} ")).unwrap_or_default();
                     let org = record.autonomous_system_organization.unwrap_or_default();
                     info.asn_org = format!("{number}{org}");
                 }
-            }
-        }
         info
     }
 }

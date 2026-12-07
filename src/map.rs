@@ -123,11 +123,10 @@ fn render_base_map(dark: bool, view: &MapViewport) -> SharedPixelBuffer<Rgba8Pix
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
     {
         let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((cached_dark, zoom, clat, clon, buffer)) = guard.as_ref() {
-            if *cached_dark == dark && (*zoom - view.zoom).abs() < f64::EPSILON && (*clat - view.center_lat).abs() < f64::EPSILON && (*clon - view.center_lon).abs() < f64::EPSILON {
+        if let Some((cached_dark, zoom, clat, clon, buffer)) = guard.as_ref()
+            && *cached_dark == dark && (*zoom - view.zoom).abs() < f64::EPSILON && (*clat - view.center_lat).abs() < f64::EPSILON && (*clon - view.center_lon).abs() < f64::EPSILON {
                 return buffer.clone();
             }
-        }
     }
 
     let width = MAP_WIDTH as usize;
@@ -244,7 +243,7 @@ fn fill_polygon(pixels: &mut [Rgba8Pixel], width: usize, height: usize, points: 
             }
         }
         intersections.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        for pair in intersections.chunks_exact(2) {
+        for pair in intersections.as_chunks::<2>().0 {
             let start = pair[0].floor().max(0.0) as i32;
             let end = pair[1].ceil().min(width as f64 - 1.0) as i32;
             for x in start..=end {

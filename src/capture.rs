@@ -477,7 +477,7 @@ struct ParsedPacket {
 fn process_packets(state: &SharedCaptureState, packets: &[(Vec<u8>, c_int)]) {
     let mut guard = lock_state(state);
     for (packet, datalink) in packets {
-        process_packet_locked(&mut *guard, packet, *datalink);
+        process_packet_locked(&mut guard, packet, *datalink);
     }
 }
 
@@ -495,7 +495,7 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
     };
 
     guard.packets = guard.packets.saturating_add(1);
-    if let Some((identity, incoming)) = match_socket(&guard, &parsed) {
+    if let Some((identity, incoming)) = match_socket(guard, &parsed) {
         guard.matched_packets = guard.matched_packets.saturating_add(1);
         if !incoming && parsed.proto == 6 {
             if let Some(sni) = parse_tls_client_hello_sni(payload) {
@@ -547,7 +547,7 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
         } else {
             minute_entry.tx = minute_entry.tx.saturating_add(parsed.ip_len as u64);
         }
-        if guard.packets % 4096 == 0 {
+        if guard.packets.is_multiple_of(4096) {
             let cutoff_minute = now.saturating_sub(24 * 60 * 60) / 60;
             guard.conn_minute_activity.retain(|_, minutes| {
                 minutes.retain(|minute, _| *minute >= cutoff_minute);
@@ -793,7 +793,7 @@ fn parse_dns_answers(payload: &[u8], tcp: bool) -> Vec<(String, IpAddr, u32)> {
     let mut pos = 12usize;
     for _ in 0..questions.min(64) {
         let Some((_, end)) = read_dns_name(data, pos) else { return Vec::new() };
-        pos = end.checked_add(4).unwrap_or(usize::MAX);
+        pos = end.saturating_add(4);
         if pos > data.len() {
             return Vec::new();
         }
@@ -1014,11 +1014,10 @@ pub fn apply_passive_dns_names(rows: &mut HashMap<String, Connection>, state: &S
     }
     for conn in rows.values_mut() {
         let Ok(ip) = conn.remote_ip.parse::<IpAddr>() else { continue };
-        if let Some(entry) = guard.passive_dns.get(&ip) {
-            if entry.expires_at > now {
+        if let Some(entry) = guard.passive_dns.get(&ip)
+            && entry.expires_at > now {
                 conn.remote_host = entry.name.clone();
             }
-        }
     }
 }
 
