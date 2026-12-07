@@ -17,9 +17,10 @@
 
 ## Platform gotchas
 - macOS: pystray crashes the app (Trace/BPT trap 5 — NSApplication must own
-  the main thread, conflicts with Tk mainloop). Tray is disabled on darwin;
-  close button minimizes to Dock instead. Planned fix: native pyobjc
-  NSStatusItem inside the running Tk/NSApplication loop.
+  the main thread, conflicts with Tk mainloop). Do NOT re-enable it on darwin.
+  macOS tray = native pyobjc NSStatusItem in pynetmon/tray_mac.py, created on
+  the main thread inside Tk Aqua's existing NSApplication loop. SF Symbol
+  "network", template-rendered. pystray is used on Windows/Linux only.
 - Right-click on treeviews: bind both <Button-3> and <Button-2> (macOS).
 - tkinter/CTk must run in the main thread; pystray on win/linux runs in a
   daemon thread fine.
@@ -40,4 +41,4 @@
   4) packet capture (hybrid: scapy when elevated) 5) IPFIX+reports
 
 ## Baseline resources (macOS, idle visible)
-phys_footprint ~63 MB, CPU ~2% — measure with `footprint -p <pid>`, not ps RSS.
+phys_footprint ~65 MB, CPU ~2-4% — measure with `footprint -p <pid>`, not ps RSS.

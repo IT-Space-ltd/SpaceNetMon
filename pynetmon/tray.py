@@ -1,12 +1,12 @@
-"""System tray icon (pystray) with show/hide/quit. Icon drawn once, tiny."""
-import threading
+"""Tray facade: native pyobjc NSStatusItem on macOS, pystray elsewhere."""
+import sys
 
 
 def make_image():
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.ellipse((6, 6, 58, 58), fill="#1f6aa5")
+    d.ellipse((6, 6, 58, 58), fill="#4c8dff")
     d.ellipse((24, 24, 40, 40), fill="#e6e6e6")
     return img
 
@@ -16,14 +16,18 @@ class Tray:
         self.on_show = on_show
         self.on_quit = on_quit
         self.icon = None
-        self.thread = None
+        self.backend = None
 
     def start(self):
-        import sys
         if sys.platform == "darwin":
-            # pystray's NSApplication backend crashes when Tk owns the main
-            # thread (Trace/BPT trap 5). Use Dock minimize instead; a native
-            # pyobjc status-bar item is planned as replacement.
+            try:
+                from pynetmon.tray_mac import MacTray
+                self.backend = MacTray(self.on_show, self.on_quit)
+                if self.backend.start():
+                    self.icon = True  # sentinel: tray available
+                    return True
+            except Exception:
+                pass
             return False
         try:
             import pystray
@@ -34,17 +38,22 @@ class Tray:
             pystray.MenuItem("Quit", lambda: self.on_quit()),
         )
         try:
-            self.icon = pystray.Icon("pynetmon", make_image(), "PyNetMon", menu)
-            self.thread = threading.Thread(target=self.icon.run, daemon=True)
-            self.thread.start()
+            import threading
+            self.backend = pystray.Icon("pynetmon", make_image(), "PyNetMon", menu)
+            threading.Thread(target=self.backend.run, daemon=True).start()
+            self.icon = True
             return True
         except Exception:
-            self.icon = None
+            self.backend = None
             return False
 
     def stop(self):
-        if self.icon:
-            try:
-                self.icon.stop()
-            except Exception:
-                pass
+        if self.backend is None:
+            return
+        try:
+            if sys.platform == "darwin":
+                self.backend.stop()
+            else:
+                self.backend.stop()
+        except Exception:
+            pass

@@ -1,5 +1,6 @@
 psutil>=6.0
 customtkinter>=5.2
-pystray>=0.19; sys_platform != 'darwin'
+pystray>=0.19; sys_platform != "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 pillow>=10.0
 plyer>=2.1
