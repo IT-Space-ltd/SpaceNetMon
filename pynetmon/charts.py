@@ -50,11 +50,15 @@ class BandwidthChart:
         pw, ph = w - left - right, h - top - bottom
 
         peak = max(max(self.rx, default=0), max(self.tx, default=0), 1024)
-        # round peak up to a nice scale
-        mag = 1
+        # nice 1/2/5-step scale so grid labels are round numbers
+        mag = 1.0
         while peak > mag * 10:
             mag *= 10
-        scale_max = ((peak // mag) + 1) * mag if peak > mag * 2 else mag * 2
+        scale_max = mag * 10
+        for step in (1, 2, 5):
+            if peak <= mag * step:
+                scale_max = mag * step
+                break
 
         # grid: 4 rows
         for i in range(5):

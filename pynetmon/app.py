@@ -11,7 +11,7 @@ import customtkinter as ctk
 import psutil
 
 from pynetmon.charts import BandwidthChart, fmt_rate
-from pynetmon.icons import app_icon
+from pynetmon.icons import icon_png
 from pynetmon.collector import Collector
 from pynetmon.db import DB
 from pynetmon.notifier import Notifier
@@ -20,7 +20,7 @@ from pynetmon.tray import Tray
 
 COLS = ("app", "pid", "proto", "lport", "dest", "ip", "rport", "svc", "state")
 HEAD = ("App", "PID", "Proto", "Local", "Destination", "IP", "Port", "Service", "State")
-WIDTH = (150, 60, 50, 60, 230, 125, 55, 105, 90)
+WIDTH = (170, 70, 62, 70, 250, 135, 62, 115, 110)
 
 PALETTES = {
     "dark": {
@@ -72,7 +72,6 @@ class App(ctk.CTk):
         self.last_io_t = 0.0
         self.tk_icons = {}  # app name -> ImageTk.PhotoImage (keeps refs alive)
 
-        self.configure(fg_color=self.pal["bg"])
         self.build_header()
         self.build_tabs()
         self.build_statusbar()
@@ -92,8 +91,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(bar, text="PyNetMon", font=("", 17, "bold")).pack(side="left", padx=(4, 14))
 
         self.filter = ctk.CTkEntry(bar, placeholder_text="🔎  Filter app / host / port...",
-                                   width=260, height=32, corner_radius=8,
-                                   border_width=1, border_color=self.pal["border"])
+                                   width=260, height=32, corner_radius=8, border_width=1)
         self.filter.pack(side="left", padx=6)
         self.filter.insert(0, self.db.get("filter", ""))
         self.filter.bind("<KeyRelease>", lambda e: self.on_filter())
@@ -105,20 +103,15 @@ class App(ctk.CTk):
             self.listen.select()
 
         self.pause_btn = ctk.CTkButton(bar, text="⏸ Pause", width=86, height=32,
-                                       corner_radius=8, fg_color=self.pal["panel2"],
-                                       hover_color=self.pal["border"],
-                                       command=self.toggle_pause)
+                                       corner_radius=8, command=self.toggle_pause)
         self.pause_btn.pack(side="left", padx=4)
         self.tray_btn = ctk.CTkButton(bar, text="⬇ Tray", width=76, height=32,
-                                      corner_radius=8, fg_color=self.pal["panel2"],
-                                      hover_color=self.pal["border"],
-                                      command=self.hide_to_tray)
+                                      corner_radius=8, command=self.hide_to_tray)
         self.tray_btn.pack(side="left", padx=4)
 
         right = ctk.CTkFrame(bar, fg_color="transparent")
         right.pack(side="right")
-        ctk.CTkLabel(right, text="Refresh", font=("", 11),
-                     text_color=self.pal["subtext"]).pack(side="left", padx=(0, 4))
+        ctk.CTkLabel(right, text="Refresh", font=("", 11)).pack(side="left", padx=(0, 4))
         self.interval = ctk.CTkSegmentedButton(right, values=["1s", "2s", "5s", "10s"],
                                                height=30, font=("", 12))
         self.interval.set(self.db.get("interval", "2s"))
@@ -131,8 +124,7 @@ class App(ctk.CTk):
         self.theme.pack(side="left")
 
     def build_tabs(self):
-        self.tabs = ctk.CTkTabview(self, corner_radius=10, segmented_button_selected_color=self.pal["accent"],
-                                   fg_color=self.pal["panel"])
+        self.tabs = ctk.CTkTabview(self, corner_radius=10)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(0, 6))
         t_over = self.tabs.add("Overview")
         t_conn = self.tabs.add("Connections")
@@ -145,7 +137,7 @@ class App(ctk.CTk):
         self.apply_tree_style(style)
 
         # -- overview dashboard --
-        chart_card = ctk.CTkFrame(t_over, corner_radius=10, fg_color=self.pal["panel"])
+        chart_card = ctk.CTkFrame(t_over, corner_radius=10)
         chart_card.pack(fill="x", padx=8, pady=(8, 4))
         ctk.CTkLabel(chart_card, text="Network traffic", font=("", 13, "bold"),
                      anchor="w").pack(fill="x", padx=12, pady=(8, 0))
@@ -179,7 +171,7 @@ class App(ctk.CTk):
         self.etree = self.make_tree(t_ev, ecols, ("Time", "Type", "Event"), (140, 110, 620))
 
     def mini_panel(self, parent, col, title, cols, heads, widths):
-        card = ctk.CTkFrame(parent, corner_radius=10, fg_color=self.pal["panel"])
+        card = ctk.CTkFrame(parent, corner_radius=10)
         card.grid(row=0, column=col, sticky="nsew", padx=4)
         ctk.CTkLabel(card, text=title, font=("", 13, "bold"), anchor="w").pack(fill="x", padx=12, pady=(8, 2))
         tree = ttk.Treeview(card, columns=cols, show="headings", height=9, selectmode="browse")
@@ -190,9 +182,9 @@ class App(ctk.CTk):
         return tree
 
     def build_statusbar(self):
-        bar = ctk.CTkFrame(self, height=26, fg_color=self.pal["panel"], corner_radius=0)
+        bar = ctk.CTkFrame(self, height=26, corner_radius=0)
         bar.pack(fill="x", side="bottom")
-        self.stats = ctk.CTkLabel(bar, text="", font=("", 11), text_color=self.pal["subtext"])
+        self.stats = ctk.CTkLabel(bar, text="", font=("", 11))
         self.stats.pack(side="left", padx=12)
         self.bw_label = ctk.CTkLabel(bar, text="", font=("", 11, "bold"))
         self.bw_label.pack(side="right", padx=12)
@@ -449,13 +441,17 @@ class App(ctk.CTk):
             tree.insert("", "end", values=r)
 
     def icon_for(self, app, exe=None):
-        key = (app, exe or "")
+        key = exe or app
         if key not in self.tk_icons:
-            from PIL import ImageTk
-            pil = app_icon(app, exe)
+            data = icon_png(app, exe)
+            if data is None:
+                self.tk_icons[key] = tk.PhotoImage(width=18, height=18)
+            else:
+                img = tk.PhotoImage(data=data)
+                sub = img.subsample(2, 2)  # 36px retina render -> crisp 18px
+                self.tk_icons[key] = sub
             if len(self.tk_icons) > 300:
                 self.tk_icons.clear()
-            self.tk_icons[key] = ImageTk.PhotoImage(pil)
         return self.tk_icons[key]
 
     # ---------- menus / favorites ----------
