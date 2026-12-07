@@ -226,6 +226,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     ) {
         if width >= 900.0 && height >= 560.0 {
             app.window().set_size(slint::LogicalSize::new(width, height));
+        } else {
+            // The layout is designed for full-HD-class displays; start large
+            // instead of opening cramped on big monitors.
+            app.window().set_size(slint::LogicalSize::new(1780.0, 980.0));
         }
     }
 
@@ -695,7 +699,23 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
             if let Some(key) = overview_key(&state, &kind, index) {
-                state.selected_overview = Some((kind.to_string(), key));
+                state.selected_overview = Some((kind.to_string(), key.clone()));
+                // A single click opens the inspector immediately; waiting for a
+                // jump through another tab made details effectively unreachable
+                // on a refreshing list.
+                if kind == "app" {
+                    let icon = state.icon_cache.icon_for(&key, "");
+                    state.selected_app = Some(key.clone());
+                    show_app_details(&app, &state, &key, icon);
+                } else if let Some(conn) = state.rows.values().find(|conn| selection_matches(conn, &kind, &key)).cloned() {
+                    state.selected_conn_key = Some(conn.key.clone());
+                    state.selected_app = Some(conn.app.clone());
+                    let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
+                    let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
+                    show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+                }
                 render(&app, &mut state, &db, &tray, &panel);
             }
         }

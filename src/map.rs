@@ -2,8 +2,8 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-pub const MAP_WIDTH: u32 = 960;
-pub const MAP_HEIGHT: u32 = 420;
+pub const MAP_WIDTH: u32 = 1600;
+pub const MAP_HEIGHT: u32 = 700;
 
 #[derive(Clone, Copy)]
 pub struct MapEndpoint {
@@ -76,7 +76,7 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
     let height = MAP_HEIGHT as usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(MAP_WIDTH, MAP_HEIGHT);
     let pixels = buffer.make_mut_slice();
-    let ocean = if dark { (13, 23, 34, 255) } else { (218, 235, 243, 255) };
+    let ocean = if dark { (16, 28, 44, 255) } else { (206, 228, 240, 255) };
     for pixel in pixels.iter_mut() {
         *pixel = Rgba8Pixel { r: ocean.0, g: ocean.1, b: ocean.2, a: ocean.3 };
     }
@@ -89,8 +89,8 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
         draw_vline(pixels, width, height, width * index / 12, grid);
     }
 
-    let land = if dark { (54, 72, 69, 235) } else { (183, 207, 183, 240) };
-    let coast = if dark { (91, 111, 108, 100) } else { (126, 153, 132, 105) };
+    let land = if dark { (62, 84, 78, 245) } else { (172, 199, 172, 250) };
+    let coast = if dark { (110, 134, 128, 130) } else { (110, 142, 116, 130) };
     for ring in land_polygons() {
         let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height)).collect::<Vec<_>>();
         fill_polygon(pixels, width, height, &projected, land);
@@ -104,7 +104,8 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
         let halo = if endpoint.selected { 12.0 } else { 8.0 };
         let radius = if endpoint.selected { 5.4 } else { 4.2 };
         fill_soft_circle(pixels, width, height, x, y, halo, (76, 141, 255, if endpoint.selected { 58 } else { 32 }));
-        fill_soft_circle(pixels, width, height, x, y, radius, (76, 141, 255, 238));
+        fill_soft_circle(pixels, width, height, x, y, radius + 1.6, (235, 242, 252, 215));
+        fill_soft_circle(pixels, width, height, x, y, radius, (76, 141, 255, 240));
         fill_soft_circle(pixels, width, height, x - 0.8, y - 0.8, 1.5, (210, 230, 255, 190));
     }
 

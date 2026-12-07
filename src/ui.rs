@@ -183,20 +183,20 @@ slint::slint! {
                     horizontal-stretch: 1;
                     spacing: 2px;
                     Rectangle { height: 3px; }
-                    Text {
+                    SelectableText {
                         text: root.details_title;
                         color: Palette.foreground;
                         font-size: 16px;
                         font-weight: 700;
                         width: 190px;
-                        overflow: elide;
+                        single-line: true;
                     }
-                    Text {
+                    SelectableText {
                         text: root.details_subtitle;
                         color: Palette.foreground.transparentize(0.35);
                         font-size: 10px;
                         width: 190px;
-                        overflow: elide;
+                        single-line: true;
                     }
                 }
                 Rectangle {
@@ -537,8 +537,8 @@ slint::slint! {
         title: "Space Net Monitor";
         preferred-width: 1180px;
         preferred-height: 720px;
-        min-width: 480px;
-        min-height: 340px;
+        min-width: 1280px;
+        min-height: 720px;
         background: Palette.background;
 
         in-out property <string> filter_text: "";
@@ -1320,21 +1320,21 @@ slint::slint! {
                                     }
                                 }
                                 SelectableText {
-                                    height: 52px;
+                                    height: 86px;
                                     text: root.map_detail_text;
-                                    color: Palette.foreground.transparentize(0.25);
-                                    font-size: 10px;
+                                    color: Palette.foreground.transparentize(0.12);
+                                    font-size: 13px;
                                 }
                                 HorizontalLayout {
-                                    height: 26px;
+                                    height: 32px;
                                     spacing: 4px;
-                                    Text { text: "Endpoints:"; color: Palette.foreground.transparentize(0.4); font-size: 10px; vertical-alignment: center; }
+                                    Text { text: "Endpoints:"; color: Palette.foreground.transparentize(0.4); font-size: 12px; vertical-alignment: center; }
                                     HorizontalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 4px;
                                         for entry[index] in root.map_rows: Rectangle {
-                                            width: 132px;
-                                            height: 22px;
+                                            width: 190px;
+                                            height: 27px;
                                             border-radius: 11px;
                                             border-width: 1px;
                                             border-color: entry.selected ? #4c8dff : Palette.foreground.transparentize(0.85);
@@ -2276,7 +2276,7 @@ slint::slint! {
                     spacing: 2px;
                     Rectangle { height: 2px; }
                     Text { text: "Network activity"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
-                    Text { text: root.status_text; color: Palette.foreground.transparentize(0.4); font-size: 10px; overflow: elide; }
+                    Text { text: root.status_text; color: Palette.foreground.transparentize(0.4); font-size: 12px; overflow: elide; }
                 }
             }
 
@@ -2293,8 +2293,8 @@ slint::slint! {
                         HorizontalLayout {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
-                            Text { text: "▼"; color: #4c8dff; font-size: 11px; }
-                            Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 9px; font-weight: 700; }
+                            Text { text: "▼"; color: #4c8dff; font-size: 12.5px; }
+                            Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 10.5px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Text { text: root.download_rate_text; color: #4c8dff; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
@@ -2310,8 +2310,8 @@ slint::slint! {
                         HorizontalLayout {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
-                            Text { text: "▲"; color: #2bc1a3; font-size: 11px; }
-                            Text { text: "UPLOAD"; color: #2bc1a3; font-size: 9px; font-weight: 700; }
+                            Text { text: "▲"; color: #2bc1a3; font-size: 12.5px; }
+                            Text { text: "UPLOAD"; color: #2bc1a3; font-size: 10.5px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         Text { text: root.upload_rate_text; color: #2bc1a3; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
@@ -2332,7 +2332,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_connections; color: Palette.foreground; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "connections"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                        Text { text: "connections"; color: Palette.foreground.transparentize(0.4); font-size: 10px; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -2345,7 +2345,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_threats; color: root.insight_threats == "0" ? Palette.foreground : #f2555a; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "threat matches"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                        Text { text: "threat matches"; color: Palette.foreground.transparentize(0.4); font-size: 10px; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
@@ -2358,7 +2358,7 @@ slint::slint! {
                         padding: 6px;
                         spacing: 1px;
                         Text { text: root.insight_volume; color: Palette.foreground; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                        Text { text: "long-term volume"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                        Text { text: "long-term volume"; color: Palette.foreground.transparentize(0.4); font-size: 10px; horizontal-alignment: center; }
                     }
                 }
             }
@@ -2368,7 +2368,7 @@ slint::slint! {
                 VerticalLayout {
                     padding: 10px;
                     spacing: 6px;
-                    Text { text: "Traffic"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
+                    Text { text: "Traffic"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; }
                     Rectangle {
                         vertical-stretch: 1;
                         border-radius: 8px;
@@ -2386,18 +2386,18 @@ slint::slint! {
                     spacing: 4px;
                     HorizontalLayout {
                         height: 20px;
-                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
-                        Text { text: "connections"; color: Palette.foreground.transparentize(0.45); font-size: 9px; vertical-alignment: center; }
+                        Text { text: "connections"; color: Palette.foreground.transparentize(0.45); font-size: 10.5px; vertical-alignment: center; }
                     }
                     for row in root.top_rows: VerticalLayout {
-                        height: 30px;
+                        height: 34px;
                         spacing: 2px;
                         HorizontalLayout {
-                            height: 18px;
+                            height: 22px;
                             spacing: 8px;
-                            Text { text: row.name; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                            Text { text: row.count; color: Palette.foreground.transparentize(0.28); font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: row.name; color: Palette.foreground; font-size: 12.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.count; color: Palette.foreground.transparentize(0.28); font-size: 12.5px; horizontal-alignment: right; vertical-alignment: center; }
                         }
                         Rectangle {
                             height: 5px;
@@ -2414,7 +2414,7 @@ slint::slint! {
                     if root.top_rows.length == 0: Text {
                         text: "No active applications yet.";
                         color: Palette.foreground.transparentize(0.42);
-                        font-size: 10px;
+                        font-size: 12px;
                     }
                 }
             }
@@ -2424,17 +2424,17 @@ slint::slint! {
                 VerticalLayout {
                     padding: 10px;
                     spacing: 3px;
-                    Text { text: "Recent events"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
+                    Text { text: "Recent events"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; }
                     for row in root.event_rows: Text {
                         text: row.time + "  " + row.text;
                         color: Palette.foreground.transparentize(0.18);
-                        font-size: 10px;
+                        font-size: 12px;
                         overflow: elide;
                     }
                     if root.event_rows.length == 0: Text {
                         text: "No alerts or lifecycle events yet.";
                         color: Palette.foreground.transparentize(0.42);
-                        font-size: 10px;
+                        font-size: 12px;
                     }
                 }
             }
