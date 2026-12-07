@@ -124,6 +124,15 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 2. ~~IPFIX/NetFlow collector input from routers and other devices~~ — implemented as an opt-in UDP listener for NetFlow v5/v9 and template-based IPFIX
 3. ~~Long-term downsampled statistics beyond raw sample retention~~ — implemented as hourly traffic buckets retained for about 400 days
 
+## Control-center and long-term analysis additions
+
+- Curated community threat-intelligence feeds (abuse.ch Feodo, OpenPhish, Phishunt) download automatically on first run and refresh on the configured schedule
+- Tray quick-activity panel follows the control-center model: live rate widgets, connection/threat/volume insight widgets, traffic chart, proportional per-application activity bars, and recent events in a fixed compact window
+- Chart range selector (Live / 24h / 7d / 30d) renders long-term hourly average rates directly in the main traffic chart
+- Interface selection filters socket rows across every tab using per-interface address ownership, while wildcard-bound listeners remain visible
+- Threat-matched connections carry an inline red indicator dot in addition to row tinting
+- Detail-panel values are selectable and every row has an explicit copy button
+
 ## Little Snitch feature audit outcome
 
 Ideas intentionally adopted as monitor-only features include hierarchical grouping, chart-synced time filtering, searchable connection metadata, live connection logging, chart hover inspection, blocklist usage metadata, automatic blocklist updates, menu-bar activity presentation, and clear permission/capability explanations.

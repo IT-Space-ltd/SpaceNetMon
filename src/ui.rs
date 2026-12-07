@@ -51,6 +51,7 @@ slint::slint! {
         name: string,
         count: string,
         selected: bool,
+        ratio: float,
     }
 
     export struct DetailRow {
@@ -157,6 +158,7 @@ slint::slint! {
         in property <image> details_icon;
         in property <[DetailRow]> detail_rows;
         callback close_details();
+        callback copy_detail_row(string);
         clip: true;
 
         VerticalLayout {
@@ -315,6 +317,26 @@ slint::slint! {
                             SelectableText {
                                 text: row.value;
                                 horizontal-stretch: 1;
+                                enabled: true;
+                            }
+                            Rectangle {
+                                width: 40px;
+                                height: 17px;
+                                border-radius: 8px;
+                                background: copy_touch.has-hover ? #4c8dff.transparentize(0.78) : Palette.foreground.transparentize(0.93);
+                                copy_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.copy_detail_row(row.value); }
+                                }
+                                Text {
+                                    text: "copy";
+                                    width: parent.width;
+                                    height: parent.height;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    color: copy_touch.has-hover ? #6da2ff : Palette.foreground.transparentize(0.4);
+                                    font-size: 9px;
+                                }
                             }
                         }
                     }
@@ -615,6 +637,10 @@ slint::slint! {
         callback chart_hover(float);
         callback chart_reset_zoom();
         callback map_clicked(float, float, float, float);
+        callback chart_range_selected(int);
+        in-out property <int> chart_range_index: 0;
+        callback map_entry_clicked(int);
+        in-out property <[SimpleRow]> map_rows: [];
         callback hide_to_tray();
         callback quit_requested();
         callback conn_clicked(int);
@@ -632,6 +658,7 @@ slint::slint! {
         callback download_geoip();
         callback import_geoip_file();
         callback close_details();
+        callback copy_detail_text(string);
         callback refresh_ui();
         callback help_requested();
         callback load_recommended_security();
@@ -859,6 +886,27 @@ slint::slint! {
                                 spacing: 6px;
                                 HorizontalLayout {
                                     Text { text: "Network traffic"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    Rectangle { width: 10px; }
+                                    for label[index] in ["Live", "24h", "7d", "30d"]: Rectangle {
+                                        width: 38px;
+                                        height: 20px;
+                                        border-radius: 10px;
+                                        border-width: 1px;
+                                        border-color: root.chart_range_index == index ? #4c8dff : Palette.foreground.transparentize(0.85);
+                                        background: root.chart_range_index == index ? #4c8dff.transparentize(0.8) : (range_touch.has-hover ? Palette.foreground.transparentize(0.93) : transparent);
+                                        range_touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.chart_range_selected(index); }
+                                        }
+                                        Text {
+                                            text: label;
+                                            color: root.chart_range_index == index ? #6da2ff : Palette.foreground.transparentize(0.3);
+                                            font-size: 9px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                     Rectangle { horizontal-stretch: 1; }
                                     LegendDot { dot_color: #4c8dff; }
                                     Text { text: "download"; color: Palette.foreground; font-size: 10px; vertical-alignment: center; }
@@ -1060,6 +1108,16 @@ slint::slint! {
                                                         x: (parent.width - self.width) / 2;
                                                         y: (parent.height - self.height) / 2;
                                                     }
+                                                    if row.tone == 1: Rectangle {
+                                                        width: 8px;
+                                                        height: 8px;
+                                                        x: parent.width - 9px;
+                                                        y: 2px;
+                                                        border-radius: 4px;
+                                                        background: #f2555a;
+                                                        border-width: 1px;
+                                                        border-color: Palette.background;
+                                                    }
                                                 }
                                                 Text {
                                                     text: row.is_group ? row.label + "  ·  " + row.count : row.label;
@@ -1250,7 +1308,7 @@ slint::slint! {
                                         source: root.map_image;
                                         width: parent.width;
                                         height: parent.height;
-                                        image-fit: cover;
+                                        image-fit: fill;
                                     }
                                     TouchArea {
                                         width: parent.width;
@@ -1266,6 +1324,37 @@ slint::slint! {
                                     text: root.map_detail_text;
                                     color: Palette.foreground.transparentize(0.25);
                                     font-size: 10px;
+                                }
+                                HorizontalLayout {
+                                    height: 26px;
+                                    spacing: 4px;
+                                    Text { text: "Endpoints:"; color: Palette.foreground.transparentize(0.4); font-size: 10px; vertical-alignment: center; }
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        for entry[index] in root.map_rows: Rectangle {
+                                            width: 132px;
+                                            height: 22px;
+                                            border-radius: 11px;
+                                            border-width: 1px;
+                                            border-color: entry.selected ? #4c8dff : Palette.foreground.transparentize(0.85);
+                                            background: entry.selected ? #4c8dff.transparentize(0.78) : (entry_touch.has-hover ? Palette.foreground.transparentize(0.93) : transparent);
+                                            entry_touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.map_entry_clicked(index); }
+                                            }
+                                            Text {
+                                                text: entry.name;
+                                                color: entry.selected ? #77a6ff : Palette.foreground.transparentize(0.15);
+                                                font-size: 9px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                width: parent.width - 10px;
+                                                x: 5px;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2129,17 +2218,18 @@ slint::slint! {
             details_icon: root.details_icon;
             detail_rows: root.detail_rows;
             close_details => { root.close_details(); }
+            copy_detail_row(text) => { root.copy_detail_text(text); }
         }
     }
 
     export component TrayPanel inherits Window {
         title: "Space Net Monitor — Activity";
-        preferred-width: 420px;
-        preferred-height: 520px;
-        min-width: 420px;
-        max-width: 420px;
-        min-height: 520px;
-        max-height: 520px;
+        preferred-width: 430px;
+        preferred-height: 600px;
+        min-width: 430px;
+        max-width: 430px;
+        min-height: 600px;
+        max-height: 600px;
         always-on-top: true;
         background: Palette.background;
         in-out property <image> chart_image;
@@ -2147,6 +2237,9 @@ slint::slint! {
         in-out property <string> download_rate_text: "0 B/s";
         in-out property <string> upload_rate_text: "0 B/s";
         in-out property <string> status_text: "";
+        in-out property <string> insight_connections: "0";
+        in-out property <string> insight_threats: "0";
+        in-out property <string> insight_volume: "0 B";
         in-out property <bool> dark_theme: true;
         in-out property <[SimpleRow]> top_rows: [];
         in-out property <[EventRow]> event_rows: [];
@@ -2158,22 +2251,22 @@ slint::slint! {
         }
 
         VerticalLayout {
-            padding: 13px;
+            padding: 14px;
             spacing: 10px;
 
             HorizontalLayout {
-                height: 42px;
+                height: 40px;
                 spacing: 10px;
                 Rectangle {
-                    width: 34px;
-                    height: 34px;
-                    border-radius: 17px;
-                    background: #4c8dff.transparentize(0.82);
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: #4c8dff.transparentize(0.8);
                     Rectangle {
                         width: 13px;
                         height: 13px;
-                        x: 10.5px;
-                        y: 10.5px;
+                        x: 11.5px;
+                        y: 11.5px;
                         border-radius: 6.5px;
                         background: #4c8dff;
                     }
@@ -2181,43 +2274,101 @@ slint::slint! {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 2px;
-                    Rectangle { height: 3px; }
-                    Text { text: "Network activity"; color: Palette.foreground; font-size: 16px; font-weight: 700; }
+                    Rectangle { height: 2px; }
+                    Text { text: "Network activity"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
                     Text { text: root.status_text; color: Palette.foreground.transparentize(0.4); font-size: 10px; overflow: elide; }
                 }
             }
 
-            Panel {
-                height: 190px;
-                VerticalLayout {
-                    padding: 11px;
-                    spacing: 8px;
-                    HorizontalLayout {
-                        height: 38px;
-                        spacing: 8px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 9px;
-                            background: #4c8dff.transparentize(0.88);
-                            VerticalLayout {
-                                padding: 6px;
-                                spacing: 1px;
-                                Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                                Text { text: root.download_rate_text; color: #4c8dff; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                            }
+            HorizontalLayout {
+                height: 64px;
+                spacing: 9px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 11px;
+                    background: #4c8dff.transparentize(0.88);
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "▼"; color: #4c8dff; font-size: 11px; }
+                            Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 9px; font-weight: 700; }
+                            Rectangle { horizontal-stretch: 1; }
                         }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 9px;
-                            background: #2bc1a3.transparentize(0.88);
-                            VerticalLayout {
-                                padding: 6px;
-                                spacing: 1px;
-                                Text { text: "UPLOAD"; color: #2bc1a3; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
-                                Text { text: root.upload_rate_text; color: #2bc1a3; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                            }
-                        }
+                        Text { text: root.download_rate_text; color: #4c8dff; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
                     }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 11px;
+                    background: #2bc1a3.transparentize(0.88);
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "▲"; color: #2bc1a3; font-size: 11px; }
+                            Text { text: "UPLOAD"; color: #2bc1a3; font-size: 9px; font-weight: 700; }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        Text { text: root.upload_rate_text; color: #2bc1a3; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 52px;
+                spacing: 9px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: Palette.alternate-background;
+                    border-width: 1px;
+                    border-color: Palette.foreground.transparentize(0.9);
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 1px;
+                        Text { text: root.insight_connections; color: Palette.foreground; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "connections"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: Palette.alternate-background;
+                    border-width: 1px;
+                    border-color: Palette.foreground.transparentize(0.9);
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 1px;
+                        Text { text: root.insight_threats; color: root.insight_threats == "0" ? Palette.foreground : #f2555a; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "threat matches"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: Palette.alternate-background;
+                    border-width: 1px;
+                    border-color: Palette.foreground.transparentize(0.9);
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 1px;
+                        Text { text: root.insight_volume; color: Palette.foreground; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                        Text { text: "long-term volume"; color: Palette.foreground.transparentize(0.4); font-size: 8px; horizontal-alignment: center; }
+                    }
+                }
+            }
+
+            Panel {
+                height: 132px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    Text { text: "Traffic"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
                     Rectangle {
                         vertical-stretch: 1;
                         border-radius: 8px;
@@ -2232,25 +2383,33 @@ slint::slint! {
                 vertical-stretch: 1;
                 VerticalLayout {
                     padding: 10px;
-                    spacing: 5px;
+                    spacing: 4px;
                     HorizontalLayout {
-                        height: 22px;
-                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        height: 20px;
+                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         Text { text: "connections"; color: Palette.foreground.transparentize(0.45); font-size: 9px; vertical-alignment: center; }
                     }
-                    for row in root.top_rows: HorizontalLayout {
-                        height: 24px;
-                        spacing: 8px;
-                        Rectangle {
-                            width: 5px;
-                            height: 5px;
-                            y: 9px;
-                            border-radius: 2.5px;
-                            background: #4c8dff;
+                    for row in root.top_rows: VerticalLayout {
+                        height: 30px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            height: 18px;
+                            spacing: 8px;
+                            Text { text: row.name; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.count; color: Palette.foreground.transparentize(0.28); font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
                         }
-                        Text { text: row.name; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                        Text { text: row.count; color: Palette.foreground.transparentize(0.28); font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                        Rectangle {
+                            height: 5px;
+                            border-radius: 2.5px;
+                            background: Palette.foreground.transparentize(0.92);
+                            Rectangle {
+                                width: max(3px, parent.width * min(1.0, row.ratio));
+                                height: 5px;
+                                border-radius: 2.5px;
+                                background: #4c8dff;
+                            }
+                        }
                     }
                     if root.top_rows.length == 0: Text {
                         text: "No active applications yet.";
@@ -2261,11 +2420,11 @@ slint::slint! {
             }
 
             Panel {
-                height: 104px;
+                height: 96px;
                 VerticalLayout {
                     padding: 10px;
-                    spacing: 4px;
-                    Text { text: "Recent events"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                    spacing: 3px;
+                    Text { text: "Recent events"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
                     for row in root.event_rows: Text {
                         text: row.time + "  " + row.text;
                         color: Palette.foreground.transparentize(0.18);
@@ -2281,7 +2440,7 @@ slint::slint! {
             }
 
             HorizontalLayout {
-                height: 31px;
+                height: 32px;
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
                 ToolbarButton { text: "Open monitor"; prominent: true; clicked => { root.open_main(); } }

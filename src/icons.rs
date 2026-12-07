@@ -9,6 +9,16 @@ pub struct IconCache {
 
 impl IconCache {
     pub fn icon_for(&mut self, app: &str, exe: &str) -> Image {
+        // System-owned endpoints and inferred system services are one logical
+        // group, so they share a single computer icon instead of letter blobs.
+        if is_system_service_name(app) {
+            if let Some(icon) = self.icons.get("system-pc") {
+                return icon.clone();
+            }
+            let icon = system_pc_icon();
+            self.icons.insert("system-pc".to_string(), icon.clone());
+            return icon;
+        }
         let canonical_app = canonical_name(app);
         let canonical_exe = Path::new(exe)
             .file_stem()
@@ -359,6 +369,51 @@ fn scan_bundled_icons(dir: &Path, canonical: &str, depth: usize, best: &mut Opti
             *best = Some((score, path));
         }
     }
+}
+
+
+pub fn is_system_service_name(app: &str) -> bool {
+    app == "system" || app.ends_with("(system service)") || app.ends_with("(system endpoint)")
+}
+
+fn system_pc_icon() -> Image {
+    // Simple original monitor graphic: rounded screen, bezel, stand.
+    let size = 32usize;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
+    let pixels = buffer.make_mut_slice();
+    let bezel = (88, 108, 132);
+    let screen = (64, 130, 246);
+    let stand = (110, 128, 150);
+    let put = |pixels: &mut [Rgba8Pixel], x: usize, y: usize, c: (u8, u8, u8), a: u8| {
+        pixels[y * size + x] = Rgba8Pixel { r: c.0, g: c.1, b: c.2, a };
+    };
+    for y in 0..size {
+        for x in 0..size {
+            // monitor body: x 4..28, y 6..21 with rounded corners
+            let in_body = (4..28).contains(&x) && (6..22).contains(&y);
+            if in_body {
+                let corner = (x < 7 || x >= 25) && (y < 9 || y >= 19);
+                if corner {
+                    continue;
+                }
+                let in_screen = (6..26).contains(&x) && (8..19).contains(&y);
+                if in_screen {
+                    put(pixels, x, y, screen, 235);
+                } else {
+                    put(pixels, x, y, bezel, 240);
+                }
+            }
+            // neck
+            if (14..18).contains(&x) && (22..25).contains(&y) {
+                put(pixels, x, y, stand, 240);
+            }
+            // base
+            if (10..22).contains(&x) && (25..27).contains(&y) {
+                put(pixels, x, y, stand, 240);
+            }
+        }
+    }
+    Image::from_rgba8(buffer)
 }
 
 fn fallback_icon(app: &str) -> Image {

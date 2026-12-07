@@ -460,6 +460,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             let end_position = clamp_fraction(position);
             let Some(start_position) = state.drag_start_fraction.take() else { return };
             clear_chart_selection(&app);
+            if db.get_setting("chart_range_index", "0").parse::<i32>().unwrap_or(0) > 0 {
+                app.set_status_text("Drag zoom applies to the live chart; switch the range back to Live to use it".into());
+                render(&app, &mut state, &db, &tray, &panel);
+                return;
+            }
             let start_fraction = start_position.min(end_position);
             let end_fraction = start_position.max(end_position);
             if end_fraction - start_fraction < 0.015 {
@@ -914,6 +919,37 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_map_entry_clicked({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let index = index.max(0) as usize;
+            if let Some(point) = state.map_points.get(index) {
+                let code = point.code.clone();
+                state.selected_map_country = if state.selected_map_country.as_deref() == Some(code.as_str()) { None } else { Some(code) };
+                render(&app, &mut state, &db, &tray, &panel);
+            }
+        }
+    });
+
+    app.on_chart_range_selected({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |index| {
+            let index = index.clamp(0, 3);
+            db.set_setting("chart_range_index", &index.to_string());
+            if let Some(app) = weak.upgrade() {
+                app.set_chart_range_index(index);
+                app.invoke_refresh_ui();
+            }
+        }
+    });
+
     app.on_help_requested({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -1141,6 +1177,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_copy_detail_text({
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let copied = copy_text_to_clipboard(&text);
+            app.set_status_text(if copied { "Copied to clipboard".into() } else { "Clipboard unavailable".into() });
+        }
+    });
+
     app.on_close_details({
         let weak = app.as_weak();
         move || {
@@ -1172,6 +1217,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
+            // First-run seeding: curated community threat-intelligence feeds are
+            // downloaded once automatically so protection is useful by default.
+            if db.get_setting("seeded_default_feeds", "0") != "1" {
+                db.set_setting("seeded_default_feeds", "1");
+                let sources = RECOMMENDED_BLOCKLISTS.iter().map(|(_, url)| url.to_string()).collect::<Vec<_>>();
+                start_blacklist_updates(sources, &security_tx);
+            }
             maybe_schedule_blacklist_updates(&db, &security_tx);
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -1576,6 +1628,31 @@ fn chart_time_domain(state: &AppState) -> Option<(std::time::Instant, std::time:
     (last > first).then_some((first, last))
 }
 
+
+fn longterm_chart_history(db: &Db, range_index: i32) -> History {
+    let hours = match range_index {
+        1 => 24,
+        2 => 24 * 7,
+        _ => 24 * 30,
+    };
+    let now_ts = now_unix();
+    let cutoff = now_ts - hours * 3600;
+    let now_instant = std::time::Instant::now();
+    let mut history = History::new();
+    for bucket in db.traffic_hourly_since(cutoff) {
+        let age_secs = (now_ts - bucket.hour).max(0) as u64;
+        let Some(at) = now_instant.checked_sub(Duration::from_secs(age_secs)) else { continue };
+        // Buckets store bytes per hour; show average rates so the shape is
+        // directly comparable to the live per-second chart.
+        history.push_back(crate::chart::TrafficSample {
+            at,
+            rx: bucket.rx_bytes / 3600.0,
+            tx: bucket.tx_bytes / 3600.0,
+        });
+    }
+    history
+}
+
 fn chart_visible_history(state: &AppState) -> History {
     let mut history = History::new();
     if let Some((start, end)) = state.zoom_range {
@@ -1673,13 +1750,9 @@ fn map_position_from_click(x: f32, y: f32, width: f32, height: f32) -> Option<(f
     if width <= 1.0 || height <= 1.0 {
         return None;
     }
-    let image_aspect = crate::map::MAP_WIDTH as f32 / crate::map::MAP_HEIGHT as f32;
-    let container_aspect = width / height;
-    // image-fit: cover scales until one dimension overflows; use the larger scale.
-    let scale = if container_aspect > image_aspect { width / crate::map::MAP_WIDTH as f32 } else { height / crate::map::MAP_HEIGHT as f32 };
-    let (displayed_width, displayed_height) = (crate::map::MAP_WIDTH as f32 * scale, crate::map::MAP_HEIGHT as f32 * scale);
-    let nx = (x - (width - displayed_width) / 2.0) / displayed_width;
-    let ny = (y - (height - displayed_height) / 2.0) / displayed_height;
+    // The map image uses image-fit: fill, so container coordinates map linearly.
+    let nx = x / width;
+    let ny = y / height;
     if !(0.0..=1.0).contains(&nx) || !(0.0..=1.0).contains(&ny) {
         return None;
     }
@@ -1694,7 +1767,7 @@ fn nearest_map_point<'a>(state: &'a AppState, lat: f64, lon: f64) -> Option<&'a 
             let dy = (point.lat - lat) / 180.0;
             (point, dx * dx + dy * dy)
         })
-        .filter(|(_, distance)| *distance < 0.0018)
+        .filter(|(_, distance)| *distance < 0.004)
         .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(point, _)| point)
 }
@@ -1800,6 +1873,20 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         }
     };
     app.set_map_detail_text(detail.into());
+
+    let rows = state
+        .map_points
+        .iter()
+        .take(10)
+        .map(|point| SimpleRow {
+            key: point.code.clone().into(),
+            name: point.detail.lines().next().unwrap_or(point.code.as_str()).into(),
+            count: "".into(),
+            selected: state.selected_map_country.as_deref() == Some(point.code.as_str()),
+            ratio: 0.0,
+        })
+        .collect::<Vec<_>>();
+    app.set_map_rows(Rc::new(VecModel::from(rows)).into());
 }
 
 fn database_size_text() -> String {
@@ -1811,6 +1898,40 @@ fn database_size_text() -> String {
     }
     let text = fmt_rate(bytes as f64);
     text.trim_end_matches("/s").trim().to_string()
+}
+
+
+fn filter_connections_by_interface(conns: Vec<Connection>, state: &AppState, db: &Db) -> Vec<Connection> {
+    let raw = db.get_setting("interface", "*");
+    if raw == "*" || raw.is_empty() {
+        return conns;
+    }
+    // Map each interface address (without CIDR prefix) to its interface name.
+    let mut ip_owner: HashMap<String, String> = HashMap::new();
+    for interface in &state.interfaces {
+        for address in interface.addresses.split(',') {
+            let ip = address.trim().split('/').next().unwrap_or_default();
+            if !ip.is_empty() {
+                ip_owner.insert(ip.to_string(), interface.name.clone());
+            }
+        }
+    }
+    conns.into_iter()
+        .filter(|conn| {
+            let ip = conn.local_ip.trim();
+            // Wildcard-bound listeners span every interface, so interface
+            // filtering cannot meaningfully exclude them.
+            if ip.is_empty() || ip == "0.0.0.0" || ip == "::" {
+                return true;
+            }
+            match ip_owner.get(ip) {
+                Some(name) => crate::collector::interface_is_selected(&raw, name),
+                // Unknown ownership (unusual binds) stays visible rather than
+                // being hidden by a heuristic guess.
+                None => true,
+            }
+        })
+        .collect()
 }
 
 fn visible_source_connections(state: &AppState) -> Vec<Connection> {
@@ -2034,7 +2155,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     let favorites = db.favorites();
     let blacklists = db.blacklists();
     let query = state.filter.trim().to_lowercase();
-    let source_conns = visible_source_connections(state);
+    let source_conns = filter_connections_by_interface(visible_source_connections(state), state, db);
     let mut groups: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
     for conn in &source_conns {
         if !query.is_empty() && !matches_filter(conn, &query) {
@@ -2314,6 +2435,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
             name: display_host.into(),
             count: format!("{} conn · {}", count, app_text).into(),
             selected: false,
+            ratio: 0.0,
         }
     }).collect::<Vec<_>>();
     set_model(app, lan_rows, AppWindow::set_lan_rows);
@@ -2407,7 +2529,12 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     let panel_event_rows = event_rows.iter().take(3).cloned().collect::<Vec<_>>();
     set_model(app, event_rows, AppWindow::set_event_rows);
 
-    let chart_history = chart_visible_history(state);
+    let chart_range_index = db.get_setting("chart_range_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
+    let chart_history = if chart_range_index > 0 {
+        longterm_chart_history(db, chart_range_index)
+    } else {
+        chart_visible_history(state)
+    };
     let max_rate = chart_history.iter().map(|sample| sample.rx.max(sample.tx)).fold(1.0_f64, f64::max);
     app.set_chart_max_text(fmt_rate(max_rate).into());
     app.set_chart_mid_text(fmt_rate(max_rate / 2.0).into());
@@ -2423,12 +2550,30 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     } else {
         app.set_zoom_text("".into());
     }
-    app.set_stats_scope_text(if state.zoom_range.is_some() {
+    app.set_chart_range_index(chart_range_index);
+    app.set_stats_scope_text(if chart_range_index > 0 {
+        format!("Long-term hourly averages · {} — connection statistics still reflect the live snapshot", match chart_range_index { 1 => "last 24 hours", 2 => "last 7 days", _ => "last 30 days" }).into()
+    } else if state.zoom_range.is_some() {
         "Statistics are filtered to the selected chart period".into()
     } else {
         "Statistics reflect the current socket snapshot; zoom the chart for a historical period".into()
     });
-    update_time_axis(app, state);
+    if chart_range_index > 0 {
+        if let (Some(first), Some(last)) = (chart_history.front(), chart_history.back()) {
+            if last.at > first.at {
+                let span = last.at.duration_since(first.at);
+                app.set_chart_time_left(format_instant_clock(first.at).into());
+                app.set_chart_time_mid(format_instant_clock(first.at + span / 2).into());
+                app.set_chart_time_right(format_instant_clock(last.at).into());
+            }
+        } else {
+            app.set_chart_time_left("".into());
+            app.set_chart_time_mid("no long-term data yet".into());
+            app.set_chart_time_right("".into());
+        }
+    } else {
+        update_time_axis(app, state);
+    }
 
     let chart = render_chart(&chart_history, app.get_dark_theme());
     app.set_chart_image(chart.clone());
@@ -2479,8 +2624,24 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     panel.set_bandwidth_text(app.get_bandwidth_text());
     panel.set_download_rate_text(app.get_download_text().trim_start_matches('▼').trim().into());
     panel.set_upload_rate_text(app.get_upload_text().trim_start_matches('▲').trim().into());
-    panel.set_top_rows(ModelRc::new(VecModel::from(panel_top_rows.clone())));
+    let max_top_count = panel_top_rows.iter().filter_map(|row| row.count.parse::<f32>().ok()).fold(0.0f32, f32::max);
+    let panel_rows_with_bars = panel_top_rows
+        .iter()
+        .map(|row| {
+            let mut row = row.clone();
+            let count = row.count.parse::<f32>().unwrap_or(0.0);
+            row.ratio = if max_top_count > 0.0 { count / max_top_count } else { 0.0 };
+            row
+        })
+        .collect::<Vec<_>>();
+    panel.set_top_rows(ModelRc::new(VecModel::from(panel_rows_with_bars)));
     panel.set_event_rows(ModelRc::new(VecModel::from(panel_event_rows)));
+    panel.set_insight_connections(total_connections.to_string().into());
+    panel.set_insight_threats(live_matches.to_string().into());
+    {
+        let (_, rx_bytes, tx_bytes, _) = db.traffic_hourly_summary();
+        panel.set_insight_volume(format!("↓{} ↑{}", fmt_volume(rx_bytes), fmt_volume(tx_bytes)).into());
+    }
 
     let latest = state.history.back().copied().unwrap_or_default();
     let rate_text = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
@@ -2501,6 +2662,7 @@ fn simple_row(state: &AppState, kind: &str, key: &str, name: &str, count: usize)
         name: name.into(),
         count: count.to_string().into(),
         selected: state.selected_overview.as_ref().is_some_and(|(k, v)| k == kind && v == key),
+        ratio: 0.0,
     }
 }
 
