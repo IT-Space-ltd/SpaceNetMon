@@ -8,9 +8,11 @@ HISTORY = 240  # samples kept (at 2s default = 8 minutes)
 def fmt_rate(bps):
     for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
         if bps < 1024 or unit == "GB/s":
-            return f"{bps:.0f} {unit}" if unit == "B/s" else f"{bps:.1f} {unit}"
+            if unit == "B/s" or bps == int(bps):
+                return f"{int(bps)} {unit}"
+            return f"{bps:.1f} {unit}"
         bps /= 1024
-    return f"{bps:.1f} GB/s"
+    return f"{int(bps)} GB/s"
 
 
 class BandwidthChart:
@@ -46,7 +48,7 @@ class BandwidthChart:
         if w < 60 or h < 60:
             return
         pal = self.pal
-        top, bottom, left, right = 30, 22, 62, 14
+        top, bottom, left, right = 30, 22, 74, 14
         pw, ph = w - left - right, h - top - bottom
 
         peak = max(max(self.rx, default=0), max(self.tx, default=0), 1024)

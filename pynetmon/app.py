@@ -144,9 +144,9 @@ class App(ctk.CTk):
         cards = ctk.CTkFrame(t_over, fg_color="transparent")
         cards.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         cards.columnconfigure((0, 1, 2), weight=1, uniform="c")
-        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (200, 46))
-        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (230, 46))
-        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (170, 46))
+        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Connections"), (200, 85))
+        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Connections"), (230, 85))
+        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Connections"), (170, 85))
 
         # -- connections: hierarchical, icon + label in tree column --
         self.tree = self.make_tree(t_conn, COLS, HEAD, WIDTH, treecol=("App / Connection", 300))
