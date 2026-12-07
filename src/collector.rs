@@ -281,6 +281,8 @@ impl Collector {
                     mac: network.mac_address().to_string(),
                     mtu: network.mtu(),
                     speed,
+                    rx_rate: network.received() as f64 / elapsed,
+                    tx_rate: network.transmitted() as f64 / elapsed,
                 }
             })
             .collect::<Vec<_>>();

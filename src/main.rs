@@ -172,6 +172,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_favorites(db.get_setting("notify_favorites", "1") != "0");
     app.set_notify_malware(db.get_setting("notify_malware", "1") != "0");
     app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
+    app.set_sound_alerts(db.get_setting("sound_alerts", "0") == "1");
     app.set_security_update_index(db.get_setting("security_update_index", "2").parse::<i32>().unwrap_or(2).clamp(0, 3));
     app.set_selected_interface_text(interface_selection_text(&selected_interface).into());
     app.invoke_apply_theme();
@@ -917,6 +918,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |enabled| db.set_setting("notify_blacklist", if enabled { "1" } else { "0" })
     });
 
+    app.on_sound_alerts_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("sound_alerts", if enabled { "1" } else { "0" })
+    });
+
+    app.on_test_alert_sound({
+        move || play_alert_sound()
+    });
+
     app.on_interface_row_clicked({
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -1093,6 +1103,63 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 
+
+
+fn play_alert_sound() {
+    std::thread::spawn(|| {
+        let Some(path) = ensure_alert_sound() else { return };
+        #[cfg(target_os = "linux")]
+        {
+            for command in ["paplay", "aplay"] {
+                if std::process::Command::new(command).arg(&path).spawn().is_ok() {
+                    return;
+                }
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("afplay").arg(&path).spawn();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let script = format!("(New-Object Media.SoundPlayer '{}').PlaySync()", path.to_string_lossy().replace('\'', "''"));
+            let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).spawn();
+        }
+    });
+}
+
+fn ensure_alert_sound() -> Option<std::path::PathBuf> {
+    let path = crate::db::db_path().parent()?.join("alert.wav");
+    if path.exists() {
+        return Some(path);
+    }
+    let sample_rate = 44_100u32;
+    let duration = sample_rate as usize / 5;
+    let mut samples = Vec::with_capacity(duration * 2);
+    for index in 0..duration {
+        let t = index as f32 / sample_rate as f32;
+        let envelope = (1.0 - index as f32 / duration as f32).min(index as f32 / 900.0);
+        let value = ((2.0 * std::f32::consts::PI * 880.0 * t).sin() * envelope * 10_000.0) as i16;
+        samples.extend_from_slice(&value.to_le_bytes());
+    }
+    let data_len = samples.len() as u32;
+    let mut wav = Vec::with_capacity(44 + samples.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.extend_from_slice(&samples);
+    std::fs::write(&path, wav).ok()?;
+    Some(path)
+}
 
 fn instant_to_unix(instant: std::time::Instant) -> i64 {
     let now_instant = std::time::Instant::now();
@@ -1626,8 +1693,8 @@ fn detect_events(state: &mut AppState, rows: &HashMap<String, Connection>, db: &
             let notify = (favorite_hit && db.get_setting("notify_favorites", "1") != "0")
                 || (malware_hit && db.get_setting("notify_malware", "1") != "0")
                 || (blacklist_hit && db.get_setting("notify_blacklist", "1") != "0");
-            if notify {
-                notifier.notify(&key, "Space Net Monitor alert", &text);
+            if notify && notifier.notify(&key, "Space Net Monitor alert", &text) && db.get_setting("sound_alerts", "0") == "1" {
+                play_alert_sound();
             }
         }
     }
@@ -1929,6 +1996,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         mac: device.mac.clone().into(),
         mtu: device.interface.clone().into(),
         speed: device.state.clone().into(),
+        rate: "".into(),
         selected: false,
     }).collect::<Vec<_>>();
     set_model(app, lan_device_rows, AppWindow::set_lan_device_rows);
@@ -1940,6 +2008,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         mac: interface.mac.clone().into(),
         mtu: interface.mtu.to_string().into(),
         speed: interface.speed.clone().into(),
+        rate: format!("↓ {}  ↑ {}", fmt_rate(interface.rx_rate), fmt_rate(interface.tx_rate)).into(),
         selected: collector::interface_is_selected(&selected_interface, &interface.name),
     }).collect::<Vec<_>>();
     set_model(app, network_rows, AppWindow::set_network_rows);

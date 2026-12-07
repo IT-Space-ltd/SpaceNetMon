@@ -75,6 +75,7 @@ slint::slint! {
         mac: string,
         mtu: string,
         speed: string,
+        rate: string,
         selected: bool,
     }
 
@@ -566,6 +567,7 @@ slint::slint! {
         in-out property <bool> notify_favorites: true;
         in-out property <bool> notify_malware: true;
         in-out property <bool> notify_blacklist: true;
+        in-out property <bool> sound_alerts: false;
         in-out property <string> selected_interface_text: "All interfaces";
 
         callback filter_changed(string);
@@ -610,6 +612,8 @@ slint::slint! {
         callback notify_favorites_changed(bool);
         callback notify_malware_changed(bool);
         callback notify_blacklist_changed(bool);
+        callback sound_alerts_changed(bool);
+        callback test_alert_sound();
         callback interface_row_clicked(int);
         callback interface_select_all();
         callback interface_select_none();
@@ -1229,6 +1233,7 @@ slint::slint! {
                                     HeaderText { text: "Addresses"; horizontal-stretch: 1; }
                                     HeaderText { text: "MAC"; width: 130px; }
                                     HeaderText { text: "MTU"; width: 48px; }
+                                    HeaderText { text: "Current"; width: 142px; }
                                     HeaderText { text: "Link"; width: 76px; }
                                 }
                                 ListView {
@@ -1245,6 +1250,7 @@ slint::slint! {
                                             RowText { text: row.addresses; horizontal-stretch: 1; }
                                             RowText { text: row.mac; width: 130px; color: Palette.foreground.transparentize(0.3); }
                                             RowText { text: row.mtu; width: 48px; }
+                                            RowText { text: row.rate; width: 142px; color: #4c8dff; }
                                             RowText { text: row.speed; width: 76px; }
                                         }
                                         TouchArea {
@@ -1577,10 +1583,19 @@ slint::slint! {
                                                 root.notify_blacklist_changed(value);
                                             }
                                         }
+                                        ToolbarSwitch {
+                                            text: "Sound";
+                                            checked: root.sound_alerts;
+                                            toggled(value) => {
+                                                root.sound_alerts = value;
+                                                root.sound_alerts_changed(value);
+                                            }
+                                        }
+                                        ToolbarButton { text: "Test"; clicked => { root.test_alert_sound(); } }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
                                     Text {
-                                        text: "Alerts are always written to Events; these switches control desktop notifications only.";
+                                        text: "Alerts are always written to Events; these switches control desktop notifications and optional alert sound. Sound uses the operating-system audio player when available.";
                                         color: Palette.foreground.transparentize(0.35);
                                         font-size: 10px;
                                     }

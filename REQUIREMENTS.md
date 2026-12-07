@@ -66,7 +66,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Recommended threat feeds
 - Domain, URL-host, IP, CIDR, and IP:port matching
 - Red row highlighting, desktop alerts, and persistent event entries
-- User-controlled notification categories for favorites, malware ports, and threat indicators
+- User-controlled notification categories for favorites, malware ports, and threat indicators, plus optional testable alert sound
 - Manual and automatic URL-list updates (hourly/daily/weekly), replacing stale feed entries after successful downloads
 - Indicator enable/disable controls, usage count, and last-used metadata
 - Security statistics and understandable explanations
@@ -105,9 +105,9 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 
 ## Phase 4 supporting features
 
-- ~~Interface/network inventory and active LAN endpoint identification~~ — implemented
+- ~~Interface/network inventory, active LAN endpoint identification, per-interface live rates, and neighbor table~~ — implemented
 - mDNS/ARP-based local device naming where platform permissions permit
-- Optional sound channel for notification categories
+- ~~Optional sound channel for notification categories~~ — implemented with a generated local alert tone and platform audio player fallback
 - Configurable parent-chain and executable-normalization patterns
 
 ## Phase 5 — reports and flow integration

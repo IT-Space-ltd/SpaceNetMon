@@ -39,6 +39,8 @@ pub struct NetworkInterfaceInfo {
     pub mac: String,
     pub mtu: u64,
     pub speed: String,
+    pub rx_rate: f64,
+    pub tx_rate: f64,
 }
 
 
