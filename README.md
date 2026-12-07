@@ -13,13 +13,17 @@ Space Net Monitor is a local-first, cross-platform network visibility applicatio
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
 - Recommended threat feeds, manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
 - Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and neighbor-table inventory
-- Tokenized filtering, live connection log, interactive chart hover inspection, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
+- Optional packet capture through the operating-system libpcap/Npcap runtime, with explicit enablement, permission/status reporting, per-process byte attribution, passive DNS, plaintext HTTP metadata, TLS SNI hostname correlation, and protocol anomaly detection
+- mDNS local device enrichment, configurable process aliases/interpreter/helper attribution, and system-service endpoint splitting
+- Opt-in NetFlow v5/v9 and IPFIX UDP collection with persisted router-flow records and CSV export
+- Hourly downsampled long-term traffic statistics retained independently of raw-history retention
+- Tokenized filtering, live connection log, interactive chart hover inspection, clickable country-endpoint map details, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
 
 ## Privacy and accuracy boundary
 
 All monitoring data is stored locally in SQLite under `~/.spacenetmon/` by default. GeoIP and ASN lookups are offline. Threat-feed downloads retrieve only indicator lists; connection data is never uploaded.
 
-Without packet capture or kernel integration, the application can accurately report system-wide rates and socket lifetimes, but cannot honestly attribute exact bytes to individual processes. Capture/eBPF/libpcap integration is planned for that capability.
+Packet capture is optional and disabled by default. When enabled and permitted by the operating system, it can attribute bytes to processes and observe passive DNS/TLS/plaintext HTTP metadata locally. Without capture permission, the application still accurately reports system-wide rates and socket lifetimes but does not invent per-process byte volumes.
 
 ## Build and run
 

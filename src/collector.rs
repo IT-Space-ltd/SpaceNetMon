@@ -44,6 +44,94 @@ fn reverse_lookup_validated(ip: &IpAddr) -> Option<String> {
     confirmed.then_some(reverse)
 }
 
+
+#[derive(Clone, Debug, Default)]
+pub struct ProcessNormalizationConfig {
+    pub aliases: Vec<(String, String)>,
+    pub runtime_processes: HashSet<String>,
+    pub helper_processes: HashSet<String>,
+}
+
+impl ProcessNormalizationConfig {
+    pub fn load(db: &Db) -> Self {
+        Self {
+            aliases: parse_alias_rules(&db.get_setting("process_alias_rules", "")),
+            runtime_processes: parse_process_list(&db.get_setting("runtime_processes", "")),
+            helper_processes: parse_process_list(&db.get_setting("helper_processes", "")),
+        }
+    }
+}
+
+fn parse_process_list(text: &str) -> HashSet<String> {
+    text.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| item.trim_end_matches(".exe").to_lowercase())
+        .collect()
+}
+
+fn parse_alias_rules(text: &str) -> Vec<(String, String)> {
+    text.split([',', ';', '\n'])
+        .filter_map(|rule| {
+            let (pattern, replacement) = rule.split_once('=')?;
+            let pattern = pattern.trim().trim_end_matches(".exe").to_lowercase();
+            let replacement = replacement.trim();
+            (!pattern.is_empty() && !replacement.is_empty()).then(|| (pattern, replacement.to_string()))
+        })
+        .collect()
+}
+
+fn wildcard_match(pattern: &str, value: &str) -> bool {
+    let value = value.to_lowercase();
+    if pattern == "*" {
+        return true;
+    }
+    if !pattern.contains('*') {
+        return pattern == value;
+    }
+    let mut remainder = value.as_str();
+    let parts = pattern.split('*').collect::<Vec<_>>();
+    for (index, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if index == 0 && !pattern.starts_with('*') {
+            if !remainder.starts_with(part) {
+                return false;
+            }
+            remainder = &remainder[part.len()..];
+            continue;
+        }
+        let Some(found) = remainder.find(part) else {
+            return false;
+        };
+        remainder = &remainder[found + part.len()..];
+    }
+    if let Some(last) = parts.last() {
+        if !last.is_empty() && !pattern.ends_with('*') && !value.ends_with(last) {
+            return false;
+        }
+    }
+    true
+}
+
+fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalizationConfig) {
+    let exe_stem = Path::new(exe)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .trim_end_matches(".exe")
+        .to_lowercase();
+    let exe_path = exe.to_lowercase();
+    let current = name.to_lowercase();
+    for (pattern, replacement) in &config.aliases {
+        if wildcard_match(pattern, &current) || wildcard_match(pattern, &exe_stem) || wildcard_match(pattern, &exe_path) {
+            *name = replacement.clone();
+            return;
+        }
+    }
+}
+
 pub struct Collector {
     db: Arc<Db>,
     dns_memory: HashMap<IpAddr, DnsMemoryEntry>,
@@ -55,6 +143,8 @@ pub struct Collector {
     last_network_refresh: Instant,
     last_process_refresh: Instant,
     last_lan_refresh: Instant,
+    process_config: ProcessNormalizationConfig,
+    last_process_config_refresh: Instant,
 }
 
 
@@ -83,6 +173,7 @@ impl Collector {
         }
         let mut networks = Networks::new().unwrap_or_else(|_| Networks::new_with_refreshed_list().unwrap());
         networks.refresh(true);
+        let process_config = ProcessNormalizationConfig::load(&db);
         Self {
             db,
             dns_memory: HashMap::new(),
@@ -94,6 +185,8 @@ impl Collector {
             last_network_refresh: Instant::now(),
             last_process_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
             last_lan_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
+            process_config,
+            last_process_config_refresh: Instant::now(),
         }
     }
 
@@ -126,8 +219,8 @@ impl Collector {
         let raw_name = process.name().to_string_lossy().into_owned();
         let exe = process.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
         let cmd = process.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let (base_name, normalized_exe) = normalize_process_fields(&raw_name, &exe, &cmd);
-        if !is_helper_process(&base_name) {
+        let (base_name, normalized_exe) = normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
+        if !is_helper_process_configured(&base_name, &self.process_config) {
             return (base_name, normalized_exe);
         }
         if let Some(parent) = self.interesting_parent(process, &base_name) {
@@ -149,7 +242,7 @@ impl Collector {
             let raw_name = parent.name().to_string_lossy().into_owned();
             let exe = parent.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
             let cmd = parent.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
-            let (parent_name, _) = normalize_process_fields(&raw_name, &exe, &cmd);
+            let (parent_name, _) = normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
             if is_app_manager(&parent_name) {
                 return None;
             }
@@ -163,6 +256,10 @@ impl Collector {
     }
 
     pub fn snapshot(&mut self, show_listen: bool, selected_interface: &str) -> Snapshot {
+        if self.last_process_config_refresh.elapsed() >= Duration::from_secs(20) {
+            self.process_config = ProcessNormalizationConfig::load(&self.db);
+            self.last_process_config_refresh = Instant::now();
+        }
         let mut rows = HashMap::new();
         let sockets = get_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP | ProtocolFlags::UDP)
             .unwrap_or_default();
@@ -215,6 +312,12 @@ impl Collector {
             if listen && !show_listen {
                 continue;
             }
+            // TIME_WAIT sockets are kernel-held endings rather than live process connections.
+            // They usually have no owning PID, so displaying them creates a large misleading
+            // synthetic "system" application and makes active-connection lists unstable.
+            if state == "TIME_WAIT" {
+                continue;
+            }
 
             let process = if pid != 0 { self.system.process(Pid::from(pid as usize)) } else { None };
             let (app, exe) = process
@@ -227,11 +330,16 @@ impl Collector {
             } else {
                 remote_ip.clone()
             };
-            let lookup_port = if remote_port != 0 { remote_port } else { local_port };
-            let (service, service_category) = self
-                .db
-                .service(lookup_port, &proto.to_lowercase())
-                .unwrap_or_default();
+            let proto_key = proto.to_lowercase();
+            let local_service = self.db.service(local_port, &proto_key);
+            let remote_service = if remote_port != 0 { self.db.service(remote_port, &proto_key) } else { None };
+            let use_local_service = remote_port == 0 || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
+            let (service, service_category) = if use_local_service {
+                local_service.clone().or(remote_service.clone()).unwrap_or_default()
+            } else {
+                remote_service.clone().or(local_service.clone()).unwrap_or_default()
+            };
+            let app = inferred_system_service_name(&app, &service, use_local_service);
             let is_local = remote_ip.parse::<IpAddr>().map(is_private_or_local).unwrap_or(false);
             let key = format!("{pid}|{proto}|{local_port}|{remote_ip}|{remote_port}");
             rows.insert(
@@ -294,6 +402,17 @@ impl Collector {
     }
 }
 
+fn inferred_system_service_name(app: &str, service: &str, use_local_service: bool) -> String {
+    if app != "system" || service.is_empty() {
+        return app.to_string();
+    }
+    if use_local_service {
+        format!("{} (system service)", service)
+    } else {
+        format!("{} (system endpoint)", service)
+    }
+}
+
 fn normalize_process_fields(raw_name: &str, exe: &str, cmd: &[String]) -> (String, String) {
     let exe_stem = Path::new(exe)
         .file_stem()
@@ -319,6 +438,63 @@ fn normalize_process_fields(raw_name: &str, exe: &str, cmd: &[String]) -> (Strin
     }
     let normalized_exe = runtime_script_path(cmd).unwrap_or_else(|| exe.to_string());
     (name, normalized_exe)
+}
+
+fn normalize_process_fields_configured(raw_name: &str, exe: &str, cmd: &[String], config: &ProcessNormalizationConfig) -> (String, String) {
+    let runtime_path = runtime_script_path_configured(cmd, config);
+    let mut normalized_cmd;
+    let effective_cmd = if runtime_path.is_some() {
+        normalized_cmd = cmd.to_vec();
+        if normalized_cmd.len() > 1 {
+            normalized_cmd[1] = runtime_path.clone().unwrap_or_else(|| normalized_cmd[1].clone());
+        }
+        normalized_cmd.as_slice()
+    } else {
+        cmd
+    };
+    let (mut name, mut normalized_exe) = normalize_process_fields(raw_name, exe, effective_cmd);
+    if let Some(path) = runtime_script_path_configured(cmd, config) {
+        if let Some(script_name) = Path::new(&path).file_stem().and_then(|stem| stem.to_str()) {
+            name = script_name.trim_end_matches(".exe").to_string();
+        }
+        normalized_exe = path;
+    }
+    apply_alias_rules(&mut name, &normalized_exe, config);
+    (name, normalized_exe)
+}
+
+fn runtime_script_path_configured(cmd: &[String], config: &ProcessNormalizationConfig) -> Option<String> {
+    if cmd.len() < 2 {
+        return None;
+    }
+    let runtime = Path::new(&cmd[0])
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    if !is_runtime_process(&runtime) && !config.runtime_processes.contains(&runtime) {
+        return None;
+    }
+    let args = &cmd[1..];
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "-m" {
+            return args.get(index + 1).map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
+        }
+        if matches!(arg.as_str(), "-c" | "-e" | "--eval") || arg.starts_with('-') {
+            continue;
+        }
+        if arg.contains('/') || arg.contains('\\') || matches!(Path::new(arg).extension().and_then(|ext| ext.to_str()), Some("py" | "js" | "rb" | "pl" | "php")) {
+            return Some(arg.clone());
+        }
+        if index == 0 {
+            return Some(arg.clone());
+        }
+    }
+    None
+}
+
+fn is_helper_process_configured(name: &str, config: &ProcessNormalizationConfig) -> bool {
+    is_helper_process(name) || config.helper_processes.contains(&name.trim_end_matches(".exe").to_lowercase())
 }
 
 fn macos_bundle_name(exe: &str) -> Option<String> {
@@ -382,7 +558,7 @@ fn is_runtime_process(name: &str) -> bool {
 fn is_helper_process(name: &str) -> bool {
     matches!(
         name.to_lowercase().as_str(),
-        "curl" | "wget" | "nc" | "ncat" | "netcat" | "ssh" | "scp" | "sftp" | "chrome_crashpad" | "crashpad_handler" | "git-remote-https" | "git-remote-http"
+        "chrome_crashpad" | "crashpad_handler" | "git-remote-https" | "git-remote-http"
     )
 }
 
@@ -517,6 +693,13 @@ mod tests {
     }
 
     #[test]
+    fn system_service_inference_splits_named_services() {
+        assert_eq!(super::inferred_system_service_name("system", "ssh", true), "ssh (system service)");
+        assert_eq!(super::inferred_system_service_name("firefox", "ssh", true), "firefox");
+        assert_eq!(super::inferred_system_service_name("system", "ssh", false), "ssh (system endpoint)");
+    }
+
+    #[test]
     fn normalize_buildbot_python_process() {
         let cmd = vec![
             "/tmp/payload/3rdparty/python-runtime/python/bin/python3.12".to_string(),
@@ -532,5 +715,27 @@ mod tests {
     fn normalize_macos_bundle_process() {
         let (name, _) = normalize_process_fields("firefox", "/Applications/Firefox.app/Contents/MacOS/firefox", &[]);
         assert_eq!(name, "Firefox");
+    }
+
+    #[test]
+    fn custom_alias_rules_rename_processes() {
+        let config = super::ProcessNormalizationConfig {
+            aliases: vec![("devin*".into(), "Devin".into())],
+            ..Default::default()
+        };
+        let (name, _) = super::normalize_process_fields_configured("devin-desktop", "/opt/devin/devin-desktop", &[], &config);
+        assert_eq!(name, "Devin");
+    }
+
+    #[test]
+    fn custom_interpreter_uses_script_name() {
+        let config = super::ProcessNormalizationConfig {
+            runtime_processes: ["worker-runtime".to_string()].into_iter().collect(),
+            ..Default::default()
+        };
+        let cmd = vec!["/opt/worker-runtime".to_string(), "/opt/jobs/nightly.py".to_string()];
+        let (name, exe) = super::normalize_process_fields_configured("worker-runtime", "/opt/worker-runtime", &cmd, &config);
+        assert_eq!(name, "nightly");
+        assert_eq!(exe, "/opt/jobs/nightly.py");
     }
 }

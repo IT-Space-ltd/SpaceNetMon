@@ -1,4 +1,4 @@
-use crate::models::{BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredTrafficSample};
+use crate::models::{BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic, StoredTrafficSample};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS traffic_samples (
     rx REAL NOT NULL,
     tx REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_traffic_ts ON traffic_samples(ts);
+CREATE TABLE IF NOT EXISTS traffic_hourly (
+    hour INTEGER PRIMARY KEY,
+    rx_bytes REAL DEFAULT 0,
+    tx_bytes REAL DEFAULT 0,
+    samples INTEGER DEFAULT 0,
+    peak_rx REAL DEFAULT 0,
+    peak_tx REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connection_activity (
     key TEXT PRIMARY KEY,
     first_seen INTEGER NOT NULL,
@@ -64,6 +71,18 @@ CREATE TABLE IF NOT EXISTS flows (
     rx INTEGER DEFAULT 0,
     tx INTEGER DEFAULT 0,
     PRIMARY KEY(ts, app, host));
+CREATE TABLE IF NOT EXISTS flow_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    exporter TEXT NOT NULL,
+    src_ip TEXT NOT NULL,
+    src_port INTEGER DEFAULT 0,
+    dst_ip TEXT NOT NULL,
+    dst_port INTEGER DEFAULT 0,
+    proto TEXT NOT NULL,
+    bytes INTEGER DEFAULT 0,
+    packets INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_flow_records_ts ON flow_records(ts);
 "#;
 
 pub struct Db {
@@ -105,14 +124,6 @@ impl Db {
 
     pub fn set_setting(&self, key: &str, value: &str) {
         let _ = self.lock().execute("INSERT OR REPLACE INTO settings VALUES (?1,?2)", params![key, value]);
-    }
-
-    pub fn dns_get(&self, ip: &str) -> Option<String> {
-        self.lock()
-            .query_row("SELECT host FROM dns_cache WHERE ip=?1 AND host <> ''", params![ip], |r| r.get(0))
-            .optional()
-            .ok()
-            .flatten()
     }
 
     pub fn dns_get_record(&self, ip: &str) -> Option<(String, i64)> {
@@ -303,8 +314,21 @@ impl Db {
     pub fn record_traffic_sample(&self, ts: i64, rx: f64, tx: f64, retention_secs: i64) {
         let conn = self.lock();
         let _ = conn.execute("INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)", params![ts, rx, tx]);
+        let hour = (ts / 3600) * 3600;
+        let _ = conn.execute(
+            "INSERT INTO traffic_hourly (hour,rx_bytes,tx_bytes,samples,peak_rx,peak_tx) VALUES (?1,?2,?3,1,?4,?5)
+             ON CONFLICT(hour) DO UPDATE SET
+               rx_bytes=rx_bytes+excluded.rx_bytes,
+               tx_bytes=tx_bytes+excluded.tx_bytes,
+               samples=samples+1,
+               peak_rx=MAX(peak_rx,excluded.peak_rx),
+               peak_tx=MAX(peak_tx,excluded.peak_tx)",
+            params![hour, rx * 5.0, tx * 5.0, rx, tx],
+        );
         let cutoff = ts.saturating_sub(retention_secs);
         let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
+        let hourly_cutoff = ts.saturating_sub(400 * 24 * 60 * 60);
+        let _ = conn.execute("DELETE FROM traffic_hourly WHERE hour < ?1", params![hourly_cutoff]);
     }
 
     pub fn traffic_samples_since(&self, cutoff: i64) -> Vec<StoredTrafficSample> {
@@ -318,6 +342,36 @@ impl Db {
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
+    }
+
+    pub fn traffic_hourly_since(&self, cutoff: i64) -> Vec<StoredHourlyTraffic> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT hour,rx_bytes,tx_bytes,samples,peak_rx,peak_tx FROM traffic_hourly WHERE hour >= ?1 ORDER BY hour") {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![cutoff], |row| {
+            Ok(StoredHourlyTraffic {
+                hour: row.get(0)?,
+                rx_bytes: row.get(1)?,
+                tx_bytes: row.get(2)?,
+                samples: row.get(3)?,
+                peak_rx: row.get(4)?,
+                peak_tx: row.get(5)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn traffic_hourly_summary(&self) -> (usize, f64, f64, i64) {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0), COALESCE(MIN(hour),0) FROM traffic_hourly",
+            [],
+            |row| Ok((row.get::<_, i64>(0)? as usize, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap_or((0, 0.0, 0.0, 0))
     }
 
     pub fn record_connection_activity(&self, connections: &[crate::models::Connection], ts: i64, retention_secs: i64) {
@@ -404,6 +458,7 @@ impl Db {
     pub fn clear_history(&self) {
         let conn = self.lock();
         let _ = conn.execute("DELETE FROM traffic_samples", []);
+        let _ = conn.execute("DELETE FROM traffic_hourly", []);
         let _ = conn.execute("DELETE FROM connection_activity", []);
     }
 
@@ -455,6 +510,72 @@ impl Db {
         Ok(format!("Imported {} traffic samples and {} connection records", export.traffic.len(), export.connections.len()))
     }
 
+    pub fn record_flow_records(&self, records: &[crate::flow::FlowRecord]) {
+        if records.is_empty() {
+            return;
+        }
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return };
+        for record in records {
+            let _ = tx.execute(
+                "INSERT INTO flow_records (ts,exporter,src_ip,src_port,dst_ip,dst_port,proto,bytes,packets) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![
+                    record.ts,
+                    record.exporter,
+                    record.src_ip,
+                    record.src_port as i64,
+                    record.dst_ip,
+                    record.dst_port as i64,
+                    record.proto,
+                    record.bytes as i64,
+                    record.packets as i64
+                ],
+            );
+        }
+        let cutoff = now().saturating_sub(30 * 24 * 60 * 60);
+        let _ = tx.execute("DELETE FROM flow_records WHERE ts < ?1", params![cutoff]);
+        let _ = tx.execute(
+            "DELETE FROM flow_records WHERE id IN (SELECT id FROM flow_records ORDER BY id DESC LIMIT -1 OFFSET 50000)",
+            [],
+        );
+        let _ = tx.commit();
+    }
+
+    pub fn flow_records_since(&self, cutoff: i64, limit: usize) -> Vec<crate::flow::FlowRecord> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT ts,exporter,src_ip,src_port,dst_ip,dst_port,proto,bytes,packets FROM flow_records WHERE ts >= ?1 ORDER BY ts DESC LIMIT ?2",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![cutoff, limit as i64], |row| {
+            Ok(crate::flow::FlowRecord {
+                ts: row.get(0)?,
+                exporter: row.get(1)?,
+                src_ip: row.get(2)?,
+                src_port: row.get::<_, i64>(3)? as u16,
+                dst_ip: row.get(4)?,
+                dst_port: row.get::<_, i64>(5)? as u16,
+                proto: row.get(6)?,
+                bytes: row.get::<_, i64>(7)? as u64,
+                packets: row.get::<_, i64>(8)? as u64,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn flow_summary(&self) -> (usize, u64, u64) {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(bytes),0), COALESCE(SUM(packets),0) FROM flow_records",
+            [],
+            |row| Ok((row.get::<_, i64>(0)? as usize, row.get::<_, i64>(1)? as u64, row.get::<_, i64>(2)? as u64)),
+        )
+        .unwrap_or((0, 0, 0))
+    }
+
     pub fn log_event(&self, kind: &str, text: &str) {
         let conn = self.lock();
         let _ = conn.execute("INSERT INTO events (kind,text) VALUES (?1,?2)", params![kind, text]);
@@ -466,12 +587,12 @@ impl Db {
 
     pub fn events(&self, limit: usize) -> Vec<Event> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id,ts,kind,text FROM events ORDER BY id DESC LIMIT ?1") {
+        let mut stmt = match conn.prepare("SELECT ts,kind,text FROM events ORDER BY id DESC LIMIT ?1") {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
         stmt.query_map(params![limit as i64], |r| {
-            Ok(Event { id: r.get(0)?, ts: r.get(1)?, kind: r.get(2)?, text: r.get(3)? })
+            Ok(Event { ts: r.get(0)?, kind: r.get(1)?, text: r.get(2)? })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()

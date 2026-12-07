@@ -22,6 +22,9 @@ crossbeam-channel = "0.5.17"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+arboard = "=3.6.1"
+mdns-sd = { version = "=0.13.11", default-features = false }
+libloading = "=0.8.8"
 
 [profile.release]
 opt-level = "z"

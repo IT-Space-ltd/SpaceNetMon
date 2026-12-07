@@ -45,7 +45,9 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Small-resolution support through horizontal/vertical scrolling of the toolbar, tab strip, and tab canvas
 - Tokenized filtering such as `app:firefox host:example.com port:443 proto:tcp lan:true`
 - Contextual `?` help sidebar for every major screen
-- Tray icon and quick activity panel
+- Stable row ordering during live refreshes so selection/context actions do not move under the pointer
+- Selectable/copyable detail, event, status, and diagnostic text
+- Tray icon and fixed-size quick activity panel
 
 ### Process and name attribution
 
@@ -88,33 +90,39 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - CSV report export for traffic samples, connection lifetimes, and events
 - History cleanup and database-size visibility
 
-## Phase 4 — capture mode (next major milestone)
+### Capture and flow integration now implemented
 
-1. ~~**Adapter selection**~~ — implemented for bandwidth sampling; capture should reuse the same setting.
-2. **Capture backend** — platform-appropriate packet capture:
-   - Linux: evaluate eBPF and/or libpcap
-   - macOS: libpcap with explicit permission requirements
-   - Windows: Npcap detection and setup guidance
-3. Capture unlocks:
-   - true per-process byte volumes
-   - accurate passive DNS correlation
-   - payload metadata/User-Agent extraction where lawful and visible
-   - protocol/port mismatch and anomaly detection
-   - activity-based rather than socket-lifetime-based historical filtering
-4. Capture mode must remain optional; basic monitoring must keep working unprivileged.
+- Optional packet-capture backend using dynamically loaded operating-system libpcap/Npcap
+- Clear capture-library, device, and permission status in Settings; unprivileged socket monitoring remains functional
+- Captured download/upload byte attribution in application rows and application/connection details
+- Capture-minute activity used to refine chart time-range filtering when attribution is available
+- Passive DNS answer parsing with TTL-aware correlation taking precedence over reverse DNS
+- Plaintext HTTP Host/User-Agent metadata extraction when visible in captured packets
+- TLS ClientHello SNI extraction for exact per-connection hostname correlation
+- Capture anomaly detection for plaintext HTTP on TLS-associated ports, TLS on HTTP-associated ports, and DNS wire format on non-standard ports
+- Configurable process aliases, custom interpreter normalization, and custom helper-process attribution rules
+- Opt-in UDP NetFlow v5/v9 and IPFIX collector with template decoding, local flow-record persistence, status, recent-flow visibility, and CSV export
+- Hourly downsampled long-term traffic statistics retained independently for about 400 days and included in CSV reports
+
+## Phase 4 — capture mode implementation notes
+
+- Capture uses the same interface selection as bandwidth sampling.
+- Linux uses available libpcap shared objects; macOS uses the system libpcap; Windows uses Npcap's `wpcap.dll` when installed.
+- Capture remains optional and permission-dependent. Basic monitoring continues unprivileged.
+- Remaining capture hardening: platform installation/privilege packaging, more complete TCP stream reconstruction, and stronger attribution for ambiguous unconnected UDP sockets.
 
 ## Phase 4 supporting features
 
 - ~~Interface/network inventory, active LAN endpoint identification, per-interface live rates, and neighbor table~~ — implemented
-- mDNS/ARP-based local device naming where platform permissions permit
+- ~~mDNS/ARP-based local device naming where platform permissions permit~~ — implemented
 - ~~Optional sound channel for notification categories~~ — implemented with a generated local alert tone and platform audio player fallback
-- Configurable parent-chain and executable-normalization patterns
+- ~~Configurable parent-chain and executable-normalization patterns~~ — implemented as alias/interpreter/helper settings
 
 ## Phase 5 — reports and flow integration
 
 1. ~~CSV/JSON reports~~ — CSV report and JSON history export implemented, including chart-zoom-limited CSV reports
-2. IPFIX/NetFlow collector input from routers and other devices
-3. Long-term downsampled statistics beyond raw sample retention
+2. ~~IPFIX/NetFlow collector input from routers and other devices~~ — implemented as an opt-in UDP listener for NetFlow v5/v9 and template-based IPFIX
+3. ~~Long-term downsampled statistics beyond raw sample retention~~ — implemented as hourly traffic buckets retained for about 400 days
 
 ## Little Snitch feature audit outcome
 

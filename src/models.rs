@@ -71,6 +71,16 @@ pub struct StoredTrafficSample {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StoredHourlyTraffic {
+    pub hour: i64,
+    pub rx_bytes: f64,
+    pub tx_bytes: f64,
+    pub samples: i64,
+    pub peak_rx: f64,
+    pub peak_tx: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StoredConnectionActivity {
     pub first_seen: i64,
     pub last_seen: i64,
@@ -95,7 +105,6 @@ pub struct Favorite {
 
 #[derive(Clone, Debug)]
 pub struct Event {
-    pub id: i64,
     pub ts: i64,
     pub kind: String,
     pub text: String,

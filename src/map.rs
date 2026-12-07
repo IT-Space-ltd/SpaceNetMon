@@ -11,6 +11,7 @@ pub struct MapEndpoint {
     pub lon: f64,
     pub count: usize,
     pub malicious: bool,
+    pub selected: bool,
 }
 
 type Ring = Vec<(f64, f64)>;
@@ -100,8 +101,10 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
 
     for endpoint in endpoints {
         let (x, y) = project(endpoint.lat, endpoint.lon, width, height);
-        fill_soft_circle(pixels, width, height, x, y, 8.0, (76, 141, 255, 32));
-        fill_soft_circle(pixels, width, height, x, y, 4.2, (76, 141, 255, 238));
+        let halo = if endpoint.selected { 12.0 } else { 8.0 };
+        let radius = if endpoint.selected { 5.4 } else { 4.2 };
+        fill_soft_circle(pixels, width, height, x, y, halo, (76, 141, 255, if endpoint.selected { 58 } else { 32 }));
+        fill_soft_circle(pixels, width, height, x, y, radius, (76, 141, 255, 238));
         fill_soft_circle(pixels, width, height, x - 0.8, y - 0.8, 1.5, (210, 230, 255, 190));
     }
 
@@ -154,24 +157,6 @@ fn fill_polygon(pixels: &mut [Rgba8Pixel], width: usize, height: usize, points: 
                 blend(pixels, width, height, x, y, color);
             }
         }
-    }
-}
-
-fn draw_arc(pixels: &mut [Rgba8Pixel], width: usize, height: usize, from: (f64, f64), to: (f64, f64), color: (u8, u8, u8, u8)) {
-    let mid_x = (from.0 + to.0) / 2.0;
-    let mid_y = (from.1 + to.1) / 2.0;
-    let distance = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
-    let control = (mid_x, (mid_y - distance * 0.18).max(8.0));
-    let mut previous = from;
-    for step in 1..=64 {
-        let t = step as f64 / 64.0;
-        let inverse = 1.0 - t;
-        let point = (
-            inverse * inverse * from.0 + 2.0 * inverse * t * control.0 + t * t * to.0,
-            inverse * inverse * from.1 + 2.0 * inverse * t * control.1 + t * t * to.1,
-        );
-        draw_line(pixels, width, height, previous, point, color);
-        previous = point;
     }
 }
 
@@ -232,23 +217,3 @@ fn fill_soft_circle(pixels: &mut [Rgba8Pixel], width: usize, height: usize, cx: 
     }
 }
 
-fn fill_circle(pixels: &mut [Rgba8Pixel], width: usize, height: usize, cx: i32, cy: i32, radius: i32, color: (u8, u8, u8, u8)) {
-    let radius_sq = radius * radius;
-    for y in cy - radius..=cy + radius {
-        for x in cx - radius..=cx + radius {
-            let dx = x - cx;
-            let dy = y - cy;
-            if dx * dx + dy * dy <= radius_sq {
-                blend(pixels, width, height, x, y, color);
-            }
-        }
-    }
-}
-
-fn fill_rect(pixels: &mut [Rgba8Pixel], width: usize, height: usize, x: i32, y: i32, w: i32, h: i32, color: (u8, u8, u8, u8)) {
-    for yy in y..y + h {
-        for xx in x..x + w {
-            blend(pixels, width, height, xx, yy, color);
-        }
-    }
-}

@@ -28,6 +28,7 @@ slint::slint! {
         conns: string,
         dests: string,
         ports: string,
+        volume: string,
         selected: bool,
         icon: image,
     }
@@ -79,10 +80,20 @@ slint::slint! {
         selected: bool,
     }
 
+    export struct SecurityMatchRow {
+        key: string,
+        app: string,
+        endpoint: string,
+        indicator: string,
+        source: string,
+        service: string,
+    }
+
     component RowText inherits Text {
         font-size: 12px;
         color: Palette.foreground;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     component HeaderText inherits Text {
@@ -90,6 +101,14 @@ slint::slint! {
         font-weight: 700;
         color: Palette.foreground;
         vertical-alignment: center;
+        overflow: elide;
+    }
+
+    component SelectableText inherits TextInput {
+        read-only: true;
+        color: Palette.foreground;
+        font-size: 11px;
+        wrap: word-wrap;
     }
 
     component Panel inherits Rectangle {
@@ -123,8 +142,8 @@ slint::slint! {
             padding: 11px;
             spacing: 3px;
             Text { text: root.title; color: Palette.foreground.transparentize(0.34); font-size: 10px; font-weight: 700; }
-            Text { text: root.value; color: Palette.foreground; font-size: 21px; font-weight: 700; }
-            Text { text: root.explanation; color: Palette.foreground.transparentize(0.42); font-size: 9px; wrap: word-wrap; overflow: elide; }
+            Text { text: root.value; color: Palette.foreground; font-size: 20px; font-weight: 700; overflow: elide; }
+            Text { text: root.explanation; color: Palette.foreground.transparentize(0.42); font-size: 10px; wrap: word-wrap; overflow: elide; }
         }
     }
 
@@ -293,13 +312,9 @@ slint::slint! {
                                 font-size: 10px;
                                 vertical-alignment: top;
                             }
-                            Text {
+                            SelectableText {
                                 text: row.value;
                                 horizontal-stretch: 1;
-                                color: Palette.foreground;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                                vertical-alignment: top;
                             }
                         }
                     }
@@ -546,6 +561,7 @@ slint::slint! {
         in-out property <[SimpleRow]> top_host_rows: [];
         in-out property <[SimpleRow]> top_service_rows: [];
         in-out property <[BlacklistRow]> blacklist_rows: [];
+        in-out property <[SecurityMatchRow]> security_match_rows: [];
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
@@ -561,6 +577,8 @@ slint::slint! {
         in-out property <string> history_sample_count: "0";
         in-out property <string> history_connection_count: "0";
         in-out property <string> history_size_text: "0 B";
+        in-out property <string> history_hourly_count: "0";
+        in-out property <string> longterm_stats_text: "";
         in-out property <image> map_image;
         in-out property <string> map_detail_text: "No public endpoints enriched yet";
         in-out property <string> home_location_text: "";
@@ -568,7 +586,21 @@ slint::slint! {
         in-out property <bool> notify_malware: true;
         in-out property <bool> notify_blacklist: true;
         in-out property <bool> sound_alerts: false;
+        in-out property <bool> capture_enabled: false;
         in-out property <string> selected_interface_text: "All interfaces";
+        in-out property <string> capture_status_text: "Capture is starting…";
+        in-out property <string> capture_stats_text: "";
+        in-out property <string> process_aliases_text: "";
+        in-out property <string> runtime_processes_text: "";
+        in-out property <string> helper_processes_text: "";
+        in-out property <bool> flow_collector_enabled: false;
+        in-out property <string> flow_collector_port: "2055";
+        in-out property <string> flow_status_text: "Flow collector disabled";
+        in-out property <string> flow_stats_text: "";
+        in-out property <string> flow_recent_text: "";
+        in-out property <bool> interface_dropdown_open: false;
+        in-out property <length> interface_dropdown_x: 0px;
+        in-out property <length> interface_dropdown_y: 0px;
 
         callback filter_changed(string);
         callback listening_toggled(bool);
@@ -582,6 +614,7 @@ slint::slint! {
         callback chart_drag_end(float);
         callback chart_hover(float);
         callback chart_reset_zoom();
+        callback map_clicked(float, float, float, float);
         callback hide_to_tray();
         callback quit_requested();
         callback conn_clicked(int);
@@ -593,6 +626,7 @@ slint::slint! {
         callback favorite_delete(int);
         callback blacklist_delete(int);
         callback blacklist_toggle(int);
+        callback security_match_clicked(int);
         callback import_blacklist_file();
         callback import_blacklist_url();
         callback download_geoip();
@@ -614,6 +648,12 @@ slint::slint! {
         callback notify_blacklist_changed(bool);
         callback sound_alerts_changed(bool);
         callback test_alert_sound();
+        callback capture_enabled_changed(bool);
+        callback process_aliases_changed(string);
+        callback runtime_processes_changed(string);
+        callback helper_processes_changed(string);
+        callback flow_collector_toggled(bool);
+        callback flow_collector_port_changed(string);
         callback interface_row_clicked(int);
         callback interface_select_all();
         callback interface_select_none();
@@ -800,10 +840,10 @@ slint::slint! {
                     vertical-stretch: 1;
                     horizontal-stretch: 1;
                     content-width: max(980px, root.width - 20px);
-                    content-height: max(470px, root.height - 136px);
+                    content-height: root.current_tab == 4 ? max(700px, root.height - 136px) : max(470px, root.height - 136px);
                     Rectangle {
                         width: max(980px, root.width - 20px);
-                        height: max(470px, root.height - 136px);
+                        height: root.current_tab == 4 ? max(700px, root.height - 136px) : max(470px, root.height - 136px);
                 VerticalLayout {
                     width: parent.width;
                     height: parent.height;
@@ -989,6 +1029,10 @@ slint::slint! {
                                             MenuItem { title: "Add app to favorites"; enabled: !row.is_group || row.group_kind == 0; activated => { root.conn_action(i, "fav-app"); } }
                                             MenuItem { title: "Add host to favorites"; enabled: !row.is_group; activated => { root.conn_action(i, "fav-host"); } }
                                             MenuSeparator {}
+                                            MenuItem { title: "Copy remote endpoint"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-remote"); } }
+                                            MenuItem { title: "Copy remote address"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-address"); } }
+                                            MenuItem { title: "Copy process path"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-path"); } }
+                                            MenuSeparator {}
                                             MenuItem { title: row.expanded ? "Collapse group" : "Expand group"; enabled: row.is_group; activated => { root.conn_clicked(i); } }
                                         }
                                         Rectangle {
@@ -1077,6 +1121,7 @@ slint::slint! {
                                     HeaderText { text: "Application"; width: 240px; }
                                     HeaderText { text: "Connections"; width: 100px; }
                                     HeaderText { text: "Destinations"; width: 110px; }
+                                    HeaderText { text: "Captured"; width: 105px; }
                                     HeaderText { text: "Remote ports"; horizontal-stretch: 1; }
                                 }
                             }
@@ -1090,6 +1135,8 @@ slint::slint! {
                                         Menu {
                                             MenuItem { title: "Details"; activated => { root.app_action(i, "details"); } }
                                             MenuItem { title: "Open in Connections"; activated => { root.app_action(i, "connections"); } }
+                                            MenuItem { title: "Copy app name"; activated => { root.app_action(i, "copy-app"); } }
+                                            MenuItem { title: "Copy executable path"; activated => { root.app_action(i, "copy-path"); } }
                                             MenuSeparator {}
                                             MenuItem { title: "Add app to favorites"; activated => { root.app_action(i, "fav-app"); } }
                                         }
@@ -1112,6 +1159,7 @@ slint::slint! {
                                                 RowText { text: row.app; width: 214px; }
                                                 RowText { text: row.conns; width: 100px; }
                                                 RowText { text: row.dests; width: 110px; }
+                                                RowText { text: row.volume; width: 105px; color: #4c8dff; }
                                                 RowText { text: row.ports; horizontal-stretch: 1; }
                                             }
                                         }
@@ -1160,17 +1208,17 @@ slint::slint! {
                         spacing: 9px;
 
                         HorizontalLayout {
-                            height: 96px;
+                            height: 78px;
                             spacing: 8px;
                             SecurityCard {
                                 title: "Country database";
                                 value: root.geo_country_status;
-                                explanation: "Offline country lookup for public IP addresses.";
+                                explanation: "Offline country lookup; databases are managed in Settings.";
                             }
                             SecurityCard {
                                 title: "ASN database";
                                 value: root.geo_asn_status;
-                                explanation: "Offline network-owner lookup, such as cloud providers and ISPs.";
+                                explanation: "Offline network-owner lookup; databases are managed in Settings.";
                             }
                             SecurityCard {
                                 title: "Enriched endpoints";
@@ -1180,170 +1228,16 @@ slint::slint! {
                         }
 
                         Panel {
-                            height: 148px;
-                            VerticalLayout {
-                                padding: 11px;
-                                spacing: 7px;
-                                Text { text: "Offline GeoIP and ASN intelligence"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
-                                Text {
-                                    text: "Databases are stored locally and queried offline. Download the free DB-IP Lite country and ASN databases, or import compatible MMDB files you already have. No destination addresses are sent to a lookup service.";
-                                    color: Palette.foreground.transparentize(0.3);
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-                                HorizontalLayout {
-                                    spacing: 7px;
-                                    Button { text: "Download / update DB-IP Lite"; width: 210px; clicked => { root.download_geoip(); } }
-                                    Button { text: "Import MMDB file"; width: 138px; clicked => { root.import_geoip_file(); } }
-                                    LineEdit {
-                                        width: 150px;
-                                        height: 28px;
-                                        placeholder-text: "Home lat,lon";
-                                        text <=> root.home_location_text;
-                                        edited(text) => { root.home_location_changed(text); }
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
-                                }
-                                Text {
-                                    text: "Database attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
-                                    color: Palette.foreground.transparentize(0.42);
-                                    font-size: 9px;
-                                }
-                            }
-                        }
-
-                        Panel {
-                            height: 104px;
-                            VerticalLayout {
-                                padding: 9px;
-                                spacing: 4px;
-                                HorizontalLayout {
-                                    height: 24px;
-                                    Text { text: "Local network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Button { text: "All"; width: 48px; height: 23px; clicked => { root.interface_select_all(); } }
-                                    Button { text: "None"; width: 54px; height: 23px; clicked => { root.interface_select_none(); } }
-                                }
-                                HorizontalLayout {
-                                    height: 20px;
-                                    padding-left: 6px;
-                                    padding-right: 6px;
-                                    spacing: 8px;
-                                    HeaderText { text: "Interface"; width: 105px; }
-                                    HeaderText { text: "Addresses"; horizontal-stretch: 1; }
-                                    HeaderText { text: "MAC"; width: 130px; }
-                                    HeaderText { text: "MTU"; width: 48px; }
-                                    HeaderText { text: "Current"; width: 142px; }
-                                    HeaderText { text: "Link"; width: 76px; }
-                                }
-                                ListView {
-                                    vertical-stretch: 1;
-                                    for row[index] in root.network_rows: Rectangle {
-                                        height: 24px;
-                                        background: row.selected ? #3b82f6.transparentize(0.86) : transparent;
-                                        border-radius: 4px;
-                                        HorizontalLayout {
-                                            padding-left: 6px;
-                                            padding-right: 6px;
-                                            spacing: 8px;
-                                            RowText { text: row.name; width: 105px; }
-                                            RowText { text: row.addresses; horizontal-stretch: 1; }
-                                            RowText { text: row.mac; width: 130px; color: Palette.foreground.transparentize(0.3); }
-                                            RowText { text: row.mtu; width: 48px; }
-                                            RowText { text: row.rate; width: 142px; color: #4c8dff; }
-                                            RowText { text: row.speed; width: 76px; }
-                                        }
-                                        TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.interface_row_clicked(index); }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Panel {
-                            height: 92px;
-                            VerticalLayout {
-                                padding: 9px;
-                                spacing: 4px;
-                                Text { text: "LAN endpoints"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
-                                ListView {
-                                    vertical-stretch: 1;
-                                    for row in root.lan_rows: Rectangle {
-                                        height: 23px;
-                                        HorizontalLayout {
-                                            padding-left: 6px;
-                                            padding-right: 6px;
-                                            spacing: 8px;
-                                            RowText { text: row.name; horizontal-stretch: 1; }
-                                            RowText { text: row.count; width: 150px; color: Palette.foreground.transparentize(0.3); horizontal-alignment: right; }
-                                        }
-                                    }
-                                }
-                                if root.lan_rows.length == 0: Text {
-                                    height: 22px;
-                                    text: "No private or link-local remote endpoints are currently active.";
-                                    color: Palette.foreground.transparentize(0.42);
-                                    font-size: 10px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        Panel {
-                            height: 104px;
-                            VerticalLayout {
-                                padding: 9px;
-                                spacing: 4px;
-                                Text { text: "LAN neighbor table"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
-                                HorizontalLayout {
-                                    height: 20px;
-                                    padding-left: 6px;
-                                    padding-right: 6px;
-                                    spacing: 8px;
-                                    HeaderText { text: "IP / name"; width: 170px; }
-                                    HeaderText { text: "MAC"; width: 135px; }
-                                    HeaderText { text: "Interface"; width: 105px; }
-                                    HeaderText { text: "State"; horizontal-stretch: 1; }
-                                }
-                                ListView {
-                                    vertical-stretch: 1;
-                                    for row in root.lan_device_rows: Rectangle {
-                                        height: 23px;
-                                        HorizontalLayout {
-                                            padding-left: 6px;
-                                            padding-right: 6px;
-                                            spacing: 8px;
-                                            RowText { text: row.name; width: 170px; }
-                                            RowText { text: row.mac; width: 135px; color: Palette.foreground.transparentize(0.3); }
-                                            RowText { text: row.mtu; width: 105px; }
-                                            RowText { text: row.speed; horizontal-stretch: 1; color: Palette.foreground.transparentize(0.3); }
-                                        }
-                                    }
-                                }
-                                if root.lan_device_rows.length == 0: Text {
-                                    height: 20px;
-                                    text: "No neighbor entries are currently available from the operating system.";
-                                    color: Palette.foreground.transparentize(0.42);
-                                    font-size: 10px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-
-                        Panel {
                             vertical-stretch: 1;
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 7px;
                                 HorizontalLayout {
-                                    height: 24px;
+                                    height: 25px;
                                     Text { text: "Connection map"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
                                     LegendDot { dot_color: #4c8dff; }
                                     Text { text: "endpoint countries"; color: Palette.foreground; font-size: 10px; vertical-alignment: center; }
-                                    Text { text: "country-level positions"; color: Palette.foreground.transparentize(0.42); font-size: 10px; vertical-alignment: center; }
                                 }
                                 Rectangle {
                                     vertical-stretch: 1;
@@ -1351,19 +1245,182 @@ slint::slint! {
                                     clip: true;
                                     border-width: 1px;
                                     border-color: Palette.foreground.transparentize(0.88);
+                                    background: #0d1722;
                                     Image {
                                         source: root.map_image;
                                         width: parent.width;
                                         height: parent.height;
-                                        image-fit: fill;
+                                        image-fit: cover;
+                                    }
+                                    TouchArea {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.map_clicked(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                                        }
                                     }
                                 }
-                                Text {
-                                    height: 32px;
+                                SelectableText {
+                                    height: 52px;
                                     text: root.map_detail_text;
                                     color: Palette.foreground.transparentize(0.25);
                                     font-size: 10px;
-                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 260px;
+                            spacing: 9px;
+
+                            Panel {
+                                width: 470px;
+                                VerticalLayout {
+                                    padding: 9px;
+                                    spacing: 5px;
+                                    HorizontalLayout {
+                                        height: 27px;
+                                        Text { text: "Network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        interface_dropdown_button := Rectangle {
+                                            width: 178px;
+                                            height: 25px;
+                                            border-radius: 7px;
+                                            border-width: 1px;
+                                            border-color: interface_dropdown_touch.has-hover ? #3b82f6.transparentize(0.35) : Palette.foreground.transparentize(0.84);
+                                            background: root.interface_dropdown_open ? #3b82f6.transparentize(0.86) : (interface_dropdown_touch.has-hover ? Palette.foreground.transparentize(0.94) : Palette.background);
+                                            interface_dropdown_touch := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.interface_dropdown_x = interface_dropdown_touch.absolute-position.x;
+                                                    root.interface_dropdown_y = interface_dropdown_touch.absolute-position.y;
+                                                    root.interface_dropdown_open = !root.interface_dropdown_open;
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 9px;
+                                                padding-right: 8px;
+                                                spacing: 5px;
+                                                Text {
+                                                    text: root.selected_interface_text;
+                                                    color: root.interface_dropdown_open ? #5d96ff : Palette.foreground;
+                                                    font-size: 10px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                    horizontal-stretch: 1;
+                                                    overflow: elide;
+                                                }
+                                                Text { text: "▾"; color: Palette.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        height: 20px;
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        spacing: 8px;
+                                        HeaderText { text: "Interface"; width: 82px; }
+                                        HeaderText { text: "Addresses"; horizontal-stretch: 1; }
+                                        HeaderText { text: "Current"; width: 98px; }
+                                        HeaderText { text: "Link"; width: 68px; }
+                                    }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for row[index] in root.network_rows: Rectangle {
+                                            height: 25px;
+                                            background: row.selected ? #3b82f6.transparentize(0.86) : transparent;
+                                            border-radius: 4px;
+                                            HorizontalLayout {
+                                                padding-left: 6px;
+                                                padding-right: 6px;
+                                                spacing: 8px;
+                                                RowText { text: row.name; width: 82px; }
+                                                RowText { text: row.addresses; horizontal-stretch: 1; }
+                                                RowText { text: row.rate; width: 98px; color: #4c8dff; }
+                                                RowText { text: row.speed; width: 68px; }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        height: 18px;
+                                        text: "Use the dropdown for All, None, or multiple adapters.";
+                                        color: Palette.foreground.transparentize(0.42);
+                                        font-size: 9px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 9px;
+                                    spacing: 5px;
+                                    Text { text: "LAN devices"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        vertical-stretch: 1;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+                                            Text { text: "Active endpoints"; color: Palette.foreground.transparentize(0.32); font-size: 10px; font-weight: 700; }
+                                            ListView {
+                                                vertical-stretch: 1;
+                                                for row in root.lan_rows: Rectangle {
+                                                    height: 23px;
+                                                    HorizontalLayout {
+                                                        padding-left: 4px;
+                                                        padding-right: 4px;
+                                                        spacing: 6px;
+                                                        RowText { text: row.name; horizontal-stretch: 1; }
+                                                        RowText { text: row.count; width: 92px; color: Palette.foreground.transparentize(0.3); horizontal-alignment: right; }
+                                                    }
+                                                }
+                                            }
+                                            if root.lan_rows.length == 0: Text {
+                                                height: 32px;
+                                                text: "No active private endpoints.";
+                                                color: Palette.foreground.transparentize(0.42);
+                                                font-size: 9px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        Rectangle { width: 1px; background: Palette.foreground.transparentize(0.9); }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 3px;
+                                            Text { text: "Neighbors and mDNS"; color: Palette.foreground.transparentize(0.32); font-size: 10px; font-weight: 700; }
+                                            HorizontalLayout {
+                                                height: 18px;
+                                                padding-left: 4px;
+                                                padding-right: 4px;
+                                                spacing: 6px;
+                                                HeaderText { text: "IP / name"; horizontal-stretch: 1; }
+                                                HeaderText { text: "MAC"; width: 104px; }
+                                            }
+                                            ListView {
+                                                vertical-stretch: 1;
+                                                for row in root.lan_device_rows: Rectangle {
+                                                    height: 23px;
+                                                    HorizontalLayout {
+                                                        padding-left: 4px;
+                                                        padding-right: 4px;
+                                                        spacing: 6px;
+                                                        RowText { text: row.name; horizontal-stretch: 1; }
+                                                        RowText { text: row.mac; width: 104px; color: Palette.foreground.transparentize(0.3); }
+                                                    }
+                                                }
+                                            }
+                                            if root.lan_device_rows.length == 0: Text {
+                                                height: 32px;
+                                                text: "No neighbor entries available.";
+                                                color: Palette.foreground.transparentize(0.42);
+                                                font-size: 9px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1381,60 +1438,52 @@ slint::slint! {
                             SecurityCard {
                                 title: "Active indicators";
                                 value: root.security_indicator_count;
-                                explanation: "Domains, IP addresses, CIDR ranges, and IP:port pairs currently being matched.";
+                                explanation: "Local threat indicators currently being matched. Manage them in Settings.";
                             }
                             SecurityCard {
                                 title: "Live matches";
                                 value: root.security_match_count;
-                                explanation: "Current connections matching an indicator. Matches are red and written to Events.";
+                                explanation: "Current connections matching an indicator or known malware service.";
                             }
                             SecurityCard {
                                 title: "Sources";
                                 value: root.security_source_count;
-                                explanation: "Files, URLs, and built-in collections that supplied these indicators.";
+                                explanation: "Files, URLs, and built-in collections supplying the local indicator set.";
                             }
                         }
 
                         Panel {
-                            height: 176px;
+                            height: 86px;
                             VerticalLayout {
                                 padding: 11px;
-                                spacing: 7px;
-                                Text { text: "Import threat indicators"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                spacing: 6px;
+                                Text { text: "Protection posture"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 18px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "Capture"; color: Palette.foreground.transparentize(0.4); font-size: 9px; font-weight: 700; }
+                                        Text { text: root.capture_enabled ? "enabled" : "socket-table mode"; color: root.capture_enabled ? #2bc1a3 : #f0b35e; font-size: 11px; font-weight: 700; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "GeoIP / ASN"; color: Palette.foreground.transparentize(0.4); font-size: 9px; font-weight: 700; }
+                                        Text { text: root.geo_country_status + " / " + root.geo_asn_status; color: Palette.foreground; font-size: 11px; font-weight: 700; overflow: elide; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text { text: "Notifications"; color: Palette.foreground.transparentize(0.4); font-size: 9px; font-weight: 700; }
+                                        Text { text: root.notify_blacklist ? "threat alerts on" : "threat alerts off"; color: root.notify_blacklist ? #2bc1a3 : #f0b35e; font-size: 11px; font-weight: 700; }
+                                    }
+                                }
                                 Text {
-                                    text: "Use one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
-                                    color: Palette.foreground.transparentize(0.3);
+                                    text: "This screen explains what is happening now. Indicator import, update, enable, and removal controls live in Settings → Threat intelligence.";
+                                    color: Palette.foreground.transparentize(0.34);
                                     font-size: 10px;
                                     wrap: word-wrap;
-                                }
-                                HorizontalLayout {
-                                    spacing: 7px;
-                                    LineEdit {
-                                        horizontal-stretch: 1;
-                                        placeholder-text: "https://example.org/blocklist.txt";
-                                        text <=> root.blacklist_url_text;
-                                    }
-                                    Button { text: "Add URL"; width: 82px; clicked => { root.import_blacklist_url(); } }
-                                    Button { text: "Import file"; width: 92px; clicked => { root.import_blacklist_file(); } }
-                                    Button { text: "Recommended"; width: 104px; clicked => { root.load_recommended_security(); } }
-                                }
-                                HorizontalLayout {
-                                    spacing: 7px;
-                                    Text { text: "Automatic updates"; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
-                                    ComboBox {
-                                        width: 100px;
-                                        model: ["Off", "Hourly", "Daily", "Weekly"];
-                                        current-index <=> root.security_update_index;
-                                        selected(_) => { root.security_update_selected(self.current-index); }
-                                    }
-                                    Button { text: "Update URL lists now"; width: 150px; clicked => { root.update_blacklists_now(); } }
-                                    Text {
-                                        text: "Refreshing a URL replaces its previous entries after a successful download.";
-                                        color: Palette.foreground.transparentize(0.38);
-                                        font-size: 9px;
-                                        vertical-alignment: center;
-                                    }
-                                    Rectangle { horizontal-stretch: 1; }
                                 }
                             }
                         }
@@ -1445,43 +1494,61 @@ slint::slint! {
                                 padding: 8px;
                                 spacing: 4px;
                                 HorizontalLayout {
+                                    height: 28px;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text { text: "Live security matches"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: "click a row for details"; color: Palette.foreground.transparentize(0.44); font-size: 9px; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
                                     height: 24px;
                                     padding-left: 8px;
                                     padding-right: 8px;
                                     spacing: 8px;
-                                    HeaderText { text: "Type"; width: 78px; }
-                                    HeaderText { text: "Indicator"; horizontal-stretch: 1; }
-                                    HeaderText { text: "Source"; width: 140px; }
-                                    HeaderText { text: "Used"; width: 48px; }
-                                    HeaderText { text: "Last used"; width: 128px; }
-                                    HeaderText { text: ""; width: 142px; }
+                                    HeaderText { text: "Application"; width: 170px; }
+                                    HeaderText { text: "Endpoint"; horizontal-stretch: 1; }
+                                    HeaderText { text: "Indicator"; width: 190px; }
+                                    HeaderText { text: "Source"; width: 130px; }
                                 }
                                 Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
-                                ListView {
+                                if root.security_match_rows.length > 0: ListView {
                                     vertical-stretch: 1;
-                                    for row in root.blacklist_rows: Rectangle {
-                                        height: 30px;
+                                    for row[i] in root.security_match_rows: Rectangle {
+                                        height: 32px;
                                         border-radius: 5px;
-                                        background: transparent;
-                                        opacity: row.enabled ? 1.0 : 0.48;
+                                        background: #f2555a.transparentize(0.92);
+                                        TouchArea { clicked => { root.security_match_clicked(i); } }
                                         HorizontalLayout {
                                             padding-left: 8px;
                                             padding-right: 8px;
                                             spacing: 8px;
-                                            RowText { text: row.kind; width: 78px; color: #f2555a; }
-                                            RowText { text: row.value; horizontal-stretch: 1; }
-                                            RowText { text: row.source; width: 140px; color: Palette.foreground.transparentize(0.32); }
-                                            RowText { text: row.usage; width: 48px; color: Palette.foreground.transparentize(0.22); }
-                                            RowText { text: row.last_used; width: 128px; color: Palette.foreground.transparentize(0.32); }
-                                            Button { text: row.enabled ? "Disable" : "Enable"; width: 66px; clicked => { root.blacklist_toggle(row.id); } }
-                                            Button { text: "Remove"; width: 70px; clicked => { root.blacklist_delete(row.id); } }
+                                            RowText { text: row.app; width: 170px; color: #f2555a; font-weight: 700; }
+                                            SelectableText { text: row.endpoint; horizontal-stretch: 1; font-size: 11px; }
+                                            SelectableText { text: row.indicator; width: 190px; color: #f2555a; font-size: 11px; }
+                                            RowText { text: row.source; width: 130px; color: Palette.foreground.transparentize(0.32); }
                                         }
                                     }
                                 }
-                                Text {
-                                    text: "Red connection rows mean a known malware/worm service port or a match with one of these indicators.";
-                                    color: Palette.foreground.transparentize(0.38);
-                                    font-size: 10px;
+                                if root.security_match_rows.length == 0: VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    spacing: 6px;
+                                    Rectangle { vertical-stretch: 1; }
+                                    Text {
+                                        horizontal-alignment: center;
+                                        text: "No current connection matches the local threat indicator set.";
+                                        color: Palette.foreground;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        horizontal-alignment: center;
+                                        text: "Red rows in Connections, alert entries in Events, and this list appear when a match is observed.";
+                                        color: Palette.foreground.transparentize(0.38);
+                                        font-size: 10px;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
                                 }
                             }
                         }
@@ -1511,7 +1578,7 @@ slint::slint! {
                                     padding-left: 10px; padding-right: 10px; spacing: 8px;
                                     RowText { text: row.time; width: 145px; }
                                     RowText { text: row.kind; width: 110px; }
-                                    RowText { text: row.text; horizontal-stretch: 1; }
+                                    SelectableText { text: row.text; horizontal-stretch: 1; font-size: 11px; }
                                 }
                             }
                         }
@@ -1531,6 +1598,19 @@ slint::slint! {
                             padding: 10px;
                             spacing: 9px;
 
+                            Rectangle {
+                                height: max(48px, min(173px, (root.width - 32px) / 5.92));
+                                border-radius: 12px;
+                                clip: true;
+                                Image {
+                                    source: @image-url("../assets/it-space-banner.png");
+                                    width: parent.width;
+                                    height: parent.height;
+                                    image-fit: contain;
+                                    image-rendering: smooth;
+                                }
+                            }
+
                             HorizontalLayout {
                                 height: 96px;
                                 spacing: 8px;
@@ -1549,10 +1629,15 @@ slint::slint! {
                                     value: root.history_size_text;
                                     explanation: "Local SQLite storage, including settings, events, and caches.";
                                 }
+                                SecurityCard {
+                                    title: "Long-term hours";
+                                    value: root.history_hourly_count;
+                                    explanation: "Downsampled hourly traffic retained independently for about 400 days.";
+                                }
                             }
 
                             Panel {
-                                height: 92px;
+                                height: 106px;
                                 VerticalLayout {
                                     padding: 11px;
                                     spacing: 7px;
@@ -1597,13 +1682,13 @@ slint::slint! {
                                     Text {
                                         text: "Alerts are always written to Events; these switches control desktop notifications and optional alert sound. Sound uses the operating-system audio player when available.";
                                         color: Palette.foreground.transparentize(0.35);
-                                        font-size: 10px;
+                                        font-size: 11px;
                                     }
                                 }
                             }
 
                             Panel {
-                                height: 94px;
+                                height: 112px;
                                 VerticalLayout {
                                     padding: 11px;
                                     spacing: 7px;
@@ -1614,16 +1699,243 @@ slint::slint! {
                                         Rectangle { horizontal-stretch: 1; }
                                     }
                                     Text {
-                                        text: "Click interface rows in Intelligence to toggle them. Use All or None for bulk selection. Connection sockets remain system-wide; bandwidth charts use the union of selected interfaces.";
+                                        text: "Use the multi-select interface dropdown in Intelligence to choose one or more adapters. All selects every adapter; None samples no interface traffic. Connection sockets remain system-wide, while bandwidth charts use the union of selected interfaces.";
                                         color: Palette.foreground.transparentize(0.3);
-                                        font-size: 10px;
+                                        font-size: 11px;
                                         wrap: word-wrap;
                                     }
                                 }
                             }
 
                             Panel {
-                                height: 122px;
+                                height: 182px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: "Packet capture"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                        ToolbarSwitch {
+                                            text: "Enabled";
+                                            checked: root.capture_enabled;
+                                            toggled(value) => {
+                                                root.capture_enabled = value;
+                                                root.capture_enabled_changed(value);
+                                            }
+                                        }
+                                    }
+                                    SelectableText { text: root.capture_status_text; color: #3b82f6; font-size: 11px; font-weight: 700; height: 24px; }
+                                    SelectableText { text: root.capture_stats_text; color: Palette.foreground.transparentize(0.34); font-size: 11px; height: 22px; }
+                                    Text {
+                                        text: "Capture uses the operating-system libpcap/Npcap library when available and usually requires administrator or capture permissions. Attributed download/upload bytes appear in connection and application details; without capture permission the monitor continues using socket-table visibility.";
+                                        color: Palette.foreground;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 172px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Offline GeoIP and ASN databases"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    Text {
+                                        text: "Databases are stored locally and queried offline. Download the free DB-IP Lite country and ASN databases, or import compatible MMDB files. No destination addresses are sent to a lookup service.";
+                                        color: Palette.foreground.transparentize(0.3);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Button { text: "Download / update DB-IP Lite"; width: 210px; clicked => { root.download_geoip(); } }
+                                        Button { text: "Import MMDB file"; width: 138px; clicked => { root.import_geoip_file(); } }
+                                        LineEdit {
+                                            width: 150px;
+                                            height: 28px;
+                                            placeholder-text: "Home lat,lon";
+                                            text <=> root.home_location_text;
+                                            edited(text) => { root.home_location_changed(text); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Status: country " + root.geo_country_status + " · ASN " + root.geo_asn_status + " · attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
+                                        color: Palette.foreground.transparentize(0.42);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 188px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Threat intelligence import"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    Text {
+                                        text: "Use one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
+                                        color: Palette.foreground.transparentize(0.3);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            placeholder-text: "https://example.org/blocklist.txt";
+                                            text <=> root.blacklist_url_text;
+                                        }
+                                        Button { text: "Add URL"; width: 82px; clicked => { root.import_blacklist_url(); } }
+                                        Button { text: "Import file"; width: 92px; clicked => { root.import_blacklist_file(); } }
+                                        Button { text: "Recommended"; width: 104px; clicked => { root.load_recommended_security(); } }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Automatic updates"; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                        ComboBox {
+                                            width: 100px;
+                                            model: ["Off", "Hourly", "Daily", "Weekly"];
+                                            current-index <=> root.security_update_index;
+                                            selected(_) => { root.security_update_selected(self.current-index); }
+                                        }
+                                        Button { text: "Update URL lists now"; width: 150px; clicked => { root.update_blacklists_now(); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 292px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    Text { text: "Threat indicators"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        height: 24px;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        HeaderText { text: "Type"; width: 78px; }
+                                        HeaderText { text: "Indicator"; horizontal-stretch: 1; }
+                                        HeaderText { text: "Source"; width: 140px; }
+                                        HeaderText { text: "Used"; width: 48px; }
+                                        HeaderText { text: "Last used"; width: 128px; }
+                                        HeaderText { text: ""; width: 142px; }
+                                    }
+                                    Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
+                                    ListView {
+                                        vertical-stretch: 1;
+                                        for row in root.blacklist_rows: Rectangle {
+                                            height: 30px;
+                                            border-radius: 5px;
+                                            background: transparent;
+                                            opacity: row.enabled ? 1.0 : 0.48;
+                                            HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+                                                spacing: 8px;
+                                                RowText { text: row.kind; width: 78px; color: #f2555a; }
+                                                SelectableText { text: row.value; horizontal-stretch: 1; font-size: 11px; }
+                                                RowText { text: row.source; width: 140px; color: Palette.foreground.transparentize(0.32); }
+                                                RowText { text: row.usage; width: 48px; color: Palette.foreground.transparentize(0.22); }
+                                                RowText { text: row.last_used; width: 128px; color: Palette.foreground.transparentize(0.32); }
+                                                Button { text: row.enabled ? "Disable" : "Enable"; width: 66px; clicked => { root.blacklist_toggle(row.id); } }
+                                                Button { text: "Remove"; width: 70px; clicked => { root.blacklist_delete(row.id); } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 198px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "NetFlow / IPFIX collector"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        ToolbarSwitch {
+                                            text: "Listen";
+                                            checked: root.flow_collector_enabled;
+                                            toggled(value) => {
+                                                root.flow_collector_enabled = value;
+                                                root.flow_collector_toggled(value);
+                                            }
+                                        }
+                                        Text { text: "UDP port"; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                        LineEdit {
+                                            width: 82px;
+                                            height: 28px;
+                                            text <=> root.flow_collector_port;
+                                            edited(text) => { root.flow_collector_port_changed(text); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    SelectableText { text: root.flow_status_text; color: #3b82f6; font-size: 11px; font-weight: 700; height: 24px; }
+                                    SelectableText { text: root.flow_stats_text; color: Palette.foreground.transparentize(0.34); font-size: 11px; height: 20px; }
+                                    Text {
+                                        text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
+                                        color: Palette.foreground.transparentize(0.25);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 196px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Process attribution customization"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    Text {
+                                        text: "Optional comma-separated rules. Aliases use pattern=Display Name and support * wildcards. Runtime names are interpreters whose first script argument becomes the application name. Helper names are attributed as parent via helper when a useful parent exists.";
+                                        color: Palette.foreground.transparentize(0.32);
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Aliases"; width: 68px; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 28px;
+                                            placeholder-text: "devin*=Devin, buildbot*=Buildbot";
+                                            text <=> root.process_aliases_text;
+                                            edited(text) => { root.process_aliases_changed(text); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Interpreters"; width: 68px; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 28px;
+                                            placeholder-text: "custom-python, worker-runtime";
+                                            text <=> root.runtime_processes_text;
+                                            edited(text) => { root.runtime_processes_changed(text); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 7px;
+                                        Text { text: "Helpers"; width: 68px; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            height: 28px;
+                                            placeholder-text: "curl, update-helper";
+                                            text <=> root.helper_processes_text;
+                                            edited(text) => { root.helper_processes_changed(text); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 170px;
                                 VerticalLayout {
                                     padding: 11px;
                                     spacing: 7px;
@@ -1631,7 +1943,13 @@ slint::slint! {
                                     Text {
                                         text: "History is sampled about every five seconds to remain lightweight. Older rows are pruned automatically. Exact per-process byte volumes require capture mode; unprivileged monitoring records socket lifetimes and system-wide rates.";
                                         color: Palette.foreground.transparentize(0.3);
-                                        font-size: 10px;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: root.longterm_stats_text;
+                                        color: #3b82f6;
+                                        font-size: 11px;
                                         wrap: word-wrap;
                                     }
                                     HorizontalLayout {
@@ -1649,15 +1967,15 @@ slint::slint! {
                             }
 
                             Panel {
-                                height: 128px;
+                                height: 148px;
                                 VerticalLayout {
                                     padding: 11px;
                                     spacing: 7px;
                                     Text { text: "Import, export, and cleanup"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
                                     Text {
-                                        text: "JSON export/import preserves history. CSV report writes traffic, connection, and event files; when chart zoom is active, traffic and connection rows are limited to the selected period.";
+                                        text: "JSON export/import preserves history. CSV report writes traffic, connection, event, and long-term hourly files; when chart zoom is active, traffic and connection rows are limited to the selected period.";
                                         color: Palette.foreground.transparentize(0.3);
-                                        font-size: 10px;
+                                        font-size: 11px;
                                         wrap: word-wrap;
                                     }
                                     HorizontalLayout {
@@ -1671,20 +1989,21 @@ slint::slint! {
                                 }
                             }
 
-                            Panel {
-                                height: 112px;
-                                VerticalLayout {
-                                    padding: 11px;
-                                    spacing: 7px;
-                                    Text { text: "Capture-mode boundary"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
-                                    Text {
-                                        text: "Space Net Monitor is useful without administrator privileges, but socket-table monitoring cannot know exactly how many bytes each process transferred inside a historical burst. Packet capture/eBPF integration is planned for true per-process volumes, passive DNS accuracy, payload metadata, and anomaly detection.";
-                                        color: Palette.foreground;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
                         }
                     }
                 }
@@ -1699,10 +2018,99 @@ slint::slint! {
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
-                    Text { text: root.status_text; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
-                    Rectangle { horizontal-stretch: 1; }
+                    SelectableText { text: root.status_text; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; }
                     Text { text: root.download_text; color: #4c8dff; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                     Text { text: root.upload_text; color: #2bc1a3; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                }
+            }
+        }
+
+        if root.interface_dropdown_open: TouchArea {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            clicked => { root.interface_dropdown_open = false; }
+        }
+
+        if root.interface_dropdown_open: Panel {
+            x: max(8px, min(root.width - 346px, root.interface_dropdown_x));
+            y: max(38px, min(root.height - 278px, root.interface_dropdown_y + 29px));
+            width: 338px;
+            height: 268px;
+            clip: true;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 7px;
+                HorizontalLayout {
+                    height: 25px;
+                    spacing: 7px;
+                    Text { text: "Monitor interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                    ToolbarButton { text: "All"; clicked => { root.interface_select_all(); } }
+                    ToolbarButton { text: "None"; clicked => { root.interface_select_none(); } }
+                    ToolbarButton { text: "Done"; clicked => { root.interface_dropdown_open = false; } }
+                }
+                Text {
+                    text: "Select any combination of adapters. Bandwidth history uses the union of selected interfaces.";
+                    color: Palette.foreground.transparentize(0.36);
+                    font-size: 9px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Palette.foreground.transparentize(0.9);
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row[index] in root.network_rows: Rectangle {
+                        height: 39px;
+                        border-radius: 6px;
+                        background: row.selected ? #3b82f6.transparentize(0.9) : (dropdown_row_touch.has-hover ? Palette.foreground.transparentize(0.96) : transparent);
+                        dropdown_row_touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.interface_row_clicked(index); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Rectangle {
+                                width: 17px;
+                                background: transparent;
+                                Rectangle {
+                                    width: 15px;
+                                    height: 15px;
+                                    x: 1px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px;
+                                    border-width: 1px;
+                                    border-color: row.selected ? #3b82f6 : Palette.foreground.transparentize(0.65);
+                                    background: row.selected ? #3b82f6 : transparent;
+                                    if row.selected: Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        x: 4px;
+                                        y: 4px;
+                                        border-radius: 2px;
+                                        background: white;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 1px;
+                                Rectangle { height: 5px; }
+                                Text { text: row.name; color: Palette.foreground; font-size: 11px; font-weight: 700; overflow: elide; }
+                                Text { text: row.addresses; color: Palette.foreground.transparentize(0.42); font-size: 9px; overflow: elide; }
+                            }
+                            Text { text: row.rate; color: #4c8dff; font-size: 9px; width: 72px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                }
+                Text {
+                    text: "The list stays open while selecting multiple adapters.";
+                    color: Palette.foreground.transparentize(0.48);
+                    font-size: 8px;
                 }
             }
         }
@@ -1727,11 +2135,17 @@ slint::slint! {
     export component TrayPanel inherits Window {
         title: "Space Net Monitor — Activity";
         preferred-width: 420px;
-        preferred-height: 470px;
+        preferred-height: 520px;
+        min-width: 420px;
+        max-width: 420px;
+        min-height: 520px;
+        max-height: 520px;
         always-on-top: true;
         background: Palette.background;
         in-out property <image> chart_image;
         in-out property <string> bandwidth_text: "▼ 0 B/s   ▲ 0 B/s";
+        in-out property <string> download_rate_text: "0 B/s";
+        in-out property <string> upload_rate_text: "0 B/s";
         in-out property <string> status_text: "";
         in-out property <bool> dark_theme: true;
         in-out property <[SimpleRow]> top_rows: [];
@@ -1744,51 +2158,135 @@ slint::slint! {
         }
 
         VerticalLayout {
-            padding: 12px;
-            spacing: 9px;
+            padding: 13px;
+            spacing: 10px;
+
             HorizontalLayout {
-                Text { text: "Network activity"; color: Palette.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Open"; width: 68px; clicked => { root.open_main(); } }
-                Button { text: "Quit"; width: 62px; clicked => { root.quit_app(); } }
-            }
-            Text { text: root.bandwidth_text; color: #4c8dff; font-size: 13px; font-weight: 700; }
-            Panel {
-                height: 150px;
+                height: 42px;
+                spacing: 10px;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: #4c8dff.transparentize(0.82);
+                    Rectangle {
+                        width: 13px;
+                        height: 13px;
+                        x: 10.5px;
+                        y: 10.5px;
+                        border-radius: 6.5px;
+                        background: #4c8dff;
+                    }
+                }
                 VerticalLayout {
-                    padding: 8px;
-                    Text { text: "Traffic"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
-                    Image { source: root.chart_image; vertical-stretch: 1; }
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Rectangle { height: 3px; }
+                    Text { text: "Network activity"; color: Palette.foreground; font-size: 16px; font-weight: 700; }
+                    Text { text: root.status_text; color: Palette.foreground.transparentize(0.4); font-size: 10px; overflow: elide; }
                 }
             }
+
+            Panel {
+                height: 190px;
+                VerticalLayout {
+                    padding: 11px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        height: 38px;
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 9px;
+                            background: #4c8dff.transparentize(0.88);
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 1px;
+                                Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                                Text { text: root.download_rate_text; color: #4c8dff; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 9px;
+                            background: #2bc1a3.transparentize(0.88);
+                            VerticalLayout {
+                                padding: 6px;
+                                spacing: 1px;
+                                Text { text: "UPLOAD"; color: #2bc1a3; font-size: 8px; font-weight: 700; horizontal-alignment: center; }
+                                Text { text: root.upload_rate_text; color: #2bc1a3; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 8px;
+                        clip: true;
+                        background: Palette.background.transparentize(0.35);
+                        Image { source: root.chart_image; width: parent.width; height: parent.height; image-fit: fill; }
+                    }
+                }
+            }
+
             Panel {
                 vertical-stretch: 1;
                 VerticalLayout {
-                    padding: 8px;
-                    spacing: 3px;
-                    Text { text: "Most active apps"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
-                    for row in root.top_rows: HorizontalLayout {
+                    padding: 10px;
+                    spacing: 5px;
+                    HorizontalLayout {
                         height: 22px;
-                        Text { text: row.name; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: row.count; color: Palette.foreground; font-size: 11px; horizontal-alignment: right; }
+                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "connections"; color: Palette.foreground.transparentize(0.45); font-size: 9px; vertical-alignment: center; }
+                    }
+                    for row in root.top_rows: HorizontalLayout {
+                        height: 24px;
+                        spacing: 8px;
+                        Rectangle {
+                            width: 5px;
+                            height: 5px;
+                            y: 9px;
+                            border-radius: 2.5px;
+                            background: #4c8dff;
+                        }
+                        Text { text: row.name; color: Palette.foreground; font-size: 11px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                        Text { text: row.count; color: Palette.foreground.transparentize(0.28); font-size: 11px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    if root.top_rows.length == 0: Text {
+                        text: "No active applications yet.";
+                        color: Palette.foreground.transparentize(0.42);
+                        font-size: 10px;
                     }
                 }
             }
+
             Panel {
-                height: 105px;
+                height: 104px;
                 VerticalLayout {
-                    padding: 8px;
-                    spacing: 3px;
-                    Text { text: "Recent alerts"; color: Palette.foreground; font-size: 11px; font-weight: 700; }
+                    padding: 10px;
+                    spacing: 4px;
+                    Text { text: "Recent events"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
                     for row in root.event_rows: Text {
                         text: row.time + "  " + row.text;
-                        color: Palette.foreground;
+                        color: Palette.foreground.transparentize(0.18);
                         font-size: 10px;
                         overflow: elide;
                     }
+                    if root.event_rows.length == 0: Text {
+                        text: "No alerts or lifecycle events yet.";
+                        color: Palette.foreground.transparentize(0.42);
+                        font-size: 10px;
+                    }
                 }
             }
-            Text { text: root.status_text; color: Palette.foreground.transparentize(0.25); font-size: 10px; }
+
+            HorizontalLayout {
+                height: 31px;
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                ToolbarButton { text: "Open monitor"; prominent: true; clicked => { root.open_main(); } }
+                ToolbarButton { text: "Quit"; clicked => { root.quit_app(); } }
+            }
         }
     }
 

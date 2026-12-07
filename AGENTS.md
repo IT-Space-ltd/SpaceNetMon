@@ -19,6 +19,9 @@
 - `src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
 - `src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
 - `src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
+- `src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata, anomalies
+- `src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
+- `src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
 - `src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
 - `src/security.rs` — indicator parsing and matching
 - `src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
@@ -30,9 +33,9 @@
 
 ## Important behavior boundaries
 
-- Unprivileged socket-table monitoring cannot provide exact per-process byte volumes. Do not present estimates as exact.
-- Reverse DNS is forward-confirmed and TTL-cached. Exact passive-DNS correlation requires capture mode.
-- Zoom filtering uses observed socket lifetimes until packet capture provides true activity attribution.
+- Packet capture is optional and user-enabled. Unprivileged socket-table monitoring cannot provide exact per-process byte volumes; do not present estimates as exact.
+- Reverse DNS is forward-confirmed and TTL-cached. Capture adds passive-DNS and exact TLS SNI/HTTP-host correlation.
+- Zoom filtering uses capture-minute activity when available and otherwise observed socket lifetimes.
 - GeoIP/ASN enrichment must remain offline; never send endpoint addresses to a lookup service.
 - Threat feeds are downloaded as indicator lists only; local connection data must never be uploaded.
 
