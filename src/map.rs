@@ -115,33 +115,61 @@ pub fn country_centroid(code: &str) -> Option<(f64, f64)> {
     centroids.get(code).copied()
 }
 
-pub fn render_map(dark: bool, endpoints: &[MapEndpoint], home: Option<(f64, f64)>, view: &MapViewport) -> Image {
+fn render_base_map(dark: bool, view: &MapViewport) -> SharedPixelBuffer<Rgba8Pixel> {
+    // Static geography (ocean, grid, landmasses) is expensive to rasterize
+    // from 50m polygon data, so it is cached and reused; endpoints and arcs
+    // are cheap per-frame overlays on top of the cached base.
+    static CACHE: OnceLock<std::sync::Mutex<Option<(bool, f64, f64, f64, SharedPixelBuffer<Rgba8Pixel>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    {
+        let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_dark, zoom, clat, clon, buffer)) = guard.as_ref() {
+            if *cached_dark == dark && (*zoom - view.zoom).abs() < f64::EPSILON && (*clat - view.center_lat).abs() < f64::EPSILON && (*clon - view.center_lon).abs() < f64::EPSILON {
+                return buffer.clone();
+            }
+        }
+    }
+
     let width = MAP_WIDTH as usize;
     let height = MAP_HEIGHT as usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(MAP_WIDTH, MAP_HEIGHT);
-    let pixels = buffer.make_mut_slice();
-    let _ = dark; let ocean = (11, 22, 38, 255);
-    for pixel in pixels.iter_mut() {
-        *pixel = Rgba8Pixel { r: ocean.0, g: ocean.1, b: ocean.2, a: ocean.3 };
-    }
+    {
+        let pixels = buffer.make_mut_slice();
+        let _ = dark;
+        let ocean = (11, 22, 38, 255);
+        for pixel in pixels.iter_mut() {
+            *pixel = Rgba8Pixel { r: ocean.0, g: ocean.1, b: ocean.2, a: ocean.3 };
+        }
 
-    let grid = (140, 170, 205, 14);
-    for index in 1..6 {
-        draw_hline(pixels, width, height, height * index / 6, grid);
-    }
-    for index in 1..12 {
-        draw_vline(pixels, width, height, width * index / 12, grid);
-    }
+        let grid = (140, 170, 205, 14);
+        for index in 1..6 {
+            draw_hline(pixels, width, height, height * index / 6, grid);
+        }
+        for index in 1..12 {
+            draw_vline(pixels, width, height, width * index / 12, grid);
+        }
 
-    let land = (52, 74, 84, 250);
-    let coast = (96, 128, 146, 150);
-    for ring in land_polygons() {
-        let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height, view)).collect::<Vec<_>>();
-        fill_polygon(pixels, width, height, &projected, land);
-        for segment in projected.windows(2) {
-            draw_line(pixels, width, height, segment[0], segment[1], coast);
+        let land = (52, 74, 84, 250);
+        let coast = (96, 128, 146, 150);
+        for ring in land_polygons() {
+            let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height, view)).collect::<Vec<_>>();
+            fill_polygon(pixels, width, height, &projected, land);
+            for segment in projected.windows(2) {
+                draw_line(pixels, width, height, segment[0], segment[1], coast);
+            }
         }
     }
+
+    let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some((dark, view.zoom, view.center_lat, view.center_lon, buffer.clone()));
+    buffer
+}
+
+pub fn render_map(dark: bool, endpoints: &[MapEndpoint], home: Option<(f64, f64)>, view: &MapViewport) -> Image {
+    let width = MAP_WIDTH as usize;
+    let height = MAP_HEIGHT as usize;
+    let mut buffer = render_base_map(dark, view);
+    let pixels = buffer.make_mut_slice();
 
     // Directional arcs from home to each endpoint: green for outgoing
     // connections, blue for incoming, drawn beneath the endpoint dots.

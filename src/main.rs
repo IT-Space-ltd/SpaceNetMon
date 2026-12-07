@@ -78,6 +78,7 @@ struct AppState {
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
+    last_render_signature: u64,
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -120,6 +121,7 @@ impl AppState {
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
+            last_render_signature: 0,
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -1332,7 +1334,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 app.set_bandwidth_text(format!("▼ {}   ▲ {}", fmt_rate(snapshot.rx_rate), fmt_rate(snapshot.tx_rate)).into());
                 app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
                 app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
-                render(&app, &mut state, &db, &tray, &panel);
+                render_if_changed(&app, &mut state, &db, &tray, &panel);
             }
         }
     });
@@ -2198,8 +2200,49 @@ fn interface_selection_text(raw: &str) -> String {
     }
 }
 
+fn render_signature(state: &AppState) -> u64 {
+    // Cheap structural hash of everything that can affect the rendered frame.
+    // Rates are quantized so sub-pixel jitter does not force repaints.
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for conn in state.rows.values() {
+        conn.key.hash(&mut hasher);
+        conn.state.hash(&mut hasher);
+        conn.remote_host.hash(&mut hasher);
+    }
+    if let Some(sample) = state.history.back() {
+        ((sample.rx / 64.0) as u64).hash(&mut hasher);
+        ((sample.tx / 64.0) as u64).hash(&mut hasher);
+    }
+    state.filter.hash(&mut hasher);
+    state.group_index.hash(&mut hasher);
+    state.sort_index.hash(&mut hasher);
+    state.interfaces.len().hash(&mut hasher);
+    state.lan_devices.len().hash(&mut hasher);
+    state.geo.country_available().hash(&mut hasher);
+    state.geo.asn_available().hash(&mut hasher);
+    state.selected_conn_key.hash(&mut hasher);
+    state.selected_app.hash(&mut hasher);
+    state.selected_map_country.hash(&mut hasher);
+    state.selected_overview.hash(&mut hasher);
+    state.collapsed_apps.len().hash(&mut hasher);
+    state.expanded_apps.len().hash(&mut hasher);
+    state.zoom_range.is_some().hash(&mut hasher);
+    hasher.finish()
+}
+
+fn render_if_changed(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
+    let signature = render_signature(state);
+    if signature == state.last_render_signature {
+        return;
+    }
+    state.last_render_signature = signature;
+    render(app, state, db, tray, panel);
+}
+
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
     apply_pending_selection(state);
+    state.last_render_signature = render_signature(state);
     let favorites = db.favorites();
     let blacklists = db.blacklists();
     let query = state.filter.trim().to_lowercase();
