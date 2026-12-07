@@ -12,6 +12,50 @@ pub struct MapEndpoint {
     pub count: usize,
     pub malicious: bool,
     pub selected: bool,
+    pub incoming: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct MapViewport {
+    pub zoom: f64,
+    pub center_lat: f64,
+    pub center_lon: f64,
+}
+
+impl Default for MapViewport {
+    fn default() -> Self {
+        Self { zoom: 1.0, center_lat: 20.0, center_lon: 0.0 }
+    }
+}
+
+fn viewport_transform(x: f64, y: f64, width: usize, height: usize, view: &MapViewport) -> (f64, f64) {
+    // Scale projected coordinates around the viewport center point.
+    let (cx, cy) = project_raw(view.center_lat, view.center_lon, width, height);
+    let zx = width as f64 / 2.0 + (x - cx) * view.zoom;
+    let zy = height as f64 / 2.0 + (y - cy) * view.zoom;
+    (zx, zy)
+}
+
+pub fn screen_to_geo(nx: f64, ny: f64, view: &MapViewport) -> (f64, f64) {
+    // Inverse of projection+viewport for click hit-testing, normalized coords.
+    let width = MAP_WIDTH as usize;
+    let height = MAP_HEIGHT as usize;
+    let x = nx * (width as f64 - 1.0);
+    let y = ny * (height as f64 - 1.0);
+    let (cx, cy) = project_raw(view.center_lat, view.center_lon, width, height);
+    let bx = cx + (x - width as f64 / 2.0) / view.zoom;
+    let by = cy + (y - height as f64 / 2.0) / view.zoom;
+    let lon = bx / (width as f64 - 1.0) * 360.0 - 180.0;
+    let lat = 90.0 - by / (height as f64 - 1.0) * 180.0;
+    (lat.clamp(-89.0, 89.0), lon.clamp(-180.0, 180.0))
+}
+
+pub fn geo_to_screen(lat: f64, lon: f64, view: &MapViewport) -> (f64, f64) {
+    // Normalized screen position of a geographic point under the viewport.
+    let width = MAP_WIDTH as usize;
+    let height = MAP_HEIGHT as usize;
+    let (x, y) = project(lat, lon, width, height, view);
+    (x / (width as f64 - 1.0), y / (height as f64 - 1.0))
 }
 
 type Ring = Vec<(f64, f64)>;
@@ -71,7 +115,7 @@ pub fn country_centroid(code: &str) -> Option<(f64, f64)> {
     centroids.get(code).copied()
 }
 
-pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64)>) -> Image {
+pub fn render_map(dark: bool, endpoints: &[MapEndpoint], home: Option<(f64, f64)>, view: &MapViewport) -> Image {
     let width = MAP_WIDTH as usize;
     let height = MAP_HEIGHT as usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(MAP_WIDTH, MAP_HEIGHT);
@@ -92,15 +136,31 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
     let land = (52, 74, 84, 250);
     let coast = (96, 128, 146, 150);
     for ring in land_polygons() {
-        let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height)).collect::<Vec<_>>();
+        let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height, view)).collect::<Vec<_>>();
         fill_polygon(pixels, width, height, &projected, land);
         for segment in projected.windows(2) {
             draw_line(pixels, width, height, segment[0], segment[1], coast);
         }
     }
 
+    // Directional arcs from home to each endpoint: green for outgoing
+    // connections, blue for incoming, drawn beneath the endpoint dots.
+    if let Some((home_lat, home_lon)) = home {
+        let (hx, hy) = project(home_lat, home_lon, width, height, view);
+        for endpoint in endpoints {
+            let (ex, ey) = project(endpoint.lat, endpoint.lon, width, height, view);
+            let color = if endpoint.incoming { (92, 164, 255, 95) } else { (43, 193, 163, 95) };
+            let strong = if endpoint.incoming { (92, 164, 255, 170) } else { (43, 193, 163, 170) };
+            draw_arc(pixels, width, height, (hx, hy), (ex, ey), if endpoint.selected { strong } else { color });
+        }
+        // Home marker: bright white dot with a soft halo.
+        fill_soft_circle(pixels, width, height, hx, hy, 9.0, (255, 255, 255, 45));
+        fill_soft_circle(pixels, width, height, hx, hy, 4.6, (240, 246, 255, 250));
+        fill_soft_circle(pixels, width, height, hx, hy, 2.2, (92, 164, 255, 255));
+    }
+
     for endpoint in endpoints {
-        let (x, y) = project(endpoint.lat, endpoint.lon, width, height);
+        let (x, y) = project(endpoint.lat, endpoint.lon, width, height, view);
         let halo = if endpoint.selected { 12.0 } else { 8.0 };
         let radius = if endpoint.selected { 5.4 } else { 4.2 };
         fill_soft_circle(pixels, width, height, x, y, halo, (76, 141, 255, if endpoint.selected { 58 } else { 32 }));
@@ -112,10 +172,15 @@ pub fn render_map(dark: bool, endpoints: &[MapEndpoint], _home: Option<(f64, f64
     Image::from_rgba8(buffer)
 }
 
-fn project(lat: f64, lon: f64, width: usize, height: usize) -> (f64, f64) {
+fn project_raw(lat: f64, lon: f64, width: usize, height: usize) -> (f64, f64) {
     let x = (lon + 180.0) / 360.0 * (width as f64 - 1.0);
     let y = (90.0 - lat.clamp(-84.0, 84.0)) / 180.0 * (height as f64 - 1.0);
     (x, y)
+}
+
+fn project(lat: f64, lon: f64, width: usize, height: usize, view: &MapViewport) -> (f64, f64) {
+    let (x, y) = project_raw(lat, lon, width, height);
+    viewport_transform(x, y, width, height, view)
 }
 
 fn blend(pixels: &mut [Rgba8Pixel], width: usize, height: usize, x: i32, y: i32, color: (u8, u8, u8, u8)) {
@@ -158,6 +223,30 @@ fn fill_polygon(pixels: &mut [Rgba8Pixel], width: usize, height: usize, points: 
                 blend(pixels, width, height, x, y, color);
             }
         }
+    }
+}
+
+
+fn draw_arc(pixels: &mut [Rgba8Pixel], width: usize, height: usize, from: (f64, f64), to: (f64, f64), color: (u8, u8, u8, u8)) {
+    // Quadratic bezier bowed upward in screen space, giving readable hop lines.
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let distance = (dx * dx + dy * dy).sqrt();
+    if distance < 2.0 {
+        return;
+    }
+    let lift = (distance * 0.18).min(90.0);
+    let cx = (from.0 + to.0) / 2.0;
+    let cy = (from.1 + to.1) / 2.0 - lift;
+    let steps = (distance / 6.0).ceil().max(12.0) as usize;
+    let mut previous = from;
+    for step in 1..=steps {
+        let t = step as f64 / steps as f64;
+        let mt = 1.0 - t;
+        let x = mt * mt * from.0 + 2.0 * mt * t * cx + t * t * to.0;
+        let y = mt * mt * from.1 + 2.0 * mt * t * cy + t * t * to.1;
+        draw_line(pixels, width, height, previous, (x, y), color);
+        previous = (x, y);
     }
 }
 

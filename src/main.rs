@@ -1841,6 +1841,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
                 count: *count,
                 malicious: *malicious,
                 selected: state.selected_map_country.as_deref() == Some(code.as_str()),
+                incoming: false,
             })
         })
         .collect::<Vec<_>>();
@@ -1873,7 +1874,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
         endpoints.iter().map(|endpoint| format!("{:.3},{:.3},{},{},{}", endpoint.lat, endpoint.lon, endpoint.count, endpoint.malicious, endpoint.selected)).collect::<Vec<_>>().join(";")
     );
     if state.map_key != key || state.map_image.is_none() {
-        state.map_image = Some(crate::map::render_map(dark, &endpoints, home));
+        state.map_image = Some(crate::map::render_map(dark, &endpoints, home, &crate::map::MapViewport::default()));
         state.map_key = key;
     }
     if let Some(image) = state.map_image.clone() {
