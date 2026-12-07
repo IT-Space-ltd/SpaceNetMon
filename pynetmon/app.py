@@ -144,9 +144,9 @@ class App(ctk.CTk):
         cards = ctk.CTkFrame(t_over, fg_color="transparent")
         cards.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         cards.columnconfigure((0, 1, 2), weight=1, uniform="c")
-        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (160, 75))
-        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (190, 75))
-        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (150, 75))
+        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (200, 46))
+        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (230, 46))
+        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (170, 46))
 
         # -- connections: hierarchical, icon + label in tree column --
         self.tree = self.make_tree(t_conn, COLS, HEAD, WIDTH, treecol=("App / Connection", 300))
@@ -176,10 +176,15 @@ class App(ctk.CTk):
         card = ctk.CTkFrame(parent, corner_radius=10)
         card.grid(row=0, column=col, sticky="nsew", padx=4)
         ctk.CTkLabel(card, text=title, font=("", 12, "bold"), anchor="w").pack(fill="x", padx=12, pady=(8, 2))
-        tree = ttk.Treeview(card, columns=cols, show="headings", height=9, selectmode="browse")
+        tree = ttk.Treeview(card, columns=cols, show="headings", height=9,
+                            selectmode="browse", style="Mini.Treeview")
         for i, (c, h, w) in enumerate(zip(cols, heads, widths)):
-            tree.heading(c, text=h, anchor="w")
-            tree.column(c, width=w, anchor="w", stretch=(i == 0))
+            if i == 0:
+                tree.heading(c, text=h, anchor="w")
+                tree.column(c, width=w, anchor="w", stretch=True)
+            else:
+                tree.heading(c, text=h, anchor="e")
+                tree.column(c, width=w, anchor="e", stretch=False)
         tree.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         return tree
 
@@ -200,6 +205,9 @@ class App(ctk.CTk):
         style.map("Treeview", background=[("selected", p["accent"])],
                   foreground=[("selected", "#ffffff")])
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure("Mini.Treeview", background=p["panel"], fieldbackground=p["panel"],
+                        foreground=p["text"], rowheight=21, borderwidth=0, font=("", 11))
+        style.configure("Mini.Treeview.Heading", font=("", 10, "bold"), padding=(4, 4))
 
     def make_tree(self, parent, cols, heads, widths, treecol=None):
         show = "tree headings" if treecol else "headings"
@@ -490,14 +498,17 @@ class App(ctk.CTk):
         name = self.svcdb.lookup(port, proto)[0]
         return f"{name} ({port})" if name else str(port)
 
-    def fill_mini(self, tree, rows):
+    def fill_mini(self, tree, rows, maxlen=38):
+        def ellipsize(row):
+            return tuple((str(v)[:maxlen - 1] + "…") if len(str(v)) > maxlen else str(v)
+                         for v in row)
+        new = [ellipsize(r) for r in rows]
         existing = tree.get_children()
         cur = [tuple(map(str, tree.item(k, "values"))) for k in existing]
-        new = [tuple(map(str, r)) for r in rows]
         if cur == new:
             return
         tree.delete(*existing)
-        for r in rows:
+        for r in new:
             tree.insert("", "end", values=r)
 
     def icon_for(self, app, exe=None):
