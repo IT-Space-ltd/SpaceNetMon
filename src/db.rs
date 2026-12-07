@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS blacklists (
     value TEXT NOT NULL,
     source TEXT DEFAULT 'user',
     enabled INTEGER DEFAULT 1,
+    usage_count INTEGER DEFAULT 0,
+    last_used INTEGER DEFAULT 0,
     created INTEGER DEFAULT (strftime('%s','now')),
     UNIQUE(kind, value, source));
 CREATE TABLE IF NOT EXISTS traffic_samples (
@@ -83,6 +85,8 @@ impl Db {
         conn.pragma_update(None, "cache_size", -512)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        let _ = conn.execute("ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0", []);
+        let _ = conn.execute("ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0", []);
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -209,7 +213,7 @@ impl Db {
 
     pub fn blacklists(&self) -> Vec<BlacklistEntry> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id,kind,value,source,enabled FROM blacklists ORDER BY kind,value") {
+        let mut stmt = match conn.prepare("SELECT id,kind,value,source,enabled,usage_count,last_used FROM blacklists ORDER BY kind,value") {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -220,6 +224,8 @@ impl Db {
                 value: r.get(2)?,
                 source: r.get(3)?,
                 enabled: r.get::<_, i64>(4)? != 0,
+                usage_count: r.get(5)?,
+                last_used: r.get(6)?,
             })
         })
         .map(|rows| rows.flatten().collect())
@@ -243,6 +249,55 @@ impl Db {
 
     pub fn delete_blacklist(&self, id: i64) {
         let _ = self.lock().execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+    }
+
+    pub fn set_blacklist_enabled(&self, id: i64, enabled: bool) {
+        let _ = self.lock().execute("UPDATE blacklists SET enabled=?2 WHERE id=?1", params![id, if enabled { 1 } else { 0 }]);
+    }
+
+    pub fn record_blacklist_use(&self, id: i64) {
+        let _ = self.lock().execute(
+            "UPDATE blacklists SET usage_count=usage_count+1,last_used=?2 WHERE id=?1",
+            params![id, now()],
+        );
+    }
+
+    pub fn blacklist_url_sources(&self) -> Vec<String> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT DISTINCT source FROM blacklists WHERE source LIKE 'http%' ORDER BY source") {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| row.get::<_, String>(0))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn replace_blacklist_source(&self, entries: &[(String, String)], source: &str) -> usize {
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return 0 };
+        let wanted = entries.iter().cloned().collect::<std::collections::HashSet<_>>();
+        for (kind, value) in entries {
+            let _ = tx.execute(
+                "INSERT INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)
+                 ON CONFLICT(kind,value,source) DO UPDATE SET enabled=1",
+                params![kind, value, source],
+            );
+        }
+        let existing = tx
+            .prepare("SELECT id,kind,value FROM blacklists WHERE source=?1")
+            .and_then(|mut stmt| {
+                let rows = stmt.query_map(params![source], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
+                Ok(rows.flatten().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        for (id, kind, value) in existing {
+            if !wanted.contains(&(kind, value)) {
+                let _ = tx.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+            }
+        }
+        let _ = tx.commit();
+        wanted.len()
     }
 
     pub fn record_traffic_sample(&self, ts: i64, rx: f64, tx: f64, retention_secs: i64) {
@@ -338,6 +393,12 @@ impl Db {
         let conn = self.lock();
         let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
         let _ = conn.execute("DELETE FROM connection_activity WHERE last_seen < ?1", params![cutoff]);
+        let event_cutoff = now().saturating_sub(30 * 24 * 60 * 60);
+        let _ = conn.execute("DELETE FROM events WHERE ts < ?1", params![event_cutoff]);
+        let _ = conn.execute(
+            "DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT 10000)",
+            [],
+        );
     }
 
     pub fn clear_history(&self) {

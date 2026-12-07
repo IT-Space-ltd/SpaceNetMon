@@ -79,7 +79,7 @@ fn parse_ip_port(value: &str) -> Option<(String, u16)> {
     host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip.to_string(), port)))
 }
 
-pub fn blacklist_match(conn: &Connection, entries: &[BlacklistEntry]) -> Option<String> {
+pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry]) -> Option<&'a BlacklistEntry> {
     let host = normalize_domain(&conn.remote_host);
     let ip = conn.remote_ip.parse::<IpAddr>().ok();
     for entry in entries.iter().filter(|entry| entry.enabled) {
@@ -106,10 +106,14 @@ pub fn blacklist_match(conn: &Connection, entries: &[BlacklistEntry]) -> Option<
             _ => false,
         };
         if matched {
-            return Some(format!("{} {} ({})", entry.kind, entry.value, entry.source));
+            return Some(entry);
         }
     }
     None
+}
+
+pub fn blacklist_match(conn: &Connection, entries: &[BlacklistEntry]) -> Option<String> {
+    blacklist_match_entry(conn, entries).map(|entry| format!("{} {} ({})", entry.kind, entry.value, entry.source))
 }
 
 fn normalize_domain(value: &str) -> String {

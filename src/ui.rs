@@ -65,6 +65,8 @@ slint::slint! {
         value: string,
         source: string,
         enabled: bool,
+        usage: string,
+        last_used: string,
     }
 
     export struct NetworkRow {
@@ -458,7 +460,7 @@ slint::slint! {
         in property <image> icon;
         in property <bool> selected;
         callback clicked();
-        horizontal-stretch: 1;
+        width: max(76px, content.preferred-width);
         border-radius: 8px;
         background: root.selected ? Palette.accent-background.transparentize(0.78) : touch.has-hover ? Palette.foreground.transparentize(0.94) : transparent;
         border-width: root.selected ? 1px : 0px;
@@ -468,9 +470,9 @@ slint::slint! {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
-        HorizontalLayout {
+        content := HorizontalLayout {
             padding-left: 8px;
-            padding-right: 6px;
+            padding-right: 8px;
             spacing: 6px;
             Rectangle {
                 width: 20px;
@@ -489,8 +491,6 @@ slint::slint! {
                 font-size: 11px;
                 font-weight: root.selected ? 700 : 500;
                 vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
             }
         }
     }
@@ -499,8 +499,8 @@ slint::slint! {
         title: "Space Net Monitor";
         preferred-width: 1180px;
         preferred-height: 720px;
-        min-width: 900px;
-        min-height: 560px;
+        min-width: 480px;
+        min-height: 340px;
         background: Palette.background;
 
         in-out property <string> filter_text: "";
@@ -523,6 +523,7 @@ slint::slint! {
         in-out property <string> zoom_text: "";
         in-out property <string> stats_scope_text: "Current socket snapshot";
         in-out property <string> chart_totals_text: "";
+        in-out property <string> chart_hover_text: "";
         in-out property <string> status_text: "Starting…";
         in-out property <string> bandwidth_text: "▼ 0 B/s   ▲ 0 B/s";
         in-out property <string> download_text: "▼ 0 B/s";
@@ -546,10 +547,12 @@ slint::slint! {
         in-out property <[BlacklistRow]> blacklist_rows: [];
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
+        in-out property <[NetworkRow]> lan_device_rows: [];
         in-out property <string> blacklist_url_text: "";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
+        in-out property <int> security_update_index: 2;
         in-out property <string> geo_country_status: "Not installed";
         in-out property <string> geo_asn_status: "Not installed";
         in-out property <string> geo_coverage: "0%";
@@ -575,6 +578,7 @@ slint::slint! {
         callback chart_drag_start(float);
         callback chart_drag_update(float);
         callback chart_drag_end(float);
+        callback chart_hover(float);
         callback chart_reset_zoom();
         callback hide_to_tray();
         callback quit_requested();
@@ -586,6 +590,7 @@ slint::slint! {
         callback overview_action(int, string, string);
         callback favorite_delete(int);
         callback blacklist_delete(int);
+        callback blacklist_toggle(int);
         callback import_blacklist_file();
         callback import_blacklist_url();
         callback download_geoip();
@@ -594,15 +599,20 @@ slint::slint! {
         callback refresh_ui();
         callback help_requested();
         callback load_recommended_security();
+        callback security_update_selected(int);
+        callback update_blacklists_now();
         callback history_selected(int);
         callback export_history();
         callback import_history();
         callback clear_history();
+        callback export_csv_report();
         callback home_location_changed(string);
         callback notify_favorites_changed(bool);
         callback notify_malware_changed(bool);
         callback notify_blacklist_changed(bool);
         callback interface_row_clicked(int);
+        callback interface_select_all();
+        callback interface_select_none();
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
@@ -612,7 +622,12 @@ slint::slint! {
             padding: 10px;
             spacing: 8px;
 
+            ScrollView {
+                height: 34px;
+                horizontal-stretch: 1;
+                content-width: max(1120px, root.width - 20px);
             HorizontalLayout {
+                width: max(1120px, root.width - 20px);
                 height: 34px;
                 spacing: 7px;
                 Rectangle {
@@ -638,7 +653,7 @@ slint::slint! {
                 LineEdit {
                     width: 238px;
                     height: 30px;
-                    placeholder-text: "Filter app / host / port…";
+                    placeholder-text: "Filter or app:name host:domain port:443…";
                     text <=> root.filter_text;
                     edited(text) => { root.filter_changed(text); }
                 }
@@ -708,14 +723,20 @@ slint::slint! {
                 }
             }
 
+            }
             VerticalLayout {
                 vertical-stretch: 1;
                 spacing: 0px;
 
+                ScrollView {
+                    height: 42px;
+                    horizontal-stretch: 1;
+                    content-width: max(tab_buttons.preferred-width + 8px, root.width - 20px);
                 Rectangle {
+                    width: max(tab_buttons.preferred-width + 8px, root.width - 20px);
                     height: 42px;
                     background: Palette.alternate-background.transparentize(0.32);
-                    HorizontalLayout {
+                    tab_buttons := HorizontalLayout {
                         padding: 4px;
                         spacing: 3px;
                         IconTabButton {
@@ -768,9 +789,20 @@ slint::slint! {
                         }
                     }
                 }
+
+                }
                 Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
-                VerticalLayout {
+                ScrollView {
                     vertical-stretch: 1;
+                    horizontal-stretch: 1;
+                    content-width: max(980px, root.width - 20px);
+                    content-height: max(470px, root.height - 136px);
+                    Rectangle {
+                        width: max(980px, root.width - 20px);
+                        height: max(470px, root.height - 136px);
+                VerticalLayout {
+                    width: parent.width;
+                    height: parent.height;
                     if root.current_tab == 0:                     VerticalLayout {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
@@ -793,6 +825,7 @@ slint::slint! {
                                     Text { text: root.upload_text; color: #2bc1a3; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { width: 7px; }
                                     Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; }
+                                    if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: Palette.accent-background; font-size: 10px; font-weight: 700; vertical-alignment: center; }
                                     if root.zoom_active: Button {
                                         text: "Reset zoom";
                                         height: 25px;
@@ -846,6 +879,8 @@ slint::slint! {
                                                 moved => {
                                                     if (self.pressed) {
                                                         root.chart_drag_update(self.mouse-x / self.width);
+                                                    } else {
+                                                        root.chart_hover(self.mouse-x / self.width);
                                                     }
                                                 }
                                             }
@@ -1178,7 +1213,13 @@ slint::slint! {
                             VerticalLayout {
                                 padding: 9px;
                                 spacing: 4px;
-                                Text { text: "Local network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                HorizontalLayout {
+                                    height: 24px;
+                                    Text { text: "Local network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Button { text: "All"; width: 48px; height: 23px; clicked => { root.interface_select_all(); } }
+                                    Button { text: "None"; width: 54px; height: 23px; clicked => { root.interface_select_none(); } }
+                                }
                                 HorizontalLayout {
                                     height: 20px;
                                     padding-left: 6px;
@@ -1237,6 +1278,47 @@ slint::slint! {
                                 if root.lan_rows.length == 0: Text {
                                     height: 22px;
                                     text: "No private or link-local remote endpoints are currently active.";
+                                    color: Palette.foreground.transparentize(0.42);
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Panel {
+                            height: 104px;
+                            VerticalLayout {
+                                padding: 9px;
+                                spacing: 4px;
+                                Text { text: "LAN neighbor table"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                HorizontalLayout {
+                                    height: 20px;
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 8px;
+                                    HeaderText { text: "IP / name"; width: 170px; }
+                                    HeaderText { text: "MAC"; width: 135px; }
+                                    HeaderText { text: "Interface"; width: 105px; }
+                                    HeaderText { text: "State"; horizontal-stretch: 1; }
+                                }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for row in root.lan_device_rows: Rectangle {
+                                        height: 23px;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 8px;
+                                            RowText { text: row.name; width: 170px; }
+                                            RowText { text: row.mac; width: 135px; color: Palette.foreground.transparentize(0.3); }
+                                            RowText { text: row.mtu; width: 105px; }
+                                            RowText { text: row.speed; horizontal-stretch: 1; color: Palette.foreground.transparentize(0.3); }
+                                        }
+                                    }
+                                }
+                                if root.lan_device_rows.length == 0: Text {
+                                    height: 20px;
+                                    text: "No neighbor entries are currently available from the operating system.";
                                     color: Palette.foreground.transparentize(0.42);
                                     font-size: 10px;
                                     vertical-alignment: center;
@@ -1308,7 +1390,7 @@ slint::slint! {
                         }
 
                         Panel {
-                            height: 132px;
+                            height: 176px;
                             VerticalLayout {
                                 padding: 11px;
                                 spacing: 7px;
@@ -1330,6 +1412,24 @@ slint::slint! {
                                     Button { text: "Import file"; width: 92px; clicked => { root.import_blacklist_file(); } }
                                     Button { text: "Recommended"; width: 104px; clicked => { root.load_recommended_security(); } }
                                 }
+                                HorizontalLayout {
+                                    spacing: 7px;
+                                    Text { text: "Automatic updates"; color: Palette.foreground; font-size: 11px; vertical-alignment: center; }
+                                    ComboBox {
+                                        width: 100px;
+                                        model: ["Off", "Hourly", "Daily", "Weekly"];
+                                        current-index <=> root.security_update_index;
+                                        selected(_) => { root.security_update_selected(self.current-index); }
+                                    }
+                                    Button { text: "Update URL lists now"; width: 150px; clicked => { root.update_blacklists_now(); } }
+                                    Text {
+                                        text: "Refreshing a URL replaces its previous entries after a successful download.";
+                                        color: Palette.foreground.transparentize(0.38);
+                                        font-size: 9px;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
                             }
                         }
 
@@ -1345,8 +1445,10 @@ slint::slint! {
                                     spacing: 8px;
                                     HeaderText { text: "Type"; width: 78px; }
                                     HeaderText { text: "Indicator"; horizontal-stretch: 1; }
-                                    HeaderText { text: "Source"; width: 180px; }
-                                    HeaderText { text: ""; width: 78px; }
+                                    HeaderText { text: "Source"; width: 140px; }
+                                    HeaderText { text: "Used"; width: 48px; }
+                                    HeaderText { text: "Last used"; width: 128px; }
+                                    HeaderText { text: ""; width: 142px; }
                                 }
                                 Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
                                 ListView {
@@ -1355,14 +1457,18 @@ slint::slint! {
                                         height: 30px;
                                         border-radius: 5px;
                                         background: transparent;
+                                        opacity: row.enabled ? 1.0 : 0.48;
                                         HorizontalLayout {
                                             padding-left: 8px;
                                             padding-right: 8px;
                                             spacing: 8px;
                                             RowText { text: row.kind; width: 78px; color: #f2555a; }
                                             RowText { text: row.value; horizontal-stretch: 1; }
-                                            RowText { text: row.source; width: 180px; color: Palette.foreground.transparentize(0.32); }
-                                            Button { text: "Remove"; width: 78px; clicked => { root.blacklist_delete(row.id); } }
+                                            RowText { text: row.source; width: 140px; color: Palette.foreground.transparentize(0.32); }
+                                            RowText { text: row.usage; width: 48px; color: Palette.foreground.transparentize(0.22); }
+                                            RowText { text: row.last_used; width: 128px; color: Palette.foreground.transparentize(0.32); }
+                                            Button { text: row.enabled ? "Disable" : "Enable"; width: 66px; clicked => { root.blacklist_toggle(row.id); } }
+                                            Button { text: "Remove"; width: 70px; clicked => { root.blacklist_delete(row.id); } }
                                         }
                                     }
                                 }
@@ -1405,7 +1511,7 @@ slint::slint! {
                         }
                         Text {
                             height: 22px;
-                            text: "Alerts, imports, GeoIP updates, and lifecycle messages appear here. A clean first run may legitimately have no alerts yet.";
+                            text: "Live connection starts appear first, followed by alerts, imports, GeoIP updates, and lifecycle messages. The live log is memory-only; alert and settings events are stored locally.";
                             color: Palette.foreground.transparentize(0.38);
                             font-size: 10px;
                             vertical-alignment: center;
@@ -1493,7 +1599,7 @@ slint::slint! {
                                         Rectangle { horizontal-stretch: 1; }
                                     }
                                     Text {
-                                        text: "Click an interface row in Intelligence to monitor only that adapter; click it again to return to all interfaces. Connection sockets are system-wide, while bandwidth charts use the selected adapter.";
+                                        text: "Click interface rows in Intelligence to toggle them. Use All or None for bulk selection. Connection sockets remain system-wide; bandwidth charts use the union of selected interfaces.";
                                         color: Palette.foreground.transparentize(0.3);
                                         font-size: 10px;
                                         wrap: word-wrap;
@@ -1534,7 +1640,7 @@ slint::slint! {
                                     spacing: 7px;
                                     Text { text: "Import, export, and cleanup"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
                                     Text {
-                                        text: "Exports are JSON files containing traffic-rate samples and connection lifetime records. They are intended for backup, support, and later analysis — not as packet captures.";
+                                        text: "JSON export/import preserves history. CSV report writes traffic, connection, and event files; when chart zoom is active, traffic and connection rows are limited to the selected period.";
                                         color: Palette.foreground.transparentize(0.3);
                                         font-size: 10px;
                                         wrap: word-wrap;
@@ -1543,6 +1649,7 @@ slint::slint! {
                                         spacing: 7px;
                                         Button { text: "Export history"; width: 116px; clicked => { root.export_history(); } }
                                         Button { text: "Import history"; width: 116px; clicked => { root.import_history(); } }
+                                        Button { text: "Export CSV report"; width: 130px; clicked => { root.export_csv_report(); } }
                                         Button { text: "Clear history"; width: 108px; clicked => { root.clear_history(); } }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
@@ -1568,6 +1675,9 @@ slint::slint! {
                 }
             }
 
+
+                    }
+                }
             Rectangle {
                 height: 28px;
                 background: Palette.alternate-background;

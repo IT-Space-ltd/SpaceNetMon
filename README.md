@@ -8,12 +8,12 @@ Space Net Monitor is a local-first, cross-platform network visibility applicatio
 - Hierarchical connection grouping by application, domain, or country
 - Process/executable normalization, helper-parent attribution, application icons, favorites, filtering, and dark/light themes
 - Real-time download/upload chart with drag-to-zoom time filtering
-- Persistent traffic-rate and connection-lifetime history with retention limits, JSON import/export, and cleanup controls
+- Persistent traffic-rate and connection-lifetime history with retention limits, JSON import/export, CSV reports, and cleanup controls
 - Offline GeoIP/ASN enrichment using DB-IP Lite or compatible MMDB databases
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
-- Recommended threat-feed download, custom file/URL import, alert highlighting, notifications, and event log
-- Country-level offline world map using public-domain Natural Earth geometry
-- Tray/quick-activity panel and native desktop notifications
+- Recommended threat feeds, manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories
+- Country-level offline world map, network-interface inventory, multi-interface selection, LAN endpoints, and neighbor-table inventory
+- Tokenized filtering, live connection log, interactive chart hover inspection, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
 
 ## Privacy and accuracy boundary
 

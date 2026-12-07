@@ -18,10 +18,10 @@ use geo::GeoResolver;
 use icons::IconCache;
 use models::{Connection, Favorite, Snapshot};
 use notifier::Notifier;
-use security::{blacklist_match, parse_indicators};
+use security::{blacklist_match, blacklist_match_entry, parse_indicators};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -62,12 +62,14 @@ struct ConnectionActivity {
 struct AppState {
     rows: HashMap<String, Connection>,
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
+    lan_devices: Vec<crate::models::LanDeviceInfo>,
     activity: HashMap<String, ConnectionActivity>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
     known_keys: HashSet<String>,
+    connection_log: VecDeque<(i64, String)>,
     first_pass: bool,
     filter: String,
     history: History,
@@ -91,12 +93,14 @@ impl AppState {
         Self {
             rows: HashMap::new(),
             interfaces: Vec::new(),
+            lan_devices: Vec::new(),
             activity: HashMap::new(),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
             known_keys: HashSet::new(),
+            connection_log: VecDeque::new(),
             first_pass: true,
             filter,
             history: History::new(),
@@ -129,7 +133,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let group_index = db.get_setting("group_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
     let history_index = db.get_setting("history_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
     let sort_index = db.get_setting("sort_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
-    let selected_interface = db.get_setting("interface", "");
+    let selected_interface = db.get_setting("interface", "*");
     let interval_ms = match refresh_index {
         0 => 1000,
         1 => 2000,
@@ -168,7 +172,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_favorites(db.get_setting("notify_favorites", "1") != "0");
     app.set_notify_malware(db.get_setting("notify_malware", "1") != "0");
     app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
-    app.set_selected_interface_text(if selected_interface.is_empty() { "All interfaces".into() } else { selected_interface.clone().into() });
+    app.set_security_update_index(db.get_setting("security_update_index", "2").parse::<i32>().unwrap_or(2).clamp(0, 3));
+    app.set_selected_interface_text(interface_selection_text(&selected_interface).into());
     app.invoke_apply_theme();
 
     if let (Ok(width), Ok(height)) = (
@@ -426,6 +431,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_chart_hover({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |position| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some((start, end)) = chart_time_domain(&state) else { return };
+            let span = end.saturating_duration_since(start);
+            let target = start + span.mul_f64(clamp_fraction(position));
+            let Some(sample) = state.history.iter().min_by_key(|sample| {
+                if sample.at > target { sample.at.duration_since(target) } else { target.duration_since(sample.at) }
+            }) else { return };
+            let ago = format_duration(target.elapsed());
+            app.set_chart_hover_text(format!("{} ago  ▼ {}  ▲ {}", ago, fmt_rate(sample.rx), fmt_rate(sample.tx)).into());
         }
     });
 
@@ -705,6 +727,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_blacklist_toggle({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(entry) = db.blacklists().into_iter().find(|entry| entry.id == id as i64) {
+                db.set_blacklist_enabled(id as i64, !entry.enabled);
+                db.log_event("security", &format!("{} indicator {} {}", if entry.enabled { "Disabled" } else { "Enabled" }, entry.kind, entry.value));
+            }
+            let mut state = state.borrow_mut();
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
     app.on_load_recommended_security({
         let weak = app.as_weak();
         let security_tx = security_tx.clone();
@@ -722,6 +761,35 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let _ = tx.send((url.to_string(), result));
                 }
             });
+        }
+    });
+
+    app.on_security_update_selected({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |index| {
+            let index = index.clamp(0, 3);
+            db.set_setting("security_update_index", &index.to_string());
+            if let Some(app) = weak.upgrade() {
+                app.set_security_update_index(index);
+            }
+        }
+    });
+
+    app.on_update_blacklists_now({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let security_tx = security_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let sources = db.blacklist_url_sources();
+            if sources.is_empty() {
+                app.set_status_text("No URL-based indicator lists to update".into());
+                return;
+            }
+            db.set_setting("last_blacklist_update", &now_unix().to_string());
+            let count = start_blacklist_updates(sources, &security_tx);
+            app.set_status_text(format!("Updating {count} threat-indicator URL lists…").into());
         }
     });
 
@@ -793,6 +861,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_export_csv_report({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(directory) = rfd::FileDialog::new().pick_folder() else { return };
+            let zoom = state.borrow().zoom_range;
+            let message = export_csv_report_files(&db, &directory, zoom);
+            db.log_event("settings", &message);
+            app.set_status_text(message.into());
+        }
+    });
+
     app.on_clear_history({
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -846,16 +928,55 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
             let Some(interface) = state.interfaces.get(index as usize).map(|interface| interface.name.clone()) else { return };
-            let current = db.get_setting("interface", "");
-            let selected = if current == interface { String::new() } else { interface.clone() };
-            db.set_setting("interface", &selected);
-            if let Ok(mut control_interface) = control.interface.lock() {
-                *control_interface = selected.clone();
+            let all_names = state.interfaces.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+            let current = db.get_setting("interface", "*");
+            let mut selected = interface_selection_set(&current, &all_names);
+            if selected.contains(&interface) {
+                selected.remove(&interface);
+            } else {
+                selected.insert(interface.clone());
             }
-            let text = if selected.is_empty() { "All interfaces".to_string() } else { selected.clone() };
+            let raw = encode_interface_selection(&selected, all_names.len());
+            db.set_setting("interface", &raw);
+            if let Ok(mut control_interface) = control.interface.lock() {
+                *control_interface = raw.clone();
+            }
+            let text = interface_selection_text(&raw);
             app.set_selected_interface_text(text.clone().into());
-            db.log_event("settings", &format!("Monitored interface set to {text}"));
+            db.log_event("settings", &format!("Monitored interfaces: {text}"));
             render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_interface_select_all({
+        let db = Arc::clone(&db);
+        let control = Arc::clone(&control);
+        let weak = app.as_weak();
+        move || {
+            db.set_setting("interface", "*");
+            if let Ok(mut interface) = control.interface.lock() {
+                *interface = "*".into();
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_selected_interface_text("All interfaces".into());
+                app.invoke_refresh_ui();
+            }
+        }
+    });
+
+    app.on_interface_select_none({
+        let db = Arc::clone(&db);
+        let control = Arc::clone(&control);
+        let weak = app.as_weak();
+        move || {
+            db.set_setting("interface", "<none>");
+            if let Ok(mut interface) = control.interface.lock() {
+                *interface = "<none>".into();
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_selected_interface_text("None".into());
+                app.invoke_refresh_ui();
+            }
         }
     });
 
@@ -890,6 +1011,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
+            maybe_schedule_blacklist_updates(&db, &security_tx);
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
                 geo_results.push(result);
@@ -917,7 +1039,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut state = state.borrow_mut();
                 for (url, result) in security_results {
                     let message = match result {
-                        Ok(text) => import_blacklist_text(&db, &text, &url),
+                        Ok(text) => refresh_blacklist_text(&db, &text, &url),
                         Err(err) => format!("Could not download indicators from {url}: {err}"),
                     };
                     db.log_event("security", &message);
@@ -934,6 +1056,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 update_connection_activity(&mut state, &snapshot.rows);
                 state.rows = snapshot.rows;
                 state.interfaces = snapshot.interfaces;
+                state.lan_devices = snapshot.lan_devices;
                 push_history(&mut state.history, snapshot.rx_rate, snapshot.tx_rate);
                 persist_history_if_due(&mut state, &db);
                 app.set_bandwidth_text(format!("▼ {}   ▲ {}", fmt_rate(snapshot.rx_rate), fmt_rate(snapshot.tx_rate)).into());
@@ -967,6 +1090,92 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.run()?;
     drop(timer);
     Ok(())
+}
+
+
+
+fn instant_to_unix(instant: std::time::Instant) -> i64 {
+    let now_instant = std::time::Instant::now();
+    let now = now_unix();
+    if instant <= now_instant {
+        now.saturating_sub(now_instant.duration_since(instant).as_secs() as i64)
+    } else {
+        now.saturating_add(instant.duration_since(now_instant).as_secs() as i64)
+    }
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn csv_row(values: &[String]) -> String {
+    values.iter().map(|value| csv_escape(value)).collect::<Vec<_>>().join(",")
+}
+
+fn export_csv_report_files(db: &Db, directory: &std::path::Path, zoom_range: Option<(std::time::Instant, std::time::Instant)>) -> String {
+    let retention_secs = history_retention_secs(db);
+    let cutoff = now_unix() - retention_secs;
+    let stamp = now_unix();
+    let zoom_unix = zoom_range.map(|(start, end)| (instant_to_unix(start), instant_to_unix(end)));
+    let suffix = if zoom_unix.is_some() { format!("{stamp}-zoomed") } else { stamp.to_string() };
+    let traffic_path = directory.join(format!("spacenetmon-traffic-{suffix}.csv"));
+    let connections_path = directory.join(format!("spacenetmon-connections-{suffix}.csv"));
+    let events_path = directory.join(format!("spacenetmon-events-{suffix}.csv"));
+
+    let mut traffic = String::from("timestamp,unix_time,download_bytes_per_second,upload_bytes_per_second\n");
+    for sample in db.traffic_samples_since(cutoff).into_iter().filter(|sample| zoom_unix.is_none_or(|(start, end)| sample.ts >= start && sample.ts <= end)) {
+        traffic.push_str(&csv_row(&[
+            format_ts(sample.ts),
+            sample.ts.to_string(),
+            format!("{:.2}", sample.rx),
+            format!("{:.2}", sample.tx),
+        ]));
+        traffic.push('\n');
+    }
+
+    let mut connections = String::from("first_seen,last_seen,duration_seconds,application,executable,pid,protocol,local_ip,local_port,remote_host,remote_ip,remote_port,service,service_category,state,is_local\n");
+    for item in db.connection_activity_since(cutoff).into_iter().filter(|item| zoom_unix.is_none_or(|(start, end)| item.last_seen >= start && item.first_seen <= end)) {
+        let conn = &item.conn;
+        connections.push_str(&csv_row(&[
+            format_ts(item.first_seen),
+            format_ts(item.last_seen),
+            item.last_seen.saturating_sub(item.first_seen).to_string(),
+            conn.app.clone(),
+            conn.exe.clone(),
+            conn.pid.to_string(),
+            conn.proto.clone(),
+            conn.local_ip.clone(),
+            conn.local_port.to_string(),
+            conn.remote_host.clone(),
+            conn.remote_ip.clone(),
+            conn.remote_port.to_string(),
+            conn.service.clone(),
+            conn.service_category.clone(),
+            conn.state.clone(),
+            conn.is_local.to_string(),
+        ]));
+        connections.push('\n');
+    }
+
+    let mut events = String::from("timestamp,unix_time,kind,text\n");
+    for event in db.events(5000) {
+        events.push_str(&csv_row(&[format_ts(event.ts), event.ts.to_string(), event.kind, event.text]));
+        events.push('\n');
+    }
+
+    let write_results = [
+        std::fs::write(&traffic_path, traffic),
+        std::fs::write(&connections_path, connections),
+        std::fs::write(&events_path, events),
+    ];
+    if let Some(err) = write_results.into_iter().find_map(|result| result.err()) {
+        return format!("Could not write CSV report: {err}");
+    }
+    format!("CSV report written to {}", directory.display())
 }
 
 fn persist_window_geometry(app: &AppWindow, db: &Db) {
@@ -1316,6 +1525,60 @@ fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
 }
 
+fn refresh_blacklist_text(db: &Db, text: &str, source: &str) -> String {
+    let entries = parse_indicators(text);
+    if entries.is_empty() {
+        return format!("No supported indicators found in {source}; existing entries were kept");
+    }
+    let parsed = entries.len();
+    let added = db.replace_blacklist_source(&entries, source);
+    format!("Updated {added} indicators from {source} ({parsed} supported entries)")
+}
+
+fn start_blacklist_updates(sources: Vec<String>, security_tx: &crossbeam_channel::Sender<(String, Result<String, String>)>) -> usize {
+    let count = sources.len();
+    if count == 0 {
+        return 0;
+    }
+    let tx = security_tx.clone();
+    std::thread::spawn(move || {
+        for url in sources {
+            let result = ureq::get(&url)
+                .timeout(std::time::Duration::from_secs(25))
+                .call()
+                .map_err(|err| err.to_string())
+                .and_then(|response| response.into_string().map_err(|err| err.to_string()));
+            let _ = tx.send((url, result));
+        }
+    });
+    count
+}
+
+fn blacklist_update_interval(index: i32) -> Option<i64> {
+    match index {
+        1 => Some(60 * 60),
+        2 => Some(24 * 60 * 60),
+        3 => Some(7 * 24 * 60 * 60),
+        _ => None,
+    }
+}
+
+fn maybe_schedule_blacklist_updates(db: &Db, security_tx: &crossbeam_channel::Sender<(String, Result<String, String>)>) {
+    let index = db.get_setting("security_update_index", "2").parse::<i32>().unwrap_or(2);
+    let Some(interval) = blacklist_update_interval(index) else { return };
+    let now = now_unix();
+    let last = db.get_setting("last_blacklist_update", "0").parse::<i64>().unwrap_or(0);
+    if now.saturating_sub(last) < interval {
+        return;
+    }
+    let sources = db.blacklist_url_sources();
+    if sources.is_empty() {
+        return;
+    }
+    db.set_setting("last_blacklist_update", &now.to_string());
+    start_blacklist_updates(sources, security_tx);
+}
+
 fn detect_events(state: &mut AppState, rows: &HashMap<String, Connection>, db: &Db, notifier: &Notifier) {
     let new_keys: Vec<String> = rows.keys().filter(|key| !state.known_keys.contains(*key)).cloned().collect();
     if state.first_pass {
@@ -1327,6 +1590,15 @@ fn detect_events(state: &mut AppState, rows: &HashMap<String, Connection>, db: &
     let blacklists = db.blacklists();
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
+        if !conn.remote_ip.is_empty() {
+            state.connection_log.push_front((
+                now_unix(),
+                format!("{} started {} {}:{} ({}/{})", conn.app, conn.proto, conn.remote_host, conn.remote_port, conn.service, conn.state),
+            ));
+            while state.connection_log.len() > 200 {
+                state.connection_log.pop_back();
+            }
+        }
         let mut hits = Vec::new();
         let mut favorite_hit = false;
         let mut malware_hit = false;
@@ -1343,9 +1615,10 @@ fn detect_events(state: &mut AppState, rows: &HashMap<String, Connection>, db: &
             malware_hit = true;
             hits.push(format!("known {} port {} ({})", conn.service_category, conn.remote_port, conn.service));
         }
-        if let Some(indicator) = blacklist_match(conn, &blacklists) {
+        if let Some(indicator) = blacklist_match_entry(conn, &blacklists) {
             blacklist_hit = true;
-            hits.push(format!("blacklist match: {indicator}"));
+            db.record_blacklist_use(indicator.id);
+            hits.push(format!("blacklist match: {} {} ({})", indicator.kind, indicator.value, indicator.source));
         }
         if !hits.is_empty() {
             let text = format!("{} -> {}:{} — {}", conn.app, conn.remote_host, conn.remote_port, hits.join("; "));
@@ -1370,6 +1643,39 @@ fn is_lan_endpoint(ip: &str) -> bool {
             let first = v6.segments()[0];
             ((first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80) && !v6.is_loopback() && !v6.is_unspecified() && !v6.is_multicast()
         }
+    }
+}
+
+
+fn interface_selection_set(raw: &str, all_names: &[String]) -> HashSet<String> {
+    if raw == "*" {
+        return all_names.iter().cloned().collect();
+    }
+    raw.lines().filter(|line| !line.is_empty()).map(|line| line.to_string()).collect()
+}
+
+fn encode_interface_selection(selected: &HashSet<String>, total_interfaces: usize) -> String {
+    if selected.is_empty() {
+        return "<none>".into();
+    }
+    if total_interfaces > 0 && selected.len() >= total_interfaces {
+        return "*".into();
+    }
+    let mut values = selected.iter().cloned().collect::<Vec<_>>();
+    values.sort();
+    values.join("\n")
+}
+
+fn interface_selection_text(raw: &str) -> String {
+    if raw == "*" {
+        "All interfaces".into()
+    } else if raw == "<none>" {
+        "None".into()
+    } else if raw.is_empty() {
+        "All interfaces".into()
+    } else {
+        let count = raw.lines().filter(|line| !line.is_empty()).count();
+        if count == 1 { raw.lines().next().unwrap_or_default().to_string() } else { format!("{count} interfaces") }
     }
 }
 
@@ -1595,6 +1901,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
             value: entry.value.clone().into(),
             source: entry.source.clone().into(),
             enabled: entry.enabled,
+            usage: if entry.usage_count == 0 { "unused".into() } else { format!("{}×", entry.usage_count).into() },
+            last_used: if entry.last_used == 0 { "never".into() } else { format_ts(entry.last_used).into() },
         })
         .collect::<Vec<_>>();
     set_model(app, blacklist_rows, AppWindow::set_blacklist_rows);
@@ -1615,15 +1923,24 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         }
     }).collect::<Vec<_>>();
     set_model(app, lan_rows, AppWindow::set_lan_rows);
+    let lan_device_rows = state.lan_devices.iter().map(|device| NetworkRow {
+        name: if device.hostname.is_empty() { device.ip.clone().into() } else { format!("{} ({})", device.hostname, device.ip).into() },
+        addresses: "".into(),
+        mac: device.mac.clone().into(),
+        mtu: device.interface.clone().into(),
+        speed: device.state.clone().into(),
+        selected: false,
+    }).collect::<Vec<_>>();
+    set_model(app, lan_device_rows, AppWindow::set_lan_device_rows);
 
-    let selected_interface = db.get_setting("interface", "");
+    let selected_interface = db.get_setting("interface", "*");
     let network_rows = state.interfaces.iter().map(|interface| NetworkRow {
         name: interface.name.clone().into(),
         addresses: if interface.addresses.is_empty() { "no address".into() } else { interface.addresses.clone().into() },
         mac: interface.mac.clone().into(),
         mtu: interface.mtu.to_string().into(),
         speed: interface.speed.clone().into(),
-        selected: !selected_interface.is_empty() && selected_interface == interface.name,
+        selected: collector::interface_is_selected(&selected_interface, &interface.name),
     }).collect::<Vec<_>>();
     set_model(app, network_rows, AppWindow::set_network_rows);
     let live_matches = source_conns.iter().filter(|conn| blacklist_match(conn, &blacklists).is_some()).count();
@@ -1648,15 +1965,21 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     app.set_history_connection_count(connection_count.to_string().into());
     app.set_history_size_text(database_size_text().into());
 
-    let event_rows = db
+    let mut event_rows = state.connection_log.iter().map(|(ts, text)| EventRow {
+        time: format_ts(*ts).into(),
+        kind: "connection".into(),
+        text: text.clone().into(),
+    }).collect::<Vec<_>>();
+    event_rows.extend(db
         .events(300)
         .into_iter()
         .map(|event| EventRow {
             time: format_ts(event.ts).into(),
             kind: event.kind.into(),
             text: event.text.into(),
-        })
-        .collect::<Vec<_>>();
+        }));
+    event_rows.sort_by(|a, b| b.time.cmp(&a.time));
+    event_rows.truncate(350);
     let panel_event_rows = event_rows.iter().take(3).cloned().collect::<Vec<_>>();
     set_model(app, event_rows, AppWindow::set_event_rows);
 
@@ -1793,6 +2116,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row("Rows", "Applications or groups expand into individual sockets. Red means a blacklist or known malware/worm-port match, yellow a favorite, and green a local/private endpoint."),
                 detail_row("Grouping", "Use Group in the toolbar to group by application, registrable domain, or country. Country grouping uses the offline GeoIP database."),
                 detail_row("Time zoom", "Drag on the Overview chart to select a period. This view then shows sockets observed during that period. Reset zoom from the chart header."),
+                detail_row("Search tokens", "Combine plain text with tokens such as app:firefox host:example.com port:443 proto:tcp service:https pid:1234 lan:true. Tokens are ANDed."),
                 detail_section("Actions"),
                 detail_row("Right-click", "Open details, expand/collapse a group, or add the app/host to Favorites."),
             ],
@@ -1842,6 +2166,7 @@ https://phishunt.io/feed.txt"),
                 detail_section("Supported formats"),
                 detail_row("Formats", "One domain per line, hosts-file entries, plain IPv4/IPv6 addresses, CIDR ranges, IP:port pairs, and URLs whose host should be extracted."),
                 detail_row("Matching", "All matching is local. Connection data is never uploaded to the feed provider."),
+                detail_row("Updates", "URL lists can be refreshed manually or automatically hourly, daily, or weekly. A successful refresh replaces that source's previous entries, and usage count/last-used columns show which indicators actually matched."),
                 detail_section("Important"),
                 detail_row("Meaning", "A match is a reason to inspect, not proof that your system is compromised. Review the process, destination, and source before acting."),
             ],
@@ -2037,14 +2362,42 @@ where
 }
 
 fn matches_filter(conn: &Connection, query: &str) -> bool {
-    conn.app.to_lowercase().contains(query)
-        || conn.remote_host.to_lowercase().contains(query)
-        || conn.remote_ip.to_lowercase().contains(query)
-        || conn.remote_port.to_string().contains(query)
-        || conn.local_port.to_string().contains(query)
-        || conn.proto.to_lowercase().contains(query)
-        || conn.state.to_lowercase().contains(query)
-        || conn.service.to_lowercase().contains(query)
+    query.split_whitespace().all(|token| {
+        let token = token.to_lowercase();
+        let Some((field, value)) = token.split_once(':') else {
+            return conn.app.to_lowercase().contains(&token)
+                || conn.remote_host.to_lowercase().contains(&token)
+                || conn.remote_ip.to_lowercase().contains(&token)
+                || conn.remote_port.to_string().contains(&token)
+                || conn.local_port.to_string().contains(&token)
+                || conn.proto.to_lowercase().contains(&token)
+                || conn.state.to_lowercase().contains(&token)
+                || conn.service.to_lowercase().contains(&token)
+                || conn.exe.to_lowercase().contains(&token);
+        };
+        if value.is_empty() {
+            return true;
+        }
+        match field {
+            "app" | "process" => conn.app.to_lowercase().contains(value),
+            "host" | "domain" | "server" => conn.remote_host.to_lowercase().contains(value),
+            "ip" | "address" => conn.remote_ip.contains(value) || conn.local_ip.contains(value),
+            "remote" => conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value),
+            "port" => conn.remote_port.to_string() == value || conn.local_port.to_string() == value,
+            "rport" | "remoteport" => conn.remote_port.to_string() == value,
+            "lport" | "localport" => conn.local_port.to_string() == value,
+            "proto" | "protocol" => conn.proto.to_lowercase() == value,
+            "state" => conn.state.to_lowercase().contains(value),
+            "service" => conn.service.to_lowercase().contains(value),
+            "path" | "exe" | "executable" => conn.exe.to_lowercase().contains(value),
+            "pid" => conn.pid.to_string() == value,
+            "lan" | "local" => matches!(value, "1" | "yes" | "true") == conn.is_local,
+            _ => conn.app.to_lowercase().contains(&token)
+                || conn.remote_host.to_lowercase().contains(&token)
+                || conn.remote_ip.contains(&token)
+                || conn.exe.to_lowercase().contains(&token),
+        }
+    })
 }
 
 fn conn_tone(conn: &Connection, favorites: &[Favorite], blacklists: &[crate::models::BlacklistEntry]) -> i32 {
@@ -2096,4 +2449,45 @@ fn format_ts(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
         .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
         .unwrap_or_else(|| ts.to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_connection() -> Connection {
+        Connection {
+            key: "test".into(),
+            app: "Firefox".into(),
+            exe: "/usr/lib/firefox/firefox".into(),
+            pid: 1234,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.10".into(),
+            local_port: 51234,
+            remote_ip: "93.184.216.34".into(),
+            remote_port: 443,
+            remote_host: "example.com".into(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: "https".into(),
+            service_category: "web".into(),
+        }
+    }
+
+    #[test]
+    fn search_tokens_are_specific_and_composable() {
+        let conn = test_connection();
+        assert!(matches_filter(&conn, "app:firefox host:example port:443 proto:tcp"));
+        assert!(matches_filter(&conn, "service:https pid:1234 path:/usr/lib"));
+        assert!(!matches_filter(&conn, "app:firefox host:other"));
+        assert!(matches_filter(&conn, "firefox example.com"));
+    }
+
+    #[test]
+    fn csv_values_are_escaped() {
+        assert_eq!(csv_escape("plain"), "plain");
+        assert_eq!(csv_escape("a,b"), "\"a,b\"");
+        assert_eq!(csv_escape("say \"hi\""), "\"say \"\"hi\"\"\"");
+    }
 }

@@ -1,5 +1,5 @@
 use crate::db::Db;
-use crate::models::{Connection, NetworkInterfaceInfo, Snapshot};
+use crate::models::{Connection, LanDeviceInfo, NetworkInterfaceInfo, Snapshot};
 use crossbeam_channel::{Sender, unbounded};
 use netstat2::{get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
 use std::collections::{HashMap, HashSet};
@@ -51,8 +51,21 @@ pub struct Collector {
     dns_tx: Sender<IpAddr>,
     system: System,
     networks: Networks,
+    lan_devices: Vec<LanDeviceInfo>,
     last_network_refresh: Instant,
     last_process_refresh: Instant,
+    last_lan_refresh: Instant,
+}
+
+
+pub fn interface_is_selected(selection: &str, name: &str) -> bool {
+    if selection == "<none>" {
+        return false;
+    }
+    if selection == "*" || selection.is_empty() {
+        return true;
+    }
+    selection.lines().any(|selected| selected == name)
 }
 
 impl Collector {
@@ -77,8 +90,10 @@ impl Collector {
             dns_tx,
             system: System::new().expect("sysinfo system initialization failed"),
             networks,
+            lan_devices: Vec::new(),
             last_network_refresh: Instant::now(),
             last_process_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
+            last_lan_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
         }
     }
 
@@ -246,7 +261,7 @@ impl Collector {
         let mut rx = 0u64;
         let mut tx = 0u64;
         for (name, network) in &self.networks {
-            if !selected_interface.is_empty() && name.to_string_lossy() != selected_interface {
+            if !interface_is_selected(selected_interface, &name.to_string_lossy()) {
                 continue;
             }
             rx = rx.saturating_add(network.received());
@@ -269,7 +284,11 @@ impl Collector {
                 }
             })
             .collect::<Vec<_>>();
-        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed, interfaces }
+        if self.last_lan_refresh.elapsed() >= Duration::from_secs(30) {
+            self.lan_devices = read_lan_devices();
+            self.last_lan_refresh = Instant::now();
+        }
+        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed, interfaces, lan_devices: self.lan_devices.clone() }
     }
 }
 
@@ -395,6 +414,59 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
     }
 }
 
+
+pub fn read_lan_devices() -> Vec<LanDeviceInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = std::fs::read_to_string("/proc/net/arp") {
+            return text.lines().skip(1).filter_map(|line| {
+                let parts = line.split_whitespace().collect::<Vec<_>>();
+                if parts.len() < 6 || parts[3] == "00:00:00:00:00:00" {
+                    return None;
+                }
+                Some(LanDeviceInfo {
+                    ip: parts[0].to_string(),
+                    mac: parts[3].to_string(),
+                    interface: parts[5].to_string(),
+                    state: if parts[2].eq_ignore_ascii_case("0x2") { "complete".into() } else { parts[2].into() },
+                    hostname: String::new(),
+                })
+            }).collect();
+        }
+    }
+
+    let Ok(output) = std::process::Command::new("arp").arg("-a").output() else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().filter_map(|line| parse_arp_line(line)).collect()
+}
+
+fn parse_arp_line(line: &str) -> Option<LanDeviceInfo> {
+    let parts = line.split_whitespace().collect::<Vec<_>>();
+    if parts.len() >= 4 && parts[0].parse::<IpAddr>().is_ok() {
+        let mac = parts[1].to_string();
+        if mac == "(incomplete)" {
+            return None;
+        }
+        return Some(LanDeviceInfo {
+            ip: parts[0].into(),
+            mac,
+            interface: parts.get(3).unwrap_or(&"").to_string(),
+            state: parts.last().unwrap_or(&"").to_string(),
+            hostname: String::new(),
+        });
+    }
+    if parts.len() >= 5 && line.contains('(') && line.contains(" at ") {
+        let ip = line.split('(').nth(1)?.split(')').next()?.to_string();
+        let mac = line.split(" at ").nth(1)?.split_whitespace().next()?.to_string();
+        let interface = line.split(" on ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or("").to_string();
+        let hostname = parts[0].trim_end_matches('.').to_string();
+        return Some(LanDeviceInfo { ip, mac, interface, state: "complete".into(), hostname });
+    }
+    None
+}
+
 pub fn is_private_or_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
@@ -431,7 +503,16 @@ pub fn fmt_rate(bytes_per_sec: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_process_fields;
+    use super::{interface_is_selected, normalize_process_fields};
+
+    #[test]
+    fn interface_selection_supports_all_none_and_multiple() {
+        assert!(interface_is_selected("*", "eth0"));
+        assert!(interface_is_selected("", "eth0"));
+        assert!(!interface_is_selected("<none>", "eth0"));
+        assert!(interface_is_selected("eth0\nwlan0", "wlan0"));
+        assert!(!interface_is_selected("eth0\nwlan0", "lo"));
+    }
 
     #[test]
     fn normalize_buildbot_python_process() {

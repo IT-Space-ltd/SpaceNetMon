@@ -41,12 +41,23 @@ pub struct NetworkInterfaceInfo {
     pub speed: String,
 }
 
+
+#[derive(Clone, Debug, Default)]
+pub struct LanDeviceInfo {
+    pub ip: String,
+    pub mac: String,
+    pub interface: String,
+    pub state: String,
+    pub hostname: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub rows: HashMap<String, Connection>,
     pub rx_rate: f64,
     pub tx_rate: f64,
     pub interfaces: Vec<NetworkInterfaceInfo>,
+    pub lan_devices: Vec<LanDeviceInfo>,
 }
 
 
@@ -95,4 +106,6 @@ pub struct BlacklistEntry {
     pub value: String,
     pub source: String,
     pub enabled: bool,
+    pub usage_count: i64,
+    pub last_used: i64,
 }

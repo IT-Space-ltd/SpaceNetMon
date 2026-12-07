@@ -42,6 +42,8 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Overview top apps/destinations/services
 - Right-click contextual actions and cross-tab jump/filter behavior
 - Details inspector overlay usable at reduced window sizes
+- Small-resolution support through horizontal/vertical scrolling of the toolbar, tab strip, and tab canvas
+- Tokenized filtering such as `app:firefox host:example.com port:443 proto:tcp lan:true`
 - Contextual `?` help sidebar for every major screen
 - Tray icon and quick activity panel
 
@@ -64,8 +66,11 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Recommended threat feeds
 - Domain, URL-host, IP, CIDR, and IP:port matching
 - Red row highlighting, desktop alerts, and persistent event entries
+- User-controlled notification categories for favorites, malware ports, and threat indicators
+- Manual and automatic URL-list updates (hourly/daily/weekly), replacing stale feed entries after successful downloads
+- Indicator enable/disable controls, usage count, and last-used metadata
 - Security statistics and understandable explanations
-- Event logging for lifecycle, intelligence, security, settings, and alerts
+- Memory-capped live connection log plus persistent lifecycle, intelligence, security, settings, and alert events
 
 ### Statistics and persistence
 
@@ -74,14 +79,18 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Zoom-aware filtering of applications, destinations, services, and connections by observed socket lifetime
 - Minimum zoom span matching sampling resolution
 - System-wide download/upload volume totals for the visible period
+- Interactive chart hover inspection showing time, download, and upload rates
+- Interface inventory and multi-select monitored adapters (all/none/custom union) for bandwidth sampling
+- LAN endpoint identification and operating-system neighbor/ARP table inventory
 - Five-second throttled persistence of traffic-rate samples and connection lifetimes
 - Retention limits: 2 hours, 24 hours, 7 days, or 30 days
 - JSON history export/import
+- CSV report export for traffic samples, connection lifetimes, and events
 - History cleanup and database-size visibility
 
 ## Phase 4 — capture mode (next major milestone)
 
-1. **Adapter selection** — choose the network interface to inspect.
+1. ~~**Adapter selection**~~ — implemented for bandwidth sampling; capture should reuse the same setting.
 2. **Capture backend** — platform-appropriate packet capture:
    - Linux: evaluate eBPF and/or libpcap
    - macOS: libpcap with explicit permission requirements
@@ -96,16 +105,22 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 
 ## Phase 4 supporting features
 
-- Dedicated LAN view with interface/network inventory
+- ~~Interface/network inventory and active LAN endpoint identification~~ — implemented
 - mDNS/ARP-based local device naming where platform permissions permit
-- Notification-rule editor with kind/target/channel and optional sound
+- Optional sound channel for notification categories
 - Configurable parent-chain and executable-normalization patterns
 
 ## Phase 5 — reports and flow integration
 
-1. CSV/JSON reports for connections, volumes, alerts, and selected time ranges
+1. ~~CSV/JSON reports~~ — CSV report and JSON history export implemented, including chart-zoom-limited CSV reports
 2. IPFIX/NetFlow collector input from routers and other devices
 3. Long-term downsampled statistics beyond raw sample retention
+
+## Little Snitch feature audit outcome
+
+Ideas intentionally adopted as monitor-only features include hierarchical grouping, chart-synced time filtering, searchable connection metadata, live connection logging, chart hover inspection, blocklist usage metadata, automatic blocklist updates, menu-bar activity presentation, and clear permission/capability explanations.
+
+Firewall/rule enforcement, silent mode, temporary allow/deny actions, encrypted DNS resolver control, cloud research assistance, cryptographic firewall identity, and automatic rule-profile switching remain non-goals for the current visibility-only application.
 
 ## Explicit non-goals for v1
 
