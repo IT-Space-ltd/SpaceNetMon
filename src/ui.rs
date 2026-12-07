@@ -67,6 +67,14 @@ slint::slint! {
         enabled: bool,
     }
 
+    export struct NetworkRow {
+        name: string,
+        addresses: string,
+        mac: string,
+        mtu: string,
+        speed: string,
+    }
+
     component RowText inherits Text {
         font-size: 12px;
         color: Palette.foreground;
@@ -535,6 +543,7 @@ slint::slint! {
         in-out property <[SimpleRow]> top_host_rows: [];
         in-out property <[SimpleRow]> top_service_rows: [];
         in-out property <[BlacklistRow]> blacklist_rows: [];
+        in-out property <[NetworkRow]> network_rows: [];
         in-out property <string> blacklist_url_text: "";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
@@ -1150,6 +1159,42 @@ slint::slint! {
                                     text: "Database attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
                                     color: Palette.foreground.transparentize(0.42);
                                     font-size: 9px;
+                                }
+                            }
+                        }
+
+                        Panel {
+                            height: 104px;
+                            VerticalLayout {
+                                padding: 9px;
+                                spacing: 4px;
+                                Text { text: "Local network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                HorizontalLayout {
+                                    height: 20px;
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 8px;
+                                    HeaderText { text: "Interface"; width: 105px; }
+                                    HeaderText { text: "Addresses"; horizontal-stretch: 1; }
+                                    HeaderText { text: "MAC"; width: 130px; }
+                                    HeaderText { text: "MTU"; width: 48px; }
+                                    HeaderText { text: "Link"; width: 76px; }
+                                }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for row in root.network_rows: Rectangle {
+                                        height: 24px;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 8px;
+                                            RowText { text: row.name; width: 105px; }
+                                            RowText { text: row.addresses; horizontal-stretch: 1; }
+                                            RowText { text: row.mac; width: 130px; color: Palette.foreground.transparentize(0.3); }
+                                            RowText { text: row.mtu; width: 48px; }
+                                            RowText { text: row.speed; width: 76px; }
+                                        }
+                                    }
                                 }
                             }
                         }

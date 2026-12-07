@@ -31,11 +31,22 @@ impl Connection {
     }
 }
 
+
+#[derive(Clone, Debug, Default)]
+pub struct NetworkInterfaceInfo {
+    pub name: String,
+    pub addresses: String,
+    pub mac: String,
+    pub mtu: u64,
+    pub speed: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub rows: HashMap<String, Connection>,
     pub rx_rate: f64,
     pub tx_rate: f64,
+    pub interfaces: Vec<NetworkInterfaceInfo>,
 }
 
 

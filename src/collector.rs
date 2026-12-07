@@ -1,5 +1,5 @@
 use crate::db::Db;
-use crate::models::{Connection, Snapshot};
+use crate::models::{Connection, NetworkInterfaceInfo, Snapshot};
 use crossbeam_channel::{Sender, unbounded};
 use netstat2::{get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
 use std::collections::{HashMap, HashSet};
@@ -249,7 +249,24 @@ impl Collector {
             rx = rx.saturating_add(network.received());
             tx = tx.saturating_add(network.transmitted());
         }
-        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed }
+        let interfaces = (&self.networks)
+            .into_iter()
+            .map(|(name, network)| {
+                let addresses = network.ip_networks().iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ");
+                let speed = network
+                    .transmit_link_speed()
+                    .map(|bits| format_link_speed(bits))
+                    .unwrap_or_else(|| "unknown".to_string());
+                NetworkInterfaceInfo {
+                    name: name.to_string_lossy().into_owned(),
+                    addresses,
+                    mac: network.mac_address().to_string(),
+                    mtu: network.mtu(),
+                    speed,
+                }
+            })
+            .collect::<Vec<_>>();
+        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed, interfaces }
     }
 }
 
@@ -378,6 +395,17 @@ pub fn is_private_or_local(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+
+fn format_link_speed(bits_per_sec: u64) -> String {
+    if bits_per_sec >= 1_000_000_000 {
+        format!("{:.1} Gb/s", bits_per_sec as f64 / 1_000_000_000.0)
+    } else if bits_per_sec >= 1_000_000 {
+        format!("{:.0} Mb/s", bits_per_sec as f64 / 1_000_000.0)
+    } else {
+        format!("{} kb/s", bits_per_sec / 1000)
     }
 }
 

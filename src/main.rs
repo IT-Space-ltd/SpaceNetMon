@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, DetailRow, EventRow, FavoriteRow, SimpleRow, SpaceTray, TrayPanel};
+use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, DetailRow, EventRow, FavoriteRow, NetworkRow, SimpleRow, SpaceTray, TrayPanel};
 
 
 const RECOMMENDED_BLOCKLISTS: &[(&str, &str)] = &[
@@ -60,6 +60,7 @@ struct ConnectionActivity {
 
 struct AppState {
     rows: HashMap<String, Connection>,
+    interfaces: Vec<crate::models::NetworkInterfaceInfo>,
     activity: HashMap<String, ConnectionActivity>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
@@ -88,6 +89,7 @@ impl AppState {
     fn new(filter: String) -> Self {
         Self {
             rows: HashMap::new(),
+            interfaces: Vec::new(),
             activity: HashMap::new(),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
@@ -887,6 +889,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 detect_events(&mut state, &snapshot.rows, &db, &notifier);
                 update_connection_activity(&mut state, &snapshot.rows);
                 state.rows = snapshot.rows;
+                state.interfaces = snapshot.interfaces;
                 push_history(&mut state.history, snapshot.rx_rate, snapshot.tx_rate);
                 persist_history_if_due(&mut state, &db);
                 app.set_bandwidth_text(format!("▼ {}   ▲ {}", fmt_rate(snapshot.rx_rate), fmt_rate(snapshot.tx_rate)).into());
@@ -1527,6 +1530,14 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         })
         .collect::<Vec<_>>();
     set_model(app, blacklist_rows, AppWindow::set_blacklist_rows);
+    let network_rows = state.interfaces.iter().map(|interface| NetworkRow {
+        name: interface.name.clone().into(),
+        addresses: if interface.addresses.is_empty() { "no address".into() } else { interface.addresses.clone().into() },
+        mac: interface.mac.clone().into(),
+        mtu: interface.mtu.to_string().into(),
+        speed: interface.speed.clone().into(),
+    }).collect::<Vec<_>>();
+    set_model(app, network_rows, AppWindow::set_network_rows);
     let live_matches = source_conns.iter().filter(|conn| blacklist_match(conn, &blacklists).is_some()).count();
     app.set_security_indicator_count(blacklists.len().to_string().into());
     app.set_security_match_count(live_matches.to_string().into());
