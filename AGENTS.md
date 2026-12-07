@@ -16,6 +16,11 @@
 - Keep the current psutil-based refresh behavior (1s/2s/5s/10s selector).
 
 ## Platform gotchas
+- Quit MUST go through os._exit(0) after cleanup (see App._quit): daemon
+  worker threads (DNS pool, collector) otherwise get killed mid-bytecode by
+  interpreter finalization -> fatal "GIL is released" crash. Never remove it.
+- NSWorkspace icon TIFFs are retina 2x — subsample by measured width/16,
+  never a fixed factor.
 - macOS: pystray crashes the app (Trace/BPT trap 5 — NSApplication must own
   the main thread, conflicts with Tk mainloop). Do NOT re-enable it on darwin.
   macOS tray = native pyobjc NSStatusItem in pynetmon/tray_mac.py, created on

@@ -144,9 +144,9 @@ class App(ctk.CTk):
         cards = ctk.CTkFrame(t_over, fg_color="transparent")
         cards.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         cards.columnconfigure((0, 1, 2), weight=1, uniform="c")
-        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (170, 55))
-        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (200, 55))
-        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (150, 55))
+        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (160, 75))
+        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (190, 75))
+        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (150, 75))
 
         # -- connections: hierarchical, icon + label in tree column --
         self.tree = self.make_tree(t_conn, COLS, HEAD, WIDTH, treecol=("App / Connection", 300))
@@ -194,7 +194,7 @@ class App(ctk.CTk):
     def apply_tree_style(self, style):
         p = self.pal
         style.configure("Treeview", background=p["panel"], fieldbackground=p["panel"],
-                        foreground=p["text"], rowheight=24, borderwidth=0, font=("", 12))
+                        foreground=p["text"], rowheight=26, borderwidth=0, font=("", 12))
         style.configure("Treeview.Heading", background=p["panel2"], foreground=p["subtext"],
                         relief="flat", font=("", 11, "bold"), padding=(6, 5))
         style.map("Treeview", background=[("selected", p["accent"])],
@@ -265,14 +265,27 @@ class App(ctk.CTk):
         self.after(0, self._quit)
 
     def _quit(self):
+        import os
         try:
             self.db.set("geometry", self.geometry())
             self.db.set("interval", self.interval.get())
         except Exception:
             pass
-        self.tray.stop()
-        self.db.close()
-        self.destroy()
+        try:
+            self.tray.stop()
+        except Exception:
+            pass
+        try:
+            self.db.close()
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+        # hard exit: daemon worker threads (DNS pool, collector) must not be
+        # torn down mid-execution by interpreter finalization (GIL crash)
+        os._exit(0)
 
     # ---------- collection ----------
     def tick(self):
@@ -465,8 +478,9 @@ class App(ctk.CTk):
                 if v["rport"] != "":
                     proto = "tcp" if v["proto"] == "TCP" else "udp"
                     name, cat = self.svcdb.lookup(v["rport"], proto)
-                    if name:  # only count ports with an identified service
-                        svcs[self.svc_label(v["rport"], proto)] += 1
+                    label = (f"{name} ({v['rport']})" if name
+                             else f"unidentified ({v['rport']})")
+                    svcs[label] += 1
         self.fill_mini(self.mini_hosts, sorted(hosts.items(), key=lambda x: -x[1])[:9])
         self.fill_mini(self.mini_svcs, sorted(svcs.items(), key=lambda x: -x[1])[:9])
         self.stats.configure(text=f"{total_conns} connections · {len(groups)} apps · "
@@ -494,8 +508,8 @@ class App(ctk.CTk):
                 self.tk_icons[key] = tk.PhotoImage(width=16, height=16)
             else:
                 img = tk.PhotoImage(data=data)
-                # 36px retina render -> crisp 16-18px in the row
-                self.tk_icons[key] = img.subsample(2, 2)
+                factor = max(1, round(img.width() / 16))
+                self.tk_icons[key] = img.subsample(factor, factor) if factor > 1 else img
             if len(self.tk_icons) > 300:
                 self.tk_icons.clear()
         return self.tk_icons[key]
