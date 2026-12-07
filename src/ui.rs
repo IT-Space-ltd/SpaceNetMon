@@ -31,6 +31,9 @@ slint::slint! {
         volume: string,
         selected: bool,
         icon: image,
+        is_child: bool,
+        expandable: bool,
+        expanded: bool,
     }
 
     export struct FavoriteRow {
@@ -1202,9 +1205,17 @@ slint::slint! {
                                             background: transparent;
                                             TouchArea { clicked => { root.app_clicked(i); } }
                                             HorizontalLayout {
-                                                padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                                padding-left: row.is_child ? 34px : 10px; padding-right: 10px; spacing: 8px;
+                                                if row.expandable: Text {
+                                                    text: row.expanded ? "▾" : "▸";
+                                                    width: 14px;
+                                                    color: Palette.accent-background;
+                                                    font-size: 11px;
+                                                    vertical-alignment: center;
+                                                }
+                                                if !row.expandable && !row.is_child: Rectangle { width: 14px; }
                                                 Rectangle {
-                                                    width: 21px;
+                                                    width: row.is_child ? 0px : 21px;
                                                     background: transparent;
                                                     Image {
                                                         source: row.icon;
@@ -1214,9 +1225,9 @@ slint::slint! {
                                                         y: (parent.height - self.height) / 2;
                                                     }
                                                 }
-                                                RowText { text: row.app; width: 214px; }
+                                                RowText { text: row.app; width: row.is_child ? 200px : 214px; color: row.is_child ? Palette.foreground.transparentize(0.25) : Palette.foreground; font-size: row.is_child ? 11px : 12px; }
                                                 RowText { text: row.conns; width: 100px; }
-                                                RowText { text: row.dests; width: 110px; }
+                                                RowText { text: row.dests; width: 110px; color: row.is_child ? Palette.foreground.transparentize(0.2) : Palette.foreground; }
                                                 RowText { text: row.volume; width: 105px; color: #4c8dff; }
                                                 RowText { text: row.ports; horizontal-stretch: 1; }
                                             }

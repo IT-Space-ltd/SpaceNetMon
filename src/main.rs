@@ -77,6 +77,7 @@ struct AppState {
     activity: HashMap<String, ConnectionActivity>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
+    expanded_apps: HashSet<String>,
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -118,6 +119,7 @@ impl AppState {
             activity: HashMap::new(),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
+            expanded_apps: HashSet::new(),
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -646,8 +648,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |index| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            if let Some(app_name) = state.visible_apps.get(index as usize).cloned() {
-                state.selected_app = Some(app_name);
+            if let Some(entry) = state.visible_apps.get(index as usize).cloned() {
+                if let Some(conn_key) = entry.strip_prefix("child::").map(|v| v.to_string()) {
+                    if let Some(conn) = state.rows.values().find(|conn| conn.key == conn_key).cloned() {
+                        state.selected_conn_key = Some(conn.key.clone());
+                        state.selected_app = Some(conn.app.clone());
+                        let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+                        let geo = state.geo.lookup(&conn.remote_ip);
+                        let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
+                        let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
+                        show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+                    }
+                } else {
+                    state.selected_app = Some(entry.clone());
+                    if state.expanded_apps.contains(&entry) {
+                        state.expanded_apps.remove(&entry);
+                    } else {
+                        state.expanded_apps.insert(entry.clone());
+                    }
+                    let icon = state.icon_cache.icon_for(&entry, "");
+                    show_app_details(&app, &state, &entry, icon);
+                }
                 render(&app, &mut state, &db, &tray, &panel);
             }
         }
@@ -1894,16 +1915,22 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
     };
     app.set_map_detail_text(detail.into());
 
-    let rows = state
-        .map_points
+    let rows = ranked
         .iter()
-        .take(10)
-        .map(|point| SimpleRow {
-            key: point.code.clone().into(),
-            name: point.detail.lines().next().unwrap_or(point.code.as_str()).into(),
-            count: "".into(),
-            selected: state.selected_map_country.as_deref() == Some(point.code.as_str()),
-            ratio: 0.0,
+        .take(30)
+        .map(|(code, (count, _malicious, name, asn))| {
+            let country = if name.is_empty() { (*code).clone() } else { format!("{name} ({code})") };
+            let mut sub = format!("{} connection{}", count, if *count == 1 { "" } else { "s" });
+            if !asn.is_empty() {
+                sub.push_str(&format!("  ·  {asn}"));
+            }
+            SimpleRow {
+                key: (*code).clone().into(),
+                name: country.into(),
+                count: sub.into(),
+                selected: state.selected_map_country.as_deref() == Some(code.as_str()),
+                ratio: 0.0,
+            }
         })
         .collect::<Vec<_>>();
     app.set_map_rows(Rc::new(VecModel::from(rows)).into());
@@ -2248,7 +2275,15 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         let icon = if group_kind == 0 {
             state.icon_cache.icon_for(&group_label, &exe)
         } else {
-            state.icon_cache.icon_for(&group_label, "")
+            // Domain/country groups have no desktop identity of their own; use
+            // the dominant application's icon so rows are visually identifiable.
+            let mut app_freq: HashMap<&str, usize> = HashMap::new();
+            for conn in &conns {
+                *app_freq.entry(conn.app.as_str()).or_default() += 1;
+            }
+            let dominant = app_freq.into_iter().max_by_key(|(_, count)| *count).map(|(name, _)| name).unwrap_or(group_label.as_str());
+            let dominant_exe = conns.iter().find(|conn| conn.app == dominant).map(|conn| conn.exe.as_str()).unwrap_or("");
+            state.icon_cache.icon_for(dominant, dominant_exe)
         };
         let group_selected = state.selected_app.as_deref() == Some(group_label.as_str()) && state.selected_conn_key.is_none();
         conn_rows.push(ConnRow {
@@ -2349,7 +2384,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         let mut ports = ports;
         ports.sort_by_key(|p| p.parse::<u16>().unwrap_or(0));
         let exe = conns.iter().find_map(|conn| (!conn.exe.is_empty()).then(|| conn.exe.clone())).unwrap_or_default();
-        summaries.push((app_name, conns.len(), dests.len(), ports.join(", "), exe));
+        summaries.push((app_name, conns.len(), dests.len(), ports.join(", "), exe, conns));
     }
     summaries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
     let current_app_names = summaries.iter().map(|item| item.0.clone()).collect::<HashSet<_>>();
@@ -2361,27 +2396,49 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     }
     let app_positions = state.app_order.iter().enumerate().map(|(index, name)| (name.clone(), index)).collect::<HashMap<_, _>>();
     summaries.sort_by_key(|item| app_positions.get(&item.0).copied().unwrap_or(usize::MAX));
-    state.visible_apps = summaries.iter().map(|item| item.0.clone()).collect();
-    let app_rows = summaries
-        .into_iter()
-        .map(|(app_name, conns, dests, ports, exe)| {
-            let icon = state.icon_cache.icon_for(&app_name, &exe);
-            let capture_bytes = lookup_app_capture_bytes(state, &app_name);
-            AppRow {
-                app: app_name.clone().into(),
-                conns: conns.to_string().into(),
-                dests: dests.to_string().into(),
-                ports: ports.into(),
-                volume: if capture_bytes.rx == 0 && capture_bytes.tx == 0 {
-                    "—".into()
-                } else {
-                    format!("↓{} ↑{}", fmt_volume(capture_bytes.rx as f64), fmt_volume(capture_bytes.tx as f64)).into()
-                },
-                selected: state.selected_app.as_deref() == Some(app_name.as_str()),
-                icon,
+    let mut app_rows: Vec<AppRow> = Vec::new();
+    let mut visible_app_entries: Vec<String> = Vec::new();
+    for (app_name, conn_count, dests, ports, exe, conns) in summaries {
+        let icon = state.icon_cache.icon_for(&app_name, &exe);
+        let capture_bytes = lookup_app_capture_bytes(state, &app_name);
+        let expandable = conn_count > 1;
+        let expanded = expandable && state.expanded_apps.contains(&app_name);
+        app_rows.push(AppRow {
+            app: app_name.clone().into(),
+            conns: conn_count.to_string().into(),
+            dests: dests.to_string().into(),
+            ports: ports.clone().into(),
+            volume: if capture_bytes.rx == 0 && capture_bytes.tx == 0 {
+                "—".into()
+            } else {
+                format!("↓{} ↑{}", fmt_volume(capture_bytes.rx as f64), fmt_volume(capture_bytes.tx as f64)).into()
+            },
+            selected: state.selected_app.as_deref() == Some(app_name.as_str()),
+            icon,
+            is_child: false,
+            expandable,
+            expanded,
+        });
+        visible_app_entries.push(app_name.clone());
+        if expanded {
+            for conn in &conns {
+                app_rows.push(AppRow {
+                    app: conn.endpoint_label().into(),
+                    conns: conn.proto.clone().into(),
+                    dests: conn.remote_ip.clone().into(),
+                    ports: format!("{} {}", conn.service, conn.state).into(),
+                    volume: "".into(),
+                    selected: state.selected_conn_key.as_deref() == Some(conn.key.as_str()),
+                    icon: slint::Image::default(),
+                    is_child: true,
+                    expandable: false,
+                    expanded: false,
+                });
+                visible_app_entries.push(format!("child::{}", conn.key));
             }
-        })
-        .collect::<Vec<_>>();
+        }
+    }
+    state.visible_apps = visible_app_entries;
     set_model(app, app_rows, AppWindow::set_app_rows);
 
     state.overview_keys.clear();
