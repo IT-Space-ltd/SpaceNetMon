@@ -1,126 +1,116 @@
-# PyNetMon — Requirements & Roadmap
+# Space Net Monitor — Requirements & Roadmap
 
-Cross-platform network monitor inspired by **Little Snitch** (macOS) and
-**Sniffnet**. Pure Python + CustomTkinter desktop app — no web UI, no browser.
-Targets: macOS, Linux, Windows. Single-user, tray-resident, privacy-first:
-all data stays local in SQLite.
+Cross-platform network visibility monitor inspired by Little Snitch and Sniffnet. **Rust-only native desktop application** using Slint. No web UI, browser shell, websocket architecture, Python runtime, or cloud dependency.
+
+Targets: Linux, macOS, Windows. Single-user, tray-resident, privacy-first. Data stays local in SQLite.
 
 ## Hard constraints
 
-1. **Python + CustomTkinter only** for the UI. No web UI / browser / websocket
-   architecture. (Rust hot-path modules via PyO3 are an accepted future
-   optimization for capture/DPI, not a rewrite.)
-2. **Never touch system-installed software** — no system Python, no sudo
-   installers, everything in disposable local folders (`.venv/`, uv-managed
-   Python ≥ 3.12 required for Tk ≥ 8.6; system Tk 8.5 renders CTk blank).
-3. **Low resources**: target ≤ 80 MB RAM, ≤ 3% CPU idle-visible, near-zero
-   when minimized. Lazy-import heavy deps, bounded caches, diff-updated
-   widgets, no polling storms.
-4. **SQLite for all persistence** (`~/.pynetmon/pynetmon.db`): settings,
-   DNS cache, favorites, events, service DB, blacklists, flow history.
-5. **Graceful degradation**: full functionality unprivileged (psutil mode);
-   capture features unlock when elevated. Never require admin for basic use.
+1. **Rust application logic and native Slint desktop UI.** Interface declarations may use Slint's compiled UI language inside Rust sources; no JavaScript/web runtime.
+2. **Never modify system-installed software.** No system package replacement or mandatory administrator installer.
+3. **Low resources.** Small release binary, bounded caches, throttled persistence, no polling storms, near-zero avoidable work while minimized.
+4. **SQLite persistence.** Settings, DNS cache, favorites, events, service database, blacklists, traffic-rate samples, and connection lifetimes.
+5. **Graceful degradation.** Useful unprivileged socket-table monitoring; capture-only features must be clearly identified rather than guessed.
+6. **Local-first privacy.** GeoIP/ASN lookup is offline. Threat-intelligence downloads must not contain or transmit local connection data.
 
-## UX reference — how information should be presented
+## UX reference
 
-Modeled on Little Snitch Network Monitor (macOS) and Little Snitch for Linux:
+Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch for Linux, not on its web architecture:
 
-- **Hierarchical connection list**: apps as collapsible parent rows with real
-  icons and live connection counts, expanding into individual connections.
-  Sort by last activity / volume / name; instant filter-as-you-type.
-- **Traffic diagram at the bottom/top of the connections view**, draggable
-  time-range selection that zooms and filters the connection list to that
-  period (LS-Linux pattern — Phase 3).
-- **Data volumes and traffic history per connection**, not just state —
-  current and past activity, what was blocked, volume per app/host.
-- **Menu-bar presence** with essential info at a glance (LS Control Center):
-  recent activity mini-chart, current throughput, quick access to the window.
-- **Restraint**: dense rows, small fonts, muted palette, thin lines,
-  native-feeling. Information density over decoration.
+- Dense hierarchical connection list with real application icons
+- Grouping by application/domain/country
+- Sorting by activity/name/connection count
+- Instant filter-as-you-type
+- Traffic diagram with drag-select zoom that filters lists to the selected period
+- Data-volume and traffic-history visibility with honest capture limitations
+- Tray/quick-activity presentation
+- Muted palette, thin lines, restrained native-feeling interface
+- Contextual help that explains what each screen represents
 
-## Status — DONE (Phase 1, committed)
+## Implemented
 
-- Modular package: `db / collector / services / notifier / tray / icons /
-  charts / app`
-- SQLite layer: settings, persistent DNS cache, favorites, events log,
-  9,890-entry service database (IANA + curated trojan/worm ports)
-- Hierarchical connections view grouped by app, real macOS app icons
-  (NSWorkspace, retina-rendered without PIL), diff-update rendering
-- Overview dashboard: real-time system bandwidth chart (no root needed,
-  psutil.net_io_counters), top apps/destinations/services panels with
-  service names ("https (443)", "unidentified (port)")
-- Native macOS menu-bar tray (pyobjc NSStatusItem, SF Symbol, template mode);
-  pystray on Windows/Linux; close-to-tray; crash-free hard exit
-- Alerts: new connections to favorited hosts/apps or known trojan/worm ports
-  → desktop notification + persistent Events tab entries
-- Row highlighting: malware red, favorites yellow, LAN green
-- Favorites management via context menus + Favorites tab
-- Themes (dark/light), persisted filter/interval/geometry; refresh 1–10 s
-- Baseline: ~76 MB RAM, ~2–4% CPU visible on macOS
+### Core monitoring and UX
 
-## NEXT — Phase 2: intelligence layer
+- Rust + Slint desktop application shell
+- Live TCP/UDP socket-table collection through `netstat2`, process information through `sysinfo`
+- Refresh interval control, pause, listener visibility toggle, persistent filter/theme/window settings
+- Connections, Apps, Favorites, Intelligence, Security, Events, and Settings screens
+- Custom generated MIT-licensed tab icons and cohesive custom toolbar controls
+- Collapsible hierarchical connection groups
+- Group by application/domain/country
+- Sort by activity/name/count
+- Overview top apps/destinations/services
+- Right-click contextual actions and cross-tab jump/filter behavior
+- Details inspector overlay usable at reduced window sizes
+- Contextual `?` help sidebar for every major screen
+- Tray icon and quick activity panel
 
-Goal: every remote host is enriched with context, and dangerous infrastructure
-is flagged. Little Snitch-style grouping becomes possible.
+### Process and name attribution
 
-1. **GeoIP + ASN** — offline MMDB databases (DB-IP or MaxMind GeoLite2,
-   country + ASN editions, auto-downloadable into `~/.pynetmon/`):
-   - country flag/code + ASN org shown per connection (new columns)
-   - group-by selector for the connections view: Application / Domain /
-     Country (LS6 hierarchical grouping model)
-2. **Passive DNS** — cache forward DNS answers observed per destination so
-   IPs display as meaningful domain names even when reverse DNS fails
-   (full accuracy needs capture mode; psutil mode uses reverse DNS)
-3. **Blacklists / IoC matching** (the headline feature):
-   - match domains, IPs, IP:port pairs, and (in capture mode) User-Agents
-     against indicator sets
-   - built-in curated blocklist sources, auto-updated, in common formats:
-     one-domain-per-line, hosts-file style, CIDR ranges (LS-Linux accepts
-     the same — copy that)
-   - user-imported custom IP/domain blacklists (file import + URL)
-   - blacklisted connections highlighted and logged; optional notification
-4. **Local network identification** — RFC1918/ULA detection already present;
-   extend with mDNS/ARP-based device naming where possible, dedicated LAN view
+- Executable normalization for truncated Linux process names
+- Python/module/script normalization for interpreter-based services
+- macOS `.app` bundle normalization
+- Helper process attribution in the form `parent via helper` where available
+- Forward-confirmed reverse DNS with positive/negative TTL caching
+- Linux desktop-entry/icon lookup, reverse-DNS desktop IDs, bundled application icons, canonicalized process-name variants
 
-## Phase 3: statistics & charts
+### Intelligence and security
 
-1. **Traffic history persistence** — per-app/per-host byte volumes sampled
-   into SQLite (flow table), powering "data volumes over time"
-2. **Interactive traffic chart** — drag-to-select time range zooms the chart
-   and filters the connection list to that period (LS-Linux pattern)
-3. **Per-process bandwidth** — capture mode: attribute bytes to processes;
-   psutil mode: system-wide only (documented limitation)
-4. **Statistics view** — totals per app/host/service/country over selectable
-   periods (hour/day/week)
+- Offline DB-IP Lite country and ASN download/update
+- MMDB import for country/ASN databases
+- Country and ASN columns
+- Country grouping and country-level world map using public-domain Natural Earth data
+- Threat-indicator import from file or URL
+- Recommended threat feeds
+- Domain, URL-host, IP, CIDR, and IP:port matching
+- Red row highlighting, desktop alerts, and persistent event entries
+- Security statistics and understandable explanations
+- Event logging for lifecycle, intelligence, security, settings, and alerts
 
-## Phase 4: packet capture (hybrid mode)
+### Statistics and persistence
 
-1. **Adapter selection** — pick the network interface to inspect
-2. **scapy/libpcap capture** when elevated (Npcap required on Windows) —
-   unlocks: true bandwidth per process, payload inspection, User-Agent
-   extraction, protocol anomaly detection, accurate passive DNS
-3. **Anomaly detection** — report selected traffic anomalies: connections to
-   known-malicious infrastructure, unusual port usage, protocol/port mismatch
-4. **Notifications upgrade** — custom notification rules UI (kind/target/
-   channel), sound options (LS6-style audible alerts)
+- Smoothed download/upload chart with axes and legends
+- Drag-select time-range zoom
+- Zoom-aware filtering of applications, destinations, services, and connections by observed socket lifetime
+- Minimum zoom span matching sampling resolution
+- System-wide download/upload volume totals for the visible period
+- Five-second throttled persistence of traffic-rate samples and connection lifetimes
+- Retention limits: 2 hours, 24 hours, 7 days, or 30 days
+- JSON history export/import
+- History cleanup and database-size visibility
 
-## Phase 5: reports & IPFIX
+## Phase 4 — capture mode (next major milestone)
 
-1. **Capture report import/export** — comprehensive JSON/CSV reports of
-   connections, volumes, alerts over a time range
-2. **IPFIX/NetFlow collector** — UDP listener parsing flow records exported
-   by routers/other devices, integrated into the same views
+1. **Adapter selection** — choose the network interface to inspect.
+2. **Capture backend** — platform-appropriate packet capture:
+   - Linux: evaluate eBPF and/or libpcap
+   - macOS: libpcap with explicit permission requirements
+   - Windows: Npcap detection and setup guidance
+3. Capture unlocks:
+   - true per-process byte volumes
+   - accurate passive DNS correlation
+   - payload metadata/User-Agent extraction where lawful and visible
+   - protocol/port mismatch and anomaly detection
+   - activity-based rather than socket-lifetime-based historical filtering
+4. Capture mode must remain optional; basic monitoring must keep working unprivileged.
 
-## Explicit non-goals
+## Phase 4 supporting features
 
-- No firewall/blocking enforcement in v1 (LS-style rule engine is a possible
-  v2; observing and alerting comes first)
-- No web UI, no remote access, no cloud sync — local-first by design
-- No hardening-against-adversaries claims (same honest limitation LS states
-  for its Linux version); this is a visibility/privacy tool
+- Dedicated LAN view with interface/network inventory
+- mDNS/ARP-based local device naming where platform permissions permit
+- Notification-rule editor with kind/target/channel and optional sound
+- Configurable parent-chain and executable-normalization patterns
 
-## Deferred technical notes
+## Phase 5 — reports and flow integration
 
-- Rust+PyO3 hot path for capture/DPI if Python profiling shows need
-- pystray→native tray already solved on macOS; Linux/Windows use pystray
-- Pillow intentionally absent on macOS (icons via AppKit PNG rendering)
+1. CSV/JSON reports for connections, volumes, alerts, and selected time ranges
+2. IPFIX/NetFlow collector input from routers and other devices
+3. Long-term downsampled statistics beyond raw sample retention
+
+## Explicit non-goals for v1
+
+- No firewall/blocking rule enforcement
+- No web UI or remote access interface
+- No cloud synchronization or remote telemetry
+- No claims of hardening against a determined adversary; this is a visibility/privacy tool
+- No fake precision: socket-table mode must not invent per-process byte volumes or exact passive-DNS attribution

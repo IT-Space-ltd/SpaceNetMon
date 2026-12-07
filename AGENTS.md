@@ -1,49 +1,44 @@
-# PyNetMon — agent notes
+# Space Net Monitor — agent notes
 
-## Hard constraints (user rules)
-- NEVER modify or override system-installed versions or apps. macOS system
-  Python (/usr/bin/python3) is 3.9 with ancient Tk 8.5 — renders CustomTkinter
-  blank, do not use it.
-- Everything lives in local disposable folders. Project venv is `.venv/`:
-  `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python psutil customtkinter pystray pillow plyer`
-  (uv python 3.12 ships Tk 9.0 — required for correct rendering on macOS)
-- Pure Python + CustomTkinter desktop app. NO web UI / browser / websocket
-  architecture, ever.
-- Storage: SQLite only (`~/.pynetmon/pynetmon.db`, override with
-  PYNETMON_DATA_DIR). Schema in pynetmon/db.py.
-- Minimize memory/CPU/GPU/disk: lazy-import heavy deps (PIL, plyer) inside
-  functions, keep caches bounded, diff-update treeviews instead of rebuilds.
-- Keep the current psutil-based refresh behavior (1s/2s/5s/10s selector).
+## Project direction
 
-## Platform gotchas
-- Quit MUST go through os._exit(0) after cleanup (see App._quit): daemon
-  worker threads (DNS pool, collector) otherwise get killed mid-bytecode by
-  interpreter finalization -> fatal "GIL is released" crash. Never remove it.
-- NSWorkspace icon TIFFs are retina 2x — subsample by measured width/16,
-  never a fixed factor.
-- macOS: pystray crashes the app (Trace/BPT trap 5 — NSApplication must own
-  the main thread, conflicts with Tk mainloop). Do NOT re-enable it on darwin.
-  macOS tray = native pyobjc NSStatusItem in pynetmon/tray_mac.py, created on
-  the main thread inside Tk Aqua's existing NSApplication loop. SF Symbol
-  "network", template-rendered. pystray is used on Windows/Linux only.
-- Right-click on treeviews: bind both <Button-3> and <Button-2> (macOS).
-- tkinter/CTk must run in the main thread; pystray on win/linux runs in a
-  daemon thread fine.
+- Rust-only native desktop application using Slint. No Python implementation, web UI, browser shell, websocket architecture, or cloud service.
+- Application name: **Space Net Monitor**; binary/package: `spacenetmon`.
+- Keep the release binary small and runtime resource use low. Do not add heavy dependencies without checking necessity and license.
 
-## Run
-`.venv/bin/python pynetmon.py` — sudo gives all-process visibility.
+## Build, run, verify
+
+- Check: `cargo check`
+- Test: `cargo test`
+- Run: `cargo run`
+- Release: `cargo build --release`
+- The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
 ## Architecture
-- pynetmon/db.py — SQLite: settings, dns_cache, favorites, notify_rules,
-  services (9890 entries seeded from bundled TSV + curated trojan/worm ports),
-  events log
-- pynetmon/collector.py — psutil snapshot collection, lazy reverse DNS with
-  persistent SQLite cache
-- pynetmon/services.py — ServiceDB with small in-memory LRU over sqlite
-- pynetmon/app.py — CTk UI: Connections/Apps/Favorites/Events tabs,
-  malware/favorite/LAN row highlighting, context menus, themes, tray
-- Planned phases: 2) GeoIP+ASN+blacklists+IoC matching 3) stats+charts
-  4) packet capture (hybrid: scapy when elevated) 5) IPFIX+reports
 
-## Baseline resources (macOS, idle visible)
-phys_footprint ~65 MB, CPU ~2-4% — measure with `footprint -p <pid>`, not ps RSS.
+- `src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
+- `src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
+- `src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
+- `src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
+- `src/security.rs` — indicator parsing and matching
+- `src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
+- `src/map.rs` — public-domain Natural Earth map rendering
+- `src/icons.rs` — cross-platform icon resolution and generated fallbacks
+- `src/chart.rs` — software-rendered smoothed traffic chart and tray icon
+- `src/services.rs` — curated service/malware-port metadata
+- `assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image
+
+## Important behavior boundaries
+
+- Unprivileged socket-table monitoring cannot provide exact per-process byte volumes. Do not present estimates as exact.
+- Reverse DNS is forward-confirmed and TTL-cached. Exact passive-DNS correlation requires capture mode.
+- Zoom filtering uses observed socket lifetimes until packet capture provides true activity attribution.
+- GeoIP/ASN enrichment must remain offline; never send endpoint addresses to a lookup service.
+- Threat feeds are downloaded as indicator lists only; local connection data must never be uploaded.
+
+## Style and compatibility
+
+- Cross-platform target: Linux, macOS, Windows. Platform-specific behavior belongs behind small abstractions or `cfg` blocks.
+- Keep UI text understandable and explicit about limitations.
+- Slint layout dimensions are in physical pixels (`px`); test reduced window widths because fixed-width columns can overflow.
+- Do not reintroduce Python residue or Python-specific instructions.

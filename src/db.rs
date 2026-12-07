@@ -1,0 +1,431 @@
+use crate::models::{BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredTrafficSample};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS dns_cache (ip TEXT PRIMARY KEY, host TEXT, ts INTEGER);
+CREATE TABLE IF NOT EXISTS favorites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    created INTEGER DEFAULT (strftime('%s','now')),
+    UNIQUE(kind, value));
+CREATE TABLE IF NOT EXISTS notify_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    UNIQUE(kind, value));
+CREATE TABLE IF NOT EXISTS services (
+    port INTEGER NOT NULL,
+    proto TEXT NOT NULL,
+    name TEXT,
+    descr TEXT DEFAULT '',
+    category TEXT DEFAULT '',
+    PRIMARY KEY (port, proto, name));
+CREATE INDEX IF NOT EXISTS idx_services_port ON services(port);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER DEFAULT (strftime('%s','now')),
+    kind TEXT,
+    text TEXT);
+CREATE TABLE IF NOT EXISTS blacklists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source TEXT DEFAULT 'user',
+    enabled INTEGER DEFAULT 1,
+    created INTEGER DEFAULT (strftime('%s','now')),
+    UNIQUE(kind, value, source));
+CREATE TABLE IF NOT EXISTS traffic_samples (
+    ts INTEGER PRIMARY KEY,
+    rx REAL NOT NULL,
+    tx REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_traffic_ts ON traffic_samples(ts);
+CREATE TABLE IF NOT EXISTS connection_activity (
+    key TEXT PRIMARY KEY,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    app TEXT, exe TEXT, pid INTEGER, proto TEXT,
+    local_ip TEXT, local_port INTEGER,
+    remote_ip TEXT, remote_port INTEGER, remote_host TEXT,
+    state TEXT, is_local INTEGER, service TEXT, service_category TEXT);
+CREATE INDEX IF NOT EXISTS idx_connection_activity_seen ON connection_activity(last_seen);
+CREATE TABLE IF NOT EXISTS flows (
+    ts INTEGER NOT NULL,
+    app TEXT NOT NULL,
+    host TEXT NOT NULL,
+    rx INTEGER DEFAULT 0,
+    tx INTEGER DEFAULT 0,
+    PRIMARY KEY(ts, app, host));
+"#;
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+}
+
+impl Db {
+    pub fn open() -> rusqlite::Result<Self> {
+        let path = db_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "cache_size", -512)?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().expect("database mutex poisoned")
+    }
+
+    pub fn get_setting(&self, key: &str, default: &str) -> String {
+        self.lock()
+            .query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) {
+        let _ = self.lock().execute("INSERT OR REPLACE INTO settings VALUES (?1,?2)", params![key, value]);
+    }
+
+    pub fn dns_get(&self, ip: &str) -> Option<String> {
+        self.lock()
+            .query_row("SELECT host FROM dns_cache WHERE ip=?1 AND host <> ''", params![ip], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn dns_get_record(&self, ip: &str) -> Option<(String, i64)> {
+        self.lock()
+            .query_row("SELECT host, ts FROM dns_cache WHERE ip=?1", params![ip], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn dns_put(&self, ip: &str, host: &str) {
+        let conn = self.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO dns_cache (ip,host,ts) VALUES (?1,?2,?3)",
+            params![ip, host, now()],
+        );
+        let _ = conn.execute(
+            "DELETE FROM dns_cache WHERE ip IN (SELECT ip FROM dns_cache ORDER BY ts DESC LIMIT -1 OFFSET 5000)",
+            [],
+        );
+    }
+
+    pub fn service(&self, port: u16, proto: &str) -> Option<(String, String)> {
+        self.lock()
+            .query_row(
+                "SELECT name, category FROM services WHERE port=?1 AND proto=?2 LIMIT 1",
+                params![port as i64, proto],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn services_count(&self) -> i64 {
+        self.lock()
+            .query_row("SELECT COUNT(*) FROM services", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    pub fn seed_services(&self) -> rusqlite::Result<()> {
+        if self.services_count() > 0 {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO services (port,proto,name,descr,category) VALUES (?1,?2,?3,?4,?5)",
+            )?;
+            for line in include_str!("../assets/services.tsv").lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() >= 5 {
+                    if let Ok(port) = parts[0].parse::<u16>() {
+                        let _ = stmt.execute(params![port, parts[1], parts[2], parts[3], parts[4]]);
+                    }
+                }
+            }
+            for row in crate::services::MALWARE_PORTS {
+                let _ = stmt.execute(params![row.0, row.1, row.2, row.3, row.4]);
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn favorites(&self) -> Vec<Favorite> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT id,kind,value,note FROM favorites ORDER BY kind,value") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |r| {
+            Ok(Favorite {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                value: r.get(2)?,
+                note: r.get(3)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn add_favorite(&self, kind: &str, value: &str, note: &str) {
+        if value.trim().is_empty() || value == "-" {
+            return;
+        }
+        let _ = self.lock().execute(
+            "INSERT OR IGNORE INTO favorites (kind,value,note) VALUES (?1,?2,?3)",
+            params![kind, value, note],
+        );
+    }
+
+    pub fn delete_favorite(&self, id: i64) {
+        let _ = self.lock().execute("DELETE FROM favorites WHERE id=?1", params![id]);
+    }
+
+
+    pub fn blacklists(&self) -> Vec<BlacklistEntry> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT id,kind,value,source,enabled FROM blacklists ORDER BY kind,value") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |r| {
+            Ok(BlacklistEntry {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                value: r.get(2)?,
+                source: r.get(3)?,
+                enabled: r.get::<_, i64>(4)? != 0,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn add_blacklist_entries(&self, entries: &[(String, String)], source: &str) -> usize {
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return 0 };
+        let mut added = 0usize;
+        for (kind, value) in entries {
+            let changed = tx.execute(
+                "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)",
+                params![kind, value, source],
+            ).unwrap_or(0);
+            added += changed as usize;
+        }
+        let _ = tx.commit();
+        added
+    }
+
+    pub fn delete_blacklist(&self, id: i64) {
+        let _ = self.lock().execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+    }
+
+    pub fn record_traffic_sample(&self, ts: i64, rx: f64, tx: f64, retention_secs: i64) {
+        let conn = self.lock();
+        let _ = conn.execute("INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)", params![ts, rx, tx]);
+        let cutoff = ts.saturating_sub(retention_secs);
+        let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
+    }
+
+    pub fn traffic_samples_since(&self, cutoff: i64) -> Vec<StoredTrafficSample> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT ts,rx,tx FROM traffic_samples WHERE ts >= ?1 ORDER BY ts") {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![cutoff], |row| {
+            Ok(StoredTrafficSample { ts: row.get(0)?, rx: row.get(1)?, tx: row.get(2)? })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn record_connection_activity(&self, connections: &[crate::models::Connection], ts: i64, retention_secs: i64) {
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return };
+        for item in connections {
+            let _ = tx.execute(
+                "INSERT INTO connection_activity (key,first_seen,last_seen,app,exe,pid,proto,local_ip,local_port,remote_ip,remote_port,remote_host,state,is_local,service,service_category)
+                 VALUES (?1,?2,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                 ON CONFLICT(key) DO UPDATE SET last_seen=excluded.last_seen,app=excluded.app,exe=excluded.exe,pid=excluded.pid,proto=excluded.proto,local_ip=excluded.local_ip,local_port=excluded.local_port,remote_ip=excluded.remote_ip,remote_port=excluded.remote_port,remote_host=excluded.remote_host,state=excluded.state,is_local=excluded.is_local,service=excluded.service,service_category=excluded.service_category",
+                params![
+                    item.key,
+                    ts,
+                    item.app,
+                    item.exe,
+                    item.pid as i64,
+                    item.proto,
+                    item.local_ip,
+                    item.local_port as i64,
+                    item.remote_ip,
+                    item.remote_port as i64,
+                    item.remote_host,
+                    item.state,
+                    if item.is_local { 1 } else { 0 },
+                    item.service,
+                    item.service_category
+                ],
+            );
+        }
+        let cutoff = ts.saturating_sub(retention_secs);
+        let _ = tx.execute("DELETE FROM connection_activity WHERE last_seen < ?1", params![cutoff]);
+        let _ = tx.commit();
+    }
+
+    pub fn connection_activity_since(&self, cutoff: i64) -> Vec<StoredConnectionActivity> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT key,first_seen,last_seen,app,exe,pid,proto,local_ip,local_port,remote_ip,remote_port,remote_host,state,is_local,service,service_category FROM connection_activity WHERE last_seen >= ?1") {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![cutoff], |row| {
+            let conn = crate::models::Connection {
+                key: row.get(0)?,
+                app: row.get::<_, String>(3)?,
+                exe: row.get::<_, String>(4)?,
+                pid: row.get::<_, i64>(5)? as u32,
+                proto: row.get::<_, String>(6)?,
+                local_ip: row.get::<_, String>(7)?,
+                local_port: row.get::<_, i64>(8)? as u16,
+                remote_ip: row.get::<_, String>(9)?,
+                remote_port: row.get::<_, i64>(10)? as u16,
+                remote_host: row.get::<_, String>(11)?,
+                state: row.get::<_, String>(12)?,
+                is_local: row.get::<_, i64>(13)? != 0,
+                service: row.get::<_, String>(14)?,
+                service_category: row.get::<_, String>(15)?,
+            };
+            Ok(StoredConnectionActivity { first_seen: row.get(1)?, last_seen: row.get(2)?, conn })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn history_counts(&self) -> (usize, usize) {
+        let conn = self.lock();
+        let traffic = conn.query_row("SELECT COUNT(*) FROM traffic_samples", [], |row| row.get::<_, i64>(0)).unwrap_or(0) as usize;
+        let connections = conn.query_row("SELECT COUNT(*) FROM connection_activity", [], |row| row.get::<_, i64>(0)).unwrap_or(0) as usize;
+        (traffic, connections)
+    }
+
+    pub fn prune_history(&self, retention_secs: i64) {
+        let cutoff = now().saturating_sub(retention_secs);
+        let conn = self.lock();
+        let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
+        let _ = conn.execute("DELETE FROM connection_activity WHERE last_seen < ?1", params![cutoff]);
+    }
+
+    pub fn clear_history(&self) {
+        let conn = self.lock();
+        let _ = conn.execute("DELETE FROM traffic_samples", []);
+        let _ = conn.execute("DELETE FROM connection_activity", []);
+    }
+
+    pub fn export_history(&self, retention_secs: i64) -> String {
+        let cutoff = now().saturating_sub(retention_secs);
+        let export = HistoryExport {
+            version: 1,
+            exported_at: now(),
+            traffic: self.traffic_samples_since(cutoff),
+            connections: self.connection_activity_since(cutoff),
+        };
+        serde_json::to_string_pretty(&export).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    pub fn import_history(&self, text: &str) -> Result<String, String> {
+        let export: HistoryExport = serde_json::from_str(text).map_err(|err| format!("Not a valid Space Net Monitor history export: {err}"))?;
+        if export.version != 1 {
+            return Err(format!("Unsupported history export version {}", export.version));
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction().map_err(|err| err.to_string())?;
+        for sample in &export.traffic {
+            tx.execute("INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)", params![sample.ts, sample.rx, sample.tx]).map_err(|err| err.to_string())?;
+        }
+        for item in &export.connections {
+            tx.execute(
+                "INSERT OR REPLACE INTO connection_activity (key,first_seen,last_seen,app,exe,pid,proto,local_ip,local_port,remote_ip,remote_port,remote_host,state,is_local,service,service_category) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                params![
+                    item.conn.key,
+                    item.first_seen,
+                    item.last_seen,
+                    item.conn.app,
+                    item.conn.exe,
+                    item.conn.pid as i64,
+                    item.conn.proto,
+                    item.conn.local_ip,
+                    item.conn.local_port as i64,
+                    item.conn.remote_ip,
+                    item.conn.remote_port as i64,
+                    item.conn.remote_host,
+                    item.conn.state,
+                    if item.conn.is_local { 1 } else { 0 },
+                    item.conn.service,
+                    item.conn.service_category
+                ],
+            ).map_err(|err| err.to_string())?;
+        }
+        tx.commit().map_err(|err| err.to_string())?;
+        Ok(format!("Imported {} traffic samples and {} connection records", export.traffic.len(), export.connections.len()))
+    }
+
+    pub fn log_event(&self, kind: &str, text: &str) {
+        let conn = self.lock();
+        let _ = conn.execute("INSERT INTO events (kind,text) VALUES (?1,?2)", params![kind, text]);
+        let _ = conn.execute(
+            "DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id DESC LIMIT -1 OFFSET 2000)",
+            [],
+        );
+    }
+
+    pub fn events(&self, limit: usize) -> Vec<Event> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare("SELECT id,ts,kind,text FROM events ORDER BY id DESC LIMIT ?1") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![limit as i64], |r| {
+            Ok(Event { id: r.get(0)?, ts: r.get(1)?, kind: r.get(2)?, text: r.get(3)? })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+}
+
+pub fn db_path() -> PathBuf {
+    if let Ok(dir) = std::env::var("SPACENETMON_DATA_DIR") {
+        return PathBuf::from(dir).join("spacenetmon.db");
+    }
+    if let Ok(dir) = std::env::var("PYNETMON_DATA_DIR") {
+        return PathBuf::from(dir).join("spacenetmon.db");
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".spacenetmon")
+        .join("spacenetmon.db")
+}

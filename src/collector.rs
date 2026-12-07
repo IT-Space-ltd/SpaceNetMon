@@ -1,0 +1,421 @@
+use crate::db::Db;
+use crate::models::{Connection, Snapshot};
+use crossbeam_channel::{Sender, unbounded};
+use netstat2::{get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use sysinfo::{Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+
+#[derive(Clone)]
+struct DnsMemoryEntry {
+    host: String,
+    positive: bool,
+    at: Instant,
+}
+
+fn dns_entry_fresh(host: &str, ts: i64, now_ts: i64) -> bool {
+    let positive = !host.is_empty();
+    let ttl = if positive { 24 * 60 * 60 } else { 10 * 60 };
+    now_ts.saturating_sub(ts) < ttl
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn reverse_lookup_validated(ip: &IpAddr) -> Option<String> {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return None;
+    }
+    let reverse = dns_lookup::lookup_addr(ip).ok()?.trim_end_matches('.').to_lowercase();
+    if reverse.is_empty() || reverse == ip.to_string() {
+        return None;
+    }
+    let confirmed = dns_lookup::lookup_host(&reverse)
+        .map(|addresses| addresses.into_iter().any(|address| address == *ip))
+        .unwrap_or(false);
+    confirmed.then_some(reverse)
+}
+
+pub struct Collector {
+    db: Arc<Db>,
+    dns_memory: HashMap<IpAddr, DnsMemoryEntry>,
+    dns_pending: HashSet<IpAddr>,
+    dns_tx: Sender<IpAddr>,
+    system: System,
+    networks: Networks,
+    last_network_refresh: Instant,
+    last_process_refresh: Instant,
+}
+
+impl Collector {
+    pub fn new(db: Arc<Db>) -> Self {
+        let (dns_tx, dns_rx) = unbounded::<IpAddr>();
+        for _ in 0..2 {
+            let rx = dns_rx.clone();
+            let db = Arc::clone(&db);
+            std::thread::spawn(move || {
+                while let Ok(ip) = rx.recv() {
+                    let name = reverse_lookup_validated(&ip).unwrap_or_default();
+                    db.dns_put(&ip.to_string(), &name);
+                }
+            });
+        }
+        let mut networks = Networks::new().unwrap_or_else(|_| Networks::new_with_refreshed_list().unwrap());
+        networks.refresh(true);
+        Self {
+            db,
+            dns_memory: HashMap::new(),
+            dns_pending: HashSet::new(),
+            dns_tx,
+            system: System::new().expect("sysinfo system initialization failed"),
+            networks,
+            last_network_refresh: Instant::now(),
+            last_process_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
+        }
+    }
+
+    fn host(&mut self, ip: IpAddr) -> String {
+        if let Some(hit) = self.dns_memory.get(&ip) {
+            let ttl = if hit.positive { Duration::from_secs(24 * 60 * 60) } else { Duration::from_secs(10 * 60) };
+            if hit.at.elapsed() < ttl {
+                return if hit.positive { hit.host.clone() } else { ip.to_string() };
+            }
+        }
+        let ip_string = ip.to_string();
+        let now_ts = now_unix();
+        if let Some((cached_host, ts)) = self.db.dns_get_record(&ip_string) {
+            if dns_entry_fresh(&cached_host, ts, now_ts) {
+                let positive = !cached_host.is_empty();
+                if self.dns_memory.len() > 2000 {
+                    self.dns_memory.clear();
+                }
+                self.dns_memory.insert(ip, DnsMemoryEntry { host: cached_host.clone(), positive, at: Instant::now() });
+                return if positive { cached_host } else { ip_string };
+            }
+        }
+        if self.dns_pending.insert(ip) {
+            let _ = self.dns_tx.send(ip);
+        }
+        ip_string
+    }
+
+    fn process_attribution(&self, process: &sysinfo::Process) -> (String, String) {
+        let raw_name = process.name().to_string_lossy().into_owned();
+        let exe = process.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+        let cmd = process.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let (base_name, normalized_exe) = normalize_process_fields(&raw_name, &exe, &cmd);
+        if !is_helper_process(&base_name) {
+            return (base_name, normalized_exe);
+        }
+        if let Some(parent) = self.interesting_parent(process, &base_name) {
+            (format!("{parent} via {base_name}"), normalized_exe)
+        } else {
+            (base_name, normalized_exe)
+        }
+    }
+
+    fn interesting_parent(&self, process: &sysinfo::Process, child_name: &str) -> Option<String> {
+        let mut parent_pid = process.parent();
+        let mut visited = HashSet::new();
+        for _ in 0..8 {
+            let pid = parent_pid?;
+            if !visited.insert(pid) {
+                return None;
+            }
+            let parent = self.system.process(pid)?;
+            let raw_name = parent.name().to_string_lossy().into_owned();
+            let exe = parent.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+            let cmd = parent.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
+            let (parent_name, _) = normalize_process_fields(&raw_name, &exe, &cmd);
+            if is_app_manager(&parent_name) {
+                return None;
+            }
+            if is_shell_process(&parent_name) || parent_name == child_name {
+                parent_pid = parent.parent();
+                continue;
+            }
+            return Some(parent_name);
+        }
+        None
+    }
+
+    pub fn snapshot(&mut self, show_listen: bool) -> Snapshot {
+        let mut rows = HashMap::new();
+        let sockets = get_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP | ProtocolFlags::UDP)
+            .unwrap_or_default();
+        let mut pids: Vec<Pid> = sockets
+            .iter()
+            .flat_map(|s| s.associated_pids.iter().copied())
+            .map(|pid| Pid::from(pid as usize))
+            .collect();
+        pids.sort();
+        pids.dedup();
+        let process_kind = ProcessRefreshKind::nothing()
+            .with_exe(UpdateKind::OnlyIfNotSet)
+            .with_cmd(UpdateKind::OnlyIfNotSet);
+        if self.last_process_refresh.elapsed() >= Duration::from_secs(15) {
+            self.system.refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
+            self.last_process_refresh = Instant::now();
+        } else {
+            self.system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, process_kind);
+        }
+
+        for socket in sockets {
+            let pid = socket.associated_pids.first().copied().unwrap_or(0);
+            let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) = match socket.protocol_socket_info {
+                ProtocolSocketInfo::Tcp(tcp) => {
+                    let unspecified = tcp.remote_addr.is_unspecified();
+                    let remote_ip = if unspecified { String::new() } else { tcp.remote_addr.to_string() };
+                    (
+                        "TCP".to_string(),
+                        tcp.local_addr.to_string(),
+                        tcp.local_port,
+                        remote_ip,
+                        if unspecified { 0 } else { tcp.remote_port },
+                        tcp.state.to_string(),
+                        tcp.state == TcpState::Listen,
+                    )
+                }
+                ProtocolSocketInfo::Udp(udp) => (
+                    "UDP".to_string(),
+                    udp.local_addr.to_string(),
+                    udp.local_port,
+                    String::new(),
+                    0,
+                    "UDP".to_string(),
+                    false,
+                ),
+            };
+            if remote_ip.is_empty() && !(listen && show_listen) {
+                continue;
+            }
+            if listen && !show_listen {
+                continue;
+            }
+
+            let process = if pid != 0 { self.system.process(Pid::from(pid as usize)) } else { None };
+            let (app, exe) = process
+                .map(|process| self.process_attribution(process))
+                .unwrap_or_else(|| (if pid == 0 { "system".into() } else { format!("pid {pid}") }, String::new()));
+            let remote_host = if remote_ip.is_empty() {
+                "-".into()
+            } else if let Ok(ip) = remote_ip.parse::<IpAddr>() {
+                self.host(ip)
+            } else {
+                remote_ip.clone()
+            };
+            let lookup_port = if remote_port != 0 { remote_port } else { local_port };
+            let (service, service_category) = self
+                .db
+                .service(lookup_port, &proto.to_lowercase())
+                .unwrap_or_default();
+            let is_local = remote_ip.parse::<IpAddr>().map(is_private_or_local).unwrap_or(false);
+            let key = format!("{pid}|{proto}|{local_port}|{remote_ip}|{remote_port}");
+            rows.insert(
+                key.clone(),
+                Connection {
+                    key,
+                    app,
+                    exe,
+                    pid,
+                    proto,
+                    local_ip,
+                    local_port,
+                    remote_ip,
+                    remote_port,
+                    remote_host,
+                    state,
+                    is_local,
+                    service,
+                    service_category,
+                },
+            );
+        }
+
+        self.networks.refresh(true);
+        let elapsed = self.last_network_refresh.elapsed().as_secs_f64().max(0.1);
+        self.last_network_refresh = Instant::now();
+        let mut rx = 0u64;
+        let mut tx = 0u64;
+        for (_, network) in &self.networks {
+            rx = rx.saturating_add(network.received());
+            tx = tx.saturating_add(network.transmitted());
+        }
+        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed }
+    }
+}
+
+fn normalize_process_fields(raw_name: &str, exe: &str, cmd: &[String]) -> (String, String) {
+    let exe_stem = Path::new(exe)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .trim_end_matches(".exe")
+        .to_string();
+    let bundle_name = macos_bundle_name(exe);
+    let script = runtime_script_name(cmd);
+    let mut name = if let Some(script_name) = script.clone() {
+        script_name
+    } else if let Some(bundle) = bundle_name {
+        bundle
+    } else if !exe_stem.is_empty() && (raw_name.len() >= 15 || exe_stem.len() > raw_name.len()) && exe_stem.starts_with(raw_name.trim_end_matches(".exe")) {
+        exe_stem.clone()
+    } else if !raw_name.is_empty() {
+        raw_name.trim_end_matches(".exe").to_string()
+    } else {
+        exe_stem.clone()
+    };
+    if name.is_empty() {
+        name = raw_name.to_string();
+    }
+    let normalized_exe = runtime_script_path(cmd).unwrap_or_else(|| exe.to_string());
+    (name, normalized_exe)
+}
+
+fn macos_bundle_name(exe: &str) -> Option<String> {
+    let marker = ".app/Contents/MacOS/";
+    let start = exe.find(marker)?;
+    let bundle_end = start + ".app".len();
+    let bundle = &exe[..bundle_end];
+    Path::new(bundle)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|name| name.to_string())
+}
+
+fn runtime_script_name(cmd: &[String]) -> Option<String> {
+    runtime_script_path(cmd).and_then(|path| {
+        Path::new(&path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(|stem| stem.trim_end_matches(".exe").to_string())
+    })
+}
+
+fn runtime_script_path(cmd: &[String]) -> Option<String> {
+    if cmd.len() < 2 {
+        return None;
+    }
+    let runtime = Path::new(&cmd[0])
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
+    if !is_runtime_process(&runtime) {
+        return None;
+    }
+    let args = &cmd[1..];
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "-m" {
+            return args.get(index + 1).map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
+        }
+        if matches!(arg.as_str(), "-c" | "-e" | "--eval") || arg.starts_with('-') {
+            continue;
+        }
+        if arg.contains('/') || arg.contains('\\') || matches!(Path::new(arg).extension().and_then(|ext| ext.to_str()), Some("py" | "js" | "rb" | "pl" | "php")) {
+            return Some(arg.clone());
+        }
+        if index == 0 {
+            return Some(arg.clone());
+        }
+    }
+    None
+}
+
+fn is_runtime_process(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower == "python"
+        || lower.starts_with("python3")
+        || lower.starts_with("python2")
+        || matches!(lower.as_str(), "node" | "nodejs" | "java" | "javaw" | "ruby" | "perl" | "php" | "pwsh" | "powershell" | "bash" | "sh" | "zsh" | "lua")
+}
+
+fn is_helper_process(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "curl" | "wget" | "nc" | "ncat" | "netcat" | "ssh" | "scp" | "sftp" | "chrome_crashpad" | "crashpad_handler" | "git-remote-https" | "git-remote-http"
+    )
+}
+
+fn is_shell_process(name: &str) -> bool {
+    matches!(name.to_lowercase().as_str(), "sh" | "bash" | "zsh" | "fish" | "dash" | "cmd" | "powershell" | "pwsh" | "login")
+}
+
+fn is_app_manager(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "systemd" | "init" | "launchd" | "services" | "services.exe" | "svchost" | "svchost.exe" | "smss" | "smss.exe" | "wininit" | "wininit.exe"
+    )
+}
+
+pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::ControlState>) {
+    let mut collector = Collector::new(db);
+    loop {
+        let started = Instant::now();
+        let paused = control.paused.load(std::sync::atomic::Ordering::Relaxed);
+        if !paused {
+            let show_listen = control.show_listen.load(std::sync::atomic::Ordering::Relaxed);
+            let snapshot = collector.snapshot(show_listen);
+            let _ = tx.send(snapshot);
+        }
+        let interval = Duration::from_millis(control.interval_ms.load(std::sync::atomic::Ordering::Relaxed));
+        let spent = started.elapsed();
+        if spent < interval {
+            std::thread::sleep(interval - spent);
+        }
+    }
+}
+
+pub fn is_private_or_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+pub fn fmt_rate(bytes_per_sec: f64) -> String {
+    const UNITS: [&str; 5] = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+    let mut value = bytes_per_sec;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if value >= 100.0 || unit == 0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_process_fields;
+
+    #[test]
+    fn normalize_buildbot_python_process() {
+        let cmd = vec![
+            "/tmp/payload/3rdparty/python-runtime/python/bin/python3.12".to_string(),
+            "/tmp/payload/buildbot-venv/bin/buildbot-worker".to_string(),
+            "start".to_string(),
+        ];
+        let (name, exe) = normalize_process_fields("python3.12", "/tmp/payload/3rdparty/python-runtime/python/bin/python3.12", &cmd);
+        assert_eq!(name, "buildbot-worker");
+        assert_eq!(exe, "/tmp/payload/buildbot-venv/bin/buildbot-worker");
+    }
+
+    #[test]
+    fn normalize_macos_bundle_process() {
+        let (name, _) = normalize_process_fields("firefox", "/Applications/Firefox.app/Contents/MacOS/firefox", &[]);
+        assert_eq!(name, "Firefox");
+    }
+}
