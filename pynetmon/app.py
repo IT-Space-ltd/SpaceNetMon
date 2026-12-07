@@ -11,6 +11,7 @@ import customtkinter as ctk
 import psutil
 
 from pynetmon.charts import BandwidthChart, fmt_rate
+from pynetmon.icons import app_icon
 from pynetmon.collector import Collector
 from pynetmon.db import DB
 from pynetmon.notifier import Notifier
@@ -69,6 +70,7 @@ class App(ctk.CTk):
         self.favset = set()
         self.last_io = None
         self.last_io_t = 0.0
+        self.tk_icons = {}  # app name -> ImageTk.PhotoImage (keeps refs alive)
 
         self.configure(fg_color=self.pal["bg"])
         self.build_header()
@@ -163,9 +165,9 @@ class App(ctk.CTk):
         self.tree.tag_configure("lan", foreground=self.pal["green"])
         self.tree.bind("<Button-3>", self.conn_menu)
         self.tree.bind("<Button-2>", self.conn_menu)
-        acols = ("app", "conns", "dests", "ports")
-        self.atree = self.make_tree(t_apps, acols, ("App", "Connections", "Destinations", "Remote ports"),
-                                    (200, 100, 120, 400))
+        acols = ("conns", "dests", "ports")
+        self.atree = self.make_tree(t_apps, acols, ("Connections", "Destinations", "Remote ports"),
+                                    (100, 120, 400), treecol=("App", 220))
         self.atree.bind("<Button-3>", self.app_menu)
         self.atree.bind("<Button-2>", self.app_menu)
         fcols = ("kind", "value", "note")
@@ -181,9 +183,9 @@ class App(ctk.CTk):
         card.grid(row=0, column=col, sticky="nsew", padx=4)
         ctk.CTkLabel(card, text=title, font=("", 13, "bold"), anchor="w").pack(fill="x", padx=12, pady=(8, 2))
         tree = ttk.Treeview(card, columns=cols, show="headings", height=9, selectmode="browse")
-        for c, h, w in zip(cols, heads, widths):
-            tree.heading(c, text=h)
-            tree.column(c, width=w, anchor="w")
+        for i, (c, h, w) in enumerate(zip(cols, heads, widths)):
+            tree.heading(c, text=h, anchor="w")
+            tree.column(c, width=w, anchor="w", stretch=(i == 0))
         tree.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         return tree
 
@@ -206,18 +208,25 @@ class App(ctk.CTk):
                   foreground=[("selected", "#ffffff")])
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # no borders
 
-    def make_tree(self, parent, cols, heads, widths, sortable=False):
-        tree = ttk.Treeview(parent, columns=cols, show="headings", selectmode="browse")
+    def make_tree(self, parent, cols, heads, widths, sortable=False, treecol=None):
+        show = "tree headings" if treecol else "headings"
+        tree = ttk.Treeview(parent, columns=cols, show=show, selectmode="browse")
+        if treecol:
+            tree.heading("#0", text=treecol[0], anchor="w")
+            tree.column("#0", width=treecol[1], anchor="w", stretch=False)
         for c, h, w in zip(cols, heads, widths):
             if sortable:
-                tree.heading(c, text=h, command=lambda c=c: self.sort_by(c))
+                tree.heading(c, text=h, anchor="w", command=lambda c=c: self.sort_by(c))
             else:
-                tree.heading(c, text=h)
+                tree.heading(c, text=h, anchor="w")
             tree.column(c, width=w, anchor="w", stretch=(c in ("dest", "ports", "text", "note")))
+        xsb = ttk.Scrollbar(parent, orient="horizontal", command=tree.xview)
+        tree.configure(xscrollcommand=xsb.set)
+        xsb.pack(side="bottom", fill="x")
         sb = ttk.Scrollbar(parent, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
-        tree.pack(fill="both", expand=True, padx=(0, 0), pady=(4, 4))
+        tree.pack(fill="both", expand=True, pady=(4, 0))
         return tree
 
     # ---------- settings ----------
@@ -402,11 +411,16 @@ class App(ctk.CTk):
             if v["rport"] != "":
                 a[2].add(v["rport"])
         self.atree.delete(*self.atree.get_children())
+        exe_by_app = {}
+        for _, v, _ in items:
+            if v["app"] not in exe_by_app and v.get("exe"):
+                exe_by_app[v["app"]] = v["exe"]
         for app, (n, d, p) in sorted(agg.items(), key=lambda x: -x[1][0]):
             ports = ", ".join(f"{x}/{self.svcdb.lookup(x, 'tcp')[0]}"
                               if self.svcdb.lookup(x, "tcp")[0] else str(x)
                               for x in sorted(p)[:12])
-            self.atree.insert("", "end", values=(app, n, len(d), ports))
+            self.atree.insert("", "end", text=app, values=(n, len(d), ports),
+                              image=self.icon_for(app, exe_by_app.get(app)))
 
         # overview mini panels
         top_apps = sorted(agg.items(), key=lambda x: -x[1][0])[:9]
@@ -434,6 +448,16 @@ class App(ctk.CTk):
         for r in rows:
             tree.insert("", "end", values=r)
 
+    def icon_for(self, app, exe=None):
+        key = (app, exe or "")
+        if key not in self.tk_icons:
+            from PIL import ImageTk
+            pil = app_icon(app, exe)
+            if len(self.tk_icons) > 300:
+                self.tk_icons.clear()
+            self.tk_icons[key] = ImageTk.PhotoImage(pil)
+        return self.tk_icons[key]
+
     # ---------- menus / favorites ----------
     def conn_menu(self, event):
         iid = self.tree.identify_row(event.y)
@@ -453,7 +477,7 @@ class App(ctk.CTk):
         iid = self.atree.identify_row(event.y)
         if not iid:
             return
-        app = self.atree.item(iid, "values")[0]
+        app = self.atree.item(iid, "text")
         menu = tk.Menu(self, tearoff=0)
         menu.add_command(label=f"★ Favorite app {app}",
                          command=lambda: self.fav_add("app", app))

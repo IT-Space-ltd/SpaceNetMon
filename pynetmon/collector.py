@@ -58,15 +58,20 @@ class Collector:
         self.pending.discard(ip)
 
     def pname(self, pid):
+        return self.pinfo(pid)[0]
+
+    def pinfo(self, pid):
+        """Returns (name, exe) cached per pid."""
         if pid is None:
-            return "?"
+            return "?", ""
         if pid not in self.names:
             if len(self.names) > 500:
                 self.names.clear()
             try:
-                self.names[pid] = psutil.Process(pid).name()
+                p = psutil.Process(pid)
+                self.names[pid] = (p.name(), p.exe() or "")
             except Exception:
-                return f"pid {pid}"
+                return f"pid {pid}", ""
         return self.names[pid]
 
     def raw(self):
@@ -94,8 +99,9 @@ class Collector:
             proto = "TCP" if c.type == socket.SOCK_STREAM else "UDP"
             key = f"{pid}|{proto}|{c.laddr.port}|{rip}|{rport}"
             dest = self.host(rip) if rip else "-"
+            name, exe = self.pinfo(pid)
             rows[key] = {
-                "app": self.pname(pid), "pid": pid or "", "proto": proto,
+                "app": name, "exe": exe, "pid": pid or "", "proto": proto,
                 "lport": c.laddr.port, "dest": dest, "ip": rip,
                 "rport": rport or "", "state": c.status or "",
                 "local": bool(rip) and is_private(rip),
