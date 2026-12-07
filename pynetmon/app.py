@@ -1,5 +1,5 @@
-"""PyNetMon main window: overview dashboard + detail tabs, native macOS tray,
-SQLite persistence. Diff-updated treeviews and a light canvas chart."""
+"""PyNetMon main window. Little Snitch-inspired: hierarchical connection list
+grouped by app, dense rows with real 16px icons, refined traffic chart."""
 import sys
 import threading
 import time
@@ -11,16 +11,17 @@ import customtkinter as ctk
 import psutil
 
 from pynetmon.charts import BandwidthChart, fmt_rate
-from pynetmon.icons import icon_png
 from pynetmon.collector import Collector
 from pynetmon.db import DB
+from pynetmon.icons import icon_png
 from pynetmon.notifier import Notifier
 from pynetmon.services import ServiceDB, seed_services
 from pynetmon.tray import Tray
 
-COLS = ("app", "pid", "proto", "lport", "dest", "ip", "rport", "svc", "state")
-HEAD = ("App", "PID", "Proto", "Local", "Destination", "IP", "Port", "Service", "State")
-WIDTH = (170, 70, 62, 70, 250, 135, 62, 115, 110)
+# detail columns (tree column itself carries icon + app/destination label)
+COLS = ("proto", "lport", "ip", "rport", "svc", "state")
+HEAD = ("Proto", "Local", "IP", "Port", "Service", "State")
+WIDTH = (62, 70, 150, 62, 130, 105)
 
 PALETTES = {
     "dark": {
@@ -34,7 +35,7 @@ PALETTES = {
         "bg": "#eef1f6", "panel": "#ffffff", "panel2": "#f2f4f9",
         "border": "#d8dde8", "text": "#1a1d26", "subtext": "#68708a",
         "accent": "#2f6fe0", "accent_fill": "#d3e0fb",
-        "accent2": "#159a80", "accent2_fill": "#cceeE7".lower(),
+        "accent2": "#159a80", "accent2_fill": "#cceee7",
         "danger": "#d93b3b", "yellow": "#b07908", "green": "#3d8a3d",
     },
 }
@@ -64,13 +65,12 @@ class App(ctk.CTk):
         self.paused = False
         self.rows = {}
         self.busy = False
-        self.sort_col, self.sort_rev = "app", False
         self.known_keys = set()
         self.first_pass = True
         self.favset = set()
         self.last_io = None
         self.last_io_t = 0.0
-        self.tk_icons = {}  # app name -> ImageTk.PhotoImage (keeps refs alive)
+        self.tk_icons = {}
 
         self.build_header()
         self.build_tabs()
@@ -87,40 +87,38 @@ class App(ctk.CTk):
     def build_header(self):
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.pack(fill="x", padx=12, pady=(10, 6))
-        ctk.CTkLabel(bar, text="◉", font=("", 20), text_color=self.pal["accent"]).pack(side="left")
-        ctk.CTkLabel(bar, text="PyNetMon", font=("", 17, "bold")).pack(side="left", padx=(4, 14))
+        ctk.CTkLabel(bar, text="◉", font=("", 18), text_color=self.pal["accent"]).pack(side="left")
+        ctk.CTkLabel(bar, text="PyNetMon", font=("", 16, "bold")).pack(side="left", padx=(4, 14))
 
         self.filter = ctk.CTkEntry(bar, placeholder_text="🔎  Filter app / host / port...",
-                                   width=260, height=32, corner_radius=8, border_width=1)
+                                   width=250, height=30, corner_radius=8, border_width=1,
+                                   font=("", 12))
         self.filter.pack(side="left", padx=6)
         self.filter.insert(0, self.db.get("filter", ""))
         self.filter.bind("<KeyRelease>", lambda e: self.on_filter())
 
-        self.listen = ctk.CTkSwitch(bar, text="Listening", command=self.on_listen,
-                                    font=("", 12))
+        self.listen = ctk.CTkSwitch(bar, text="Listening", command=self.on_listen, font=("", 12))
         self.listen.pack(side="left", padx=10)
         if self.db.get("listen", "0") == "1":
             self.listen.select()
 
-        self.pause_btn = ctk.CTkButton(bar, text="⏸ Pause", width=86, height=32,
-                                       corner_radius=8, command=self.toggle_pause)
+        self.pause_btn = ctk.CTkButton(bar, text="⏸ Pause", width=84, height=30,
+                                       corner_radius=8, font=("", 12), command=self.toggle_pause)
         self.pause_btn.pack(side="left", padx=4)
-        self.tray_btn = ctk.CTkButton(bar, text="⬇ Tray", width=76, height=32,
-                                      corner_radius=8, command=self.hide_to_tray)
+        self.tray_btn = ctk.CTkButton(bar, text="⬇ Tray", width=74, height=30,
+                                      corner_radius=8, font=("", 12), command=self.hide_to_tray)
         self.tray_btn.pack(side="left", padx=4)
 
         right = ctk.CTkFrame(bar, fg_color="transparent")
         right.pack(side="right")
         ctk.CTkLabel(right, text="Refresh", font=("", 11)).pack(side="left", padx=(0, 4))
         self.interval = ctk.CTkSegmentedButton(right, values=["1s", "2s", "5s", "10s"],
-                                               height=30, font=("", 12))
+                                               height=28, font=("", 12))
         self.interval.set(self.db.get("interval", "2s"))
         self.interval.pack(side="left", padx=(0, 12))
         self.theme = ctk.CTkSegmentedButton(right, values=["dark", "light"],
-                                            height=30, font=("", 12),
-                                            command=self.on_theme)
-        self.theme.set(self.db.get("theme", "dark") if self.db.get("theme", "dark") in
-                       ("dark", "light") else "dark")
+                                            height=28, font=("", 12), command=self.on_theme)
+        self.theme.set(self.db.get("theme", "dark") if self.db.get("theme") in ("dark", "light") else "dark")
         self.theme.pack(side="left")
 
     def build_tabs(self):
@@ -136,44 +134,48 @@ class App(ctk.CTk):
         style.theme_use("clam")
         self.apply_tree_style(style)
 
-        # -- overview dashboard --
+        # -- overview --
         chart_card = ctk.CTkFrame(t_over, corner_radius=10)
         chart_card.pack(fill="x", padx=8, pady=(8, 4))
-        ctk.CTkLabel(chart_card, text="Network traffic", font=("", 13, "bold"),
+        ctk.CTkLabel(chart_card, text="Network traffic", font=("", 12, "bold"),
                      anchor="w").pack(fill="x", padx=12, pady=(8, 0))
-        self.chart = BandwidthChart(chart_card, self.pal, height=170)
+        self.chart = BandwidthChart(chart_card, self.pal, height=165)
 
         cards = ctk.CTkFrame(t_over, fg_color="transparent")
         cards.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         cards.columnconfigure((0, 1, 2), weight=1, uniform="c")
-        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (170, 60))
-        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (200, 60))
-        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (140, 60))
+        self.mini_apps = self.mini_panel(cards, 0, "Top apps", ("app", "n"), ("Application", "Conns"), (170, 55))
+        self.mini_hosts = self.mini_panel(cards, 1, "Top destinations", ("h", "n"), ("Host", "Conns"), (200, 55))
+        self.mini_svcs = self.mini_panel(cards, 2, "Top services", ("s", "n"), ("Service", "Conns"), (150, 55))
 
-        # -- detail tabs --
-        self.tree = self.make_tree(t_conn, COLS, HEAD, WIDTH, sortable=True)
-        self.tree.tag_configure("malware", foreground=self.pal["danger"])
-        self.tree.tag_configure("favorite", foreground=self.pal["yellow"])
-        self.tree.tag_configure("lan", foreground=self.pal["green"])
+        # -- connections: hierarchical, icon + label in tree column --
+        self.tree = self.make_tree(t_conn, COLS, HEAD, WIDTH, treecol=("App / Connection", 300))
+        for tag in ("malware", "favorite", "lan"):
+            self.tree.tag_configure(tag, foreground=self.pal[{"malware": "danger",
+                                    "favorite": "yellow", "lan": "green"}[tag]])
+        self.tree.tag_configure("parent", font=("", 12, "bold"))
         self.tree.bind("<Button-3>", self.conn_menu)
         self.tree.bind("<Button-2>", self.conn_menu)
+
         acols = ("conns", "dests", "ports")
         self.atree = self.make_tree(t_apps, acols, ("Connections", "Destinations", "Remote ports"),
-                                    (100, 120, 400), treecol=("App", 220))
+                                    (90, 110, 400), treecol=("App", 230))
         self.atree.bind("<Button-3>", self.app_menu)
         self.atree.bind("<Button-2>", self.app_menu)
-        fcols = ("kind", "value", "note")
-        self.ftree = self.make_tree(t_fav, fcols, ("Type", "Value", "Note"), (110, 320, 300))
+
+        self.ftree = self.make_tree(t_fav, ("kind", "value", "note"), ("Type", "Value", "Note"),
+                                    (110, 320, 300))
         self.ftree.bind("<Delete>", lambda e: self.fav_delete_selected())
         self.ftree.bind("<Button-3>", self.fav_menu)
         self.ftree.bind("<Button-2>", self.fav_menu)
-        ecols = ("time", "kind", "text")
-        self.etree = self.make_tree(t_ev, ecols, ("Time", "Type", "Event"), (140, 110, 620))
+
+        self.etree = self.make_tree(t_ev, ("time", "kind", "text"), ("Time", "Type", "Event"),
+                                    (140, 110, 620))
 
     def mini_panel(self, parent, col, title, cols, heads, widths):
         card = ctk.CTkFrame(parent, corner_radius=10)
         card.grid(row=0, column=col, sticky="nsew", padx=4)
-        ctk.CTkLabel(card, text=title, font=("", 13, "bold"), anchor="w").pack(fill="x", padx=12, pady=(8, 2))
+        ctk.CTkLabel(card, text=title, font=("", 12, "bold"), anchor="w").pack(fill="x", padx=12, pady=(8, 2))
         tree = ttk.Treeview(card, columns=cols, show="headings", height=9, selectmode="browse")
         for i, (c, h, w) in enumerate(zip(cols, heads, widths)):
             tree.heading(c, text=h, anchor="w")
@@ -192,26 +194,22 @@ class App(ctk.CTk):
     def apply_tree_style(self, style):
         p = self.pal
         style.configure("Treeview", background=p["panel"], fieldbackground=p["panel"],
-                        foreground=p["text"], rowheight=27, borderwidth=0,
-                        font=("", 12))
+                        foreground=p["text"], rowheight=24, borderwidth=0, font=("", 12))
         style.configure("Treeview.Heading", background=p["panel2"], foreground=p["subtext"],
                         relief="flat", font=("", 11, "bold"), padding=(6, 5))
         style.map("Treeview", background=[("selected", p["accent"])],
                   foreground=[("selected", "#ffffff")])
-        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])  # no borders
+        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
 
-    def make_tree(self, parent, cols, heads, widths, sortable=False, treecol=None):
+    def make_tree(self, parent, cols, heads, widths, treecol=None):
         show = "tree headings" if treecol else "headings"
         tree = ttk.Treeview(parent, columns=cols, show=show, selectmode="browse")
         if treecol:
             tree.heading("#0", text=treecol[0], anchor="w")
-            tree.column("#0", width=treecol[1], anchor="w", stretch=False)
+            tree.column("#0", width=treecol[1], anchor="w", stretch=True)
         for c, h, w in zip(cols, heads, widths):
-            if sortable:
-                tree.heading(c, text=h, anchor="w", command=lambda c=c: self.sort_by(c))
-            else:
-                tree.heading(c, text=h, anchor="w")
-            tree.column(c, width=w, anchor="w", stretch=(c in ("dest", "ports", "text", "note")))
+            tree.heading(c, text=h, anchor="w")
+            tree.column(c, width=w, anchor="w", stretch=(c in ("ports", "text", "note")))
         xsb = ttk.Scrollbar(parent, orient="horizontal", command=tree.xview)
         tree.configure(xscrollcommand=xsb.set)
         xsb.pack(side="bottom", fill="x")
@@ -240,11 +238,6 @@ class App(ctk.CTk):
         self.tree.tag_configure("favorite", foreground=self.pal["yellow"])
         self.tree.tag_configure("lan", foreground=self.pal["green"])
         self.chart.draw()
-        self.render()
-
-    def sort_by(self, c):
-        self.sort_rev = not self.sort_rev if c == self.sort_col else False
-        self.sort_col = c
         self.render()
 
     def toggle_pause(self):
@@ -329,8 +322,7 @@ class App(ctk.CTk):
             if ("app", v["app"]) in favs:
                 hits.append(f"favorite app {v['app']}")
             if v["rport"] != "":
-                name, cat = self.svcdb.lookup(v["rport"],
-                                              "tcp" if v["proto"] == "TCP" else "udp")
+                name, cat = self.svcdb.lookup(v["rport"], "tcp" if v["proto"] == "TCP" else "udp")
                 if cat in ("trojan", "worm"):
                     hits.append(f"known {cat} port {v['rport']} ({name})")
             if hits:
@@ -341,15 +333,20 @@ class App(ctk.CTk):
         self.known_keys = set(rows)
 
     # ---------- rendering ----------
-    def row_values(self, v):
+    def conn_detail(self, v):
+        """Detail column values for one connection row."""
         rport = v["rport"]
         svcname = ""
         if rport != "":
             svcname = self.svcdb.lookup(rport, "tcp" if v["proto"] == "TCP" else "udp")[0]
-        return (v["app"], v["pid"], v["proto"], v["lport"], v["dest"],
-                v["ip"], rport, svcname, v["state"])
+        return (v["proto"], v["lport"], v["ip"], rport, svcname, v["state"])
 
-    def row_tags(self, v):
+    def conn_label(self, v):
+        if v["dest"] not in ("-", ""):
+            return v["dest"]
+        return v["state"] or "-"
+
+    def conn_tags(self, v):
         tags = []
         proto = "tcp" if v["proto"] == "TCP" else "udp"
         for p in (v["rport"], v["lport"]):
@@ -366,69 +363,118 @@ class App(ctk.CTk):
     def render(self):
         q = self.filter.get().lower().strip()
         show_listen = bool(self.listen.get())
-        idx = COLS.index(self.sort_col)
-        items = []
+
+        # group connections by app
+        groups = defaultdict(dict)  # app -> {key: row}
+        exe_by_app = {}
         for k, v in self.rows.items():
             if v["state"] == psutil.CONN_LISTEN and not show_listen:
                 continue
-            vals = self.row_values(v)
-            if q and q not in " ".join(map(str, vals)).lower():
-                continue
-            items.append((k, v, vals))
-        items.sort(key=lambda kv: str(kv[2][idx]).zfill(8) if isinstance(kv[2][idx], int)
-                   else str(kv[2][idx]).lower(), reverse=self.sort_rev)
-
-        existing = set(self.tree.get_children())
-        wanted = {k for k, _, _ in items}
-        for k in existing - wanted:
-            self.tree.delete(k)
-        for i, (k, v, vals) in enumerate(items):
-            tags = self.row_tags(v)
-            if k in existing:
-                cur = self.tree.item(k)
-                if tuple(map(str, cur["values"])) != tuple(str(x) for x in vals):
-                    self.tree.item(k, values=vals)
-                if tuple(cur["tags"]) != tags:
-                    self.tree.item(k, tags=tags)
-                self.tree.move(k, "", i)
-            else:
-                self.tree.insert("", i, iid=k, values=vals, tags=tags)
-
-        agg = defaultdict(lambda: [0, set(), set()])
-        for _, v, _ in items:
-            a = agg[v["app"]]
-            a[0] += 1
-            if v["ip"]:
-                a[1].add(v["ip"])
-            if v["rport"] != "":
-                a[2].add(v["rport"])
-        self.atree.delete(*self.atree.get_children())
-        exe_by_app = {}
-        for _, v, _ in items:
+            groups[v["app"]][k] = v
             if v["app"] not in exe_by_app and v.get("exe"):
                 exe_by_app[v["app"]] = v["exe"]
+
+        # apply filter: keep connection if any field matches; drop empty groups
+        if q:
+            filtered = defaultdict(dict)
+            for app, conns in groups.items():
+                if q in app.lower():
+                    filtered[app] = conns
+                    continue
+                for k, v in conns.items():
+                    hay = f"{app} {v['dest']} {v['ip']} {v['rport']} {v['lport']} {v['proto']} {v['state']}".lower()
+                    if q in hay:
+                        filtered[app][k] = v
+            groups = filtered
+
+        # --- diff-update the hierarchical tree ---
+        existing_apps = {}
+        for iid in self.tree.get_children():
+            existing_apps[iid] = set(self.tree.get_children(iid))
+
+        ordered_apps = sorted(groups, key=str.lower)
+        wanted_apps = set()
+        total_conns = 0
+        all_dests = set()
+        for pos, app in enumerate(ordered_apps):
+            conns = groups[app]
+            total_conns += len(conns)
+            for v in conns.values():
+                if v["ip"]:
+                    all_dests.add(v["ip"])
+            pid = f"app::{app}"
+            wanted_apps.add(pid)
+            label = f"{app}  ·  {len(conns)}"
+            img = self.icon_for(app, exe_by_app.get(app))
+            if pid in existing_apps:
+                item = self.tree.item(pid)
+                if item["text"] != label:
+                    self.tree.item(pid, text=label)
+                self.tree.move(pid, "", pos)
+            else:
+                self.tree.insert("", pos, iid=pid, text=label, image=img,
+                                 values=("", "", "", "", "", ""), tags=("parent",), open=True)
+            # children
+            existing_kids = existing_apps.get(pid, set())
+            ordered = sorted(conns.items(),
+                             key=lambda kv: (str(kv[1]["dest"]), kv[1]["lport"]))
+            wanted_kids = set()
+            for cpos, (k, v) in enumerate(ordered):
+                wanted_kids.add(k)
+                vals = self.conn_detail(v)
+                label = self.conn_label(v)
+                tags = self.conn_tags(v)
+                if k in existing_kids:
+                    cur = self.tree.item(k)
+                    if tuple(map(str, cur["values"])) != tuple(str(x) for x in vals):
+                        self.tree.item(k, values=vals)
+                    if cur["text"] != label:
+                        self.tree.item(k, text=label)
+                    if tuple(cur["tags"]) != tags:
+                        self.tree.item(k, tags=tags)
+                    self.tree.move(k, pid, cpos)
+                else:
+                    self.tree.insert(pid, cpos, iid=k, text=label, values=vals, tags=tags)
+            for k in existing_kids - wanted_kids:
+                self.tree.delete(k)
+        # remove vanished apps
+        for pid in set(existing_apps) - wanted_apps:
+            self.tree.delete(pid)
+
+        # --- apps tab ---
+        self.atree.delete(*self.atree.get_children())
+        agg = {}
+        for app, conns in groups.items():
+            dests = {v["ip"] for v in conns.values() if v["ip"]}
+            ports = {v["rport"] for v in conns.values() if v["rport"] != ""}
+            agg[app] = (len(conns), dests, ports)
         for app, (n, d, p) in sorted(agg.items(), key=lambda x: -x[1][0]):
-            ports = ", ".join(f"{x}/{self.svcdb.lookup(x, 'tcp')[0]}"
-                              if self.svcdb.lookup(x, "tcp")[0] else str(x)
-                              for x in sorted(p)[:12])
+            ports = ", ".join(self.svc_label(x, "tcp") for x in sorted(p)[:12])
             self.atree.insert("", "end", text=app, values=(n, len(d), ports),
                               image=self.icon_for(app, exe_by_app.get(app)))
 
-        # overview mini panels
+        # --- overview minis ---
         top_apps = sorted(agg.items(), key=lambda x: -x[1][0])[:9]
         self.fill_mini(self.mini_apps, [(a, n) for a, (n, d, p) in top_apps])
         hosts = defaultdict(int)
         svcs = defaultdict(int)
-        for _, v, _ in items:
-            if v["dest"] not in ("-", ""):
-                hosts[v["dest"]] += 1
-            if v["rport"] != "":
-                name = self.svcdb.lookup(v["rport"], "tcp" if v["proto"] == "TCP" else "udp")[0]
-                svcs[name or str(v["rport"])] += 1
+        for app, conns in groups.items():
+            for v in conns.values():
+                if v["dest"] not in ("-", ""):
+                    hosts[v["dest"]] += 1
+                if v["rport"] != "":
+                    proto = "tcp" if v["proto"] == "TCP" else "udp"
+                    name, cat = self.svcdb.lookup(v["rport"], proto)
+                    if name:  # only count ports with an identified service
+                        svcs[self.svc_label(v["rport"], proto)] += 1
         self.fill_mini(self.mini_hosts, sorted(hosts.items(), key=lambda x: -x[1])[:9])
         self.fill_mini(self.mini_svcs, sorted(svcs.items(), key=lambda x: -x[1])[:9])
-        self.stats.configure(text=f"{len(items)} connections · {len(agg)} apps · "
-                                  f"{len(hosts)} destinations")
+        self.stats.configure(text=f"{total_conns} connections · {len(groups)} apps · "
+                                  f"{len(all_dests)} destinations")
+
+    def svc_label(self, port, proto):
+        name = self.svcdb.lookup(port, proto)[0]
+        return f"{name} ({port})" if name else str(port)
 
     def fill_mini(self, tree, rows):
         existing = tree.get_children()
@@ -445,11 +491,11 @@ class App(ctk.CTk):
         if key not in self.tk_icons:
             data = icon_png(app, exe)
             if data is None:
-                self.tk_icons[key] = tk.PhotoImage(width=18, height=18)
+                self.tk_icons[key] = tk.PhotoImage(width=16, height=16)
             else:
                 img = tk.PhotoImage(data=data)
-                sub = img.subsample(2, 2)  # 36px retina render -> crisp 18px
-                self.tk_icons[key] = sub
+                # 36px retina render -> crisp 16-18px in the row
+                self.tk_icons[key] = img.subsample(2, 2)
             if len(self.tk_icons) > 300:
                 self.tk_icons.clear()
         return self.tk_icons[key]
@@ -457,17 +503,23 @@ class App(ctk.CTk):
     # ---------- menus / favorites ----------
     def conn_menu(self, event):
         iid = self.tree.identify_row(event.y)
-        if not iid or iid not in self.rows:
+        if not iid:
             return
-        self.tree.selection_set(iid)
-        v = self.rows[iid]
         menu = tk.Menu(self, tearoff=0)
-        if v["ip"]:
-            menu.add_command(label=f"★ Favorite host {v['dest']}",
-                             command=lambda: self.fav_add("host", v["dest"]))
-        menu.add_command(label=f"★ Favorite app {v['app']}",
-                         command=lambda: self.fav_add("app", v["app"]))
-        menu.tk_popup(event.x_root, event.y_root)
+        if iid.startswith("app::"):
+            app = iid[5:]
+            menu.add_command(label=f"★ Favorite app {app}",
+                             command=lambda: self.fav_add("app", app))
+        elif iid in self.rows:
+            self.tree.selection_set(iid)
+            v = self.rows[iid]
+            if v["ip"]:
+                menu.add_command(label=f"★ Favorite host {v['dest']}",
+                                 command=lambda: self.fav_add("host", v["dest"]))
+            menu.add_command(label=f"★ Favorite app {v['app']}",
+                             command=lambda: self.fav_add("app", v["app"]))
+        if menu.index("end") is not None:
+            menu.tk_popup(event.x_root, event.y_root)
 
     def app_menu(self, event):
         iid = self.atree.identify_row(event.y)

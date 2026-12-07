@@ -66,7 +66,7 @@ class BandwidthChart:
             c.create_line(left, y, left + pw, y, fill=pal["border"], width=1)
             val = scale_max * i / 4
             c.create_text(left - 6, y, text=fmt_rate(val), anchor="e",
-                          fill=pal["subtext"], font=("", 9))
+                          fill=pal["subtext"], font=("", 8))
         c.create_text(left - 6, top - 16, text="download", anchor="w",
                       fill=pal["accent"], font=("", 10, "bold"))
         c.create_text(left + 80, top - 16, text="upload", anchor="w",
@@ -88,4 +88,4 @@ class BandwidthChart:
             if len(pts) >= 4:
                 c.create_polygon(x0, top + ph, *pts, x0 + (n - 1) * step, top + ph,
                                  fill=fill, outline="")
-                c.create_line(*pts, fill=color, width=2, smooth=False)
+                c.create_line(*pts, fill=color, width=1, smooth=False)
