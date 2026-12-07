@@ -147,7 +147,7 @@ impl Collector {
         None
     }
 
-    pub fn snapshot(&mut self, show_listen: bool) -> Snapshot {
+    pub fn snapshot(&mut self, show_listen: bool, selected_interface: &str) -> Snapshot {
         let mut rows = HashMap::new();
         let sockets = get_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP | ProtocolFlags::UDP)
             .unwrap_or_default();
@@ -245,7 +245,10 @@ impl Collector {
         self.last_network_refresh = Instant::now();
         let mut rx = 0u64;
         let mut tx = 0u64;
-        for (_, network) in &self.networks {
+        for (name, network) in &self.networks {
+            if !selected_interface.is_empty() && name.to_string_lossy() != selected_interface {
+                continue;
+            }
             rx = rx.saturating_add(network.received());
             tx = tx.saturating_add(network.transmitted());
         }
@@ -380,7 +383,8 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
         let paused = control.paused.load(std::sync::atomic::Ordering::Relaxed);
         if !paused {
             let show_listen = control.show_listen.load(std::sync::atomic::Ordering::Relaxed);
-            let snapshot = collector.snapshot(show_listen);
+            let selected_interface = control.interface.lock().map(|interface| interface.clone()).unwrap_or_default();
+            let snapshot = collector.snapshot(show_listen, &selected_interface);
             let _ = tx.send(snapshot);
         }
         let interval = Duration::from_millis(control.interval_ms.load(std::sync::atomic::Ordering::Relaxed));

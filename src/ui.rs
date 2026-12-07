@@ -73,6 +73,7 @@ slint::slint! {
         mac: string,
         mtu: string,
         speed: string,
+        selected: bool,
     }
 
     component RowText inherits Text {
@@ -544,6 +545,7 @@ slint::slint! {
         in-out property <[SimpleRow]> top_service_rows: [];
         in-out property <[BlacklistRow]> blacklist_rows: [];
         in-out property <[NetworkRow]> network_rows: [];
+        in-out property <[SimpleRow]> lan_rows: [];
         in-out property <string> blacklist_url_text: "";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
@@ -558,6 +560,10 @@ slint::slint! {
         in-out property <image> map_image;
         in-out property <string> map_detail_text: "No public endpoints enriched yet";
         in-out property <string> home_location_text: "";
+        in-out property <bool> notify_favorites: true;
+        in-out property <bool> notify_malware: true;
+        in-out property <bool> notify_blacklist: true;
+        in-out property <string> selected_interface_text: "All interfaces";
 
         callback filter_changed(string);
         callback listening_toggled(bool);
@@ -593,6 +599,10 @@ slint::slint! {
         callback import_history();
         callback clear_history();
         callback home_location_changed(string);
+        callback notify_favorites_changed(bool);
+        callback notify_malware_changed(bool);
+        callback notify_blacklist_changed(bool);
+        callback interface_row_clicked(int);
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
@@ -1182,8 +1192,10 @@ slint::slint! {
                                 }
                                 ListView {
                                     vertical-stretch: 1;
-                                    for row in root.network_rows: Rectangle {
+                                    for row[index] in root.network_rows: Rectangle {
                                         height: 24px;
+                                        background: row.selected ? #3b82f6.transparentize(0.86) : transparent;
+                                        border-radius: 4px;
                                         HorizontalLayout {
                                             padding-left: 6px;
                                             padding-right: 6px;
@@ -1194,7 +1206,40 @@ slint::slint! {
                                             RowText { text: row.mtu; width: 48px; }
                                             RowText { text: row.speed; width: 76px; }
                                         }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.interface_row_clicked(index); }
+                                        }
                                     }
+                                }
+                            }
+                        }
+
+                        Panel {
+                            height: 92px;
+                            VerticalLayout {
+                                padding: 9px;
+                                spacing: 4px;
+                                Text { text: "LAN endpoints"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for row in root.lan_rows: Rectangle {
+                                        height: 23px;
+                                        HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 8px;
+                                            RowText { text: row.name; horizontal-stretch: 1; }
+                                            RowText { text: row.count; width: 150px; color: Palette.foreground.transparentize(0.3); horizontal-alignment: right; }
+                                        }
+                                    }
+                                }
+                                if root.lan_rows.length == 0: Text {
+                                    height: 22px;
+                                    text: "No private or link-local remote endpoints are currently active.";
+                                    color: Palette.foreground.transparentize(0.42);
+                                    font-size: 10px;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
@@ -1391,6 +1436,68 @@ slint::slint! {
                                     title: "Database size";
                                     value: root.history_size_text;
                                     explanation: "Local SQLite storage, including settings, events, and caches.";
+                                }
+                            }
+
+                            Panel {
+                                height: 92px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Desktop notifications"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 18px;
+                                        ToolbarSwitch {
+                                            text: "Favorites";
+                                            checked: root.notify_favorites;
+                                            toggled(value) => {
+                                                root.notify_favorites = value;
+                                                root.notify_favorites_changed(value);
+                                            }
+                                        }
+                                        ToolbarSwitch {
+                                            text: "Malware ports";
+                                            checked: root.notify_malware;
+                                            toggled(value) => {
+                                                root.notify_malware = value;
+                                                root.notify_malware_changed(value);
+                                            }
+                                        }
+                                        ToolbarSwitch {
+                                            text: "Threat indicators";
+                                            checked: root.notify_blacklist;
+                                            toggled(value) => {
+                                                root.notify_blacklist = value;
+                                                root.notify_blacklist_changed(value);
+                                            }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Alerts are always written to Events; these switches control desktop notifications only.";
+                                        color: Palette.foreground.transparentize(0.35);
+                                        font-size: 10px;
+                                    }
+                                }
+                            }
+
+                            Panel {
+                                height: 94px;
+                                VerticalLayout {
+                                    padding: 11px;
+                                    spacing: 7px;
+                                    Text { text: "Monitored interface"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: root.selected_interface_text; color: #3b82f6; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Text {
+                                        text: "Click an interface row in Intelligence to monitor only that adapter; click it again to return to all interfaces. Connection sockets are system-wide, while bandwidth charts use the selected adapter.";
+                                        color: Palette.foreground.transparentize(0.3);
+                                        font-size: 10px;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
 

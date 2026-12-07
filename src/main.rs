@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, DetailRow, EventRow, FavoriteRow, NetworkRow, SimpleRow, SpaceTray, TrayPanel};
 
@@ -40,6 +40,7 @@ pub struct ControlState {
     pub paused: AtomicBool,
     pub show_listen: AtomicBool,
     pub interval_ms: AtomicU64,
+    pub interface: Mutex<String>,
 }
 
 #[derive(Clone)]
@@ -128,6 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let group_index = db.get_setting("group_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
     let history_index = db.get_setting("history_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
     let sort_index = db.get_setting("sort_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
+    let selected_interface = db.get_setting("interface", "");
     let interval_ms = match refresh_index {
         0 => 1000,
         1 => 2000,
@@ -139,6 +141,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         paused: AtomicBool::new(false),
         show_listen: AtomicBool::new(show_listen),
         interval_ms: AtomicU64::new(interval_ms),
+        interface: Mutex::new(selected_interface.clone()),
     });
     let (snapshot_tx, snapshot_rx) = unbounded::<Snapshot>();
     let (security_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
@@ -162,6 +165,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         app.set_blacklist_url_text("https://openphish.com/feed.txt".into());
     }
     app.set_home_location_text(db.get_setting("home_location", "").into());
+    app.set_notify_favorites(db.get_setting("notify_favorites", "1") != "0");
+    app.set_notify_malware(db.get_setting("notify_malware", "1") != "0");
+    app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
+    app.set_selected_interface_text(if selected_interface.is_empty() { "All interfaces".into() } else { selected_interface.clone().into() });
     app.invoke_apply_theme();
 
     if let (Ok(width), Ok(height)) = (
@@ -815,6 +822,43 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_notify_favorites_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("notify_favorites", if enabled { "1" } else { "0" })
+    });
+    app.on_notify_malware_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("notify_malware", if enabled { "1" } else { "0" })
+    });
+    app.on_notify_blacklist_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("notify_blacklist", if enabled { "1" } else { "0" })
+    });
+
+    app.on_interface_row_clicked({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let control = Arc::clone(&control);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(interface) = state.interfaces.get(index as usize).map(|interface| interface.name.clone()) else { return };
+            let current = db.get_setting("interface", "");
+            let selected = if current == interface { String::new() } else { interface.clone() };
+            db.set_setting("interface", &selected);
+            if let Ok(mut control_interface) = control.interface.lock() {
+                *control_interface = selected.clone();
+            }
+            let text = if selected.is_empty() { "All interfaces".to_string() } else { selected.clone() };
+            app.set_selected_interface_text(text.clone().into());
+            db.log_event("settings", &format!("Monitored interface set to {text}"));
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
     app.on_close_details({
         let weak = app.as_weak();
         move || {
@@ -1284,25 +1328,49 @@ fn detect_events(state: &mut AppState, rows: &HashMap<String, Connection>, db: &
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
         let mut hits = Vec::new();
+        let mut favorite_hit = false;
+        let mut malware_hit = false;
+        let mut blacklist_hit = false;
         if favorites.iter().any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip)) {
+            favorite_hit = true;
             hits.push(format!("favorite host {}", conn.remote_host));
         }
         if favorites.iter().any(|f| f.kind == "app" && f.value == conn.app) {
+            favorite_hit = true;
             hits.push(format!("favorite app {}", conn.app));
         }
         if matches!(conn.service_category.as_str(), "trojan" | "worm") {
+            malware_hit = true;
             hits.push(format!("known {} port {} ({})", conn.service_category, conn.remote_port, conn.service));
         }
         if let Some(indicator) = blacklist_match(conn, &blacklists) {
+            blacklist_hit = true;
             hits.push(format!("blacklist match: {indicator}"));
         }
         if !hits.is_empty() {
             let text = format!("{} -> {}:{} — {}", conn.app, conn.remote_host, conn.remote_port, hits.join("; "));
             db.log_event("alert", &text);
-            notifier.notify(&key, "Space Net Monitor alert", &text);
+            let notify = (favorite_hit && db.get_setting("notify_favorites", "1") != "0")
+                || (malware_hit && db.get_setting("notify_malware", "1") != "0")
+                || (blacklist_hit && db.get_setting("notify_blacklist", "1") != "0");
+            if notify {
+                notifier.notify(&key, "Space Net Monitor alert", &text);
+            }
         }
     }
     state.known_keys = rows.keys().cloned().collect();
+}
+
+
+fn is_lan_endpoint(ip: &str) -> bool {
+    let Ok(ip) = ip.parse::<std::net::IpAddr>() else { return false };
+    match ip {
+        std::net::IpAddr::V4(v4) => (v4.is_private() || v4.is_link_local()) && !v4.is_loopback() && !v4.is_unspecified() && !v4.is_multicast(),
+        std::net::IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            ((first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80) && !v6.is_loopback() && !v6.is_unspecified() && !v6.is_multicast()
+        }
+    }
 }
 
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
@@ -1530,12 +1598,32 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         })
         .collect::<Vec<_>>();
     set_model(app, blacklist_rows, AppWindow::set_blacklist_rows);
+    let mut lan_endpoints: BTreeMap<String, (String, usize, HashSet<String>)> = BTreeMap::new();
+    for conn in state.rows.values().filter(|conn| is_lan_endpoint(&conn.remote_ip)) {
+        let entry = lan_endpoints.entry(conn.remote_ip.clone()).or_insert_with(|| (conn.remote_host.clone(), 0, HashSet::new()));
+        entry.1 += 1;
+        entry.2.insert(conn.app.clone());
+    }
+    let lan_rows = lan_endpoints.into_iter().take(8).map(|(ip, (host, count, apps))| {
+        let display_host = if host.is_empty() || host == "-" || host == ip { ip.clone() } else { format!("{host} ({ip})") };
+        let app_text = apps.into_iter().take(2).collect::<Vec<_>>().join(", ");
+        SimpleRow {
+            key: ip.into(),
+            name: display_host.into(),
+            count: format!("{} conn · {}", count, app_text).into(),
+            selected: false,
+        }
+    }).collect::<Vec<_>>();
+    set_model(app, lan_rows, AppWindow::set_lan_rows);
+
+    let selected_interface = db.get_setting("interface", "");
     let network_rows = state.interfaces.iter().map(|interface| NetworkRow {
         name: interface.name.clone().into(),
         addresses: if interface.addresses.is_empty() { "no address".into() } else { interface.addresses.clone().into() },
         mac: interface.mac.clone().into(),
         mtu: interface.mtu.to_string().into(),
         speed: interface.speed.clone().into(),
+        selected: !selected_interface.is_empty() && selected_interface == interface.name,
     }).collect::<Vec<_>>();
     set_model(app, network_rows, AppWindow::set_network_rows);
     let live_matches = source_conns.iter().filter(|conn| blacklist_match(conn, &blacklists).is_some()).count();
