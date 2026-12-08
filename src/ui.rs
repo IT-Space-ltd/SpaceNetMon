@@ -986,7 +986,7 @@ slint::slint! {
                                 padding: 10px;
                                 spacing: 6px;
                                 HorizontalLayout {
-                                    Text { text: "Network traffic"; color: Palette.foreground; font-size: 12px; font-weight: 700; }
+                                    Text { text: "Network traffic"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
                                     Rectangle { width: 10px; }
                                     for label[index] in ["Live", "24h", "7d", "30d"]: Rectangle {
                                         width: 38px;
@@ -1002,7 +1002,7 @@ slint::slint! {
                                         Text {
                                             text: label;
                                             color: root.chart_range_index == index ? #6da2ff : Palette.foreground.transparentize(0.3);
-                                            font-size: 9px;
+                                            font-size: 12px;
                                             font-weight: 700;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
@@ -1010,15 +1010,15 @@ slint::slint! {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     LegendDot { dot_color: #4c8dff; }
-                                    Text { text: "download"; color: Palette.foreground; font-size: 10px; vertical-alignment: center; }
+                                    Text { text: "download"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
                                     LegendDot { dot_color: #2bc1a3; }
-                                    Text { text: "upload"; color: Palette.foreground; font-size: 10px; vertical-alignment: center; }
+                                    Text { text: "upload"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
                                     Rectangle { width: 8px; }
-                                    Text { text: root.download_text; color: #4c8dff; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                    Text { text: root.upload_text; color: #2bc1a3; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.download_text; color: #4c8dff; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.upload_text; color: #2bc1a3; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { width: 7px; }
-                                    Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; }
-                                    if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: Palette.accent-background; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.34); font-size: 12px; vertical-alignment: center; }
+                                    if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: Palette.accent-background; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                     if root.zoom_active: Button {
                                         text: "Reset zoom";
                                         height: 25px;
@@ -1030,11 +1030,11 @@ slint::slint! {
                                     spacing: 5px;
                                     VerticalLayout {
                                         width: 56px;
-                                        Text { text: root.chart_max_text; color: Palette.foreground.transparentize(0.25); font-size: 9px; horizontal-alignment: right; }
+                                        Text { text: root.chart_max_text; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                         Rectangle { vertical-stretch: 1; }
-                                        Text { text: root.chart_mid_text; color: Palette.foreground.transparentize(0.25); font-size: 9px; horizontal-alignment: right; }
+                                        Text { text: root.chart_mid_text; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                         Rectangle { vertical-stretch: 1; }
-                                        Text { text: "0 B/s"; color: Palette.foreground.transparentize(0.25); font-size: 9px; horizontal-alignment: right; }
+                                        Text { text: "0 B/s"; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                     }
                                     VerticalLayout {
                                         horizontal-stretch: 1;
@@ -1080,11 +1080,11 @@ slint::slint! {
                                         }
                                         HorizontalLayout {
                                             height: 15px;
-                                            Text { text: root.chart_time_left; color: Palette.foreground.transparentize(0.25); font-size: 9px; }
+                                            Text { text: root.chart_time_left; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.chart_time_mid; color: Palette.foreground.transparentize(0.25); font-size: 9px; }
+                                            Text { text: root.chart_time_mid; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.chart_time_right; color: Palette.foreground.transparentize(0.25); font-size: 9px; }
+                                            Text { text: root.chart_time_right; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
                                         }
                                     }
                                 }
@@ -1094,7 +1094,7 @@ slint::slint! {
                             height: 20px;
                             text: root.stats_scope_text;
                             color: Palette.foreground.transparentize(0.35);
-                            font-size: 10px;
+                            font-size: 12px;
                             vertical-alignment: center;
                         }
                         HorizontalLayout {
