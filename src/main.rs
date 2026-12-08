@@ -85,6 +85,7 @@ struct AppState {
     snapshot_counter: u64,
     country_filter: Option<String>,
     force_render: bool,
+    last_country_click: Option<(usize, std::time::Instant)>,
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -133,6 +134,7 @@ impl AppState {
             snapshot_counter: 0,
             country_filter: None,
             force_render: false,
+            last_country_click: None,
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -1002,6 +1004,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
             let index = index.max(0) as usize;
+            // Manual double-click detection: per-second refreshes can eat the
+            // toolkit's native double-click, so detect rapid repeat clicks on
+            // the same row here instead.
+            let now = std::time::Instant::now();
+            let is_double = state.last_country_click.map(|(i, t)| i == index && now.duration_since(t).as_millis() < 450).unwrap_or(false);
+            state.last_country_click = Some((index, now));
+            if is_double {
+                let rows_model = app.get_country_rows();
+                if let Some(row) = rows_model.row_data(index) {
+                    let code = row.key.to_string();
+                    state.country_filter = if state.country_filter.as_deref() == Some(code.as_str()) { None } else { Some(code.clone()) };
+                    if state.country_filter.is_some() {
+                        app.set_current_tab(1);
+                        app.set_status_text(format!("Showing connections to {} — double-click the country row again to clear the filter.", code).into());
+                    } else {
+                        app.set_status_text("Country filter cleared.".into());
+                    }
+                    state.force_render = true;
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
+                return;
+            }
             if let Some(point) = state.map_points.get(index) {
                 let code = point.code.clone();
                 state.selected_map_country = if state.selected_map_country.as_deref() == Some(code.as_str()) { None } else { Some(code) };
@@ -1027,6 +1051,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 app.set_status_text("Country filter cleared.".into());
             }
             state.force_render = true;
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        app.on_threat_countries_toggled(move |value| {
+            if let Some(app) = weak.upgrade() {
+                app.set_threat_countries_only(value);
+                app.invoke_refresh_ui();
+            }
         });
     }
 
@@ -1886,6 +1920,7 @@ fn nearest_map_point(state: &AppState, lat: f64, lon: f64) -> Option<&MapPointIn
 fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, public_connections: &[&Connection], blacklists: &[crate::models::BlacklistEntry]) {
     let mut countries: HashMap<String, (usize, bool, String, String)> = HashMap::new();
     let mut incoming_countries: HashMap<String, bool> = HashMap::new();
+    let mut country_times: HashMap<String, (i64, i64, u64)> = HashMap::new(); // first, last, conn-seconds
     for conn in public_connections {
         let geo = state.geo.lookup(&conn.remote_ip);
         if geo.country_code.is_empty() || crate::map::country_centroid(&geo.country_code).is_none() {
@@ -1894,6 +1929,19 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
         let malicious = blacklist_match(conn, blacklists).is_some() || matches!(conn.service_category.as_str(), "trojan" | "worm");
         let entry = countries.entry(geo.country_code.clone()).or_insert_with(|| (0, false, geo.country_name.clone(), geo.asn_org.clone()));
         entry.0 += 1;
+        let (first, last) = state.activity.get(&conn.key)
+            .map(|a| {
+                let now_inst = std::time::Instant::now();
+                let now_ts = now_unix();
+                (now_ts - now_inst.duration_since(a.first_seen).as_secs() as i64,
+                 now_ts - now_inst.duration_since(a.last_seen).as_secs() as i64)
+            })
+            .unwrap_or((0, 0));
+        let secs = (last - first).max(1) as u64;
+        let times = country_times.entry(geo.country_code.clone()).or_insert((first, last, 0));
+        if first > 0 { times.0 = if times.0 == 0 { first } else { times.0.min(first) }; }
+        times.1 = times.1.max(last);
+        times.2 += secs;
         entry.1 |= malicious;
         // Incoming when the local side carries the service port (we are the
         // server); outgoing when we connect out to a service port.
@@ -2006,15 +2054,62 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         .collect::<Vec<_>>();
     app.set_map_rows(Rc::new(VecModel::from(rows)).into());
 
-    let country_rows = ranked
+    // New-country anomaly detection: countries never contacted before are
+    // logged as events (first run seeds silently).
+    let current_codes = countries.keys().cloned().collect::<Vec<_>>();
+    let stored_raw = db.get_setting("seen_countries", "");
+    if stored_raw.is_empty() {
+        db.set_setting("seen_countries", &serde_json::to_string(&current_codes).unwrap_or_default());
+    } else if let Ok(mut seen) = serde_json::from_str::<Vec<String>>(&stored_raw) {
+        let mut changed = false;
+        for code in &current_codes {
+            if !seen.contains(code) {
+                let name = countries.get(code).map(|c| c.2.clone()).unwrap_or_default();
+                db.log_event("new-country", &format!("New country contacted: {} ({})", if name.is_empty() { code.as_str() } else { &name }, code));
+                seen.push(code.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            db.set_setting("seen_countries", &serde_json::to_string(&seen).unwrap_or_default());
+        }
+    }
+
+    // Estimated per-country volume: distribute today's measured bytes by each
+    // country's share of active connection-seconds (honest estimate, not a
+    // measurement — capture mode provides exact per-flow volumes).
+    let midnight = {
+        let now = chrono::Local::now();
+        now.date_naive().and_hms_opt(0, 0, 0).map(|t| t.and_local_timezone(chrono::Local).single().map(|d| d.timestamp()).unwrap_or(0)).unwrap_or(0)
+    };
+    let today_bytes = db.traffic_hourly_since(midnight).iter().map(|h| (h.rx_bytes + h.tx_bytes) as u64).sum::<u64>();
+    let total_secs = country_times.values().map(|t| t.2).sum::<u64>().max(1);
+    let fmt_time = |ts: i64| -> String {
+        if ts <= 0 { return "—".into() }
+        chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_else(|| "—".into())
+    };
+    let fmt_vol = |bytes: u64| -> String {
+        if bytes >= 1_073_741_824 { format!("{:.1} GB", bytes as f64 / 1_073_741_824.0) }
+        else if bytes >= 1_048_576 { format!("{:.1} MB", bytes as f64 / 1_048_576.0) }
+        else if bytes >= 1024 { format!("{:.0} KB", bytes as f64 / 1024.0) }
+        else { format!("{} B", bytes) }
+    };
+    let threat_only = app.get_threat_countries_only();
+    let mut country_rows = ranked
         .iter()
+        .filter(|(_, ( _, malicious, _, _))| !threat_only || *malicious)
         .map(|(code, (count, malicious, name, asn))| {
             let incoming = incoming_countries.get(code.as_str()).copied().unwrap_or(false);
+            let (first, last, secs) = country_times.get(code.as_str()).copied().unwrap_or((0, 0, 0));
+            let est = today_bytes.saturating_mul(secs) / total_secs;
             CountryRow {
                 key: (*code).clone().into(),
+                volume: fmt_vol(est).into(),
+                first_seen: fmt_time(first).into(),
+                last_seen: fmt_time(last).into(),
                 country: if name.is_empty() { (*code).clone().into() } else { name.clone().into() },
                 code: (*code).clone().into(),
-                connections: format!("{} connection{}", count, if *count == 1 { "" } else { "s" }).into(),
+                connections: format!("{}", count).into(),
                 asn: if asn.is_empty() { "—".into() } else { asn.clone().into() },
                 direction: if incoming { "incoming".into() } else { "outgoing".into() },
                 threat: *malicious,
@@ -2030,6 +2125,32 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
             }
         })
         .collect::<Vec<_>>();
+
+    // LAN pseudo-row: ties local/private destinations into the same view.
+    let source = visible_source_connections(state);
+    let lan_conns: Vec<_> = source.iter().filter(|c| c.is_local).collect();
+    if !lan_conns.is_empty() {
+        let now_inst = std::time::Instant::now();
+        let now_ts = now_unix();
+        let acts: Vec<_> = lan_conns.iter().filter_map(|c| state.activity.get(&c.key)).collect();
+        let first = acts.iter().map(|a| now_ts - now_inst.duration_since(a.first_seen).as_secs() as i64).min().unwrap_or(0);
+        let last = acts.iter().map(|a| now_ts - now_inst.duration_since(a.last_seen).as_secs() as i64).max().unwrap_or(0);
+        country_rows.push(CountryRow {
+            key: "LAN".into(),
+            flag_x: -1,
+            flag_y: -1,
+            country: "Local network".into(),
+            code: "LAN".into(),
+            connections: format!("{}", lan_conns.len()).into(),
+            asn: "private / LAN destinations".into(),
+            direction: "local".into(),
+            volume: "—".into(),
+            first_seen: fmt_time(first).into(),
+            last_seen: fmt_time(last).into(),
+            threat: false,
+            selected: state.selected_map_country.as_deref() == Some("LAN"),
+        });
+    }
     app.set_country_rows(Rc::new(VecModel::from(country_rows)).into());
 }
 

@@ -66,6 +66,9 @@ slint::slint! {
         connections: string,
         asn: string,
         direction: string,
+        volume: string,
+        first-seen: string,
+        last-seen: string,
         threat: bool,
         selected: bool,
     }
@@ -664,6 +667,8 @@ slint::slint! {
         in-out property <string> map_popover_text: "";
         in-out property <[SimpleRow]> map_rows: [];
         in-out property <[CountryRow]> country_rows: [];
+        in-out property <bool> threat_countries_only: false;
+        callback threat_countries_toggled(bool);
         callback hide_to_tray();
         callback quit_requested();
         callback conn_clicked(int);
@@ -767,6 +772,37 @@ slint::slint! {
                 ToolbarButton {
                     text: "Tray";
                     clicked => { root.hide_to_tray(); }
+                }
+                toolbar_interface_button := Rectangle {
+                    width: 150px;
+                    height: 29px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: toolbar_interface_touch.has-hover ? #3b82f6.transparentize(0.35) : Palette.foreground.transparentize(0.84);
+                    background: root.interface_dropdown_open ? #3b82f6.transparentize(0.86) : (toolbar_interface_touch.has-hover ? Palette.foreground.transparentize(0.94) : Palette.background);
+                    toolbar_interface_touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.interface_dropdown_x = toolbar_interface_touch.absolute-position.x - 188px;
+                            root.interface_dropdown_y = toolbar_interface_touch.absolute-position.y;
+                            root.interface_dropdown_open = !root.interface_dropdown_open;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 8px;
+                        spacing: 5px;
+                        Text {
+                            text: root.selected_interface_text;
+                            color: root.interface_dropdown_open ? #5d96ff : Palette.foreground;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text { text: "▾"; color: Palette.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
+                    }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 ToolbarPill {
@@ -1325,7 +1361,11 @@ slint::slint! {
                                     height: 27px;
                                     Text { text: "Endpoint countries"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: root.map_detail_text; color: Palette.foreground.transparentize(0.4); font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 620px; }
+                                    ToolbarSwitch {
+                                        text: "Threats only";
+                                        checked: root.threat_countries_only;
+                                        toggled(value) => { root.threat_countries_toggled(value); }
+                                    }
                                 }
                                 Rectangle {
                                     height: 30px;
@@ -1339,8 +1379,11 @@ slint::slint! {
                                         HeaderText { text: "Code"; width: 46px; }
                                         HeaderText { text: "Country"; horizontal-stretch: 1; }
                                         HeaderText { text: "Direction"; width: 92px; }
-                                        HeaderText { text: "Connections"; width: 120px; }
-                                        HeaderText { text: "Network / ASN"; width: 400px; }
+                                        HeaderText { text: "Conns"; width: 64px; }
+                                        HeaderText { text: "Est. volume"; width: 96px; }
+                                        HeaderText { text: "First seen"; width: 76px; }
+                                        HeaderText { text: "Last seen"; width: 76px; }
+                                        HeaderText { text: "Network / ASN"; width: 330px; }
                                     }
                                 }
                                 ListView {
@@ -1425,14 +1468,35 @@ slint::slint! {
                                             }
                                             Text {
                                                 text: row.connections;
-                                                width: 120px;
+                                                width: 64px;
                                                 color: Palette.foreground;
                                                 font-size: 12.5px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
+                                                text: row.volume;
+                                                width: 96px;
+                                                color: Palette.foreground;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: row.first-seen;
+                                                width: 76px;
+                                                color: Palette.foreground.transparentize(0.3);
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: row.last-seen;
+                                                width: 76px;
+                                                color: Palette.foreground.transparentize(0.3);
+                                                font-size: 11px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
                                                 text: row.asn;
-                                                width: 400px;
+                                                width: 330px;
                                                 color: Palette.foreground.transparentize(0.25);
                                                 font-size: 12px;
                                                 vertical-alignment: center;
@@ -1452,84 +1516,6 @@ slint::slint! {
                         HorizontalLayout {
                             height: 260px;
                             spacing: 9px;
-
-                            Panel {
-                                width: 470px;
-                                VerticalLayout {
-                                    padding: 9px;
-                                    spacing: 5px;
-                                    HorizontalLayout {
-                                        height: 27px;
-                                        Text { text: "Network interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        interface_dropdown_button := Rectangle {
-                                            width: 178px;
-                                            height: 25px;
-                                            border-radius: 7px;
-                                            border-width: 1px;
-                                            border-color: interface_dropdown_touch.has-hover ? #3b82f6.transparentize(0.35) : Palette.foreground.transparentize(0.84);
-                                            background: root.interface_dropdown_open ? #3b82f6.transparentize(0.86) : (interface_dropdown_touch.has-hover ? Palette.foreground.transparentize(0.94) : Palette.background);
-                                            interface_dropdown_touch := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => {
-                                                    root.interface_dropdown_x = interface_dropdown_touch.absolute-position.x;
-                                                    root.interface_dropdown_y = interface_dropdown_touch.absolute-position.y;
-                                                    root.interface_dropdown_open = !root.interface_dropdown_open;
-                                                }
-                                            }
-                                            HorizontalLayout {
-                                                padding-left: 9px;
-                                                padding-right: 8px;
-                                                spacing: 5px;
-                                                Text {
-                                                    text: root.selected_interface_text;
-                                                    color: root.interface_dropdown_open ? #5d96ff : Palette.foreground;
-                                                    font-size: 10px;
-                                                    font-weight: 700;
-                                                    vertical-alignment: center;
-                                                    horizontal-stretch: 1;
-                                                    overflow: elide;
-                                                }
-                                                Text { text: "▾"; color: Palette.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
-                                            }
-                                        }
-                                    }
-                                    HorizontalLayout {
-                                        height: 20px;
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-                                        spacing: 8px;
-                                        HeaderText { text: "Interface"; width: 82px; }
-                                        HeaderText { text: "Addresses"; horizontal-stretch: 1; }
-                                        HeaderText { text: "Current"; width: 98px; }
-                                        HeaderText { text: "Link"; width: 68px; }
-                                    }
-                                    ListView {
-                                        vertical-stretch: 1;
-                                        for row[index] in root.network_rows: Rectangle {
-                                            height: 25px;
-                                            background: row.selected ? #3b82f6.transparentize(0.86) : transparent;
-                                            border-radius: 4px;
-                                            HorizontalLayout {
-                                                padding-left: 6px;
-                                                padding-right: 6px;
-                                                spacing: 8px;
-                                                RowText { text: row.name; width: 82px; }
-                                                RowText { text: row.addresses; horizontal-stretch: 1; }
-                                                RowText { text: row.rate; width: 98px; color: #4c8dff; }
-                                                RowText { text: row.speed; width: 68px; }
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        height: 18px;
-                                        text: "Use the dropdown for All, None, or multiple adapters.";
-                                        color: Palette.foreground.transparentize(0.42);
-                                        font-size: 9px;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
 
                             Panel {
                                 horizontal-stretch: 1;
