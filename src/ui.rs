@@ -668,6 +668,8 @@ slint::slint! {
         in-out property <[SimpleRow]> map_rows: [];
         in-out property <[CountryRow]> country_rows: [];
         in-out property <bool> threat_countries_only: false;
+        in-out property <string> country_filter_text: "";
+        callback country_filter_cleared();
         callback threat_countries_toggled(bool);
         callback hide_to_tray();
         callback quit_requested();
@@ -755,6 +757,46 @@ slint::slint! {
                     placeholder-text: "Filter or app:name host:domain port:443…";
                     text <=> root.filter_text;
                     edited(text) => { root.filter_changed(text); }
+                }
+                if root.country_filter_text != "": Rectangle {
+                    width: chip_layout.preferred-width + 18px;
+                    height: 29px;
+                    border-radius: 14px;
+                    background: #3b82f6.transparentize(0.82);
+                    border-width: 1px;
+                    border-color: #3b82f6.transparentize(0.4);
+                    chip_layout := HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 4px;
+                        spacing: 6px;
+                        Text {
+                            text: root.country_filter_text;
+                            color: #5d96ff;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            y: 4.5px;
+                            border-radius: 10px;
+                            background: chip_clear_touch.has-hover ? #f2555a.transparentize(0.6) : transparent;
+                            chip_clear_touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.country_filter_cleared(); }
+                            }
+                            Text {
+                                text: "✕";
+                                color: chip_clear_touch.has-hover ? #ffffff : Palette.foreground.transparentize(0.4);
+                                font-size: 10px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                                height: parent.height;
+                            }
+                        }
+                    }
                 }
                 ToolbarSwitch {
                     text: "Listeners";

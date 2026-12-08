@@ -1056,6 +1056,19 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     {
         let weak = app.as_weak();
+        let state = state.clone();
+        app.on_country_filter_cleared(move || {
+            if let Some(app) = weak.upgrade() {
+                state.borrow_mut().country_filter = None;
+                state.borrow_mut().force_render = true;
+                app.set_status_text("Country filter cleared.".into());
+                app.invoke_refresh_ui();
+            }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
         app.on_threat_countries_toggled(move |value| {
             if let Some(app) = weak.upgrade() {
                 app.set_threat_countries_only(value);
@@ -2152,6 +2165,7 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         });
     }
     app.set_country_rows(Rc::new(VecModel::from(country_rows)).into());
+    app.set_country_filter_text(state.country_filter.as_ref().map(|c| format!("Country: {}", c)).unwrap_or_default().into());
 }
 
 fn database_size_text() -> String {
