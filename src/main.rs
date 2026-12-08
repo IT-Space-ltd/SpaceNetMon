@@ -1858,10 +1858,16 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
             entry.3 = geo.asn_org.clone();
         }
     }
-    let home = home_location(db);
+    let mut home = home_location(db);
     let mut ranked = countries.iter().collect::<Vec<_>>();
     ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
     ranked.truncate(24);
+    if home.is_none() {
+        // Without a configured home, anchor arcs at the busiest endpoint so
+        // the direction visualization still reads correctly; the user can set
+        // an exact home location in Settings.
+        home = ranked.first().and_then(|(code, _)| crate::map::country_centroid(code));
+    }
     let endpoints = ranked
         .iter()
         .filter_map(|(code, (count, malicious, _, _))| {

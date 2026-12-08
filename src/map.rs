@@ -135,7 +135,7 @@ fn render_base_map(dark: bool, view: &MapViewport) -> SharedPixelBuffer<Rgba8Pix
     {
         let pixels = buffer.make_mut_slice();
         let _ = dark;
-        let ocean = (11, 22, 38, 255);
+        let ocean = (26, 50, 82, 255);
         for pixel in pixels.iter_mut() {
             *pixel = Rgba8Pixel { r: ocean.0, g: ocean.1, b: ocean.2, a: ocean.3 };
         }
@@ -148,8 +148,8 @@ fn render_base_map(dark: bool, view: &MapViewport) -> SharedPixelBuffer<Rgba8Pix
             draw_vline(pixels, width, height, width * index / 12, grid);
         }
 
-        let land = (52, 74, 84, 250);
-        let coast = (96, 128, 146, 150);
+        let land = (78, 102, 92, 250);
+        let coast = (126, 156, 172, 160);
         for ring in land_polygons() {
             let projected = ring.iter().map(|(lon, lat)| project(*lat, *lon, width, height, view)).collect::<Vec<_>>();
             fill_polygon(pixels, width, height, &projected, land);

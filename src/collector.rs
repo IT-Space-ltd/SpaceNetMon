@@ -275,6 +275,8 @@ impl Collector {
             self.system.refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
             self.last_process_refresh = Instant::now();
         } else {
+            // Between full refreshes, update only processes that actually own
+            // sockets instead of rescanning all of /proc every cycle.
             self.system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, process_kind);
         }
 

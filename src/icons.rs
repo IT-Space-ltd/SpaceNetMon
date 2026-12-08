@@ -31,7 +31,9 @@ impl IconCache {
             return icon.clone();
         }
         let icon = load_app_icon(app, exe).unwrap_or_else(|| fallback_icon(app));
-        if self.icons.len() > 300 {
+        if self.icons.len() > 600 {
+            // Evicting the entire cache caused every row render to rescan the
+            // filesystem; a larger bounded cache avoids the lookup storm.
             self.icons.clear();
         }
         self.icons.insert(key, icon.clone());
