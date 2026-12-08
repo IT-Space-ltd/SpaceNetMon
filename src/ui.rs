@@ -1191,42 +1191,51 @@ slint::slint! {
                                                 padding-left: 10px;
                                                 padding-right: 10px;
                                                 spacing: 6px;
-                                                Rectangle { width: row.depth * 18px; }
-                                                Text {
-                                                    text: row.is_group ? (row.expanded ? "▾" : "▸") : "";
-                                                    width: 14px;
-                                                    color: Palette.foreground;
-                                                    font-size: 12px;
-                                                    vertical-alignment: center;
-                                                }
                                                 Rectangle {
-                                                    width: 20px;
+                                                    width: 250px;
                                                     background: transparent;
-                                                    Image {
-                                                        source: row.icon;
-                                                        width: 17px;
-                                                        height: 17px;
-                                                        x: (parent.width - self.width) / 2;
-                                                        y: (parent.height - self.height) / 2;
+                                                    clip: true;
+                                                    HorizontalLayout {
+                                                        spacing: 5px;
+                                                        Rectangle { width: row.depth * 16px; }
+                                                        Text {
+                                                            text: row.is_group ? (row.expanded ? "▾" : "▸") : "";
+                                                            width: 13px;
+                                                            color: Palette.foreground;
+                                                            font-size: 12px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Rectangle {
+                                                            width: 20px;
+                                                            background: transparent;
+                                                            Image {
+                                                                source: row.icon;
+                                                                width: 17px;
+                                                                height: 17px;
+                                                                x: (parent.width - self.width) / 2;
+                                                                y: (parent.height - self.height) / 2;
+                                                            }
+                                                            if row.tone == 1: Rectangle {
+                                                                width: 8px;
+                                                                height: 8px;
+                                                                x: parent.width - 9px;
+                                                                y: 2px;
+                                                                border-radius: 4px;
+                                                                background: #f2555a;
+                                                                border-width: 1px;
+                                                                border-color: Palette.background;
+                                                            }
+                                                        }
+                                                        Text {
+                                                            text: row.is_group ? row.label + "  ·  " + row.count : row.label;
+                                                            horizontal-stretch: 1;
+                                                            overflow: elide;
+                                                            color: row.tone == 1 ? #f2555a : row.tone == 2 ? #eab676 : row.tone == 3 ? #55aa66 : Palette.foreground;
+                                                            font-size: 12px;
+                                                            font-weight: row.is_group ? 700 : 400;
+                                                            vertical-alignment: center;
+                                                        }
                                                     }
-                                                    if row.tone == 1: Rectangle {
-                                                        width: 8px;
-                                                        height: 8px;
-                                                        x: parent.width - 9px;
-                                                        y: 2px;
-                                                        border-radius: 4px;
-                                                        background: #f2555a;
-                                                        border-width: 1px;
-                                                        border-color: Palette.background;
-                                                    }
-                                                }
-                                                Text {
-                                                    text: row.is_group ? row.label + "  ·  " + row.count : row.label;
-                                                    width: 199px;
-                                                    color: row.tone == 1 ? #f2555a : row.tone == 2 ? #eab676 : row.tone == 3 ? #55aa66 : Palette.foreground;
-                                                    font-size: 12px;
-                                                    font-weight: row.is_group ? 700 : 400;
-                                                    vertical-alignment: center;
                                                 }
                                                 RowText { text: row.proto; width: 48px; }
                                                 RowText { text: row.local; width: 55px; }
@@ -1465,19 +1474,22 @@ slint::slint! {
                                                     if row.flag-x < 0 && row.code == "LAN": Path {
                                                         width: parent.width;
                                                         height: parent.height;
-                                                        // simple house glyph: roof triangle + body
+                                                        // Material-style home silhouette: crisp filled shape
+                                                        // with door cutout proportions, no stroke.
                                                         viewbox-width: 24;
-                                                        viewbox-height: 18;
-                                                        stroke: #5d96ff;
-                                                        stroke-width: 1.6px;
-                                                        fill: #5d96ff.transparentize(0.72);
-                                                        MoveTo { x: 12; y: 1.5; }
-                                                        LineTo { x: 22.5; y: 9.5; }
-                                                        LineTo { x: 19.5; y: 9.5; }
-                                                        LineTo { x: 19.5; y: 16.5; }
-                                                        LineTo { x: 4.5; y: 16.5; }
-                                                        LineTo { x: 4.5; y: 9.5; }
-                                                        LineTo { x: 1.5; y: 9.5; }
+                                                        viewbox-height: 24;
+                                                        fill: #5d96ff;
+                                                        MoveTo { x: 12; y: 3.2; }
+                                                        LineTo { x: 22; y: 12; }
+                                                        LineTo { x: 19.2; y: 12; }
+                                                        LineTo { x: 19.2; y: 20.5; }
+                                                        LineTo { x: 14.2; y: 20.5; }
+                                                        LineTo { x: 14.2; y: 14.8; }
+                                                        LineTo { x: 9.8; y: 14.8; }
+                                                        LineTo { x: 9.8; y: 20.5; }
+                                                        LineTo { x: 4.8; y: 20.5; }
+                                                        LineTo { x: 4.8; y: 12; }
+                                                        LineTo { x: 2; y: 12; }
                                                         Close {}
                                                     }
                                                     if row.flag-x < 0 && row.code != "LAN": Text {
