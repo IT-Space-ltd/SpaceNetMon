@@ -1462,7 +1462,25 @@ slint::slint! {
                                                         source: @image-url("../assets/flags_sprite.png");
                                                         image-fit: fill;
                                                     }
-                                                    if row.flag-x < 0: Text {
+                                                    if row.flag-x < 0 && row.code == "LAN": Path {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        // simple house glyph: roof triangle + body
+                                                        viewbox-width: 24;
+                                                        viewbox-height: 18;
+                                                        stroke: #5d96ff;
+                                                        stroke-width: 1.6px;
+                                                        fill: #5d96ff.transparentize(0.72);
+                                                        MoveTo { x: 12; y: 1.5; }
+                                                        LineTo { x: 22.5; y: 9.5; }
+                                                        LineTo { x: 19.5; y: 9.5; }
+                                                        LineTo { x: 19.5; y: 16.5; }
+                                                        LineTo { x: 4.5; y: 16.5; }
+                                                        LineTo { x: 4.5; y: 9.5; }
+                                                        LineTo { x: 1.5; y: 9.5; }
+                                                        Close {}
+                                                    }
+                                                    if row.flag-x < 0 && row.code != "LAN": Text {
                                                         text: "?";
                                                         color: Palette.foreground.transparentize(0.5);
                                                         font-size: 11px;
