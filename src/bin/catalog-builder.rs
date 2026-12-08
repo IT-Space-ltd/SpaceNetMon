@@ -1,0 +1,768 @@
+use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+
+const IANA_SOURCE_URL: &str = "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv";
+const MSDOC_SERVER_URL: &str = "https://learn.microsoft.com/windows-server/security/windows-services/security-guidelines-for-disabling-system-services-in-windows-server";
+const MSDOC_IOT_URL: &str = "https://learn.microsoft.com/windows/iot/iot-enterprise/optimize/services";
+const V2FLY_URL: &str = "https://github.com/v2fly/domain-list-community";
+const WIKIPEDIA_URL: &str = "https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_components";
+
+#[derive(Default)]
+struct EntrySpec {
+    kind: String,
+    platform: String,
+    name: String,
+    display_name: String,
+    summary: String,
+    description: String,
+    publisher: String,
+    category: String,
+    homepage_url: String,
+    os_versions: String,
+    default_startup: String,
+    recommendation: String,
+    source_id: String,
+    source_url: String,
+    source_version: String,
+    licence: String,
+    attribution: String,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let root = std::env::current_dir()?;
+    let sources = root.join("catalog-sources");
+    let main_output = root.join("assets").join("catalog.sqlite");
+    let ccbysa_output = root.join("assets").join("catalog-ccbysa.sqlite");
+    for output in [&main_output, &ccbysa_output] {
+        if output.exists() {
+            fs::remove_file(output)?;
+        }
+    }
+
+    let mut conn = Connection::open(&main_output)?;
+    create_schema(&conn)?;
+    let mut report = Vec::new();
+    {
+        let tx = conn.transaction()?;
+        let core_count = import_core_entries(&tx, &sources)?;
+        report.push(format!("SRC-PROJECT core entries: {core_count}"));
+        let iana_count = import_iana(&tx, &sources)?;
+        report.push(format!("SRC-IANA port entries: {iana_count}"));
+        let msdocs_count = import_microsoft_docs(&tx, &sources)?;
+        report.push(format!("SRC-MSDOCS Windows service entries: {msdocs_count}"));
+        let win_local_count = import_windows_local(&tx, &sources)?;
+        report.push(format!("SRC-WIN-LOCAL collected Windows service entries: {win_local_count}"));
+        let mac_local_count = import_macos_local(&tx, &sources)?;
+        report.push(format!("SRC-MAC-LOCAL collected launchd entries: {mac_local_count}"));
+        let v2fly_count = import_v2fly(&tx, &sources)?;
+        report.push(format!("SRC-V2FLY cloud entries: {v2fly_count}"));
+        add_known_relations(&tx)?;
+        validate_sources(&tx)?;
+        write_meta(&tx)?;
+        tx.commit()?;
+    }
+
+    let mut sa_conn = Connection::open(&ccbysa_output)?;
+    create_schema(&sa_conn)?;
+    let wiki_count = {
+        let tx = sa_conn.transaction()?;
+        let count = import_wikipedia_services(&tx, &sources)?;
+        validate_sources(&tx)?;
+        write_meta(&tx)?;
+        tx.commit()?;
+        count
+    };
+    report.push(format!("SRC-WIKI CC BY-SA Windows service entries: {wiki_count}"));
+
+    write_license_notices(&root, &sources)?;
+    println!("catalog written to {}", main_output.display());
+    println!("CC BY-SA catalog written to {}", ccbysa_output.display());
+    for line in report {
+        println!("{line}");
+    }
+    for line in quality_report(&conn)? {
+        println!("{line}");
+    }
+    println!("licence check: ok");
+    Ok(())
+}
+
+fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "PRAGMA journal_mode=DELETE;
+         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE TABLE entry (
+           id INTEGER PRIMARY KEY,
+           kind TEXT NOT NULL,
+           platform TEXT NOT NULL,
+           name TEXT NOT NULL,
+           display_name TEXT,
+           summary TEXT,
+           description TEXT,
+           publisher TEXT,
+           category TEXT,
+           homepage_url TEXT,
+           os_versions TEXT,
+           default_startup TEXT,
+           recommendation TEXT,
+           source_id TEXT NOT NULL,
+           source_url TEXT NOT NULL,
+           source_version TEXT NOT NULL,
+           licence TEXT NOT NULL,
+           attribution TEXT NOT NULL
+         );
+         CREATE TABLE identifier (
+           entry_id INTEGER NOT NULL REFERENCES entry(id),
+           id_type TEXT NOT NULL,
+           value TEXT NOT NULL,
+           protocol TEXT,
+           platform TEXT
+         );
+         CREATE TABLE related (
+           entry_id INTEGER NOT NULL,
+           related_entry_id INTEGER NOT NULL,
+           relation TEXT NOT NULL
+         );
+         CREATE INDEX idx_identifier_type_value ON identifier(id_type, value);
+         CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
+         CREATE INDEX idx_entry_name ON entry(name);
+         CREATE INDEX idx_related ON related(entry_id, relation);",
+    )
+}
+
+fn insert_entry(conn: &Connection, entry: &EntrySpec, identifiers: &[(&str, &str, &str, &str)]) -> rusqlite::Result<()> {
+    if entry.source_id.is_empty() || entry.licence.is_empty() || entry.source_url.is_empty() {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+            Some(format!("catalog row {} lacks source or licence metadata", entry.name)),
+        ));
+    }
+    conn.execute(
+        "INSERT INTO entry (kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        params![
+            entry.kind, entry.platform, normalize(entry.name.as_str()), entry.display_name, entry.summary,
+            entry.description, entry.publisher, entry.category, entry.homepage_url, entry.os_versions,
+            entry.default_startup, entry.recommendation, entry.source_id, entry.source_url,
+            entry.source_version, entry.licence, entry.attribution
+        ],
+    )?;
+    let entry_id = conn.last_insert_rowid();
+    for (id_type, value, protocol, platform) in identifiers {
+        conn.execute(
+            "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,?2,?3,NULLIF(?4,''),?5)",
+            params![entry_id, id_type, normalize_identifier(id_type, value), protocol, if platform.is_empty() { entry.platform.as_str() } else { platform }],
+        )?;
+    }
+    Ok(())
+}
+
+fn entry_template(kind: &str, platform: &str, name: &str, source_id: &str, source_url: &str, licence: &str, attribution: &str) -> EntrySpec {
+    EntrySpec {
+        kind: kind.into(),
+        platform: platform.into(),
+        name: name.into(),
+        source_id: source_id.into(),
+        source_url: source_url.into(),
+        source_version: retrieval_date(),
+        licence: licence.into(),
+        attribution: attribution.into(),
+        ..EntrySpec::default()
+    }
+}
+
+fn import_core_entries(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
+    let entries = fs::read_to_string(sources.join("core-entries.tsv")).unwrap_or_default();
+    let mut count = 0;
+    for line in entries.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() < 12 {
+            continue;
+        }
+        let mut entry = entry_template(c[0], c[1], c[2], c[9], "catalog-sources/core-entries.tsv", c[10], c[11]);
+        entry.source_version = recorded_retrieval_date("core-entries.tsv");
+        entry.display_name = c[3].into();
+        entry.summary = c[4].into();
+        entry.description = c[5].into();
+        entry.publisher = c[6].into();
+        entry.category = c[7].into();
+        entry.homepage_url = c[8].into();
+        insert_entry(conn, &entry, &[])?;
+        count += 1;
+    }
+
+    let identifiers = fs::read_to_string(sources.join("core-identifiers.tsv")).unwrap_or_default();
+    for line in identifiers.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() < 5 {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO identifier (entry_id,id_type,value,protocol,platform)
+             SELECT id,?2,?3,NULLIF(?4,''),?5 FROM entry WHERE name=?1",
+            params![normalize(c[0]), c[1], normalize_identifier(c[1], c[2]), c[3], c[4]],
+        )?;
+    }
+    Ok(count)
+}
+
+fn import_iana(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
+    let path = sources.join("service-names-port-numbers.csv");
+    let mut reader = csv::Reader::from_path(path)?;
+    let mut count = 0;
+    for record in reader.records() {
+        let record = record?;
+        let service = record.get(0).unwrap_or_default().trim();
+        let port_text = record.get(1).unwrap_or_default().trim();
+        let protocol = record.get(2).unwrap_or_default().trim().to_lowercase();
+        if service.is_empty() || !matches!(protocol.as_str(), "tcp" | "udp" | "sctp" | "dccp") {
+            continue;
+        }
+        let Ok(port) = port_text.parse::<u16>() else { continue };
+        let description = clean_text(record.get(3).unwrap_or_default());
+        let summary = if description.is_empty() { format!("Registered {protocol} port {port}") } else { description.chars().take(200).collect::<String>() };
+        let name = format!("{service}/{protocol}/{port}");
+        let mut entry = entry_template("port_service", "any", &name, "SRC-IANA", IANA_SOURCE_URL, "CC0 / public domain", "IANA Service Name and Port Number Registry");
+        entry.source_version = recorded_retrieval_date("service-names-port-numbers.csv");
+        entry.display_name = service.into();
+        entry.summary = summary;
+        entry.description = description;
+        entry.category = "networking".into();
+        entry.homepage_url = IANA_SOURCE_URL.into();
+        insert_entry(conn, &entry, &[("port", &port.to_string(), &protocol, "any")])?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn import_microsoft_docs(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
+    let mut count = 0;
+    count += import_microsoft_server_doc(conn, &fs::read_to_string(sources.join("microsoft-windows-server-services.md")).unwrap_or_default())?;
+    count += import_microsoft_iot_doc(conn, &fs::read_to_string(sources.join("microsoft-windows-iot-services.md")).unwrap_or_default())?;
+    Ok(count)
+}
+
+fn import_microsoft_server_doc(conn: &Connection, text: &str) -> rusqlite::Result<usize> {
+    let mut count = 0;
+    let mut heading = String::new();
+    let mut fields: HashMap<String, String> = HashMap::new();
+    let flush = |conn: &Connection, heading: &str, fields: &mut HashMap<String, String>| -> rusqlite::Result<bool> {
+        let service = fields.get("service name").cloned().unwrap_or_else(|| extract_parenthetical(heading));
+        if service.is_empty() {
+            fields.clear();
+            return Ok(false);
+        }
+        let display = clean_markdown(&heading.replace(&format!("({service})"), ""));
+        let description = clean_markdown(fields.get("description").map(String::as_str).unwrap_or_default());
+        let mut entry = entry_template("os_service", "windows", &service, "SRC-MSDOCS", MSDOC_SERVER_URL, "CC BY 4.0", "Microsoft Learn / Microsoft");
+        entry.source_version = recorded_retrieval_date("microsoft-windows-server-services.md");
+        entry.display_name = if display.is_empty() { service.clone() } else { display };
+        entry.summary = description.chars().take(200).collect();
+        entry.description = description;
+        entry.publisher = "Microsoft".into();
+        entry.category = "operating-system".into();
+        entry.homepage_url = MSDOC_SERVER_URL.into();
+        entry.os_versions = "Windows Server 2016+; guidance also reflected in later Server releases".into();
+        entry.default_startup = clean_markdown(fields.get("startup type").map(String::as_str).unwrap_or_default());
+        entry.recommendation = clean_markdown(fields.get("recommendation").map(String::as_str).unwrap_or_default());
+        insert_entry(conn, &entry, &[("win_service", &service, "", "windows")])?;
+        fields.clear();
+        Ok(true)
+    };
+
+    for line in text.lines() {
+        if let Some(title) = line.strip_prefix("### ") {
+            if flush(conn, &heading, &mut fields)? {
+                count += 1;
+            }
+            heading = title.trim().to_string();
+        } else if line.starts_with("| **") {
+            let parts = line.split('|').collect::<Vec<_>>();
+            if parts.len() >= 4 {
+                let key = clean_markdown(parts[1]).to_lowercase();
+                let value = parts[2].trim().to_string();
+                fields.insert(key, value);
+            }
+        }
+    }
+    if flush(conn, &heading, &mut fields)? {
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn import_microsoft_iot_doc(conn: &Connection, text: &str) -> rusqlite::Result<usize> {
+    let mut count = 0;
+    for line in text.lines().filter(|line| line.starts_with("| **")) {
+        let parts = line.split('|').map(str::trim).collect::<Vec<_>>();
+        if parts.len() < 6 {
+            continue;
+        }
+        let first = clean_markdown(parts[1]);
+        let service = extract_parenthetical(&first);
+        if service.is_empty() {
+            continue;
+        }
+        let display = clean_markdown(&first.replace(&format!("({service})"), ""));
+        let startup = clean_markdown(parts[2]);
+        let recommendation = clean_recommendation(parts[3]);
+        let description = clean_markdown(parts[4]);
+        let mut entry = entry_template("os_service", "windows", &service, "SRC-MSDOCS", MSDOC_IOT_URL, "CC BY 4.0", "Microsoft Learn / Microsoft");
+        entry.source_version = recorded_retrieval_date("microsoft-windows-iot-services.md");
+        entry.display_name = if display.is_empty() { service.clone() } else { display };
+        entry.summary = description.chars().take(200).collect();
+        entry.description = description;
+        entry.publisher = "Microsoft".into();
+        entry.category = "operating-system".into();
+        entry.homepage_url = MSDOC_IOT_URL.into();
+        entry.os_versions = "Windows 10/11 IoT Enterprise".into();
+        entry.default_startup = startup;
+        entry.recommendation = recommendation;
+        insert_entry(conn, &entry, &[("win_service", &service, "", "windows")])?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn import_windows_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
+    let path = sources.join("windows-services-collected.json");
+    if !path.exists() {
+        return Ok(0);
+    }
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return Ok(0) };
+    let rows = json.as_array().cloned().unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut count = 0;
+    for row in rows {
+        let service = row.get("service_name").and_then(|value| value.as_str()).unwrap_or_default().trim();
+        if service.is_empty() || !seen.insert(service.to_lowercase()) {
+            continue;
+        }
+        let display = row.get("display_name").and_then(|value| value.as_str()).unwrap_or(service);
+        let build = row.get("os_build").and_then(|value| value.as_str()).unwrap_or("unknown");
+        let version = row.get("os_version").and_then(|value| value.as_str()).unwrap_or("Windows");
+        let startup = row.get("startup_type").and_then(|value| value.as_str()).unwrap_or_default();
+        let mut entry = entry_template("os_service", "windows", service, "SRC-WIN-LOCAL", "local:collect-windows-services.ps1", "Project-collected identifiers", "Collected by the project from a clean Windows installation; descriptions are intentionally read live rather than redistributed");
+        entry.display_name = display.into();
+        entry.publisher = "Microsoft".into();
+        entry.category = "operating-system".into();
+        entry.os_versions = format!("{version} build {build}");
+        entry.default_startup = startup.into();
+        entry.source_version = format!("Windows build {build}");
+        insert_entry(conn, &entry, &[("win_service", service, "", "windows")])?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn import_macos_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
+    let path = sources.join("macos-services-collected.jsonl");
+    if !path.exists() {
+        return Ok(0);
+    }
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut count = 0;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let label = row.get("label").and_then(|value| value.as_str()).unwrap_or_default().trim();
+        if label.is_empty() || !seen.insert(label.to_lowercase()) {
+            continue;
+        }
+        let program = row.get("program").and_then(|value| value.as_str()).unwrap_or_default();
+        let build = row.get("os_build").and_then(|value| value.as_str()).unwrap_or("unknown");
+        let version = row.get("os_version").and_then(|value| value.as_str()).unwrap_or("macOS");
+        let mut entry = entry_template("os_service", "macos", label, "SRC-MAC-LOCAL", "local:collect-macos-services.sh", "Project-collected identifiers", "Collected by the project from a clean macOS installation; Apple description text is not redistributed");
+        entry.display_name = label.rsplit('.').next().unwrap_or(label).into();
+        entry.publisher = "Apple".into();
+        entry.category = "operating-system".into();
+        entry.os_versions = format!("macOS {version} build {build}");
+        entry.source_version = format!("macOS build {build}");
+        let exe_name = Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let mut identifiers = vec![("launchd_label", label, "", "macos")];
+        if !exe_name.is_empty() {
+            identifiers.push(("exe_name", exe_name, "", "macos"));
+        }
+        if !program.is_empty() {
+            identifiers.push(("exe_path", program, "", "macos"));
+        }
+        insert_entry(conn, &entry, &identifiers)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
+    let file = fs::File::open(sources.join("v2fly-domain-list-community-master.zip"))?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut files: HashMap<String, String> = HashMap::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.name().to_string();
+        if !name.starts_with("domain-list-community-master/data/") || name.ends_with('/') || name.rsplit('/').count() != 0 && false {
+            continue;
+        }
+        if name.matches('/').count() != 2 {
+            continue;
+        }
+        let mut text = String::new();
+        entry.read_to_string(&mut text)?;
+        let key = name.rsplit('/').next().unwrap_or_default().to_string();
+        files.insert(key, text);
+    }
+
+    let mut count = 0;
+    let keys = files.keys().cloned().collect::<Vec<_>>();
+    for key in keys {
+        let mut visiting = HashSet::new();
+        let domains = resolve_v2fly_domains(&key, &files, &mut visiting);
+        if domains.is_empty() {
+            continue;
+        }
+        let display = humanize_name(&key);
+        let mut entry = entry_template("cloud_app", "any", &key, "SRC-V2FLY", V2FLY_URL, "MIT", "v2fly domain-list-community contributors");
+        entry.source_version = recorded_retrieval_date("v2fly-domain-list-community-master.zip");
+        entry.display_name = display.clone();
+        entry.summary = format!("Domains associated with {display} in the v2fly domain-list-community dataset.");
+        entry.description = entry.summary.clone();
+        entry.publisher = display.clone();
+        entry.category = if key.starts_with("category-") { "category" } else { "cloud-service" }.into();
+        entry.homepage_url = format!("{V2FLY_URL}/blob/master/data/{key}");
+        let identifiers = domains.into_iter().take(500).map(|(domain, exact)| (if exact { "domain" } else { "domain_suffix" }, domain, "", "any")).collect::<Vec<_>>();
+        let identifier_refs = identifiers.iter().map(|(a,b,c,d)| (*a, b.as_str(), *c, *d)).collect::<Vec<_>>();
+        insert_entry(conn, &entry, &identifier_refs)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn resolve_v2fly_domains(key: &str, files: &HashMap<String, String>, visiting: &mut HashSet<String>) -> Vec<(String, bool)> {
+    if !visiting.insert(key.to_string()) {
+        return Vec::new();
+    }
+    let mut output = Vec::new();
+    if let Some(text) = files.get(key) {
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap_or_default().trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(include) = line.strip_prefix("include:") {
+                let include = include.split_whitespace().next().unwrap_or_default();
+                output.extend(resolve_v2fly_domains(include, files, visiting));
+                continue;
+            }
+            if line.starts_with("regexp:") || line.starts_with("keyword:") {
+                continue;
+            }
+            let exact = line.starts_with("full:");
+            let value = line.strip_prefix("full:").unwrap_or(line).split_whitespace().next().unwrap_or_default().trim_end_matches('.').to_lowercase();
+            if is_plausible_domain(&value) {
+                output.push((value, exact));
+            }
+        }
+    }
+    visiting.remove(key);
+    output.sort();
+    output.dedup();
+    output
+}
+
+fn import_wikipedia_services(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
+    let html = fs::read_to_string(sources.join("wikipedia-windows-components.html")).unwrap_or_default();
+    let Some(start) = html.find("<h2 id=\"Services\">") else { return Ok(0) };
+    let end = html[start + 1..].find("<h2").map(|index| start + 1 + index).unwrap_or(html.len());
+    let section = &html[start..end];
+    let mut count = 0;
+    for row in html_rows(section) {
+        let cells = html_cells(&row);
+        if cells.len() < 4 || cells[0].eq_ignore_ascii_case("display name") {
+            continue;
+        }
+        let display = clean_html_text(&cells[0]);
+        let service = clean_html_text(&cells[1]);
+        let description = clean_html_text(&cells[2]);
+        let introduced = clean_html_text(&cells[3]);
+        if display.is_empty() || service.is_empty() || service.len() > 80 || service.contains(' ') {
+            continue;
+        }
+        let mut entry = entry_template("os_service", "windows", &service, "SRC-WIKI", WIKIPEDIA_URL, "CC BY-SA 4.0", "Wikipedia contributors, List of Microsoft Windows components");
+        entry.source_version = recorded_retrieval_date("wikipedia-windows-components.html");
+        entry.display_name = display;
+        entry.summary = description.chars().take(200).collect();
+        entry.description = description;
+        entry.publisher = "Microsoft".into();
+        entry.category = "operating-system".into();
+        entry.homepage_url = WIKIPEDIA_URL.into();
+        entry.os_versions = introduced;
+        insert_entry(conn, &entry, &[("win_service", &service, "", "windows")])?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+fn add_known_relations(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO related (entry_id, related_entry_id, relation)
+         SELECT dns.id, host.id, 'hosted_by' FROM entry dns, entry host
+         WHERE dns.name IN ('dnscache','dnscache/2') AND host.name='svchost.exe'",
+        [],
+    )?;
+    Ok(())
+}
+
+fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
+    let missing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM entry WHERE source_id='' OR source_url='' OR source_version='' OR licence=''",
+        [],
+        |row| row.get(0),
+    )?;
+    if missing != 0 {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+            Some(format!("{missing} catalog rows lack source or licence metadata")),
+        ));
+    }
+    Ok(())
+}
+
+fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
+    let checksum = catalog_content_checksum(conn)?;
+    for (key, value) in [
+        ("schema_version", "1".to_string()),
+        ("catalog_version", chrono::Utc::now().format("%Y-%m-%d").to_string()),
+        ("build_date", chrono::Utc::now().to_rfc3339()),
+        ("sha256", checksum),
+    ] {
+        conn.execute("INSERT OR REPLACE INTO meta (key,value) VALUES (?1,?2)", params![key, value])?;
+    }
+    Ok(())
+}
+
+fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
+    let mut hasher = Sha256::new();
+    for sql in [
+        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id",
+        "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
+        "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
+    ] {
+        let mut stmt = conn.prepare(sql)?;
+        let column_count = stmt.column_count();
+        let rows = stmt.query_map([], |row| {
+            Ok((0..column_count).map(|index| row.get::<_, String>(index).unwrap_or_default()).collect::<Vec<_>>().join("|"))
+        })?;
+        for row in rows {
+            hasher.update(row?.as_bytes());
+            hasher.update(b"\n");
+        }
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn normalize(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+fn normalize_identifier(kind: &str, value: &str) -> String {
+    match kind {
+        "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => value.trim().trim_end_matches('.').to_lowercase(),
+        "exe_path" if cfg!(windows) => value.trim().to_lowercase(),
+        _ => value.trim().to_string(),
+    }
+}
+
+fn clean_text(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn clean_recommendation(value: &str) -> String {
+    clean_markdown(value)
+        .replace(['⛔', '🟢', '🟡'], "")
+        .trim()
+        .to_string()
+}
+
+fn clean_markdown(value: &str) -> String {
+    let mut text = value.replace("</br>", " ").replace("<br>", " ").replace("&nbsp;", " ");
+    while let Some(start) = text.find('[') {
+        let Some(mid) = text[start..].find("](").map(|i| start + i) else { break };
+        let Some(end) = text[mid + 2..].find(')').map(|i| mid + 2 + i) else { break };
+        let label = text[start + 1..mid].to_string();
+        text.replace_range(start..=end, &label);
+    }
+    for token in ["**", "`", "&quot;", "&#39;"] {
+        text = text.replace(token, if token.starts_with('&') { if token == "&quot;" { "\"" } else { "'" } } else { "" });
+    }
+    text = text.replace("&amp;", "&");
+    clean_text(&strip_html_tags(&text))
+}
+
+fn strip_html_tags(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut in_tag = false;
+    for ch in value.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn clean_html_text(value: &str) -> String {
+    clean_text(&strip_html_tags(value)
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\""))
+}
+
+fn html_rows(section: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut rest = section;
+    while let Some(start) = rest.find("<tr") {
+        let after = &rest[start..];
+        if let Some(end) = after.find("</tr>") {
+            rows.push(after[..end].to_string());
+            rest = &after[end + 5..];
+        } else {
+            break;
+        }
+    }
+    rows
+}
+
+fn html_cells(row: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut rest = row;
+    loop {
+        let th = rest.find("<th");
+        let td = rest.find("<td");
+        let (start, is_th) = match (th, td) {
+            (Some(a), Some(b)) if a < b => (a, true),
+            (Some(a), None) => (a, true),
+            (None, Some(b)) => (b, false),
+            (Some(a), Some(_)) => (a, true),
+            (None, None) => break,
+        };
+        let after_open = &rest[start..];
+        let Some(open_end) = after_open.find('>') else { break };
+        let close = if is_th { "</th>" } else { "</td>" };
+        let content_start = &after_open[open_end + 1..];
+        let Some(close_index) = content_start.find(close) else { break };
+        cells.push(content_start[..close_index].to_string());
+        rest = &content_start[close_index + close.len()..];
+    }
+    cells
+}
+
+fn extract_parenthetical(value: &str) -> String {
+    value.rfind('(')
+        .and_then(|start| value[start + 1..].find(')').map(|len| value[start + 1..start + 1 + len].trim().to_string()))
+        .unwrap_or_default()
+}
+
+fn humanize_name(value: &str) -> String {
+    value.split(['-', '_']).filter(|part| !part.is_empty()).map(|part| {
+        let mut chars = part.chars();
+        chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+    }).collect::<Vec<_>>().join(" ")
+}
+
+fn is_plausible_domain(value: &str) -> bool {
+    value.len() > 1
+        && value.len() < 254
+        && value.contains('.')
+        && !value.contains('_')
+        && !value.contains(' ')
+        && value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.')
+}
+
+fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Error>> {
+    let output = root.join("assets").join("catalog-licenses");
+    fs::create_dir_all(&output)?;
+    let microsoft = sources.join("microsoft-windows-server-docs-LICENSE.txt");
+    if microsoft.exists() {
+        fs::copy(microsoft, output.join("microsoft-docs-CC-BY-4.0.txt"))?;
+    }
+    let zip_path = sources.join("v2fly-domain-list-community-master.zip");
+    if zip_path.exists() {
+        let file = fs::File::open(zip_path)?;
+        let mut archive = zip::ZipArchive::new(file)?;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            if entry.name().eq_ignore_ascii_case("domain-list-community-master/LICENSE") {
+                let mut text = String::new();
+                entry.read_to_string(&mut text)?;
+                fs::write(output.join("v2fly-domain-list-community-MIT.txt"), text)?;
+                break;
+            }
+        }
+    }
+    fs::write(
+        output.join("wikipedia-CC-BY-SA-4.0-attribution.txt"),
+        "Wikipedia contributors, List of Microsoft Windows components.
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International.
+License text: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+Source: https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_components
+",
+    )?;
+    fs::write(
+        output.join("iana-CC0.txt"),
+        "IANA Service Name and Port Number Registry.
+IANA licensing terms dedicate the registry to the public domain under CC0.
+Source: https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
+",
+    )?;
+    Ok(())
+}
+
+fn quality_report(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    let missing_descriptions: i64 = conn.query_row("SELECT COUNT(*) FROM entry WHERE COALESCE(description,'')='' AND kind != 'port_service'", [], |row| row.get(0))?;
+    let identifiers: i64 = conn.query_row("SELECT COUNT(*) FROM identifier", [], |row| row.get(0))?;
+    let entries: i64 = conn.query_row("SELECT COUNT(*) FROM entry", [], |row| row.get(0))?;
+    Ok(vec![
+        format!("build report: {entries} entries, {identifiers} identifiers"),
+        format!("build report: {missing_descriptions} non-port entries without bundled descriptions"),
+    ])
+}
+
+fn recorded_retrieval_date(file: &str) -> String {
+    if let Ok(text) = fs::read_to_string(Path::new("catalog-sources").join("source-retrieval.tsv")) {
+        for line in text.lines().skip(1) {
+            let mut parts = line.split('\t');
+            if parts.next() == Some(file)
+                && let Some(date) = parts.next().filter(|date| !date.trim().is_empty())
+            {
+                return date.trim().to_string();
+            }
+        }
+    }
+    retrieval_date()
+}
+
+fn retrieval_date() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_license_is_rejected() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let mut entry = entry_template("process", "any", "test", "SRC-TEST", "local:test", "", "test");
+        entry.summary = "test".into();
+        assert!(insert_entry(&conn, &entry, &[("exe_name", "test", "", "any")]).is_err());
+    }
+}

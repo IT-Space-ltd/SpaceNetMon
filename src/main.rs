@@ -1,5 +1,6 @@
 mod chart;
 mod capture;
+mod catalog;
 mod flow;
 mod collector;
 mod db;
@@ -13,6 +14,8 @@ mod notifier;
 mod security;
 mod services;
 mod ui;
+mod userdb;
+mod identify;
 
 use chart::{make_tray_icon, push_history, render_chart, History};
 use collector::{collector_loop, fmt_rate};
@@ -31,7 +34,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteRow, NetworkRow, SecurityMatchRow, SimpleRow, SpaceTray, TrayPanel};
+use crate::catalog::CatalogMatch;
+use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SpaceTray, TrayPanel};
 
 
 const RECOMMENDED_BLOCKLISTS: &[(&str, &str)] = &[
@@ -86,6 +90,9 @@ struct AppState {
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
+    cloud_apps: HashMap<String, Vec<String>>,
+    domain_catalog_cache: HashMap<String, Option<CatalogMatch>>,
+    identity_cache: RefCell<HashMap<String, crate::identify::ItemIdentity>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
@@ -96,9 +103,12 @@ struct AppState {
     history: History,
     icon_cache: IconCache,
     geo: GeoResolver,
+    catalog: crate::catalog::Catalog,
+    userdb: crate::userdb::UserDb,
     selected_conn_key: Option<String>,
     selected_app: Option<String>,
     selected_overview: Option<(String, String)>,
+    selected_favorite_id: Option<i64>,
     pending_selection: Option<(String, String, String)>,
     zoom_range: Option<(std::time::Instant, std::time::Instant)>,
     drag_start_fraction: Option<f64>,
@@ -131,6 +141,9 @@ impl AppState {
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
+            cloud_apps: HashMap::new(),
+            domain_catalog_cache: HashMap::new(),
+            identity_cache: RefCell::new(HashMap::new()),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
@@ -141,9 +154,12 @@ impl AppState {
             history: History::new(),
             icon_cache: IconCache::default(),
             geo: GeoResolver::load_default(),
+            catalog: crate::catalog::Catalog::load(),
+            userdb: crate::userdb::UserDb::open().expect("user database must open"),
             selected_conn_key: None,
             selected_app: None,
             selected_overview: None,
+            selected_favorite_id: None,
             pending_selection: None,
             zoom_range: None,
             drag_start_fraction: None,
@@ -160,6 +176,13 @@ impl AppState {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let args = std::env::args().collect::<Vec<_>>();
+    if args.len() == 4 && args[1] == "--capture-helper" {
+        let port = args[2].parse::<u16>().map_err(|_| "invalid capture-helper port")?;
+        crate::capture::run_capture_helper(port, &args[3])?;
+        return Ok(());
+    }
+
     let db = Arc::new(Db::open()?);
     db.seed_services()?;
     db.log_event("lifecycle", "Space Net Monitor started");
@@ -225,6 +248,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_capture_enabled(capture_enabled);
     app.set_security_update_index(db.get_setting("security_update_index", "2").parse::<i32>().unwrap_or(2).clamp(0, 3));
     app.set_selected_interface_text(interface_selection_text(&selected_interface).into());
+    for (key, default, apply) in [
+        ("conn_col_connection", 250.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_connection(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_proto", 48.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_proto(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_local", 64.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_local(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_ip", 125.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_ip(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_port", 56.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_port(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_service", 104.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_service(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_country", 52.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_country(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("conn_col_asn", 142.0_f32, Box::new(|app: &AppWindow, value| app.set_conn_col_asn(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("app_col_application", 240.0_f32, Box::new(|app: &AppWindow, value| app.set_app_col_application(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("app_col_connections", 100.0_f32, Box::new(|app: &AppWindow, value| app.set_app_col_connections(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("app_col_destinations", 110.0_f32, Box::new(|app: &AppWindow, value| app.set_app_col_destinations(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("app_col_captured", 105.0_f32, Box::new(|app: &AppWindow, value| app.set_app_col_captured(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("event_col_time", 145.0_f32, Box::new(|app: &AppWindow, value| app.set_event_col_time(value)) as Box<dyn Fn(&AppWindow, f32)>),
+        ("event_col_type", 110.0_f32, Box::new(|app: &AppWindow, value| app.set_event_col_type(value)) as Box<dyn Fn(&AppWindow, f32)>),
+    ] {
+        let value = db.get_setting(key, "").parse::<f32>().unwrap_or(default).clamp(40.0, 900.0);
+        apply(&app, value);
+    }
     app.invoke_apply_theme();
 
     if let (Ok(width), Ok(height)) = (
@@ -547,6 +589,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if let Some(conn) = row.conn {
                     state.selected_conn_key = Some(conn.key.clone());
                     state.selected_app = Some(conn.app.clone());
+                    let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+                    let geo = state.geo.lookup(&conn.remote_ip);
+                    let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
+                    let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
+                    show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(&state, &conn), catalog_detail_rows(&state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(&state, &conn), conn.remote_port, &conn.proto));
                 }
                 render(&app, &mut state, &db, &tray, &panel);
             }
@@ -581,7 +628,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let geo = state.geo.lookup(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
-                        show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+                        show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(&state, &conn), catalog_detail_rows(&state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(&state, &conn), conn.remote_port, &conn.proto));
                     }
                 }
                 "fav-app" => {
@@ -640,7 +687,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let geo = state.geo.lookup(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
-            show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+            show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(&state, &conn), catalog_detail_rows(&state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(&state, &conn), conn.remote_port, &conn.proto));
         }
     });
 
@@ -662,7 +709,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let geo = state.geo.lookup(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
-                        show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+                        show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(&state, &conn), catalog_detail_rows(&state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(&state, &conn), conn.remote_port, &conn.proto));
                     }
                 } else {
                     state.selected_app = Some(entry.clone());
@@ -740,7 +787,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let geo = state.geo.lookup(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
-                    show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata);
+                    show_connection_details(&app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(&state, &conn), catalog_detail_rows(&state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(&state, &conn), conn.remote_port, &conn.proto));
                 }
                 render(&app, &mut state, &db, &tray, &panel);
             }
@@ -771,6 +818,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_favorite_clicked({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let rows = app.get_favorite_rows();
+            if let Some(row) = rows.row_data(index as usize) {
+                state.selected_favorite_id = Some(row.id as i64);
+                render(&app, &mut state, &db, &tray, &panel);
+            }
+        }
+    });
+
     app.on_favorite_delete({
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -781,6 +845,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             db.delete_favorite(id as i64);
             let mut state = state.borrow_mut();
+            if state.selected_favorite_id == Some(id as i64) {
+                state.selected_favorite_id = None;
+            }
             render(&app, &mut state, &db, &tray, &panel);
         }
     });
@@ -1053,12 +1120,109 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_catalog_sources_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let icon = state.icon_cache.icon_for("help", "");
+            let mut rows = vec![
+                detail_section("Catalog"),
+                detail_row("Status", &state.catalog.status),
+                detail_row("Lookup mode", "Offline only. Catalog lookups never make network requests."),
+                detail_section("Data sources and licences"),
+            ];
+            for (source_id, licence, attribution, url, count) in state.catalog.sources() {
+                rows.push(detail_link_row(&source_id, &format!("{licence}
+{attribution}
+{count} catalog rows"), &url));
+            }
+            rows.push(detail_section("User data"));
+            rows.push(detail_row("Notes and overrides", "Stored locally in user.sqlite. They are never shipped or uploaded."));
+            rows.push(detail_row("User database", &crate::userdb::user_db_path().display().to_string()));
+            rows.push(detail_row("CC BY-SA catalog", "Wikipedia-derived Windows-service descriptions are actively queried from catalog-ccbysa.sqlite. The file remains separately licensed so CC BY-SA attribution and share-alike terms are not mixed into the primary catalog."));
+            clear_catalog_panel_state(&app);
+            app.set_details_title("Data sources and licences".into());
+            app.set_details_subtitle("Offline service and application catalog".into());
+            app.set_details_stat_left_label("Catalog".into());
+            app.set_details_stat_left_value(state.catalog.status.clone().into());
+            app.set_details_stat_right_label("Network".into());
+            app.set_details_stat_right_value("No lookups".into());
+            set_model(&app, "detail_rows", rows, AppWindow::set_detail_rows);
+            app.set_details_icon(icon);
+            app.set_details_visible(true);
+        }
+    });
+
     app.on_history_selected({
         let db = Arc::clone(&db);
         move |index| {
             let index = index.clamp(0, 3);
             db.set_setting("history_index", &index.to_string());
             db.prune_history(history_retention_secs_for_index(index));
+        }
+    });
+
+    app.on_export_user_catalog({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Space Net Monitor user catalog", &["json"])
+                .set_file_name("spacenetmon-user-catalog.json")
+                .save_file()
+            else { return };
+            let text = state.borrow().userdb.export_json();
+            let message = match std::fs::write(&path, text) {
+                Ok(()) => format!("Exported notes, overrides, and custom entries to {}", path.display()),
+                Err(err) => format!("Could not export user catalog data: {err}"),
+            };
+            app.set_status_text(message.into());
+        }
+    });
+
+    app.on_import_user_catalog({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Space Net Monitor user catalog", &["json"])
+                .pick_file()
+            else { return };
+            let message = match std::fs::read_to_string(&path).map_err(|err| err.to_string())
+                .and_then(|text| state.borrow().userdb.import_json(&text).map(|count| format!("Imported {count} user catalog records")))
+            {
+                Ok(message) => message,
+                Err(err) => format!("Could not import user catalog data: {err}"),
+            };
+            app.set_status_text(message.into());
+            let mut state = state.borrow_mut();
+            refresh_open_details(&app, &mut state);
+        }
+    });
+
+    app.on_import_catalog_file({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Space Net Monitor offline catalog", &["sqlite", "db"])
+                .add_filter("All files", &["*"])
+                .pick_file()
+            else { return };
+            let message = match crate::catalog::import_catalog_file(&path) {
+                Ok(destination) => {
+                    let mut state = state.borrow_mut();
+                    state.catalog = crate::catalog::Catalog::load();
+                    format!("Imported verified offline catalog to {}", destination.display())
+                }
+                Err(err) => format!("Catalog import refused: {err}"),
+            };
+            app.set_status_text(message.into());
         }
     });
 
@@ -1236,6 +1400,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_column_layout_changed({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let values = [
+                ("conn_col_connection", app.get_conn_col_connection()),
+                ("conn_col_proto", app.get_conn_col_proto()),
+                ("conn_col_local", app.get_conn_col_local()),
+                ("conn_col_ip", app.get_conn_col_ip()),
+                ("conn_col_port", app.get_conn_col_port()),
+                ("conn_col_service", app.get_conn_col_service()),
+                ("conn_col_country", app.get_conn_col_country()),
+                ("conn_col_asn", app.get_conn_col_asn()),
+                ("app_col_application", app.get_app_col_application()),
+                ("app_col_connections", app.get_app_col_connections()),
+                ("app_col_destinations", app.get_app_col_destinations()),
+                ("app_col_captured", app.get_app_col_captured()),
+                ("event_col_time", app.get_event_col_time()),
+                ("event_col_type", app.get_event_col_type()),
+            ];
+            for (key, value) in values {
+                db.set_setting(key, &format!("{value:.1}"));
+            }
+        }
+    });
+
     app.on_interface_select_all({
         let db = Arc::clone(&db);
         let control = Arc::clone(&control);
@@ -1274,6 +1465,157 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             let copied = copy_text_to_clipboard(&text);
             app.set_status_text(if copied { "Copied to clipboard".into() } else { "Clipboard unavailable".into() });
+        }
+    });
+
+    app.on_open_detail_link({
+        let weak = app.as_weak();
+        move |url| {
+            let Some(app) = weak.upgrade() else { return };
+            let opened = !url.is_empty() && webbrowser::open(&url).is_ok();
+            app.set_status_text(if opened { "Opened source link".into() } else { "No source link available".into() });
+        }
+    });
+
+    app.on_copy_detail_identifiers({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let copied = copy_text_to_clipboard(&app.get_details_identifiers());
+            app.set_status_text(if copied { "Identifiers copied".into() } else { "Clipboard unavailable".into() });
+        }
+    });
+
+    app.on_save_detail_note({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app.get_details_item_key().to_string();
+            if key.is_empty() { return; }
+            let note = app.get_details_note().to_string();
+            {
+                let state = state.borrow();
+                state.userdb.set_note(&key, &note);
+            }
+            app.set_status_text(if note.trim().is_empty() { "Note removed".into() } else { "Note saved".into() });
+            {
+                let mut state = state.borrow_mut();
+                refresh_open_details(&app, &mut state);
+            }
+        }
+    });
+
+    app.on_toggle_detail_edit({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_details_edit_open(!app.get_details_edit_open());
+            }
+        }
+    });
+
+    app.on_save_detail_overrides({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app.get_details_item_key().to_string();
+            if key.is_empty() { return; }
+            let values = [
+                ("display_name", app.get_details_edit_display_name().to_string()),
+                ("category", app.get_details_edit_category().to_string()),
+                ("summary", app.get_details_edit_summary().to_string()),
+                ("description", app.get_details_edit_description().to_string()),
+            ];
+            {
+                let state = state.borrow();
+                for (field, value) in values {
+                    if value.trim().is_empty() {
+                        state.userdb.reset_override(&key, field);
+                    } else {
+                        state.userdb.set_override(&key, field, value.trim());
+                    }
+                }
+            }
+            app.set_status_text("Catalog overrides saved".into());
+            {
+                let mut state = state.borrow_mut();
+                refresh_open_details(&app, &mut state);
+            }
+        }
+    });
+
+    app.on_reset_detail_overrides({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app.get_details_item_key().to_string();
+            if key.is_empty() { return; }
+            {
+                let state = state.borrow();
+                state.userdb.reset_overrides(&key);
+            }
+            app.set_details_edit_display_name("".into());
+            app.set_details_edit_category("".into());
+            app.set_details_edit_summary("".into());
+            app.set_details_edit_description("".into());
+            app.set_status_text("Catalog overrides reset".into());
+            {
+                let mut state = state.borrow_mut();
+                refresh_open_details(&app, &mut state);
+            }
+        }
+    });
+
+    app.on_add_detail_description({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let key = app.get_details_item_key().to_string();
+            let display_name = app.get_details_custom_display_name().trim().to_string();
+            let summary = app.get_details_custom_summary().trim().to_string();
+            let description = app.get_details_custom_description().trim().to_string();
+            if key.is_empty() || display_name.is_empty() || (summary.is_empty() && description.is_empty()) {
+                app.set_status_text("Enter a display name and a summary or description".into());
+                return;
+            }
+            {
+                let state = state.borrow();
+                let identifiers = user_identifiers_from_text(&key, &app.get_details_identifiers());
+                let (kind, platform) = if key.starts_with("domain:") {
+                    ("cloud_app", "any")
+                } else if key.starts_with("win_service:") {
+                    ("os_service", "windows")
+                } else if key.starts_with("systemd_unit:") {
+                    ("os_service", "linux")
+                } else if key.starts_with("launchd_label:") {
+                    ("os_service", "macos")
+                } else {
+                    ("process", current_platform())
+                };
+                let name = app.get_details_identifiers().lines().find_map(|line| {
+                    line.strip_prefix("exe_name=").or_else(|| line.strip_prefix("domain=")).map(str::to_string)
+                }).unwrap_or_else(|| key.rsplit_once(':').map(|(_, value)| value.to_string()).unwrap_or_else(|| key.clone()));
+                let entry = crate::userdb::UserEntry {
+                    item_key: key.clone(),
+                    kind: kind.into(),
+                    platform: platform.into(),
+                    name,
+                    display_name,
+                    summary,
+                    description,
+                    ..Default::default()
+                };
+                state.userdb.upsert_entry(&entry, &identifiers);
+            }
+            app.set_status_text("Description saved in your user catalog".into());
+            {
+                let mut state = state.borrow_mut();
+                refresh_open_details(&app, &mut state);
+            }
         }
     });
 
@@ -1614,6 +1956,49 @@ fn persist_window_geometry(app: &AppWindow, db: &Db) {
     let scale = app.window().scale_factor();
     db.set_setting("window_width", &(size.width as f32 / scale).to_string());
     db.set_setting("window_height", &(size.height as f32 / scale).to_string());
+}
+
+fn current_platform() -> &'static str {
+    if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" }
+}
+
+fn user_identifiers_from_text(item_key: &str, text: &str) -> Vec<crate::userdb::UserIdentifier> {
+    text.lines().filter_map(|line| {
+        let (kind, value) = line.split_once('=')?;
+        if matches!(kind, "pid" | "publisher" | "package") || value.trim().is_empty() {
+            return None;
+        }
+        Some(crate::userdb::UserIdentifier {
+            item_key: item_key.to_string(),
+            id_type: kind.to_string(),
+            value: value.trim().to_string(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
+    if !app.get_details_visible() {
+        return;
+    }
+    match app.get_details_context_kind().as_str() {
+        "connection" => {
+            let Some(key) = state.selected_conn_key.as_ref() else { return };
+            let Some(conn) = state.rows.get(key).cloned() else { return };
+            let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+            let geo = state.geo.lookup(&conn.remote_ip);
+            let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
+            let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
+            show_connection_details(app, &conn, icon, geo, capture_bytes, capture_metadata, connection_observation(state, &conn), catalog_detail_rows(state, &conn.app, &conn.exe, conn.pid, &conn.remote_host, &observed_hosts_for_conn(state, &conn), conn.remote_port, &conn.proto));
+        }
+        "application" => {
+            let Some(app_name) = state.selected_app.clone() else { return };
+            let exe = state.rows.values().find(|conn| conn.app == app_name && !conn.exe.is_empty()).map(|conn| conn.exe.clone()).unwrap_or_default();
+            let icon = state.icon_cache.icon_for(&app_name, &exe);
+            show_app_details(app, state, &app_name, icon);
+        }
+        _ => {}
+    }
 }
 
 fn copy_text_to_clipboard(text: &str) -> bool {
@@ -1974,6 +2359,7 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
                 key: (*code).clone().into(),
                 name: country.into(),
                 count: sub.into(),
+                detail: "".into(),
                 selected: state.selected_map_country.as_deref() == Some(code.as_str()),
                 ratio: 0.0,
             }
@@ -2569,6 +2955,31 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         let exe = conns.iter().find_map(|conn| (!conn.exe.is_empty()).then(|| conn.exe.clone())).unwrap_or_default();
         summaries.push((app_name, conns.len(), dests.len(), ports.join(", "), exe, conns));
     }
+    state.cloud_apps.clear();
+    let mut cloud_groups: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
+    for conn in &source_conns {
+        if !query.is_empty() && !matches_filter(conn, &query) {
+            continue;
+        }
+        if conn.remote_host.is_empty() || conn.remote_host == "-" {
+            continue;
+        }
+        if let Some(found) = cached_domain_lookup(state, &conn.remote_host)
+            && found.kind == "cloud_app" && !found.name.starts_with("category-")
+        {
+            let name = if found.display_name.is_empty() { found.name.clone() } else { found.display_name.clone() };
+            cloud_groups.entry(name).or_default().push(conn.clone());
+        }
+    }
+    for (cloud_name, conns) in cloud_groups {
+        let keys = conns.iter().map(|conn| conn.key.clone()).collect::<Vec<_>>();
+        state.cloud_apps.insert(cloud_name.clone(), keys);
+        let dests: HashSet<String> = conns.iter().filter(|conn| !conn.remote_ip.is_empty()).map(|conn| conn.remote_ip.clone()).collect();
+        let mut ports = conns.iter().filter(|conn| conn.remote_port != 0).map(|conn| conn.remote_port).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>();
+        ports.sort_unstable();
+        let ports = ports.into_iter().map(|port| port.to_string()).collect::<Vec<_>>().join(", ");
+        summaries.push((cloud_name, conns.len(), dests.len(), ports, String::new(), conns));
+    }
     summaries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
     let current_app_names = summaries.iter().map(|item| item.0.clone()).collect::<HashSet<_>>();
     state.app_order.retain(|name| current_app_names.contains(name));
@@ -2657,16 +3068,79 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         })
         .collect::<Vec<_>>();
 
-    let panel_top_rows = top_app_rows.clone();
+    let panel_top_rows = top_app_rows.iter().take(4).cloned().collect::<Vec<_>>();
     set_model(app, "top_app_rows", top_app_rows, AppWindow::set_top_app_rows);
     set_model(app, "top_host_rows", top_host_rows, AppWindow::set_top_host_rows);
     set_model(app, "top_service_rows", top_service_rows, AppWindow::set_top_service_rows);
 
-    let favorite_rows = favorites
-        .iter()
-        .map(|f| FavoriteRow { id: f.id as i32, kind: f.kind.clone().into(), value: f.value.clone().into(), note: f.note.clone().into() })
-        .collect::<Vec<_>>();
+    if state.selected_favorite_id.is_none() || !favorites.iter().any(|favorite| Some(favorite.id) == state.selected_favorite_id) {
+        state.selected_favorite_id = favorites.first().map(|favorite| favorite.id);
+    }
+    let mut favorite_rows = Vec::new();
+    let mut favorite_conn_rows = Vec::new();
+    let mut selected_favorite: Option<&Favorite> = None;
+    for favorite in &favorites {
+        let mut matches = state.rows.values().filter(|conn| favorite_matches(favorite, conn)).cloned().collect::<Vec<_>>();
+        matches.sort_by(|a, b| a.app.to_lowercase().cmp(&b.app.to_lowercase()).then_with(|| a.endpoint_label().to_lowercase().cmp(&b.endpoint_label().to_lowercase())));
+        let destinations = matches.iter().map(|conn| if conn.remote_host.is_empty() || conn.remote_host == "-" { conn.remote_ip.clone() } else { conn.remote_host.clone() }).collect::<HashSet<_>>().len();
+        let mut ports = matches.iter().filter(|conn| conn.remote_port != 0).map(|conn| conn.remote_port).collect::<Vec<_>>();
+        ports.sort_unstable();
+        ports.dedup();
+        let (rx, tx) = matches.iter().fold((0_u64, 0_u64), |(rx, tx), conn| {
+            let bytes = lookup_connection_capture_bytes(state, &conn.key);
+            (rx + bytes.rx, tx + bytes.tx)
+        });
+        let volume = if rx == 0 && tx == 0 { "—".to_string() } else { format!("↓{} ↑{}", fmt_volume(rx as f64), fmt_volume(tx as f64)) };
+        let icon = if favorite.kind == "app" {
+            let exe = matches.iter().find_map(|conn| (!conn.exe.is_empty()).then(|| conn.exe.clone())).unwrap_or_default();
+            state.icon_cache.icon_for(&favorite.value, &exe)
+        } else {
+            slint::Image::default()
+        };
+        let selected = state.selected_favorite_id == Some(favorite.id);
+        if selected {
+            selected_favorite = Some(favorite);
+            for conn in &matches {
+                let geo = state.geo.lookup(&conn.remote_ip);
+                let bytes = lookup_connection_capture_bytes(state, &conn.key);
+                favorite_conn_rows.push(FavoriteConnRow {
+                    key: conn.key.clone().into(),
+                    endpoint: conn.endpoint_label().into(),
+                    app: conn.app.clone().into(),
+                    proto: conn.proto.clone().into(),
+                    ip: conn.remote_ip.clone().into(),
+                    port: if conn.remote_port == 0 { "".into() } else { conn.remote_port.to_string().into() },
+                    service: conn.service.clone().into(),
+                    country: if conn.is_local { "LAN".into() } else if geo.country_code.is_empty() { "—".into() } else { geo.country_code.clone().into() },
+                    asn: if conn.is_local || geo.asn_org.is_empty() { "—".into() } else { geo.asn_org.clone().into() },
+                    state: conn.state.clone().into(),
+                    volume: if bytes.rx == 0 && bytes.tx == 0 { "—".into() } else { format!("↓{} ↑{}", fmt_volume(bytes.rx as f64), fmt_volume(bytes.tx as f64)).into() },
+                    icon: state.icon_cache.icon_for(&conn.app, &conn.exe),
+                });
+            }
+        }
+        favorite_rows.push(FavoriteRow {
+            id: favorite.id as i32,
+            kind: favorite.kind.clone().into(),
+            value: favorite.value.clone().into(),
+            note: favorite.note.clone().into(),
+            icon,
+            connections: matches.len().to_string().into(),
+            destinations: destinations.to_string().into(),
+            ports: if ports.is_empty() { "—".into() } else { ports.iter().take(8).map(u16::to_string).collect::<Vec<_>>().join(", ").into() },
+            volume: volume.into(),
+            selected,
+        });
+    }
+    if let Some(favorite) = selected_favorite {
+        app.set_favorite_group_title(format!("{}  ·  {} favorite", favorite.value, favorite.kind).into());
+        app.set_favorite_group_subtitle("Live matching connections are grouped below; select another favorite above to inspect it.".into());
+    } else {
+        app.set_favorite_group_title("No favorite selected".into());
+        app.set_favorite_group_subtitle("Add favorites from connection or app context menus.".into());
+    }
     set_model(app, "favorite_rows", favorite_rows, AppWindow::set_favorite_rows);
+    set_model(app, "favorite_conn_rows", favorite_conn_rows, AppWindow::set_favorite_conn_rows);
 
     let blacklist_rows = blacklists
         .iter()
@@ -2681,6 +3155,43 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         })
         .collect::<Vec<_>>();
     set_model(app, "blacklist_rows", blacklist_rows, AppWindow::set_blacklist_rows);
+
+    let mut feed_stats: BTreeMap<String, (usize, usize, i64, i64)> = BTreeMap::new();
+    for entry in &blacklists {
+        let stat = feed_stats.entry(entry.source.clone()).or_default();
+        stat.0 += 1;
+        if entry.enabled {
+            stat.1 += 1;
+        }
+        stat.2 += entry.usage_count;
+        stat.3 = stat.3.max(entry.last_used);
+    }
+    let security_feed_rows = feed_stats
+        .into_iter()
+        .map(|(source, (total, enabled, matches, last_used))| SecurityFeedRow {
+            source: source.into(),
+            indicators: total.to_string().into(),
+            enabled: format!("{enabled}/{total}").into(),
+            matches: matches.to_string().into(),
+            last_used: if last_used == 0 { "never".into() } else { format_short_ts(last_used).into() },
+        })
+        .collect::<Vec<_>>();
+    set_model(app, "security_feed_rows", security_feed_rows, AppWindow::set_security_feed_rows);
+
+    let security_history_rows = db.events(120)
+        .into_iter()
+        .filter(|event| {
+            event.kind == "alert"
+                && (event.text.contains("blacklist match:") || event.text.contains("known trojan port") || event.text.contains("known worm port"))
+        })
+        .take(3)
+        .map(|event| SecurityHistoryRow {
+            time: format_short_ts(event.ts).into(),
+            text: event.text.into(),
+        })
+        .collect::<Vec<_>>();
+    set_model(app, "security_history_rows", security_history_rows, AppWindow::set_security_history_rows);
+
     let mut lan_endpoints: BTreeMap<String, (String, usize, HashSet<String>)> = BTreeMap::new();
     for conn in state.rows.values().filter(|conn| is_lan_endpoint(&conn.remote_ip)) {
         let entry = lan_endpoints.entry(conn.remote_ip.clone()).or_insert_with(|| (conn.remote_host.clone(), 0, HashSet::new()));
@@ -2688,24 +3199,30 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         entry.2.insert(conn.app.clone());
     }
     let lan_rows = lan_endpoints.into_iter().take(8).map(|(ip, (host, count, apps))| {
-        let display_host = if host.is_empty() || host == "-" || host == ip { ip.clone() } else { format!("{host} ({ip})") };
+        let display_host = if host.is_empty() || host == "-" || host == ip { ip.clone() } else { host };
         let app_text = apps.into_iter().take(2).collect::<Vec<_>>().join(", ");
         SimpleRow {
             key: ip.into(),
             name: display_host.into(),
-            count: format!("{} conn · {}", count, app_text).into(),
+            count: format!("{} conn", count).into(),
+            detail: app_text.into(),
             selected: false,
             ratio: 0.0,
         }
     }).collect::<Vec<_>>();
     set_model(app, "lan_rows", lan_rows, AppWindow::set_lan_rows);
     let lan_device_rows = state.lan_devices.iter().map(|device| NetworkRow {
-        name: if device.hostname.is_empty() { device.ip.clone().into() } else { format!("{} ({})", device.hostname, device.ip).into() },
-        addresses: "".into(),
-        mac: device.mac.clone().into(),
+        name: if device.hostname.is_empty() { device.ip.clone().into() } else { device.hostname.clone().into() },
+        addresses: device.ip.clone().into(),
+        mac: if device.mac.is_empty() { "unknown".into() } else { device.mac.clone().into() },
         mtu: device.interface.clone().into(),
         speed: device.state.clone().into(),
-        rate: "".into(),
+        rate: match (device.interface.is_empty(), device.state.is_empty()) {
+            (true, true) => "".into(),
+            (false, true) => device.interface.clone().into(),
+            (true, false) => device.state.clone().into(),
+            (false, false) => format!("{} · {}", device.interface, device.state).into(),
+        },
         selected: false,
     }).collect::<Vec<_>>();
     set_model(app, "lan_device_rows", lan_device_rows, AppWindow::set_lan_device_rows);
@@ -2921,6 +3438,7 @@ fn simple_row(state: &AppState, kind: &str, key: &str, name: &str, count: usize)
         key: key.into(),
         name: name.into(),
         count: count.to_string().into(),
+        detail: "".into(),
         selected: state.selected_overview.as_ref().is_some_and(|(k, v)| k == kind && v == key),
         ratio: 0.0,
     }
@@ -2995,6 +3513,7 @@ fn compact_rate(bytes_per_sec: f64) -> String {
 
 
 fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
+    clear_catalog_panel_state(app);
     let (title, subtitle, rows) = match tab {
         1 => (
             "Connections help",
@@ -3007,6 +3526,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row("Search tokens", "Combine plain text with tokens such as app:firefox host:example.com port:443 proto:tcp service:https pid:1234 lan:true. Tokens are ANDed."),
                 detail_section("Actions"),
                 detail_row("Right-click", "Open details, expand/collapse a group, or add the app/host to Favorites."),
+                detail_row("Column widths", "Drag the thin vertical dividers in the table header to resize columns. Escape closes this panel."),
             ],
         ),
         2 => (
@@ -3018,6 +3538,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row("Icons", "Icons come from the operating system, desktop entries, application bundles, or bundled application resources. A colored generated fallback means no original icon was found."),
                 detail_section("Actions"),
                 detail_row("Right-click", "Open details, jump to matching connections, or add the application to Favorites."),
+                detail_row("Column widths", "Drag the thin vertical dividers in the table header to resize columns. Escape closes this panel."),
             ],
         ),
         3 => (
@@ -3061,15 +3582,23 @@ https://phishunt.io/feed.txt"),
         ),
         7 => (
             "Settings help",
-            "History retention, backup, and cleanup",
+            "General, network, threat-intelligence, and data preferences",
             vec![
-                detail_section("History"),
+                detail_section("General"),
+                detail_row("Alerts", "Choose which favorite, malware-service, and blacklist events create local notifications. Sound alerts can be tested without sending data anywhere."),
+                detail_row("Attribution", "Process aliases, runtime script rules, and helper-process rules control how executable names are grouped and displayed."),
+                detail_section("Network"),
+                detail_row("Interfaces", "Select any combination of network adapters. Interface selection affects both bandwidth history and optional packet capture."),
+                detail_row("Packet capture", "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal."),
+                detail_row("Flow collector", "The optional UDP listener accepts NetFlow v5/v9 or IPFIX records from routers on the configured local port."),
+                detail_section("Threat intelligence"),
+                detail_row("GeoIP and ASN", "Download or import offline MMDB databases here. Enrichment is performed locally and endpoint addresses are never sent to a lookup service."),
+                detail_row("Feeds", "Import local indicator files or URL feeds. URL refreshes download only indicator lists; connection data is never uploaded."),
+                detail_section("Data and storage"),
                 detail_row("Retention", "Choose how long traffic-rate samples and connection lifetimes remain available. Older rows are pruned automatically."),
-                detail_row("Export", "Exports a local JSON backup of retained traffic samples and connection records."),
-                detail_row("Import", "Imports a previously exported JSON history file into the local database."),
-                detail_row("Clear", "Deletes retained traffic and connection history. Settings, favorites, services, and threat indicators are not removed."),
-                detail_section("Limitation"),
-                detail_row("Capture mode", "System-wide rates are exact, but per-process byte volumes require packet capture or kernel integration."),
+                detail_row("Backup", "JSON export/import preserves history. User-catalog export/import contains only notes, overrides, custom descriptions, and local cached text."),
+                detail_row("Catalog", "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution."),
+                detail_row("Clear history", "Deletes retained traffic and connection history. Settings, favorites, services, threat indicators, and user-catalog data are not removed."),
             ],
         ),
         6 => (
@@ -3104,6 +3633,40 @@ https://phishunt.io/feed.txt"),
     app.set_details_visible(true);
 }
 
+#[derive(Clone, Default)]
+struct ConnectionObservation {
+    first_seen: String,
+    last_seen: String,
+    active_minutes: usize,
+    measurement: String,
+}
+
+fn format_unix_time(ts: i64) -> String {
+    if ts <= 0 {
+        return "—".into();
+    }
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|time| time.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|| "—".into())
+}
+
+fn connection_observation(state: &AppState, conn: &Connection) -> ConnectionObservation {
+    let (first_seen, last_seen) = state.activity.get(&conn.key)
+        .map(|activity| (format_unix_time(instant_to_unix(activity.first_seen)), format_unix_time(instant_to_unix(activity.last_seen))))
+        .unwrap_or_else(|| ("—".into(), "—".into()));
+    let capture = state.capture_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let exact = capture.conn_bytes.contains_key(&conn.key);
+    let active_minutes = capture.conn_minute_activity.get(&conn.key).map(|minutes| minutes.len()).unwrap_or(0);
+    let measurement = if exact {
+        "exact packet capture".to_string()
+    } else if capture.status.starts_with("Capture disabled") || capture.status.starts_with("Capture unavailable") || capture.status.starts_with("Capture permission") {
+        format!("socket table only — {}", capture.status)
+    } else {
+        "packet capture active; no packets attributed to this socket yet".to_string()
+    };
+    ConnectionObservation { first_seen, last_seen, active_minutes, measurement }
+}
+
 fn lookup_connection_capture_bytes(state: &AppState, key: &str) -> crate::capture::ByteCounts {
     state.capture_state
         .lock()
@@ -3112,6 +3675,19 @@ fn lookup_connection_capture_bytes(state: &AppState, key: &str) -> crate::captur
         .get(key)
         .cloned()
         .unwrap_or_default()
+}
+
+fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch> {
+    let normalized = crate::identify::normalize_domain(host);
+    if normalized.is_empty() || normalized == "-" {
+        return None;
+    }
+    if let Some(cached) = state.domain_catalog_cache.get(&normalized) {
+        return cached.clone();
+    }
+    let found = state.catalog.lookup_domain(&normalized);
+    state.domain_catalog_cache.insert(normalized, found.clone());
+    found
 }
 
 fn lookup_app_capture_bytes(state: &AppState, app_name: &str) -> crate::capture::ByteCounts {
@@ -3134,7 +3710,417 @@ fn lookup_connection_capture_metadata(state: &AppState, key: &str) -> crate::cap
         .unwrap_or_default()
 }
 
-fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Image, geo: crate::geo::GeoInfo, capture_bytes: crate::capture::ByteCounts, capture_metadata: crate::capture::FlowMetadata) {
+fn cached_identity(state: &AppState, pid: u32, app_name: &str, exe: &str) -> crate::identify::ItemIdentity {
+    let key = format!("{pid}:{}", exe.trim());
+    if key == "0:" {
+        return crate::identify::collect_identity(pid, app_name, exe);
+    }
+    if let Some(identity) = state.identity_cache.borrow().get(&key) {
+        return identity.clone();
+    }
+    let identity = crate::identify::collect_identity(pid, app_name, exe);
+    state.identity_cache.borrow_mut().insert(key, identity.clone());
+    identity
+}
+
+fn observed_hosts_for_conn(state: &AppState, selected: &Connection) -> Vec<String> {
+    let mut hosts = state.rows.values()
+        .filter(|conn| conn.pid == selected.pid && conn.app == selected.app)
+        .map(|conn| conn.remote_host.clone())
+        .filter(|host| !host.is_empty() && host != "-")
+        .collect::<Vec<_>>();
+    if hosts.is_empty() && !selected.remote_host.is_empty() && selected.remote_host != "-" {
+        hosts.push(selected.remote_host.clone());
+    }
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+#[derive(Clone, Default)]
+struct CatalogPresentation {
+    rows: Vec<DetailRow>,
+    item_key: String,
+    identifiers: String,
+    note: String,
+    has_match: bool,
+    has_overrides: bool,
+    edit_display_name: String,
+    edit_category: String,
+    edit_summary: String,
+    edit_description: String,
+    kind: String,
+    platform: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn catalog_detail_rows(state: &AppState, app_name: &str, exe: &str, pid: u32, host: &str, seen_hosts: &[String], remote_port: u16, proto: &str) -> CatalogPresentation {
+    let identity = cached_identity(state, pid, app_name, exe);
+    let cloud_only = exe.is_empty() && !host.trim().is_empty() && host != "-";
+    let item_key = if cloud_only {
+        format!("domain:{}", crate::identify::normalize_domain(host))
+    } else {
+        identity.strongest_key()
+    };
+    let identifiers = if cloud_only {
+        format!("domain={}
+{}", crate::identify::normalize_domain(host), identity.identifiers_text())
+    } else {
+        identity.identifiers_text()
+    };
+    let note = state.userdb.note(&item_key);
+    let overrides = state.userdb.overrides(&item_key);
+    let mut presentation = CatalogPresentation {
+        item_key: item_key.clone(),
+        identifiers,
+        note,
+        has_overrides: !overrides.is_empty(),
+        edit_display_name: overrides.get("display_name").cloned().unwrap_or_default(),
+        edit_category: overrides.get("category").cloned().unwrap_or_default(),
+        edit_summary: overrides.get("summary").cloned().unwrap_or_default(),
+        edit_description: overrides.get("description").cloned().unwrap_or_default(),
+        ..Default::default()
+    };
+    let rows = &mut presentation.rows;
+
+    if state.catalog.status != "ready" {
+        rows.push(detail_section("Catalog status"));
+        rows.push(detail_row("Offline catalog", &format!("Limited matching ({})", state.catalog.status)));
+    }
+
+    let user_match = if cloud_only {
+        state.userdb.lookup_identifier("domain", &crate::identify::normalize_domain(host))
+    } else {
+        find_user_match(state, &identity)
+    };
+    let mut matches = Vec::new();
+    let mut user_source = false;
+    if let Some(entry) = user_match {
+        matches.push(user_entry_as_match(&entry));
+        user_source = true;
+    } else {
+        for (kind, value) in &identity.service_identifiers {
+            let mut all = state.catalog.lookup_service_identifier_all(kind, value);
+            if let Some(mut first) = all.first().cloned() {
+                first.alternative_descriptions = all.len().saturating_sub(1);
+                first.alternative_text = all.iter().skip(1).take(5).map(|item| {
+                    let text = if item.description.is_empty() { item.summary.clone() } else { item.description.clone() };
+                    format!("{}: {}", item.source_label, text)
+                }).collect::<Vec<_>>().join("\n");
+                all.clear();
+                if !matches.iter().any(|existing: &CatalogMatch| existing.name == first.name) {
+                    matches.push(first);
+                }
+            }
+        }
+        if matches.is_empty() {
+            if !identity.signing_identity.is_empty()
+                && let Some(found) = state.catalog.lookup_service_identifier("bundle_id", &identity.signing_identity)
+            {
+                matches.push(found);
+            } else if let Some(found) = (!identity.exe_path.is_empty()).then(|| state.catalog.lookup_exe_path(&identity.exe_path)).flatten() {
+                matches.push(found);
+            } else if let Some(found) = state.catalog.lookup_process(app_name, exe) {
+                matches.push(found);
+            } else if !host.trim().is_empty() && host != "-"
+                && let Some(found) = state.catalog.lookup_domain(host)
+            {
+                matches.push(found);
+            }
+        }
+    }
+
+    presentation.has_match = !matches.is_empty();
+    if let Some(first) = matches.first() {
+        presentation.kind = first.kind.replace('_', " ");
+        presentation.platform = first.platform.clone();
+    } else {
+        presentation.kind = "process".into();
+        presentation.platform = current_platform().into();
+    }
+    let has_signature_warning = matches.iter().any(|found| {
+        (((cfg!(windows) && found.publisher == "Microsoft") || (cfg!(target_os = "macos") && found.publisher == "Apple")) && identity.publisher.is_empty())
+            || (!found.publisher.is_empty() && !identity.publisher.is_empty() && !identity.publisher.to_lowercase().contains(&found.publisher.to_lowercase()))
+    });
+    if identity.unexpected_location || has_signature_warning {
+        rows.push(detail_section("Warnings"));
+    }
+    if identity.unexpected_location {
+        rows.push(detail_row("Unexpected location", "This executable is not in the usual operating-system location"));
+    }
+    for found in &matches {
+        let vendor_signed_platform = (cfg!(windows) && found.publisher == "Microsoft") || (cfg!(target_os = "macos") && found.publisher == "Apple");
+        if vendor_signed_platform && identity.publisher.is_empty() {
+            rows.push(detail_row("Signature warning", "Signature missing, invalid, or unavailable for a vendor system binary"));
+        } else if !found.publisher.is_empty() && !identity.publisher.is_empty() && !identity.publisher.to_lowercase().contains(&found.publisher.to_lowercase()) {
+            rows.push(detail_row("Publisher warning", &format!("Catalog expects {}; this item reports {}", found.publisher, identity.publisher)));
+        }
+    }
+
+    if matches.is_empty() {
+        let port_only = remote_port != 0 && state.catalog.lookup_port(remote_port, proto).is_some();
+        if !port_only {
+            rows.push(detail_section("About this item"));
+            rows.push(detail_row("Catalog", "No description in the catalog"));
+        }
+        append_local_system_rows(state, rows, &identity);
+    } else {
+        let multiple_services = matches.len() > 1;
+        for found in &matches {
+            rows.push(detail_section(if multiple_services { "About this service" } else { "About this item" }));
+            append_match_rows(state, rows, found, &overrides, user_source);
+        }
+    }
+
+    append_network_rows(state, rows, &matches, host, seen_hosts, remote_port, proto);
+
+    if !matches.is_empty() || remote_port != 0 {
+        rows.push(detail_section("Source and licence"));
+        let mut attributions = Vec::new();
+        for found in &matches {
+            if !found.source_label.trim().is_empty() && !attributions.contains(&found.source_label) {
+                attributions.push(found.source_label.clone());
+            }
+        }
+        if attributions.is_empty() {
+            attributions.push("User entry".to_string());
+        }
+        if remote_port != 0
+            && let Some(port) = state.catalog.lookup_port(remote_port, proto)
+            && !attributions.contains(&port.source_label)
+        {
+            attributions.push(format!("Ports: {}", port.source_label));
+        }
+        rows.push(detail_row("Information", &attributions.join("\n")));
+    }
+    presentation
+}
+
+fn find_user_match(state: &AppState, identity: &crate::identify::ItemIdentity) -> Option<crate::userdb::UserEntry> {
+    for (kind, value) in &identity.service_identifiers {
+        if let Some(entry) = state.userdb.lookup_identifier(kind, value) {
+            return Some(entry);
+        }
+    }
+    if !identity.exe_path.is_empty()
+        && let Some(entry) = state.userdb.lookup_identifier("exe_path", &identity.exe_path)
+    {
+        return Some(entry);
+    }
+    for value in [identity.exe_name.clone(), crate::identify::normalize_exe_name(&identity.exe_name), identity.app_name.to_lowercase()] {
+        if !value.is_empty()
+            && let Some(entry) = state.userdb.lookup_identifier("exe_name", &value)
+        {
+            return Some(entry);
+        }
+    }
+    None
+}
+
+fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
+    CatalogMatch {
+        kind: entry.kind.clone(),
+        platform: entry.platform.clone(),
+        name: entry.name.clone(),
+        display_name: entry.display_name.clone(),
+        summary: entry.summary.clone(),
+        description: entry.description.clone(),
+        publisher: entry.publisher.clone(),
+        category: entry.category.clone(),
+        homepage_url: entry.homepage_url.clone(),
+        os_versions: entry.os_versions.clone(),
+        default_startup: entry.default_startup.clone(),
+        recommendation: entry.recommendation.clone(),
+        source_label: "Your entry".into(),
+        source_url: entry.homepage_url.clone(),
+        attribution: "User-provided information".into(),
+        licence: "User data".into(),
+        confidence: "exact".into(),
+        alternative_descriptions: 0,
+        alternative_text: String::new(),
+    }
+}
+
+fn append_match_rows(state: &AppState, rows: &mut Vec<DetailRow>, found: &CatalogMatch, overrides: &std::collections::HashMap<String, String>, user_source: bool) {
+    if found.confidence == "probable" {
+        rows.push(detail_row("Match confidence", "Matched by file name only"));
+    }
+    let value_for = |field: &str, original: &str| overrides.get(field).cloned().unwrap_or_else(|| original.to_string());
+    let edited = |field: &str| if overrides.contains_key(field) { " (edited by you)" } else { "" };
+    let display_name = value_for("display_name", if found.display_name.is_empty() { &found.name } else { &found.display_name });
+    rows.push(detail_row(&format!("Display name{}", edited("display_name")), &display_name));
+    rows.push(detail_row("Identifier", &found.name));
+    let summary = value_for("summary", &found.summary);
+    if !summary.trim().is_empty() {
+        rows.push(detail_row(&format!("Summary{}", edited("summary")), &summary));
+    }
+    let description = value_for("description", &found.description);
+    if !description.trim().is_empty() && description != summary {
+        rows.push(detail_row(&format!("Description{}", edited("description")), &description));
+    }
+    if !found.publisher.is_empty() { rows.push(detail_row("Publisher", &found.publisher)); }
+    let category = value_for("category", &found.category);
+    if !category.trim().is_empty() { rows.push(detail_row(&format!("Category{}", edited("category")), &category)); }
+    if !found.kind.is_empty() { rows.push(detail_row("Item kind", &found.kind.replace('_', " "))); }
+    if !found.os_versions.is_empty() { rows.push(detail_row("Applies to", &found.os_versions)); }
+    if !found.default_startup.is_empty() { rows.push(detail_row("Default startup", &found.default_startup)); }
+    if !found.recommendation.is_empty() { rows.push(detail_row("Vendor recommendation", &format!("{}: {}", found.source_label.split(',').next().unwrap_or("Vendor"), found.recommendation))); }
+    if found.alternative_descriptions != 0 {
+        rows.push(detail_row("Other descriptions", &format!("{} additional source description(s):\n{}", found.alternative_descriptions, found.alternative_text)));
+    }
+    if !found.homepage_url.is_empty() { rows.push(detail_link_row("Homepage", &found.homepage_url, &found.homepage_url)); }
+    let hosted_by = state.catalog.related_names(&found.name, "hosted_by");
+    if !hosted_by.is_empty() {
+        rows.push(detail_row("Hosted in / related", &hosted_by.join("\n")));
+    }
+    if !user_source {
+        rows.push(detail_link_row("Source", &found.source_label, &found.source_url));
+        rows.push(detail_row("Licence", &found.licence));
+        if !found.attribution.is_empty() { rows.push(detail_row("Attribution", &found.attribution)); }
+    }
+}
+
+fn append_local_system_rows(state: &AppState, rows: &mut Vec<DetailRow>, identity: &crate::identify::ItemIdentity) {
+    if identity.service_identifiers.is_empty() && identity.exe_name.is_empty() {
+        return;
+    }
+    let key = identity.strongest_key();
+    let (systemd_description, man_summary) = state.userdb.local_cache(&key).unwrap_or_else(|| {
+        let local = crate::identify::local_system_text(identity);
+        if !local.0.is_empty() || !local.1.is_empty() {
+            state.userdb.cache_local(&key, &local.0, &local.1);
+        }
+        local
+    });
+    if systemd_description.is_empty()
+        && man_summary.is_empty()
+        && identity.package_summary.is_empty()
+        && identity.desktop_comment.is_empty()
+        && identity.desktop_name.is_empty()
+        && identity.service_descriptions.is_empty()
+    {
+        return;
+    }
+    rows.push(detail_section("From this system"));
+    if let Some((kind, unit)) = identity.service_identifiers.first() {
+        rows.push(detail_row(if kind == "systemd_unit" { "systemd unit" } else { "Service" }, unit));
+        if kind == "systemd_unit" {
+            let documentation = crate::identify::systemd_unit_property(unit, "Documentation");
+            let fragment = crate::identify::systemd_unit_property(unit, "FragmentPath");
+            if !documentation.is_empty() { rows.push(detail_row("Documentation", &documentation)); }
+            if !fragment.is_empty() { rows.push(detail_row("Unit file", &fragment)); }
+        }
+    }
+    if !identity.desktop_name.is_empty() { rows.push(detail_row("Desktop application", &identity.desktop_name)); }
+    if !identity.desktop_comment.is_empty() { rows.push(detail_row("Application description", &identity.desktop_comment)); }
+    if !identity.package_summary.is_empty() && identity.package_summary != identity.desktop_comment {
+        rows.push(detail_row("Package description", &identity.package_summary));
+    }
+    if !systemd_description.is_empty() { rows.push(detail_row("Unit description", &systemd_description)); }
+    for (service, description) in &identity.service_descriptions {
+        rows.push(detail_row(&format!("{service} description"), description));
+    }
+    if !man_summary.is_empty() { rows.push(detail_row("Manual page", &man_summary)); }
+    if !identity.package.is_empty() { rows.push(detail_row("Package", &identity.package)); }
+    if !identity.signing_identity.is_empty() { rows.push(detail_row("Signing identity", &identity.signing_identity)); }
+}
+
+fn append_network_rows(state: &AppState, rows: &mut Vec<DetailRow>, matches: &[CatalogMatch], host: &str, seen_hosts: &[String], remote_port: u16, proto: &str) {
+    let host_normalized = crate::identify::normalize_domain(host);
+    let mut known_domains = Vec::<String>::new();
+    for found in matches {
+        for domain in state.catalog.domains_for_entry(&found.name) {
+            if !known_domains.contains(&domain) {
+                known_domains.push(domain);
+            }
+        }
+    }
+    if !known_domains.is_empty() || (!host_normalized.is_empty() && host_normalized != "-") {
+        rows.push(detail_section("Network details"));
+    }
+    if !known_domains.is_empty() {
+        let normalized_seen = seen_hosts.iter().map(|host| crate::identify::normalize_domain(host)).filter(|host| !host.is_empty() && host != "-").collect::<Vec<_>>();
+        let text = known_domains.iter().take(12).map(|domain| {
+            if normalized_seen.iter().any(|seen| seen == domain || seen.ends_with(&format!(".{domain}"))) {
+                format!("{domain} (seen this session)")
+            } else {
+                domain.clone()
+            }
+        }).collect::<Vec<_>>().join("\n");
+        rows.push(detail_row("Known domains", &text));
+        let mut unknown = Vec::new();
+        for seen in normalized_seen.iter().filter(|seen| *seen != &host_normalized || host_normalized.is_empty()) {
+            if seen.is_empty() || seen == "-" {
+                continue;
+            }
+            let belongs_to_known = known_domains.iter().any(|domain| seen == domain || seen.ends_with(&format!(".{domain}")));
+            if !belongs_to_known && !unknown.iter().any(|(existing, _): &(String, String)| existing == seen) {
+                let label = if let Some(other) = state.catalog.lookup_domain(seen) {
+                    format!("{seen} belongs to {}", if other.display_name.is_empty() { other.name } else { other.display_name })
+                } else {
+                    seen.clone()
+                };
+                unknown.push((seen.clone(), label));
+            }
+        }
+        if !host_normalized.is_empty() && host_normalized != "-" {
+            let belongs_to_known = known_domains.iter().any(|domain| host_normalized == *domain || host_normalized.ends_with(&format!(".{domain}")));
+            if !belongs_to_known && !unknown.iter().any(|(existing, _)| existing == &host_normalized) {
+                let label = if let Some(other) = state.catalog.lookup_domain(&host_normalized) {
+                    format!("{host_normalized} belongs to {}", if other.display_name.is_empty() { other.name } else { other.display_name })
+                } else {
+                    host_normalized.clone()
+                };
+                unknown.push((host_normalized.clone(), label));
+            }
+        }
+        if !unknown.is_empty() {
+            rows.push(detail_row("Not in catalog entry", &unknown.into_iter().take(8).map(|(_, label)| label).collect::<Vec<_>>().join("\n")));
+        }
+    }
+    if remote_port != 0
+        && let Some(port) = state.catalog.lookup_port(remote_port, proto)
+    {
+        rows.push(detail_section("Port information"));
+        rows.push(detail_row("IANA service", &format!("{}/{} — {}", remote_port, proto.to_lowercase(), if port.display_name.is_empty() { port.name.clone() } else { port.display_name.clone() })));
+        if !port.summary.is_empty() { rows.push(detail_row("Description", &port.summary)); }
+        if !port.description.is_empty() && port.description != port.summary { rows.push(detail_row("Details", &port.description)); }
+        rows.push(detail_link_row("Source", &port.source_label, &port.source_url));
+    }
+}
+
+fn set_catalog_panel_state(app: &AppWindow, catalog_rows: &CatalogPresentation, context_kind: &str) {
+    app.set_details_item_key(catalog_rows.item_key.clone().into());
+    app.set_details_identifiers(catalog_rows.identifiers.clone().into());
+    app.set_details_note(catalog_rows.note.clone().into());
+    app.set_details_has_match(catalog_rows.has_match);
+    app.set_details_has_overrides(catalog_rows.has_overrides);
+    app.set_details_context_kind(context_kind.into());
+    app.set_details_kind(catalog_rows.kind.clone().into());
+    app.set_details_platform(catalog_rows.platform.clone().into());
+    app.set_details_edit_display_name(catalog_rows.edit_display_name.clone().into());
+    app.set_details_edit_category(catalog_rows.edit_category.clone().into());
+    app.set_details_edit_summary(catalog_rows.edit_summary.clone().into());
+    app.set_details_edit_description(catalog_rows.edit_description.clone().into());
+    app.set_details_custom_display_name("".into());
+    app.set_details_custom_summary("".into());
+    app.set_details_custom_description("".into());
+}
+
+fn clear_catalog_panel_state(app: &AppWindow) {
+    app.set_details_item_key("".into());
+    app.set_details_identifiers("".into());
+    app.set_details_note("".into());
+    app.set_details_has_match(false);
+    app.set_details_has_overrides(false);
+    app.set_details_context_kind("".into());
+    app.set_details_kind("".into());
+    app.set_details_platform("".into());
+    app.set_details_edit_open(false);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Image, geo: crate::geo::GeoInfo, capture_bytes: crate::capture::ByteCounts, capture_metadata: crate::capture::FlowMetadata, observation: ConnectionObservation, catalog_rows: CatalogPresentation) {
     let scope = if conn.is_local { "local/private network" } else { "remote/public network" };
     let service = if conn.service.is_empty() { "unidentified".to_string() } else { conn.service.clone() };
     let mut rows = vec![
@@ -3142,10 +4128,15 @@ fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Imag
         detail_row("Application", &conn.app),
         detail_row("PID", &conn.pid.to_string()),
         detail_row("Executable", &conn.exe),
+    ];
+    set_catalog_panel_state(app, &catalog_rows, "connection");
+    rows.extend(vec![
         detail_section("Connection"),
         detail_row("Protocol", &conn.proto),
         detail_row("State", &conn.state),
         detail_row("Local", &format!("{}:{}", conn.local_ip, conn.local_port)),
+        detail_row("First seen", &observation.first_seen),
+        detail_row("Last seen", &observation.last_seen),
         detail_section("Remote endpoint"),
         detail_row("Hostname", &conn.remote_host),
         detail_row("IP address", &conn.remote_ip),
@@ -3156,16 +4147,19 @@ fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Imag
         detail_row("Name", &service),
         detail_row("Category", &conn.service_category),
         detail_row("Network scope", scope),
-        detail_section("Captured bytes"),
-        detail_row("Download", &fmt_volume(capture_bytes.rx as f64)),
-        detail_row("Upload", &fmt_volume(capture_bytes.tx as f64)),
-    ];
+        detail_section("Captured network data"),
+        detail_row("Measurement", &observation.measurement),
+        detail_row("Download", &if observation.measurement.starts_with("socket table only") { "not measured".to_string() } else { fmt_volume(capture_bytes.rx as f64) }),
+        detail_row("Upload", &if observation.measurement.starts_with("socket table only") { "not measured".to_string() } else { fmt_volume(capture_bytes.tx as f64) }),
+        detail_row("Capture minutes", &observation.active_minutes.to_string()),
+    ]);
     if !capture_metadata.tls_sni.is_empty() || !capture_metadata.http_host.is_empty() || !capture_metadata.user_agent.is_empty() {
         rows.push(detail_section("Observed connection metadata"));
         rows.push(detail_row("TLS server name", &capture_metadata.tls_sni));
         rows.push(detail_row("HTTP host", &capture_metadata.http_host));
         rows.push(detail_row("User-Agent", &capture_metadata.user_agent));
     }
+    rows.extend(catalog_rows.rows);
     app.set_details_title(conn.app.clone().into());
     app.set_details_subtitle(conn.endpoint_label().into());
     app.set_details_stat_left_label("Protocol".into());
@@ -3177,8 +4171,23 @@ fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Imag
     app.set_details_visible(true);
 }
 
+
+fn compact_middle_text(value: &str, max_chars: usize) -> String {
+    let chars = value.chars().collect::<Vec<_>>();
+    if chars.len() <= max_chars || max_chars < 8 {
+        return value.to_string();
+    }
+    let left = (max_chars - 1) / 2;
+    let right = max_chars - 1 - left;
+    format!("{}…{}", chars[..left].iter().collect::<String>(), chars[chars.len() - right..].iter().collect::<String>())
+}
+
 fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: slint::Image) {
-    let conns = state.rows.values().filter(|conn| conn.app == app_name).collect::<Vec<_>>();
+    let conns = if let Some(keys) = state.cloud_apps.get(app_name) {
+        keys.iter().filter_map(|key| state.rows.get(key).cloned()).collect::<Vec<_>>()
+    } else {
+        state.rows.values().filter(|conn| conn.app == app_name).cloned().collect::<Vec<_>>()
+    };
     let mut pids = conns.iter().map(|conn| conn.pid).filter(|pid| *pid != 0).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>();
     pids.sort_unstable();
     let pids = pids.into_iter().map(|pid| pid.to_string()).collect::<Vec<_>>().join(", ");
@@ -3190,7 +4199,39 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
     let ports = port_numbers.into_iter().map(|port| port.to_string()).collect::<Vec<_>>().join(", ");
     let services = conns.iter().filter(|conn| !conn.service.is_empty()).map(|conn| conn.service.as_str()).collect::<HashSet<_>>().into_iter().collect::<Vec<_>>().join(", ");
     let executable = exes.lines().next().unwrap_or("");
-    let rows = vec![
+    let (exact_flows, active_capture_minutes, tls_names, http_hosts, user_agents, capture_status) = {
+        let capture = state.capture_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tls_names = Vec::new();
+        let mut http_hosts = Vec::new();
+        let mut user_agents = Vec::new();
+        let mut exact_flows = 0usize;
+        let mut active_capture_minutes = 0usize;
+        for conn in &conns {
+            exact_flows += usize::from(capture.conn_bytes.contains_key(&conn.key));
+            active_capture_minutes += capture.conn_minute_activity.get(&conn.key).map(|minutes| minutes.len()).unwrap_or(0);
+            if let Some(metadata) = capture.conn_metadata.get(&conn.key) {
+                for (target, value) in [(&mut tls_names, &metadata.tls_sni), (&mut http_hosts, &metadata.http_host), (&mut user_agents, &metadata.user_agent)] {
+                    if !value.is_empty() && !target.contains(value) {
+                        target.push(value.clone());
+                    }
+                }
+            }
+        }
+        tls_names.sort();
+        http_hosts.sort();
+        user_agents.sort();
+        (exact_flows, active_capture_minutes, tls_names, http_hosts, user_agents, capture.status.clone())
+    };
+    let mut local_endpoints = conns.iter().filter(|conn| conn.local_port != 0).map(|conn| format!("{}:{}", conn.local_ip, conn.local_port)).collect::<Vec<_>>();
+    local_endpoints.sort();
+    local_endpoints.dedup();
+    let mut states = conns.iter().map(|conn| conn.state.clone()).filter(|state| !state.is_empty()).collect::<Vec<_>>();
+    states.sort();
+    states.dedup();
+    let activity_times = conns.iter().filter_map(|conn| state.activity.get(&conn.key)).flat_map(|activity| [instant_to_unix(activity.first_seen), instant_to_unix(activity.last_seen)]).collect::<Vec<_>>();
+    let first_seen = activity_times.iter().min().copied().unwrap_or(0);
+    let last_seen = activity_times.iter().max().copied().unwrap_or(0);
+    let mut rows = vec![
         detail_section("Process"),
         detail_row("Application", app_name),
         detail_row("Connections", &conns.len().to_string()),
@@ -3199,14 +4240,57 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
         detail_section("Endpoints"),
         detail_row("Destinations", &destinations),
         detail_row("Remote ports", &ports),
-        detail_section("Captured bytes"),
-        detail_row("Download", &fmt_volume(lookup_app_capture_bytes(state, app_name).rx as f64)),
-        detail_row("Upload", &fmt_volume(lookup_app_capture_bytes(state, app_name).tx as f64)),
+        detail_row("Local endpoints", &local_endpoints.iter().take(10).cloned().collect::<Vec<_>>().join("\n")),
+        detail_row("Connection states", &states.join(", ")),
         detail_section("Services"),
         detail_row("Names", &services),
     ];
+    rows.push(detail_section("Captured network data"));
+    rows.push(detail_row("Measurement", &if exact_flows == 0 {
+        "socket table only; exact per-flow byte volumes are unavailable".to_string()
+    } else {
+        format!("exact packet capture for {exact_flows} of {} observed sockets", conns.len())
+    }));
+    if exact_flows == 0 && !capture_status.is_empty() {
+        rows.push(detail_row("Capture status", &capture_status));
+    }
+    let app_capture_bytes = lookup_app_capture_bytes(state, app_name);
+    rows.push(detail_row("Download", &if exact_flows == 0 { "not measured".to_string() } else { fmt_volume(app_capture_bytes.rx as f64) }));
+    rows.push(detail_row("Upload", &if exact_flows == 0 { "not measured".to_string() } else { fmt_volume(app_capture_bytes.tx as f64) }));
+    rows.push(detail_row("Capture minutes", &active_capture_minutes.to_string()));
+    rows.push(detail_row("First seen", &format_unix_time(first_seen)));
+    rows.push(detail_row("Last seen", &format_unix_time(last_seen)));
+    if !tls_names.is_empty() { rows.push(detail_row("TLS server names", &tls_names.into_iter().take(10).collect::<Vec<_>>().join("\n"))); }
+    if !http_hosts.is_empty() { rows.push(detail_row("HTTP hosts", &http_hosts.into_iter().take(10).collect::<Vec<_>>().join("\n"))); }
+    if !user_agents.is_empty() { rows.push(detail_row("User agents", &user_agents.into_iter().take(5).collect::<Vec<_>>().join("\n"))); }
+    if let Some(conn) = conns.first() {
+        let cloud_item = state.cloud_apps.contains_key(app_name);
+        let seen_hosts = conns.iter().map(|item| item.remote_host.clone()).filter(|host| !host.is_empty() && host != "-").collect::<Vec<_>>();
+        let mut catalog_rows = if cloud_item {
+            catalog_detail_rows(state, app_name, "", 0, &conn.remote_host, &seen_hosts, conn.remote_port, &conn.proto)
+        } else {
+            catalog_detail_rows(state, app_name, &conn.exe, conn.pid, "", &seen_hosts, 0, "")
+        };
+        let mut seen_ports = HashSet::new();
+        let mut port_lines = Vec::new();
+        for item in &conns {
+            if item.remote_port == 0 || !seen_ports.insert((item.remote_port, item.proto.to_lowercase())) {
+                continue;
+            }
+            if let Some(port) = state.catalog.lookup_port(item.remote_port, &item.proto) {
+                let name = if port.display_name.is_empty() { port.name.clone() } else { port.display_name.clone() };
+                port_lines.push(format!("{}/{} — {}: {}", item.remote_port, item.proto.to_lowercase(), name, port.summary));
+            }
+        }
+        if !port_lines.is_empty() {
+            catalog_rows.rows.push(detail_section("Port information"));
+            catalog_rows.rows.push(detail_row("IANA services", &port_lines.join("\n")));
+        }
+        set_catalog_panel_state(app, &catalog_rows, "application");
+        rows.extend(catalog_rows.rows);
+    }
     app.set_details_title(app_name.into());
-    app.set_details_subtitle(if executable.is_empty() { "Application activity".into() } else { executable.into() });
+    app.set_details_subtitle(if executable.is_empty() { "Application activity".into() } else { compact_middle_text(executable, 58).into() });
     app.set_details_stat_left_label("Connections".into());
     app.set_details_stat_left_value(conns.len().to_string().into());
     app.set_details_stat_right_label("Destinations".into());
@@ -3218,6 +4302,7 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
 
 
 fn show_group_details(app: &AppWindow, state: &AppState, group_key: &str, group_label: &str, group_kind: i32, icon: slint::Image) {
+    clear_catalog_panel_state(app);
     let kind_name = if group_kind == 1 { "Domain" } else { "Country" };
     let conns = visible_source_connections(state)
         .into_iter()
@@ -3252,28 +4337,52 @@ fn show_group_details(app: &AppWindow, state: &AppState, group_key: &str, group_
 }
 
 fn detail_section(label: &str) -> DetailRow {
-    DetailRow { is_section: true, label: label.into(), value: "".into(), lines: 1 }
+    DetailRow { is_section: true, label: label.into(), value: "".into(), lines: 1, action_url: "".into() }
 }
 
 fn detail_row(label: &str, value: &str) -> DetailRow {
     let value = if value.trim().is_empty() { "-" } else { value.trim() };
-    let wrapped = wrap_detail_value(value, 34);
+    let wrapped = wrap_detail_value(value, 42);
     let lines = wrapped.lines().count().max(1) as i32;
-    DetailRow { is_section: false, label: label.into(), value: wrapped.into(), lines }
+    DetailRow { is_section: false, label: label.into(), value: wrapped.into(), lines, action_url: "".into() }
+}
+
+fn detail_link_row(label: &str, value: &str, url: &str) -> DetailRow {
+    let mut row = detail_row(label, value);
+    row.action_url = url.into();
+    row
 }
 
 fn wrap_detail_value(value: &str, width: usize) -> String {
+    fn wrap_long_word(word: &str, width: usize) -> Vec<String> {
+        word.chars().collect::<Vec<_>>().chunks(width).map(|chunk| chunk.iter().collect()).collect()
+    }
     value.lines()
-        .map(|line| {
-            let chars = line.chars().collect::<Vec<_>>();
-            if chars.len() <= width {
-                return line.to_string();
+        .flat_map(|line| {
+            let mut output = Vec::new();
+            let mut current = String::new();
+            for word in line.split_whitespace() {
+                let words = if word.chars().count() > width { wrap_long_word(word, width) } else { vec![word.to_string()] };
+                for part in words {
+                    if part.chars().count() > width {
+                        if !current.is_empty() {
+                            output.push(std::mem::take(&mut current));
+                        }
+                        output.push(part);
+                        continue;
+                    }
+                    let candidate_len = if current.is_empty() { part.chars().count() } else { current.chars().count() + 1 + part.chars().count() };
+                    if candidate_len > width && !current.is_empty() {
+                        output.push(std::mem::take(&mut current));
+                    }
+                    if !current.is_empty() { current.push(' '); }
+                    current.push_str(&part);
+                }
             }
-            chars
-                .chunks(width)
-                .map(|chunk| chunk.iter().collect::<String>())
-                .collect::<Vec<_>>()
-                .join("\n")
+            if !current.is_empty() || output.is_empty() {
+                output.push(current);
+            }
+            output
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -3354,6 +4463,14 @@ fn matches_filter(conn: &Connection, query: &str) -> bool {
     })
 }
 
+fn favorite_matches(favorite: &Favorite, conn: &Connection) -> bool {
+    match favorite.kind.as_str() {
+        "app" => conn.app == favorite.value,
+        "host" => conn.remote_host == favorite.value || conn.remote_ip == favorite.value,
+        _ => false,
+    }
+}
+
 fn conn_tone(conn: &Connection, favorites: &[Favorite], blacklists: &[crate::models::BlacklistEntry]) -> i32 {
     if matches!(conn.service_category.as_str(), "trojan" | "worm") || blacklist_match(conn, blacklists).is_some() {
         1
@@ -3389,6 +4506,12 @@ fn count_app_names(rows: &[Connection], query: &str) -> usize {
         .map(|conn| conn.app.as_str())
         .collect::<HashSet<_>>()
         .len()
+}
+
+fn format_short_ts(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| ts.to_string())
 }
 
 fn format_ts(ts: i64) -> String {

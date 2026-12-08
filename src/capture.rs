@@ -2,10 +2,13 @@ use crate::models::Connection;
 use libloading::Library;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{CStr, CString};
-use std::net::IpAddr;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::os::raw::{c_char, c_int, c_long, c_uint, c_void};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DLT_NULL: c_int = 0;
 const DLT_EN10MB: c_int = 1;
@@ -242,6 +245,7 @@ pub struct CaptureState {
     pub passive_dns: HashMap<IpAddr, PassiveDnsEntry>,
     pub anomalies: VecDeque<String>,
     anomaly_keys: HashSet<String>,
+    privileged_prompt_blocked: bool,
 }
 
 pub type SharedCaptureState = Arc<Mutex<CaptureState>>;
@@ -304,6 +308,7 @@ pub fn start_capture_worker(control: Arc<crate::ControlState>, state: SharedCapt
 fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
     loop {
         if !control.capture_enabled.load(std::sync::atomic::Ordering::Relaxed) {
+            lock_state(&state).privileged_prompt_blocked = false;
             set_status(&state, "Capture disabled in Settings — socket-table monitoring remains active");
             std::thread::sleep(Duration::from_secs(1));
             continue;
@@ -343,7 +348,23 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         }
         if handles.is_empty() {
             let detail = errors.into_iter().take(2).collect::<Vec<_>>().join("; ");
-            set_status(&state, format!("Capture permission unavailable — {detail}. Run with the operating-system capture permission/administrator rights."));
+            if is_permission_error(&detail) && !lock_state(&state).privileged_prompt_blocked {
+                match run_privileged_capture(Arc::clone(&control), Arc::clone(&state), &selection, &devices) {
+                    Ok(()) => continue,
+                    Err(error) => {
+                        lock_state(&state).privileged_prompt_blocked = true;
+                        set_status(&state, format!("Capture permission not granted — {error}. Turn capture off and on to try again."));
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                }
+            }
+            let guidance = if lock_state(&state).privileged_prompt_blocked {
+                "The operating-system permission prompt was not completed. Turn capture off and on to try again."
+            } else {
+                "The operating system did not allow packet capture."
+            };
+            set_status(&state, format!("Capture permission unavailable — {detail}. {guidance}"));
             std::thread::sleep(Duration::from_secs(5));
             continue;
         }
@@ -384,6 +405,278 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             std::thread::sleep(Duration::from_millis(20));
         }
         drop(handles);
+    }
+}
+
+
+fn is_permission_error(detail: &str) -> bool {
+    let lower = detail.to_lowercase();
+    lower.contains("permission")
+        || lower.contains("not permitted")
+        || lower.contains("denied")
+        || lower.contains("administrator")
+        || lower.contains("root")
+}
+
+fn encode_helper_devices(devices: &[String]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let joined = devices.join("\n");
+    let mut output = String::with_capacity(joined.len() * 2);
+    for byte in joined.as_bytes() {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
+fn decode_helper_devices(encoded: &str) -> Result<Vec<String>, String> {
+    if !encoded.len().is_multiple_of(2) || !encoded.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid privileged-helper device encoding".into());
+    }
+    let mut bytes = Vec::with_capacity(encoded.len() / 2);
+    for pair in encoded.as_bytes().chunks(2) {
+        let high = (pair[0] as char).to_digit(16).ok_or_else(|| "invalid helper encoding".to_string())?;
+        let low = (pair[1] as char).to_digit(16).ok_or_else(|| "invalid helper encoding".to_string())?;
+        bytes.push(((high << 4) | low) as u8);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "invalid helper device text".to_string())?;
+    let devices = text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    if devices.is_empty() {
+        Err("no capture devices supplied to privileged helper".into())
+    } else {
+        Ok(devices)
+    }
+}
+
+fn write_helper_frame(stream: &mut TcpStream, datalink: u32, packet: &[u8]) -> std::io::Result<()> {
+    let len = packet.len() as u32;
+    stream.write_all(&datalink.to_le_bytes())?;
+    stream.write_all(&len.to_le_bytes())?;
+    stream.write_all(packet)?;
+    stream.flush()
+}
+
+/// Runs inside the same executable after it has been started by the operating
+/// system's privilege-elevation mechanism. It intentionally does not open the
+/// user database or GUI; it only captures packets and forwards framed bytes to
+/// the unprivileged monitor over loopback.
+pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String> {
+    let devices = decode_helper_devices(encoded_devices)?;
+    let library = PcapLibrary::load()?;
+    let mut handles = Vec::new();
+    let mut errors = Vec::new();
+    for device in &devices {
+        match PcapHandle::open(&library, device) {
+            Ok(handle) => handles.push(handle),
+            Err(error) => errors.push(error),
+        }
+    }
+    if handles.is_empty() {
+        return Err(format!("privileged capture helper could not open {}: {}", devices.join(", "), errors.join("; ")));
+    }
+    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port))
+        .map_err(|error| format!("privileged capture helper could not connect to the monitor: {error}"))?;
+    stream.set_nodelay(true).ok();
+    let mut last_heartbeat = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now);
+    loop {
+        for handle in &handles {
+            for _ in 0..64 {
+                match handle.next_packet() {
+                    Ok(Some(packet)) => {
+                        // The privileged helper relays packets over loopback. Exclude that
+                        // relay connection itself so capturing "all interfaces" cannot
+                        // recursively amplify its own traffic.
+                        let is_relay_packet = parse_packet(&packet, handle.datalink)
+                            .is_some_and(|parsed| parsed.proto == 6 && (parsed.sport == port || parsed.dport == port));
+                        if !is_relay_packet && write_helper_frame(&mut stream, handle.datalink as u32, &packet).is_err() {
+                            return Ok(());
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(_) => return Err("capture device read failed in privileged helper".into()),
+                }
+            }
+        }
+        if last_heartbeat.elapsed() >= Duration::from_secs(1) {
+            if write_helper_frame(&mut stream, u32::MAX, &[]).is_err() {
+                return Ok(());
+            }
+            last_heartbeat = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "windows")]
+fn powershell_quote(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
+fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Child>, String> {
+    let exe = std::env::current_exe().map_err(|error| format!("could not locate the running executable: {error}"))?;
+    let exe_text = exe.to_string_lossy().to_string();
+
+    #[cfg(target_os = "linux")]
+    {
+        let child = Command::new("pkexec")
+            .arg(&exe_text)
+            .arg("--capture-helper")
+            .arg(port.to_string())
+            .arg(encoded_devices)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start the operating-system permission prompt with pkexec: {error}"))?;
+        return Ok(Some(child));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "Start-Process -Verb RunAs -FilePath '{}' -ArgumentList '--capture-helper','{}','{}'",
+            powershell_quote(&exe_text),
+            port,
+            encoded_devices
+        );
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start the Windows UAC prompt: {error}"))?;
+        let status = child.wait().map_err(|error| format!("could not finish the Windows UAC request: {error}"))?;
+        return if status.success() { Ok(None) } else { Err("the Windows UAC prompt was cancelled or could not start the helper".into()) };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let shell_command = format!("{} --capture-helper {} {}", shell_quote(&exe_text), port, encoded_devices);
+        let escaped = shell_command.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("do shell script \"{}\" with administrator privileges", escaped);
+        let child = Command::new("osascript")
+            .arg("-e")
+            .arg(script)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("could not start the macOS administrator prompt: {error}"))?;
+        return Ok(Some(child));
+    }
+
+    #[allow(unreachable_code)]
+    Err("in-app capture elevation is not implemented for this operating system".into())
+}
+
+fn privileged_helper_reader(mut stream: TcpStream, state: SharedCaptureState, finished: Arc<AtomicBool>) {
+    loop {
+        let mut header = [0u8; 8];
+        if stream.read_exact(&mut header).is_err() {
+            break;
+        }
+        let datalink = u32::from_le_bytes(header[0..4].try_into().unwrap_or([0, 0, 0, 0]));
+        let len = u32::from_le_bytes(header[4..8].try_into().unwrap_or([0, 0, 0, 0])) as usize;
+        if len > 16 * 1024 * 1024 {
+            break;
+        }
+        let mut packet = vec![0u8; len];
+        if stream.read_exact(&mut packet).is_err() {
+            break;
+        }
+        if datalink == u32::MAX {
+            continue;
+        }
+        process_packets(&state, &[(packet, datalink as c_int)]);
+    }
+    finished.store(true, Ordering::Relaxed);
+}
+
+fn run_privileged_capture(control: Arc<crate::ControlState>, state: SharedCaptureState, selection: &str, devices: &[String]) -> Result<(), String> {
+    let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0))
+        .map_err(|error| format!("could not open the local privileged-helper channel: {error}"))?;
+    let port = listener.local_addr().map_err(|error| error.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let encoded = encode_helper_devices(devices);
+    let mut child = spawn_privileged_helper(port, &encoded)?;
+    set_status(&state, "Waiting for the operating-system capture-permission prompt…");
+
+    let started = Instant::now();
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if let Some(child_process) = child.as_mut()
+                    && let Some(status) = child_process.try_wait().ok().flatten()
+                    && !status.success()
+                {
+                    return Err("the operating-system permission prompt was cancelled or the helper failed to start".into());
+                }
+                if started.elapsed() > Duration::from_secs(45) {
+                    if let Some(child_process) = child.as_mut() {
+                        let _ = child_process.kill();
+                    }
+                    return Err("the permission prompt did not complete within 45 seconds".into());
+                }
+                if !control.capture_enabled.load(Ordering::Relaxed) {
+                    if let Some(child_process) = child.as_mut() {
+                        let _ = child_process.kill();
+                    }
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Err(format!("local privileged-helper channel failed: {error}")),
+        }
+    };
+
+    stream.set_nodelay(true).ok();
+    let shutdown_stream = stream.try_clone().map_err(|error| error.to_string())?;
+    let finished = Arc::new(AtomicBool::new(false));
+    std::thread::Builder::new()
+        .name("spacenetmon-privileged-capture".into())
+        .spawn({
+            let state = Arc::clone(&state);
+            let finished = Arc::clone(&finished);
+            move || privileged_helper_reader(stream, state, finished)
+        })
+        .map_err(|error| format!("could not start privileged-capture reader: {error}"))?;
+    set_status(&state, format!("Capture active through the operating-system privileged helper on {}", devices.join(", ")));
+
+    while control.capture_enabled.load(Ordering::Relaxed)
+        && control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() == selection
+        && !finished.load(Ordering::Relaxed)
+    {
+        if let Some(child_process) = child.as_mut()
+            && child_process.try_wait().ok().flatten().is_some()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let _ = shutdown_stream.shutdown(Shutdown::Both);
+    if let Some(child_process) = child.as_mut() {
+        let _ = child_process.kill();
+        let _ = child_process.wait();
+    }
+    for _ in 0..10 {
+        if finished.load(Ordering::Relaxed) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    if !control.capture_enabled.load(Ordering::Relaxed)
+        || control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() != selection
+    {
+        Ok(())
+    } else {
+        Err("the privileged capture helper disconnected".into())
     }
 }
 
@@ -1109,5 +1402,20 @@ mod tests {
     fn detects_tls_client_hello_prefix() {
         assert!(looks_like_tls_client_hello(&[0x16, 0x03, 0x01, 0x01, 0x00, 0x01]));
         assert!(!looks_like_tls_client_hello(b"GET / HTTP/1.1"));
+    }
+
+    #[test]
+    fn helper_device_encoding_round_trips() {
+        let devices = vec!["any".to_string(), "Intel Wi-Fi".to_string(), "lo".to_string()];
+        let encoded = encode_helper_devices(&devices);
+        assert!(encoded.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(decode_helper_devices(&encoded).expect("decodes"), devices);
+    }
+
+    #[test]
+    fn capture_permission_errors_are_detected() {
+        assert!(is_permission_error("any: You don't have permission to capture on that device"));
+        assert!(is_permission_error("Operation not permitted"));
+        assert!(!is_permission_error("libpcap library not found"));
     }
 }

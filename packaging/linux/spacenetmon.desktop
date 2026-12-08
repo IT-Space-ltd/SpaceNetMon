@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Space Net Monitor
+Comment=Cross-platform local network visibility monitor
+Exec=spacenetmon
+Icon=spacenetmon
+Terminal=false
+Categories=Network;Monitor;System;
+Keywords=network;traffic;monitor;connections;
+StartupNotify=true

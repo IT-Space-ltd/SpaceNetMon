@@ -1,0 +1,3 @@
+IANA Service Name and Port Number Registry.
+IANA licensing terms dedicate the registry to the public domain under CC0.
+Source: https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv

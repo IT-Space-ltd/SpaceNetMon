@@ -56,3 +56,4 @@ GeoIP MMDB files are stored beside the database. DB-IP Lite data requires attrib
 
 - `assets/ne_110m_land.geojson` and `assets/country_centroids.tsv` are derived from public-domain Natural Earth data.
 - `assets/tabs/*.svg` are original project-generated vector icons and are covered by the repository MIT license.
+- `assets/app-icon/` contains the original Space Net Monitor application icon as SVG/PNG plus Windows `.ico` and macOS `.icns` variants. `packaging/` contains the Linux desktop entry, macOS bundle metadata, and Windows resource script for installers or bundles.

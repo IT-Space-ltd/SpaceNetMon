@@ -1,0 +1,4 @@
+Wikipedia contributors, List of Microsoft Windows components.
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International.
+License text: https://creativecommons.org/licenses/by-sa/4.0/legalcode
+Source: https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_components

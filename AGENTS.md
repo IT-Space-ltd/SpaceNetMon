@@ -10,7 +10,8 @@
 
 - Check: `cargo check`
 - Test: `cargo test`
-- Run: `cargo run`
+- Run: `cargo run --bin spacenetmon` (plain `cargo run` is ambiguous because the catalog builder is a second binary)
+- Rebuild offline catalog: `cargo run --bin catalog-builder`
 - Release: `cargo build --release`
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
@@ -29,6 +30,10 @@
 - `src/icons.rs` — cross-platform icon resolution and generated fallbacks
 - `src/chart.rs` — software-rendered smoothed traffic chart and tray icon
 - `src/services.rs` — curated service/malware-port metadata
+- `src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
+- `src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
+- `src/identify.rs` — platform-specific process/service identity collection and local system descriptions
+- `src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
 - `assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image
 
 ## Important behavior boundaries

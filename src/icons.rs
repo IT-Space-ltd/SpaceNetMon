@@ -121,15 +121,21 @@ fn add_candidate(candidates: &mut Vec<String>, value: &str) {
 
 fn name_aliases(value: &str) -> Vec<String> {
     let mut aliases = Vec::new();
+    let normalized = normalize_name(value);
     let base = canonical_name(value);
-    if base.is_empty() {
+    if normalized.is_empty() && base.is_empty() {
         return aliases;
     }
-    let punctuation = base.replace(['_', '.'], "-");
-    let squashed = punctuation.replace('-', "");
-    for alias in [base.clone(), punctuation.clone(), squashed] {
-        if !alias.is_empty() && !aliases.contains(&alias) {
-            aliases.push(alias);
+    // Keep both the complete desktop/icon name and the canonical application
+    // stem. Dropping the complete name made devin-desktop resolve as "devin"
+    // only, so the exact devin-desktop icon in pixmaps could not be found.
+    for seed in [normalized, base.clone()] {
+        let punctuation = seed.replace(['_', '.'], "-");
+        let squashed = punctuation.replace('-', "");
+        for alias in [seed, punctuation, squashed] {
+            if !alias.is_empty() && !aliases.contains(&alias) {
+                aliases.push(alias);
+            }
         }
     }
     if base.contains('.')
@@ -355,14 +361,37 @@ fn scan_bundled_icons(dir: &Path, canonical: &str, depth: usize, best: &mut Opti
         }
         let lower = path.to_string_lossy().to_lowercase().replace(['-', '_'], "");
         let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_lowercase();
-        if !lower.contains(canonical) || !(stem.contains("icon") || stem.contains("logo") || lower.contains("static")) {
+        let stem_key = stem.replace(['-', '_'], "");
+        let stem_matches = stem_key.contains(canonical);
+        let nearby_component_matches = path
+            .ancestors()
+            .skip(1)
+            .take(2)
+            .any(|component| component
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_lowercase().replace(['-', '_'], "").contains(canonical))
+                .unwrap_or(false));
+        // Installation roots often contain the application name in every path
+        // (for example /usr/share/devin-desktop). Treating the whole path as a
+        // match let unrelated extension artwork such as the PHP logo win. A
+        // valid bundled icon must therefore match in its own filename or in a
+        // nearby package/component directory.
+        if !(stem_matches || nearby_component_matches) || !(stem.contains("icon") || stem.contains("logo") || lower.contains("static") || stem_matches) {
             continue;
         }
         let mut score = 0;
+        if stem_key == canonical { score += 30; }
+        else if stem_key.starts_with(canonical) { score += 18; }
+        else if stem_matches { score += 10; }
+        if nearby_component_matches { score += 8; }
         if stem == "icon" || stem == "logo" { score += 10; }
         if lower.contains("static") { score += 4; }
         if lower.contains("www") { score += 3; }
         if path.extension().and_then(|ext| ext.to_str()) == Some("png") { score += 2; }
+        if ["welcome", "onboarding", "preview", "coach", "drinking", "sentry", "language", "php"].iter().any(|word| stem.contains(word)) {
+            score -= 20;
+        }
         if best.as_ref().map(|(existing, _)| score > *existing).unwrap_or(true) {
             *best = Some((score, path));
         }
@@ -459,5 +488,7 @@ mod tests {
     fn aliases_reverse_dns_names() {
         assert!(name_aliases("org.gnome.Software").contains(&"software".to_string()));
         assert!(name_aliases("gnome_system-monitor").contains(&"gnome-system-monitor".to_string()));
+        assert!(name_aliases("devin-desktop").contains(&"devin-desktop".to_string()));
+        assert!(name_aliases("devin-desktop").contains(&"devin".to_string()));
     }
 }
