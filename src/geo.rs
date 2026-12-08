@@ -58,7 +58,7 @@ impl GeoResolver {
     }
 }
 
-fn open_first(dir: &PathBuf, names: &[&str]) -> Option<Reader<Vec<u8>>> {
+fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<Reader<Vec<u8>>> {
     names.iter()
         .map(|name| dir.join(name))
         .find_map(|path| Reader::open_readfile(path).ok())

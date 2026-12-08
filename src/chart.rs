@@ -86,6 +86,7 @@ fn smoothed_values(history: &History, rx: bool) -> Vec<f64> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_series(
     pixels: &mut [Rgba8Pixel],
     width: usize,

@@ -1,8 +1,6 @@
 // Sorted ISO-3166 alpha-2 country codes matching the flag sprite sheet
 // (assets/flags_sprite.png, 16 columns x 40x30 cells, row-major order).
 pub const FLAG_COLS: i32 = 16;
-pub const FLAG_W: i32 = 40;
-pub const FLAG_H: i32 = 30;
 
 pub const FLAG_CODES: [&str; 255] = [
     "ad",

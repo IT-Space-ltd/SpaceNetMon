@@ -66,8 +66,6 @@ struct ConnectionActivity {
 
 struct MapPointInfo {
     code: String,
-    lat: f64,
-    lon: f64,
     detail: String,
 }
 
@@ -80,8 +78,6 @@ struct AppState {
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
     last_render_signature: u64,
-    map_zoom: f64,
-    map_center: (f64, f64),
     snapshot_counter: u64,
     country_filter: Option<String>,
     force_render: bool,
@@ -109,8 +105,6 @@ struct AppState {
     group_index: i32,
     sort_index: i32,
     last_history_persist: std::time::Instant,
-    map_key: String,
-    map_image: Option<slint::Image>,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
@@ -129,8 +123,6 @@ impl AppState {
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
             last_render_signature: 0,
-            map_zoom: 1.0,
-            map_center: (20.0, 0.0),
             snapshot_counter: 0,
             country_filter: None,
             force_render: false,
@@ -158,8 +150,6 @@ impl AppState {
             group_index: 0,
             sort_index: 0,
             last_history_persist: std::time::Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(std::time::Instant::now),
-            map_key: String::new(),
-            map_image: None,
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
@@ -952,45 +942,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             db.set_setting("last_blacklist_update", &now_unix().to_string());
             let count = start_blacklist_updates(sources, &security_tx);
             app.set_status_text(format!("Updating {count} threat-indicator URL lists…").into());
-        }
-    });
-
-    app.on_map_clicked({
-        let state = Rc::clone(&state);
-        let db = Arc::clone(&db);
-        let weak = app.as_weak();
-        let tray = Rc::clone(&tray);
-        let panel = Rc::clone(&tray_panel);
-        move |x, y, width, height| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut state = state.borrow_mut();
-            let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
-            let (lat, lon) = crate::map::screen_to_geo((x / width) as f64, (y / height) as f64, &view);
-            let selected = nearest_map_point(&state, lat, lon).map(|point| point.code.clone());
-            if let Some(code) = &selected
-                && let Some(point) = state.map_points.iter().find(|point| &point.code == code)
-                    && state.map_zoom > 1.0 {
-                        state.map_center = (point.lat, point.lon);
-                    }
-            state.selected_map_country = selected;
-            render(&app, &mut state, &db, &tray, &panel);
-        }
-    });
-
-    app.on_map_zoom({
-        let state = Rc::clone(&state);
-        let db = Arc::clone(&db);
-        let weak = app.as_weak();
-        let tray = Rc::clone(&tray);
-        let panel = Rc::clone(&tray_panel);
-        move |delta| {
-            let Some(app) = weak.upgrade() else { return };
-            let mut state = state.borrow_mut();
-            let steps = [1.0_f64, 1.6, 2.4, 3.4];
-            let current = steps.iter().position(|z| (*z - state.map_zoom).abs() < 0.01).unwrap_or(0) as i32;
-            let next = (current + if delta > 0.0 { 1 } else { -1 }).clamp(0, steps.len() as i32 - 1) as usize;
-            state.map_zoom = steps[next];
-            render(&app, &mut state, &db, &tray, &panel);
         }
     });
 
@@ -1904,31 +1855,7 @@ fn home_location(db: &Db) -> Option<(f64, f64)> {
     parse_home_location_text(&db.get_setting("home_location", ""))
 }
 
-fn map_position_from_click(x: f32, y: f32, width: f32, height: f32) -> Option<(f64, f64)> {
-    if width <= 1.0 || height <= 1.0 {
-        return None;
-    }
-    // The map image uses image-fit: fill, so container coordinates map linearly.
-    let nx = x / width;
-    let ny = y / height;
-    if !(0.0..=1.0).contains(&nx) || !(0.0..=1.0).contains(&ny) {
-        return None;
-    }
-    Some((90.0 - ny as f64 * 180.0, nx as f64 * 360.0 - 180.0))
-}
 
-fn nearest_map_point(state: &AppState, lat: f64, lon: f64) -> Option<&MapPointInfo> {
-    state.map_points
-        .iter()
-        .map(|point| {
-            let dx = (point.lon - lon) / 360.0 * 2.2;
-            let dy = (point.lat - lat) / 180.0;
-            (point, dx * dx + dy * dy)
-        })
-        .filter(|(_, distance)| *distance < 0.004)
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(point, _)| point)
-}
 
 fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, public_connections: &[&Connection], blacklists: &[crate::models::BlacklistEntry]) {
     let mut countries: HashMap<String, (usize, bool, String, String)> = HashMap::new();
@@ -1975,23 +1902,10 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
         // an exact home location in Settings.
         home = ranked.first().and_then(|(code, _)| crate::map::country_centroid(code));
     }
-    let endpoints = ranked
-        .iter()
-        .filter_map(|(code, (count, malicious, _, _))| {
-            crate::map::country_centroid(code).map(|(lat, lon)| crate::map::MapEndpoint {
-                lat,
-                lon,
-                count: *count,
-                malicious: *malicious,
-                selected: state.selected_map_country.as_deref() == Some(code.as_str()),
-                incoming: incoming_countries.get(code.as_str()).copied().unwrap_or(false),
-            })
-        })
-        .collect::<Vec<_>>();
     state.map_points = ranked
         .iter()
         .filter_map(|(code, (count, malicious, name, asn))| {
-            let (lat, lon) = crate::map::country_centroid(code)?;
+            crate::map::country_centroid(code)?;
             let mut detail = format!(
                 "{} ({}) — {} public connection{}",
                 if name.is_empty() { code } else { name },
@@ -2006,7 +1920,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
                 detail.push_str("\nSecurity: at least one current endpoint matches the local threat/service intelligence.");
             }
             detail.push_str("\nPosition: country-level centroid, not an exact city. Click empty ocean to return to the summary.");
-            Some(MapPointInfo { code: (*code).clone(), lat, lon, detail })
+            Some(MapPointInfo { code: (*code).clone(), detail })
         })
         .collect();
     // The endpoint-country table replaced the raster map; no map image is rendered.
@@ -2017,7 +1931,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
             .find(|point| point.code == selected_code)
             .map(|point| point.detail.clone())
             .unwrap_or_else(|| "Selected country no longer has enriched public endpoints. Click the map to inspect current endpoints.".to_string())
-    } else if endpoints.is_empty() {
+    } else if ranked.is_empty() {
         "No enriched public endpoints yet. Install the GeoIP databases and wait for outbound traffic. Natural Earth map geometry is public domain; positions use country-level centroids.".to_string()
     } else {
         let summary = ranked
@@ -2464,14 +2378,6 @@ fn render_signature(state: &AppState) -> u64 {
     hasher.finish()
 }
 
-fn render_if_changed(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
-    let signature = render_signature(state);
-    if signature == state.last_render_signature {
-        return;
-    }
-    state.last_render_signature = signature;
-    render(app, state, db, tray, panel);
-}
 
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
     apply_pending_selection(state);
@@ -2719,7 +2625,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     set_model(app, "app_rows", app_rows, AppWindow::set_app_rows);
 
     state.overview_keys.clear();
-    top_apps.sort_by(|a, b| b.1.cmp(&a.1));
+    top_apps.sort_by_key(|item| std::cmp::Reverse(item.1));
     let top_app_values = top_apps.into_iter().take(8).collect::<Vec<_>>();
     state.overview_keys.insert("app".into(), top_app_values.iter().map(|(name, _)| name.clone()).collect());
     let top_app_rows = top_app_values
@@ -2728,7 +2634,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         .collect::<Vec<_>>();
 
     let mut top_hosts = host_counts.into_iter().collect::<Vec<_>>();
-    top_hosts.sort_by(|a, b| b.1.cmp(&a.1));
+    top_hosts.sort_by_key(|item| std::cmp::Reverse(item.1));
     let top_host_values = top_hosts.into_iter().take(8).collect::<Vec<_>>();
     state.overview_keys.insert("host".into(), top_host_values.iter().map(|(name, _)| name.clone()).collect());
     let top_host_rows = top_host_values
@@ -2737,7 +2643,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         .collect::<Vec<_>>();
 
     let mut top_services = service_counts.into_iter().collect::<Vec<_>>();
-    top_services.sort_by(|a, b| b.1.cmp(&a.1));
+    top_services.sort_by_key(|item| std::cmp::Reverse(item.1));
     let top_service_values = top_services.into_iter().take(8).collect::<Vec<_>>();
     state.overview_keys.insert(
         "service".into(),
@@ -3373,8 +3279,10 @@ fn wrap_detail_value(value: &str, width: usize) -> String {
         .join("\n")
 }
 
+type ModelCacheMap = std::collections::HashMap<(std::any::TypeId, &'static str), std::rc::Rc<dyn std::any::Any>>;
+
 thread_local! {
-    static MODEL_CACHE: std::cell::RefCell<std::collections::HashMap<(std::any::TypeId, &'static str), std::rc::Rc<dyn std::any::Any>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static MODEL_CACHE: std::cell::RefCell<ModelCacheMap> = std::cell::RefCell::new(ModelCacheMap::new());
 }
 
 /// Per-row diffing model sync: keeps a persistent VecModel per call site and
@@ -3392,8 +3300,7 @@ where
             .or_insert_with(|| Rc::new(Rc::new(VecModel::<T>::default())) as Rc<dyn std::any::Any>);
         entry.downcast_ref::<Rc<VecModel<T>>>().unwrap().clone()
     });
-    let mut index = 0usize;
-    for row in &rows {
+    for (index, row) in rows.iter().enumerate() {
         if index < model.row_count() {
             if model.row_data(index).as_ref() != Some(row) {
                 model.set_row_data(index, row.clone());
@@ -3401,7 +3308,6 @@ where
         } else {
             model.push(row.clone());
         }
-        index += 1;
     }
     while model.row_count() > rows.len() {
         model.remove(model.row_count() - 1);
