@@ -6,7 +6,7 @@ description = "Space Net Monitor — cross-platform local network visibility mon
 license = "MIT"
 
 [dependencies]
-slint = "1.19.1"
+slint = { version = "1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 netstat2 = "0.11.2"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "network"] }

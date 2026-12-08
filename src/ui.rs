@@ -59,7 +59,8 @@ slint::slint! {
 
     export struct CountryRow {
         key: string,
-        flag: string,
+        flag-x: int,
+        flag-y: int,
         country: string,
         code: string,
         connections: string,
@@ -655,6 +656,7 @@ slint::slint! {
         callback chart_range_selected(int);
         in-out property <int> chart_range_index: 0;
         callback map_entry_clicked(int);
+        callback country_row_activated(int);
         callback map_zoom(float);
         in-out property <bool> map_popover_visible: false;
         in-out property <float> map_popover_x: 0.5;
@@ -1330,14 +1332,15 @@ slint::slint! {
                                     border-radius: 7px;
                                     background: Palette.foreground.transparentize(0.94);
                                     HorizontalLayout {
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        spacing: 8px;
-                                        HeaderText { text: ""; width: 44px; }
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 10px;
+                                        HeaderText { text: ""; width: 40px; }
+                                        HeaderText { text: "Code"; width: 46px; }
                                         HeaderText { text: "Country"; horizontal-stretch: 1; }
-                                        HeaderText { text: "Direction"; width: 110px; }
-                                        HeaderText { text: "Connections"; width: 110px; }
-                                        HeaderText { text: "Network / ASN"; width: 340px; }
+                                        HeaderText { text: "Direction"; width: 92px; }
+                                        HeaderText { text: "Connections"; width: 120px; }
+                                        HeaderText { text: "Network / ASN"; width: 400px; }
                                     }
                                 }
                                 ListView {
@@ -1349,21 +1352,49 @@ slint::slint! {
                                         country_touch := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { root.map_entry_clicked(index); }
+                                            double-clicked => { root.country_row_activated(index); }
                                         }
                                         HorizontalLayout {
-                                            padding-left: 12px;
-                                            padding-right: 12px;
-                                            spacing: 8px;
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 10px;
                                             Rectangle {
-                                                width: 44px;
+                                                width: 40px;
                                                 background: transparent;
-                                                Text {
-                                                    text: row.flag;
-                                                    font-size: 20px;
-                                                    vertical-alignment: center;
-                                                    horizontal-alignment: center;
-                                                    width: parent.width;
+                                                Rectangle {
+                                                    x: 8px;
+                                                    y: 11px;
+                                                    width: 24px;
+                                                    height: 18px;
+                                                    border-radius: 2px;
+                                                    clip: true;
+                                                    background: Palette.foreground.transparentize(0.9);
+                                                    if row.flag-x >= 0: Image {
+                                                        x: -row.flag-x * 1px;
+                                                        y: -row.flag-y * 1px;
+                                                        width: 384px;
+                                                        height: 288px;
+                                                        source: @image-url("../assets/flags_sprite.png");
+                                                        image-fit: fill;
+                                                    }
+                                                    if row.flag-x < 0: Text {
+                                                        text: "?";
+                                                        color: Palette.foreground.transparentize(0.5);
+                                                        font-size: 11px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                    }
                                                 }
+                                            }
+                                            Text {
+                                                text: row.code;
+                                                width: 46px;
+                                                color: Palette.foreground.transparentize(0.45);
+                                                font-size: 11.5px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
                                             }
                                             HorizontalLayout {
                                                 horizontal-stretch: 1;
@@ -1376,12 +1407,6 @@ slint::slint! {
                                                     vertical-alignment: center;
                                                     overflow: elide;
                                                 }
-                                                Text {
-                                                    text: row.code;
-                                                    color: Palette.foreground.transparentize(0.45);
-                                                    font-size: 11px;
-                                                    vertical-alignment: center;
-                                                }
                                                 if row.threat: Rectangle {
                                                     width: 8px;
                                                     height: 8px;
@@ -1392,22 +1417,22 @@ slint::slint! {
                                             }
                                             Text {
                                                 text: row.direction;
-                                                width: 110px;
-                                                color: row.direction == "incoming" ? #5aa4ff : #2bc1a3;
+                                                width: 92px;
+                                                color: row.direction == "incoming" ? #4a80d8 : #128a6d;
                                                 font-size: 12px;
-                                                font-weight: 600;
+                                                font-weight: 700;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.connections;
-                                                width: 110px;
+                                                width: 120px;
                                                 color: Palette.foreground;
                                                 font-size: 12.5px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.asn;
-                                                width: 340px;
+                                                width: 400px;
                                                 color: Palette.foreground.transparentize(0.25);
                                                 font-size: 12px;
                                                 vertical-alignment: center;

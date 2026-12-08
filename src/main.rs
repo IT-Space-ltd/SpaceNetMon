@@ -5,6 +5,7 @@ mod collector;
 mod db;
 mod geo;
 mod icons;
+mod flags;
 mod map;
 mod mdns;
 mod models;
@@ -22,7 +23,7 @@ use icons::IconCache;
 use models::{Connection, Favorite, Snapshot};
 use notifier::Notifier;
 use security::{blacklist_match, blacklist_match_entry, parse_indicators};
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{Model, ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -82,6 +83,8 @@ struct AppState {
     map_zoom: f64,
     map_center: (f64, f64),
     snapshot_counter: u64,
+    country_filter: Option<String>,
+    force_render: bool,
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -128,6 +131,8 @@ impl AppState {
             map_zoom: 1.0,
             map_center: (20.0, 0.0),
             snapshot_counter: 0,
+            country_filter: None,
+            force_render: false,
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -1005,6 +1010,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    {
+        let state = state.clone();
+        let weak = app.as_weak();
+        app.on_country_row_activated(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let rows = app.get_country_rows();
+            let Some(row) = rows.row_data(index as usize) else { return };
+            let code = row.key.to_string();
+            state.country_filter = if state.country_filter.as_deref() == Some(code.as_str()) { None } else { Some(code.clone()) };
+            if state.country_filter.is_some() {
+                app.set_current_tab(1);
+                app.set_status_text(format!("Showing connections to {} — double-click the country row again or press Clear filters in the toolbar to reset.", code).into());
+            } else {
+                app.set_status_text("Country filter cleared.".into());
+            }
+            state.force_render = true;
+        });
+    }
+
     app.on_chart_range_selected({
         let db = Arc::clone(&db);
         let weak = app.as_weak();
@@ -1362,7 +1387,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.snapshot_counter = state.snapshot_counter.wrapping_add(1);
                 let signature = render_signature(&state);
                 let structural_change = signature != state.last_render_signature;
-                if structural_change || state.snapshot_counter % 5 == 0 {
+                if structural_change || state.force_render || state.snapshot_counter % 5 == 0 {
+                    state.force_render = false;
                     state.last_render_signature = signature;
                     render(&app, &mut state, &db, &tray, &panel);
                 } else {
@@ -1983,14 +2009,9 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
     let country_rows = ranked
         .iter()
         .map(|(code, (count, malicious, name, asn))| {
-            let flag = code
-                .chars()
-                .filter_map(|c| char::from_u32(0x1F1E6 + (c as u32).wrapping_sub('A' as u32)))
-                .collect::<String>();
             let incoming = incoming_countries.get(code.as_str()).copied().unwrap_or(false);
             CountryRow {
                 key: (*code).clone().into(),
-                flag: flag.into(),
                 country: if name.is_empty() { (*code).clone().into() } else { name.clone().into() },
                 code: (*code).clone().into(),
                 connections: format!("{} connection{}", count, if *count == 1 { "" } else { "s" }).into(),
@@ -1998,6 +2019,14 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
                 direction: if incoming { "incoming".into() } else { "outgoing".into() },
                 threat: *malicious,
                 selected: state.selected_map_country.as_deref() == Some(code.as_str()),
+                flag_x: {
+                    let idx = crate::flags::flag_index(code);
+                    if idx < 0 { -1 } else { (idx % crate::flags::FLAG_COLS) * 24 }
+                },
+                flag_y: {
+                    let idx = crate::flags::flag_index(code);
+                    if idx < 0 { -1 } else { (idx / crate::flags::FLAG_COLS) * 18 }
+                },
             }
         })
         .collect::<Vec<_>>();
@@ -2050,7 +2079,8 @@ fn filter_connections_by_interface(conns: Vec<Connection>, state: &AppState, db:
 }
 
 fn visible_source_connections(state: &AppState) -> Vec<Connection> {
-    if state.zoom_range.is_some() {
+    let country_filter = state.country_filter.clone();
+    let base: Vec<Connection> = if state.zoom_range.is_some() {
         state.activity
             .values()
             .filter(|activity| connection_active_in_zoom(state, &activity.conn))
@@ -2058,6 +2088,13 @@ fn visible_source_connections(state: &AppState) -> Vec<Connection> {
             .collect()
     } else {
         state.rows.values().cloned().collect()
+    };
+    if let Some(filter) = country_filter {
+        base.into_iter()
+            .filter(|conn| state.geo.lookup(&conn.remote_ip).country_code == filter)
+            .collect()
+    } else {
+        base
     }
 }
 
@@ -2450,7 +2487,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         }
     }
     state.visible_conns = visible;
-    set_model(app, conn_rows, AppWindow::set_conn_rows);
+    set_model(app, "conn_rows", conn_rows, AppWindow::set_conn_rows);
 
     let mut grouped_for_apps: BTreeMap<String, Vec<Connection>> = BTreeMap::new();
     for conn in &source_conns {
@@ -2544,7 +2581,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         }
     }
     state.visible_apps = visible_app_entries;
-    set_model(app, app_rows, AppWindow::set_app_rows);
+    set_model(app, "app_rows", app_rows, AppWindow::set_app_rows);
 
     state.overview_keys.clear();
     top_apps.sort_by(|a, b| b.1.cmp(&a.1));
@@ -2580,15 +2617,15 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         .collect::<Vec<_>>();
 
     let panel_top_rows = top_app_rows.clone();
-    set_model(app, top_app_rows, AppWindow::set_top_app_rows);
-    set_model(app, top_host_rows, AppWindow::set_top_host_rows);
-    set_model(app, top_service_rows, AppWindow::set_top_service_rows);
+    set_model(app, "top_app_rows", top_app_rows, AppWindow::set_top_app_rows);
+    set_model(app, "top_host_rows", top_host_rows, AppWindow::set_top_host_rows);
+    set_model(app, "top_service_rows", top_service_rows, AppWindow::set_top_service_rows);
 
     let favorite_rows = favorites
         .iter()
         .map(|f| FavoriteRow { id: f.id as i32, kind: f.kind.clone().into(), value: f.value.clone().into(), note: f.note.clone().into() })
         .collect::<Vec<_>>();
-    set_model(app, favorite_rows, AppWindow::set_favorite_rows);
+    set_model(app, "favorite_rows", favorite_rows, AppWindow::set_favorite_rows);
 
     let blacklist_rows = blacklists
         .iter()
@@ -2602,7 +2639,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
             last_used: if entry.last_used == 0 { "never".into() } else { format_ts(entry.last_used).into() },
         })
         .collect::<Vec<_>>();
-    set_model(app, blacklist_rows, AppWindow::set_blacklist_rows);
+    set_model(app, "blacklist_rows", blacklist_rows, AppWindow::set_blacklist_rows);
     let mut lan_endpoints: BTreeMap<String, (String, usize, HashSet<String>)> = BTreeMap::new();
     for conn in state.rows.values().filter(|conn| is_lan_endpoint(&conn.remote_ip)) {
         let entry = lan_endpoints.entry(conn.remote_ip.clone()).or_insert_with(|| (conn.remote_host.clone(), 0, HashSet::new()));
@@ -2620,7 +2657,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
             ratio: 0.0,
         }
     }).collect::<Vec<_>>();
-    set_model(app, lan_rows, AppWindow::set_lan_rows);
+    set_model(app, "lan_rows", lan_rows, AppWindow::set_lan_rows);
     let lan_device_rows = state.lan_devices.iter().map(|device| NetworkRow {
         name: if device.hostname.is_empty() { device.ip.clone().into() } else { format!("{} ({})", device.hostname, device.ip).into() },
         addresses: "".into(),
@@ -2630,7 +2667,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         rate: "".into(),
         selected: false,
     }).collect::<Vec<_>>();
-    set_model(app, lan_device_rows, AppWindow::set_lan_device_rows);
+    set_model(app, "lan_device_rows", lan_device_rows, AppWindow::set_lan_device_rows);
 
     let selected_interface = db.get_setting("interface", "*");
     let network_rows = state.interfaces.iter().map(|interface| NetworkRow {
@@ -2642,7 +2679,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         rate: format!("↓ {}  ↑ {}", fmt_rate(interface.rx_rate), fmt_rate(interface.tx_rate)).into(),
         selected: collector::interface_is_selected(&selected_interface, &interface.name),
     }).collect::<Vec<_>>();
-    set_model(app, network_rows, AppWindow::set_network_rows);
+    set_model(app, "network_rows", network_rows, AppWindow::set_network_rows);
     let mut security_match_rows = Vec::new();
     state.security_match_keys.clear();
     for conn in &source_conns {
@@ -2671,7 +2708,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         }
     }
     let live_matches = security_match_rows.len();
-    set_model(app, security_match_rows, AppWindow::set_security_match_rows);
+    set_model(app, "security_match_rows", security_match_rows, AppWindow::set_security_match_rows);
     app.set_security_indicator_count(blacklists.len().to_string().into());
     app.set_security_match_count(live_matches.to_string().into());
     app.set_security_source_count(blacklists.iter().map(|entry| entry.source.as_str()).collect::<HashSet<_>>().len().to_string().into());
@@ -2709,7 +2746,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     event_rows.sort_by(|a, b| b.time.cmp(&a.time));
     event_rows.truncate(350);
     let panel_event_rows = event_rows.iter().take(3).cloned().collect::<Vec<_>>();
-    set_model(app, event_rows, AppWindow::set_event_rows);
+    set_model(app, "event_rows", event_rows, AppWindow::set_event_rows);
 
     let chart_range_index = db.get_setting("chart_range_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
     let chart_history = if chart_range_index > 0 {
@@ -3021,7 +3058,7 @@ https://phishunt.io/feed.txt"),
     app.set_details_stat_left_value("Contextual".into());
     app.set_details_stat_right_label("Privacy".into());
     app.set_details_stat_right_value("Local-first".into());
-    set_model(app, rows, AppWindow::set_detail_rows);
+    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);
 }
@@ -3094,7 +3131,7 @@ fn show_connection_details(app: &AppWindow, conn: &Connection, icon: slint::Imag
     app.set_details_stat_left_value(conn.proto.clone().into());
     app.set_details_stat_right_label("State".into());
     app.set_details_stat_right_value(conn.state.clone().into());
-    set_model(app, rows, AppWindow::set_detail_rows);
+    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);
 }
@@ -3133,7 +3170,7 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
     app.set_details_stat_left_value(conns.len().to_string().into());
     app.set_details_stat_right_label("Destinations".into());
     app.set_details_stat_right_value(destinations_vec.len().to_string().into());
-    set_model(app, rows, AppWindow::set_detail_rows);
+    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);
 }
@@ -3168,7 +3205,7 @@ fn show_group_details(app: &AppWindow, state: &AppState, group_key: &str, group_
     app.set_details_stat_left_value(conns.len().to_string().into());
     app.set_details_stat_right_label("Applications".into());
     app.set_details_stat_right_value(apps.split(", ").filter(|value| !value.is_empty()).count().to_string().into());
-    set_model(app, rows, AppWindow::set_detail_rows);
+    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);
 }
@@ -3201,12 +3238,40 @@ fn wrap_detail_value(value: &str, width: usize) -> String {
         .join("\n")
 }
 
-fn set_model<T, F>(app: &AppWindow, rows: Vec<T>, setter: F)
+thread_local! {
+    static MODEL_CACHE: std::cell::RefCell<std::collections::HashMap<(std::any::TypeId, &'static str), std::rc::Rc<dyn std::any::Any>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Per-row diffing model sync: keeps a persistent VecModel per call site and
+/// mutates only rows that changed, so Slint re-layouts/repaints minimally
+/// instead of rebuilding entire lists on every refresh.
+fn set_model<T, F>(app: &AppWindow, key: &'static str, rows: Vec<T>, setter: F)
 where
-    T: Clone + 'static,
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
     F: FnOnce(&AppWindow, ModelRc<T>),
 {
-    setter(app, ModelRc::new(VecModel::from(rows)));
+    let model = MODEL_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let entry = cache
+            .entry((std::any::TypeId::of::<T>(), key))
+            .or_insert_with(|| Rc::new(Rc::new(VecModel::<T>::default())) as Rc<dyn std::any::Any>);
+        entry.downcast_ref::<Rc<VecModel<T>>>().unwrap().clone()
+    });
+    let mut index = 0usize;
+    for row in &rows {
+        if index < model.row_count() {
+            if model.row_data(index).as_ref() != Some(row) {
+                model.set_row_data(index, row.clone());
+            }
+        } else {
+            model.push(row.clone());
+        }
+        index += 1;
+    }
+    while model.row_count() > rows.len() {
+        model.remove(model.row_count() - 1);
+    }
+    setter(app, ModelRc::from(model));
 }
 
 fn matches_filter(conn: &Connection, query: &str) -> bool {
