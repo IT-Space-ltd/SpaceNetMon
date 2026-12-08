@@ -3062,6 +3062,7 @@ slint::slint! {
         min-height: 640px;
         max-height: 640px;
         always-on-top: true;
+        no-frame: true;
         background: Palette.background;
         callback close_requested();
         in-out property <image> chart_image;
@@ -3326,8 +3327,9 @@ slint::slint! {
         callback show_panel();
         callback quit_app();
         clicked => { root.tray_clicked(); }
-        // No context menu: on Linux the menu captures the left click, so the
-        // quick-activity panel never opened. The panel itself has Open/Quit.
+        Menu {
+            MenuItem { title: "Quit Space Net Monitor"; activated => { root.quit_app(); } }
+        }
 
     }
 }
