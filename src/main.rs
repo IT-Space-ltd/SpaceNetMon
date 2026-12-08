@@ -30,7 +30,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, DetailRow, EventRow, FavoriteRow, NetworkRow, SecurityMatchRow, SimpleRow, SpaceTray, TrayPanel};
+use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteRow, NetworkRow, SecurityMatchRow, SimpleRow, SpaceTray, TrayPanel};
 
 
 const RECOMMENDED_BLOCKLISTS: &[(&str, &str)] = &[
@@ -81,6 +81,7 @@ struct AppState {
     last_render_signature: u64,
     map_zoom: f64,
     map_center: (f64, f64),
+    snapshot_counter: u64,
     security_match_keys: Vec<String>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
@@ -126,6 +127,7 @@ impl AppState {
             last_render_signature: 0,
             map_zoom: 1.0,
             map_center: (20.0, 0.0),
+            snapshot_counter: 0,
             security_match_keys: Vec::new(),
             group_order: Vec::new(),
             child_order: HashMap::new(),
@@ -1357,7 +1359,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 app.set_bandwidth_text(format!("▼ {}   ▲ {}", fmt_rate(snapshot.rx_rate), fmt_rate(snapshot.tx_rate)).into());
                 app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
                 app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
-                render_if_changed(&app, &mut state, &db, &tray, &panel);
+                state.snapshot_counter = state.snapshot_counter.wrapping_add(1);
+                let signature = render_signature(&state);
+                let structural_change = signature != state.last_render_signature;
+                if structural_change || state.snapshot_counter % 5 == 0 {
+                    state.last_render_signature = signature;
+                    render(&app, &mut state, &db, &tray, &panel);
+                } else {
+                    // Light refresh: live chart and rate readouts update every
+                    // tick, but the expensive table/model rebuild only runs on
+                    // structural change or a 5-second cadence.
+                    let chart_range_index = db.get_setting("chart_range_index", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
+                    let chart_history = if chart_range_index > 0 { longterm_chart_history(&db, chart_range_index) } else { chart_visible_history(&state) };
+                    let chart = render_chart(&chart_history, app.get_dark_theme());
+                    app.set_chart_image(chart.clone());
+                    panel.set_chart_image(chart);
+                    panel.set_bandwidth_text(app.get_bandwidth_text());
+                    panel.set_download_rate_text(app.get_download_text().trim_start_matches('▼').trim().into());
+                    panel.set_upload_rate_text(app.get_upload_text().trim_start_matches('▲').trim().into());
+                }
             }
         }
     });
@@ -1902,23 +1922,7 @@ fn update_intelligence_map(app: &AppWindow, state: &mut AppState, db: &Db, publi
             Some(MapPointInfo { code: (*code).clone(), lat, lon, detail })
         })
         .collect();
-    let dark = app.get_dark_theme();
-    let key = format!(
-        "{}|{}|{:?}|{:?}|{:?}",
-        dark,
-        state.map_zoom,
-        state.map_center,
-        home,
-        endpoints.iter().map(|endpoint| format!("{:.3},{:.3},{},{},{}", endpoint.lat, endpoint.lon, endpoint.count, endpoint.malicious, endpoint.selected)).collect::<Vec<_>>().join(";")
-    );
-    if state.map_key != key || state.map_image.is_none() {
-        let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
-        state.map_image = Some(crate::map::render_map(dark, &endpoints, home, &view));
-        state.map_key = key;
-    }
-    if let Some(image) = state.map_image.clone() {
-        app.set_map_image(image);
-    }
+    // The endpoint-country table replaced the raster map; no map image is rendered.
 
     let detail = if let Some(selected_code) = state.selected_map_country.as_deref() {
         state.map_points
@@ -1954,17 +1958,7 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         }
     };
     app.set_map_detail_text(detail.clone().into());
-    let popover = state.selected_map_country.as_deref().and_then(|code| state.map_points.iter().find(|point| point.code == code));
-    if let Some(point) = popover {
-        let view = crate::map::MapViewport { zoom: state.map_zoom, center_lat: state.map_center.0, center_lon: state.map_center.1 };
-        let (nx, ny) = crate::map::geo_to_screen(point.lat, point.lon, &view);
-        app.set_map_popover_x(nx as f32);
-        app.set_map_popover_y(ny as f32);
-        app.set_map_popover_text(point.detail.clone().into());
-        app.set_map_popover_visible(true);
-    } else {
-        app.set_map_popover_visible(false);
-    }
+    app.set_map_popover_visible(false);
 
     let rows = ranked
         .iter()
@@ -1985,6 +1979,29 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         })
         .collect::<Vec<_>>();
     app.set_map_rows(Rc::new(VecModel::from(rows)).into());
+
+    let country_rows = ranked
+        .iter()
+        .map(|(code, (count, malicious, name, asn))| {
+            let flag = code
+                .chars()
+                .filter_map(|c| char::from_u32(0x1F1E6 + (c as u32).wrapping_sub('A' as u32)))
+                .collect::<String>();
+            let incoming = incoming_countries.get(code.as_str()).copied().unwrap_or(false);
+            CountryRow {
+                key: (*code).clone().into(),
+                flag: flag.into(),
+                country: if name.is_empty() { (*code).clone().into() } else { name.clone().into() },
+                code: (*code).clone().into(),
+                connections: format!("{} connection{}", count, if *count == 1 { "" } else { "s" }).into(),
+                asn: if asn.is_empty() { "—".into() } else { asn.clone().into() },
+                direction: if incoming { "incoming".into() } else { "outgoing".into() },
+                threat: *malicious,
+                selected: state.selected_map_country.as_deref() == Some(code.as_str()),
+            }
+        })
+        .collect::<Vec<_>>();
+    app.set_country_rows(Rc::new(VecModel::from(country_rows)).into());
 }
 
 fn database_size_text() -> String {
@@ -2257,10 +2274,6 @@ fn render_signature(state: &AppState) -> u64 {
         conn.key.hash(&mut hasher);
         conn.state.hash(&mut hasher);
         conn.remote_host.hash(&mut hasher);
-    }
-    if let Some(sample) = state.history.back() {
-        ((sample.rx / 64.0) as u64).hash(&mut hasher);
-        ((sample.tx / 64.0) as u64).hash(&mut hasher);
     }
     state.filter.hash(&mut hasher);
     state.group_index.hash(&mut hasher);

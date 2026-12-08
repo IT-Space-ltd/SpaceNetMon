@@ -57,6 +57,18 @@ slint::slint! {
         ratio: float,
     }
 
+    export struct CountryRow {
+        key: string,
+        flag: string,
+        country: string,
+        code: string,
+        connections: string,
+        asn: string,
+        direction: string,
+        threat: bool,
+        selected: bool,
+    }
+
     export struct DetailRow {
         is_section: bool,
         label: string,
@@ -649,6 +661,7 @@ slint::slint! {
         in-out property <float> map_popover_y: 0.5;
         in-out property <string> map_popover_text: "";
         in-out property <[SimpleRow]> map_rows: [];
+        in-out property <[CountryRow]> country_rows: [];
         callback hide_to_tray();
         callback quit_requested();
         callback conn_clicked(int);
@@ -1303,139 +1316,110 @@ slint::slint! {
 
                         Panel {
                             vertical-stretch: 1;
-                            HorizontalLayout {
+                            VerticalLayout {
                                 padding: 10px;
-                                spacing: 10px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 7px;
-                                    HorizontalLayout {
-                                        height: 25px;
-                                        Text { text: "Connection map"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        LegendDot { dot_color: #5aa4ff; }
-                                        Text { text: "endpoint countries"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
-                                        Rectangle { width: 8px; }
-                                        for zlabel in ["−", "+"]: Rectangle {
-                                            width: 24px;
-                                            height: 20px;
-                                            border-radius: 6px;
-                                            border-width: 1px;
-                                            border-color: Palette.foreground.transparentize(0.8);
-                                            background: zoom_touch.has-hover ? Palette.foreground.transparentize(0.9) : transparent;
-                                            zoom_touch := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.map_zoom(zlabel == "+" ? 1.0 : -1.0); }
-                                            }
-                                            Text { text: zlabel; color: Palette.foreground; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                                        }
-                                    }
-                                    Rectangle {
-                                        vertical-stretch: 1;
-                                        border-radius: 9px;
-                                        clip: true;
-                                        border-width: 1px;
-                                        border-color: Palette.foreground.transparentize(0.88);
-                                        background: #101a2c;
-                                        Image {
-                                            source: root.map_image;
-                                            width: parent.width;
-                                            height: parent.height;
-                                            image-fit: fill;
-                                        }
-                                        TouchArea {
-                                            width: parent.width;
-                                            height: parent.height;
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.map_clicked(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
-                                            }
-                                        }
-                                        if root.map_popover_visible: Rectangle {
-                                            x: max(4px, min(parent.width - 268px, root.map_popover_x * parent.width - 130px));
-                                            y: max(4px, min(parent.height - 96px, root.map_popover_y * parent.height - 108px));
-                                            width: 264px;
-                                            height: 92px;
-                                            border-radius: 9px;
-                                            background: #16233aed;
-                                            border-width: 1px;
-                                            border-color: #5aa4ff;
-                                            VerticalLayout {
-                                                padding: 9px;
-                                                spacing: 3px;
-                                                SelectableText {
-                                                    text: root.map_popover_text;
-                                                    color: #d7e5f7;
-                                                    font-size: 11px;
-                                                }
-                                            }
-                                            Rectangle {
-                                                width: 1.5px;
-                                                height: max(8px, (root.map_popover_y * parent.height) - (root.y + 92px));
-                                            }
-                                        }
-                                    }
-
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    height: 27px;
+                                    Text { text: "Endpoint countries"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.map_detail_text; color: Palette.foreground.transparentize(0.4); font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 620px; }
                                 }
                                 Rectangle {
-                                    width: 1px;
-                                    background: Palette.foreground.transparentize(0.9);
+                                    height: 30px;
+                                    border-radius: 7px;
+                                    background: Palette.foreground.transparentize(0.94);
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 8px;
+                                        HeaderText { text: ""; width: 44px; }
+                                        HeaderText { text: "Country"; horizontal-stretch: 1; }
+                                        HeaderText { text: "Direction"; width: 110px; }
+                                        HeaderText { text: "Connections"; width: 110px; }
+                                        HeaderText { text: "Network / ASN"; width: 340px; }
+                                    }
                                 }
-                                VerticalLayout {
-                                    width: 360px;
-                                    spacing: 5px;
-                                    Text { text: "Endpoints"; color: Palette.foreground; font-size: 13px; font-weight: 700; height: 25px; vertical-alignment: center; }
-                                    ListView {
-                                        vertical-stretch: 1;
-                                        for entry[index] in root.map_rows: Rectangle {
-                                            height: 46px;
-                                            border-radius: 7px;
-                                            background: entry.selected ? #4c8dff.transparentize(0.8) : (endpoint_touch.has-hover ? Palette.foreground.transparentize(0.94) : transparent);
-                                            border-width: entry.selected ? 1px : 0px;
-                                            border-color: #4c8dff;
-                                            endpoint_touch := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.map_entry_clicked(index); }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for row[index] in root.country_rows: Rectangle {
+                                        height: 40px;
+                                        border-radius: 7px;
+                                        background: row.selected ? Palette.accent-background.transparentize(0.74) : transparent;
+                                        country_touch := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.map_entry_clicked(index); }
+                                        }
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 12px;
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 44px;
+                                                background: transparent;
+                                                Text {
+                                                    text: row.flag;
+                                                    font-size: 20px;
+                                                    vertical-alignment: center;
+                                                    horizontal-alignment: center;
+                                                    width: parent.width;
+                                                }
                                             }
-                                            VerticalLayout {
-                                                padding-left: 9px;
-                                                padding-right: 7px;
-                                                padding-top: 6px;
-                                                spacing: 2px;
-                                                HorizontalLayout {
-                                                    spacing: 6px;
-                                                    Rectangle {
-                                                        width: 7px;
-                                                        height: 7px;
-                                                        y: 4px;
-                                                        border-radius: 3.5px;
-                                                        background: #5aa4ff;
-                                                    }
-                                                    Text {
-                                                        text: entry.name;
-                                                        color: entry.selected ? #7faaff : Palette.foreground;
-                                                        font-size: 12.5px;
-                                                        font-weight: 700;
-                                                        vertical-alignment: center;
-                                                        horizontal-stretch: 1;
-                                                        overflow: elide;
-                                                    }
+                                            HorizontalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 7px;
+                                                Text {
+                                                    text: row.country;
+                                                    color: Palette.foreground;
+                                                    font-size: 13px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
                                                 }
                                                 Text {
-                                                    text: entry.count;
-                                                    color: Palette.foreground.transparentize(0.35);
+                                                    text: row.code;
+                                                    color: Palette.foreground.transparentize(0.45);
                                                     font-size: 11px;
-                                                    overflow: elide;
-                                                    x: 13px;
+                                                    vertical-alignment: center;
                                                 }
+                                                if row.threat: Rectangle {
+                                                    width: 8px;
+                                                    height: 8px;
+                                                    y: 16px;
+                                                    border-radius: 4px;
+                                                    background: #f2555a;
+                                                }
+                                            }
+                                            Text {
+                                                text: row.direction;
+                                                width: 110px;
+                                                color: row.direction == "incoming" ? #5aa4ff : #2bc1a3;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: row.connections;
+                                                width: 110px;
+                                                color: Palette.foreground;
+                                                font-size: 12.5px;
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: row.asn;
+                                                width: 340px;
+                                                color: Palette.foreground.transparentize(0.25);
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
                                             }
                                         }
                                     }
-                                    if root.map_rows.length == 0: Text {
-                                        text: "No enriched public endpoints yet.";
-                                        color: Palette.foreground.transparentize(0.4);
-                                        font-size: 11px;
-                                    }
+                                }
+                                if root.country_rows.length == 0: Text {
+                                    text: "No enriched public endpoints yet. Install the GeoIP databases in Settings and wait for outbound traffic.";
+                                    color: Palette.foreground.transparentize(0.4);
+                                    font-size: 12px;
                                 }
                             }
                         }
