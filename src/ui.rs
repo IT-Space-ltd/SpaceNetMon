@@ -1010,14 +1010,16 @@ slint::slint! {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     LegendDot { dot_color: #4c8dff; }
-                                    Text { text: "download"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                    Text { text: "download"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                    Rectangle { width: 10px; }
                                     LegendDot { dot_color: #2bc1a3; }
-                                    Text { text: "upload"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
-                                    Rectangle { width: 8px; }
-                                    Text { text: root.download_text; color: #4c8dff; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                    Text { text: root.upload_text; color: #2bc1a3; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                                    Rectangle { width: 7px; }
-                                    Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.34); font-size: 12px; vertical-alignment: center; }
+                                    Text { text: "upload"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                    Rectangle { width: 18px; }
+                                    Text { text: root.download_text; color: #4c8dff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    Rectangle { width: 10px; }
+                                    Text { text: root.upload_text; color: #2bc1a3; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    Rectangle { width: 16px; }
+                                    Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.3); font-size: 13px; vertical-alignment: center; }
                                     if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: Palette.accent-background; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                     if root.zoom_active: Button {
                                         text: "Reset zoom";
