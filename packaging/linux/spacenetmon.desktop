@@ -8,3 +8,4 @@ Terminal=false
 Categories=Network;Monitor;System;
 Keywords=network;traffic;monitor;connections;
 StartupNotify=true
+StartupWMClass=spacenetmon

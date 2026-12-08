@@ -224,6 +224,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let app = AppWindow::new()?;
+    // Match the window to the installed spacenetmon.desktop entry so Linux
+    // docks/taskbars show the application icon instead of a generic fallback.
+    // This cannot be done earlier in main: the Slint context does not exist
+    // before the first component is created, and it must happen before the
+    // window is shown (the backend reads it when the native window is created).
+    if let Err(e) = slint::set_xdg_app_id("spacenetmon") {
+        eprintln!("warning: could not set xdg app id for dock icon matching: {e}");
+    }
     app.set_filter_text(filter.as_str().into());
     app.set_show_listening(show_listen);
     app.set_dark_theme(dark);
@@ -307,16 +315,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     tray.on_show_panel({
         let panel = Rc::clone(&tray_panel);
         move || {
-            let _ = panel.show();
+            show_tray_panel(&panel);
         }
     });
     tray.on_tray_clicked({
         let panel = Rc::clone(&tray_panel);
         move || {
             if panel.window().is_visible() {
-                let _ = panel.hide();
+                hide_tray_panel(&panel);
             } else {
-                let _ = panel.show();
+                show_tray_panel(&panel);
             }
         }
     });
@@ -331,6 +339,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    tray_panel.on_close_requested({
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            hide_tray_panel(&panel);
+        }
+    });
+
     tray_panel.on_open_main({
         let weak = app.as_weak();
         let panel = Rc::clone(&tray_panel);
@@ -338,7 +353,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(app) = weak.upgrade() {
                 let _ = app.show();
             }
-            let _ = panel.hide();
+            hide_tray_panel(&panel);
         }
     });
     tray_panel.on_quit_app({
@@ -2764,6 +2779,19 @@ fn render_signature(state: &AppState) -> u64 {
     hasher.finish()
 }
 
+
+fn show_tray_panel(panel: &TrayPanel) {
+    // The progress is reset to 0 whenever the panel closes, so setting it to 1
+    // here plays the popover opening animation from a hidden state each time.
+    let _ = panel.show();
+    panel.set_open_progress(1.0);
+}
+
+fn hide_tray_panel(panel: &TrayPanel) {
+    let _ = panel.hide();
+    // Reset while invisible so the next opening animates from 0 to 1.
+    panel.set_open_progress(0.0);
+}
 
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
     apply_pending_selection(state);

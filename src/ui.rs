@@ -3063,6 +3063,7 @@ slint::slint! {
         max-height: 640px;
         always-on-top: true;
         background: Palette.background;
+        callback close_requested();
         in-out property <image> chart_image;
         in-out property <string> bandwidth_text: "▼ 0 B/s   ▲ 0 B/s";
         in-out property <string> download_rate_text: "0 B/s";
@@ -3074,11 +3075,38 @@ slint::slint! {
         in-out property <bool> dark_theme: true;
         in-out property <[SimpleRow]> top_rows: [];
         in-out property <[EventRow]> event_rows: [];
+        in-out property <float> open_progress: 0;
         callback open_main();
         callback quit_app();
 
+        animate open_progress { duration: 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
+        }
+
+        // Popover opening: the panel content fades in while sliding up slightly,
+        // so activating the tray feels like a quick overlay rather than a plain
+        // window appearing.
+        content_frame := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            x: 0;
+            y: (1.0 - root.open_progress) * 22px;
+            opacity: 0.25 + root.open_progress * 0.75;
+            background: Palette.background;
+
+        forward-focus: esc_scope;
+        esc_scope := FocusScope {
+            width: 0px;
+            height: 0px;
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.close_requested();
+                    return accept;
+                }
+                reject
+            }
         }
 
         VerticalLayout {
@@ -3279,6 +3307,7 @@ slint::slint! {
                 ToolbarButton { text: "Quit"; clicked => { root.quit_app(); } }
             }
         }
+        }
     }
 
     export component SpaceTray inherits SystemTrayIcon {
@@ -3297,24 +3326,8 @@ slint::slint! {
         callback show_panel();
         callback quit_app();
         clicked => { root.tray_clicked(); }
-        Menu {
-            MenuItem {
-                title: root.status_rate;
-                enabled: false;
-            }
-            MenuItem {
-                title: root.status_connections;
-                enabled: false;
-            }
-            MenuItem {
-                title: root.status_top;
-                enabled: false;
-            }
-            MenuSeparator {}
-            MenuItem { title: "Open quick activity"; activated => { root.show_panel(); } }
-            MenuItem { title: "Open Space Net Monitor"; activated => { root.show_window(); } }
-            MenuSeparator {}
-            MenuItem { title: "Quit"; activated => { root.quit_app(); } }
-        }
+        // No context menu: on Linux the menu captures the left click, so the
+        // quick-activity panel never opened. The panel itself has Open/Quit.
+
     }
 }

@@ -50,3 +50,10 @@
 - Keep UI text understandable and explicit about limitations.
 - Slint layout dimensions are in physical pixels (`px`); test reduced window widths because fixed-width columns can overflow.
 - Do not reintroduce Python residue or Python-specific instructions.
+
+## Linux dock/app-icon matching (verified on Zorin OS 18 / GNOME Wayland)
+
+- `slint::set_xdg_app_id` must be called after the first component exists but before the window is shown; at the start of `main` it silently fails because the Slint context does not exist yet.
+- GNOME/GLib refuses to load a `.desktop` file whose `Exec` binary is not in PATH — the desktop file then does not resolve at all and the dock shows a generic fallback icon. For dev runs, symlink the binary into `~/.local/bin`; packaged installs are unaffected.
+- After changing desktop files/icons, `touch` the desktop file so gnome-shell rescans; otherwise it serves the cached lookup failure.
+- GNOME/Zorin tray behavior is shell-controlled: single left-click always opens the native shell menu when a menu exists; the SNI `Activate` method (which opens the quick-activity popover) only fires on double-click. KDE/Windows activate on single click. This cannot be overridden through the StatusNotifier protocol.
