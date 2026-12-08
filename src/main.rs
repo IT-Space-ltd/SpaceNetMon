@@ -298,6 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let notifier = Rc::new(Notifier::default());
     let tray = Rc::new(SpaceTray::new()?);
+    tray.set_tray_visible(false);
     let tray_panel = Rc::new(TrayPanel::new()?);
     tray.set_tray_icon(make_tray_icon(&History::new()));
     tray.set_tray_visible(true);
@@ -1783,6 +1784,51 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut state = state.borrow_mut();
         render(&app, &mut state, &db, &tray, &tray_panel);
     }
+    // Native tray via the tray-icon crate: proper left/right/single-click
+    // semantics that Slint's SystemTrayIcon cannot express on Linux. Falls
+    // back silently to the (hidden) Slint tray if initialization fails.
+    {
+        use tray_icon::{menu::{Menu, MenuItem}, TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
+        let (rgba, w, h) = chart::make_tray_icon_rgba(&History::new());
+        let quit_item = MenuItem::with_id("spacenetmon-quit", "Quit Space Net Monitor", true, None);
+        let menu = Menu::new();
+        let _ = menu.append(&quit_item);
+        let tray_result = tray_icon::Icon::from_rgba(rgba, w, h).ok().and_then(|icon| {
+            TrayIconBuilder::new()
+                .with_icon(icon)
+                .with_menu(Box::new(menu))
+                .with_tooltip("Space Net Monitor")
+                .build()
+                .ok()
+        });
+        if let Some(_native_tray) = tray_result {
+            // Keep the tray alive for the whole run; poll its events on a
+            // dedicated thread and forward into the Slint event loop.
+            let _native_tray = Box::leak(Box::new(_native_tray));
+            let panel_weak = tray_panel.as_weak();
+            std::thread::spawn(move || loop {
+                if let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        let pw = panel_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(panel) = pw.upgrade() {
+                                if panel.window().is_visible() { hide_tray_panel(&panel); } else { show_tray_panel(&panel); }
+                            }
+                        });
+                    }
+                }
+                if let Ok(menu_event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+                    if menu_event.id.0 == "spacenetmon-quit" {
+                        let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            });
+        } else {
+            eprintln!("native tray unavailable; tray icon hidden on this system");
+        }
+    }
+
     app.run()?;
     drop(timer);
     Ok(())

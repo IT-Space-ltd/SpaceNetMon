@@ -304,6 +304,13 @@ impl<'a> Canvas<'a> {
 }
 
 pub fn make_tray_icon(history: &History) -> Image {
+    let (rgba, w, h) = make_tray_icon_rgba(history);
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+    Image::from_rgba8(buffer)
+}
+
+/// Raw RGBA tray pixels for the tray-icon crate (proper click semantics).
+pub fn make_tray_icon_rgba(history: &History) -> (Vec<u8>, u32, u32) {
     // StatusNotifier implementations usually render this at only 16–24 px.
     // A normal linear traffic chart becomes almost invisible at that size, so
     // the tray uses a purpose-built miniature: a full-canvas rounded chart tile,
@@ -343,7 +350,7 @@ pub fn make_tray_icon(history: &History) -> Image {
             canvas.line((4, 25), (28, 25), (43, 216, 179, 180));
         }
     }
-    Image::from_rgba8(buffer)
+    (buffer.as_bytes().to_vec(), 32, 32)
 }
 
 fn tray_bucketed(values: &[(f64, f64)], rx: bool, buckets: usize) -> Vec<f64> {
