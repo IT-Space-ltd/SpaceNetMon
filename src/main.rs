@@ -1434,7 +1434,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state.snapshot_counter = state.snapshot_counter.wrapping_add(1);
                 let signature = render_signature(&state);
                 let structural_change = signature != state.last_render_signature;
-                if structural_change || state.force_render || state.snapshot_counter % 5 == 0 {
+                if structural_change || state.force_render || state.snapshot_counter.is_multiple_of(5) {
                     state.force_render = false;
                     state.last_render_signature = signature;
                     render(&app, &mut state, &db, &tray, &panel);
@@ -2637,7 +2637,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
     let mut host_counts: HashMap<String, usize> = HashMap::new();
     let mut service_counts: HashMap<(String, String), usize> = HashMap::new();
     for (app_name, conns) in grouped_for_apps {
-        let dests: HashSet<String> = conns.iter().filter(|&c| (!c.remote_ip.is_empty())).map(|c| c.remote_ip.clone()).collect();
+        let dests: HashSet<String> = conns.iter().filter(|&c| !c.remote_ip.is_empty()).map(|c| c.remote_ip.clone()).collect();
         let ports: Vec<String> = conns
             .iter()
             .filter(|c| c.remote_port != 0)
