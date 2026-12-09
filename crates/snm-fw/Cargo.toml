@@ -7,3 +7,5 @@ description = "Firewall backend abstractions for Space Net Monitor"
 
 [dependencies]
 snm-core = { path = "../snm-core" }
+
+tempfile = "3.27.0"

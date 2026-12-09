@@ -1,3 +1,5 @@
+pub mod linux;
+
 use snm_core::FirewallRule;
 
 pub const LINUX_NFT_TABLE: &str = "spacenetmon";
@@ -41,6 +43,10 @@ impl FirewallBackend for NoopFirewall {
 /// Phase 1 installs no kernel firewall objects. This function is deliberately
 /// idempotent and is the single place later nft/WFP/pf cleanup must be added.
 pub fn remove_owned_kernel_objects() -> Result<Vec<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::LinuxNftablesFirewall::default().clear_all()?;
+    }
     Ok(Vec::new())
 }
 
