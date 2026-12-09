@@ -6,7 +6,9 @@ use snm_core::filter::{
 use snm_core::{
     AdblockListInfo, AdblockQueryLogEntry, AdblockStats, AdblockStatus, DomainTestResult,
 };
-use snm_dns::resolver::{DnsResolverConfig, FilterRuntime, ResolverHandle, start_resolver};
+use snm_dns::resolver::{
+    BlockedAnswer, DnsResolverConfig, FilterRuntime, QueryLogMode, ResolverHandle, start_resolver,
+};
 use std::io;
 
 const PERSONAL_ALLOW_KEY: &str = "adblock_personal_allow";
@@ -59,17 +61,47 @@ impl AdblockManager {
         if let Some(handle) = self.resolver.take() {
             handle.shutdown();
         }
+        // DNS restoration is intentionally separate from resolver shutdown.
+        // Even if binding or stopping the resolver failed, the ownership backup
+        // is the source of truth and cleanup must remain idempotent.
+        if let Err(e) = snm_dns::system::restore_owned_dns_configuration() {
+            self.last_error = Some(format!("could not restore system DNS: {e}"));
+        }
     }
 
     fn start_resolver(&mut self) {
-        self.shutdown();
+        // Stop any old listener first, but do not restore system DNS here: the
+        // ownership file may belong to a crashed previous daemon and is needed
+        // if the new listener cannot be established. Restoration happens only
+        // on explicit disable/shutdown/recovery.
+        if let Some(handle) = self.resolver.take() {
+            handle.shutdown();
+        }
         match start_resolver(self.resolver_config.clone(), self.runtime.clone()) {
             Ok(handle) => {
                 self.resolver = Some(handle);
-                self.last_error = None;
+                match snm_dns::system::apply_loopback_dns() {
+                    Ok(_) => {
+                        self.last_error = None;
+                    }
+                    Err(e) => {
+                        self.last_error = Some(format!(
+                            "resolver is running but system DNS was not changed: {e}"
+                        ));
+                    }
+                }
             }
             Err(e) => {
-                self.last_error = Some(e);
+                // A crashed previous daemon may have left the machine pointing
+                // at loopback even though this instance could not take over
+                // the resolver socket. Never leave the host without a working
+                // DNS path: rollback is idempotent and uses the original backup.
+                self.last_error = Some(match snm_dns::system::restore_owned_dns_configuration() {
+                    Ok(_) => format!("{e}; system DNS was rolled back to the saved configuration"),
+                    Err(restore_error) => {
+                        format!("{e}; additionally, DNS rollback failed: {restore_error}")
+                    }
+                });
             }
         }
     }
@@ -92,6 +124,8 @@ impl AdblockManager {
                         list_id,
                         name: format!("List {list_id}"),
                         license: "unknown".into(),
+                        category: "Custom".into(),
+                        enabled: true,
                         url: None,
                         domain_rules: 0,
                         network_rules: 0,
@@ -102,8 +136,11 @@ impl AdblockManager {
             info.domain_rules = parsed.domain_rules.len() as u32;
             info.network_rules = parsed.network_rules.len() as u32;
             info.unsupported_lines = parsed.unsupported_lines;
+            let enabled = info.enabled;
             list_infos.push(info);
-            all_rules.extend(parsed.domain_rules);
+            if enabled {
+                all_rules.extend(parsed.domain_rules);
+            }
         }
 
         for (key, allow) in [(PERSONAL_ALLOW_KEY, true), (PERSONAL_BLOCK_KEY, false)] {
@@ -139,6 +176,18 @@ impl AdblockManager {
         Ok(())
     }
 
+    pub fn ensure_system_dns(&mut self) {
+        if !self.enabled || self.resolver.is_none() {
+            return;
+        }
+        match snm_dns::system::ensure_loopback_dns() {
+            Ok(_) => {}
+            Err(e) => {
+                self.last_error = Some(format!("could not re-apply loopback DNS: {e}"));
+            }
+        }
+    }
+
     pub fn recovery_disable(&mut self) -> Result<(), String> {
         state::write_setting(ENABLED_KEY, "false").map_err(|e| e.to_string())?;
         self.enabled = false;
@@ -151,6 +200,7 @@ impl AdblockManager {
             .map_err(|e| format!("could not persist adblock state: {e}"))?;
         self.enabled = enabled;
         if enabled {
+            self.runtime.pause_until(0);
             self.start_resolver();
         } else {
             self.shutdown();
@@ -175,11 +225,42 @@ impl AdblockManager {
         content: String,
         actor: Actor,
     ) -> Result<(), String> {
+        if content.len() > 50 * 1024 * 1024 {
+            return Err("adblock list exceeds the 50 MiB safety limit".into());
+        }
+        if let Some(url) = &url {
+            if !url.starts_with("https://") {
+                return Err("remote adblock lists must use HTTPS URLs".into());
+            }
+        }
         let parsed = parse_filter_list(&content, list_id, FilterRuleOrigin::Subscription);
+        let new_total = parsed.domain_rules.len() + parsed.network_rules.len();
+        if new_total == 0 {
+            return Err(
+                "adblock update produced no supported entries; keeping the previous version".into(),
+            );
+        }
+        let previous = self.lists.iter().find(|list| list.list_id == list_id);
+        if let Some(previous) = previous {
+            let old_total = (previous.domain_rules + previous.network_rules) as usize;
+            if old_total > 0 && new_total * 5 < old_total {
+                return Err(format!(
+                    "adblock update shrank from {old_total} to {new_total} entries (>80%); keeping the previous version"
+                ));
+            }
+        }
         let info = AdblockListInfo {
             list_id,
             name,
             license,
+            category: previous
+                .map(|list| list.category.clone())
+                .unwrap_or_else(|| match list_id {
+                    1 => "Ads & trackers".into(),
+                    2 => "Malware & phishing".into(),
+                    _ => "Custom".into(),
+                }),
+            enabled: previous.map(|list| list.enabled).unwrap_or(true),
             url,
             domain_rules: parsed.domain_rules.len() as u32,
             network_rules: parsed.network_rules.len() as u32,
@@ -198,6 +279,94 @@ impl AdblockManager {
             &format!("list_id:{list_id}"),
         )
         .map_err(|e| format!("could not audit list replacement: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_paused_until(
+        &mut self,
+        paused_until_unix_ms: u64,
+        actor: Actor,
+    ) -> Result<(), String> {
+        self.runtime.pause_until(paused_until_unix_ms);
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_adblock_pause",
+            if paused_until_unix_ms == 0 {
+                "resumed".into()
+            } else if paused_until_unix_ms == u64::MAX {
+                "paused_until_restart".into()
+            } else {
+                format!("paused_until:{paused_until_unix_ms}")
+            }
+            .as_str(),
+        )
+        .map_err(|e| format!("could not audit adblock pause: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_resolver_options(
+        &mut self,
+        blocked_answer: Option<String>,
+        query_log_mode: Option<String>,
+        actor: Actor,
+    ) -> Result<(), String> {
+        if let Some(value) = blocked_answer {
+            self.resolver_config.blocked_answer = match value.as_str() {
+                "zero_address" | "ZeroAddress" => BlockedAnswer::ZeroAddress,
+                "nxdomain" | "Nxdomain" => BlockedAnswer::Nxdomain,
+                _ => return Err(format!("unsupported blocked answer type {value}")),
+            };
+        }
+        if let Some(value) = query_log_mode {
+            self.resolver_config.query_log_mode = match value.as_str() {
+                "full" | "Full" => QueryLogMode::Full,
+                "blocked_only" | "BlockedOnly" => QueryLogMode::BlockedOnly,
+                "off" | "Off" => QueryLogMode::Off,
+                _ => return Err(format!("unsupported query log mode {value}")),
+            };
+        }
+        let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
+        state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
+            .map_err(|e| format!("could not persist resolver options: {e}"))?;
+        if self.enabled {
+            self.start_resolver();
+        }
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_adblock_resolver_options",
+            "resolver_options",
+        )
+        .map_err(|e| format!("could not audit resolver options: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_list_enabled(
+        &mut self,
+        list_id: u32,
+        enabled: bool,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut info = self
+            .lists
+            .iter()
+            .find(|list| list.list_id == list_id)
+            .cloned()
+            .ok_or_else(|| format!("adblock list {list_id} does not exist"))?;
+        info.enabled = enabled;
+        let metadata = serde_json::to_string(&info).map_err(|e| e.to_string())?;
+        state::update_adblock_list_metadata(list_id, &metadata)
+            .map_err(|e| format!("could not persist adblock list state: {e}"))?;
+        self.reload_rules()
+            .map_err(|e| format!("could not reload adblock rules: {e}"))?;
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_adblock_list_enabled",
+            &format!("list_id:{list_id} enabled:{enabled}"),
+        )
+        .map_err(|e| format!("could not audit list state: {e}"))?;
         Ok(())
     }
 
@@ -286,9 +455,17 @@ impl AdblockManager {
 
     pub fn status(&self) -> AdblockStatus {
         let stats = self.runtime.stats();
+        let paused_until = self.runtime.paused_until();
+        let paused_until = if paused_until != 0 && !self.runtime.filtering_active() {
+            paused_until
+        } else {
+            0
+        };
+        let active_unique_domains = stats.active_domains.len();
         AdblockStatus {
             enabled: self.enabled,
             resolver_running: self.resolver.is_some(),
+            paused_until_unix_ms: paused_until,
             listen_port: self.resolver_config.listen_port,
             bound_addresses: self
                 .resolver
@@ -313,7 +490,16 @@ impl AdblockManager {
                 forwarded_total: stats.forwarded_total,
                 upstream_errors_total: stats.upstream_errors_total,
                 dropped_overload_total: stats.dropped_overload_total,
+                active_unique_domains,
             },
+            personal_allow_content: state::read_setting(PERSONAL_ALLOW_KEY)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            personal_block_content: state::read_setting(PERSONAL_BLOCK_KEY)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
             recent_queries: stats
                 .recent_queries
                 .iter()
@@ -339,6 +525,11 @@ fn safety_rules() -> Vec<DomainFilterRule> {
         "local",
         "home.arpa",
         "invalid",
+        // List sources must remain reachable; otherwise a subscription could
+        // block its own update host and make recovery unnecessarily hard.
+        "raw.githubusercontent.com",
+        "github.com",
+        "objects.githubusercontent.com",
     ]
     .iter()
     .enumerate()

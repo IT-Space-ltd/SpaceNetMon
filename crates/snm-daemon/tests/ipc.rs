@@ -178,7 +178,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
             name: "Test list".into(),
             license: "MIT".into(),
             url: None,
-            content: "bad.example\n@@||allowed.bad.example^\n192.0.2.1\n".into(),
+            content: "bad.example\n@@||allowed.bad.example^\nextra1.example\nextra2.example\nextra3.example\nextra4.example\n192.0.2.1\n".into(),
         },
     )
     .expect("replace adblock list");
@@ -238,6 +238,116 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     };
     assert!(!status.enabled);
     assert_eq!(status.lists.len(), 1);
-    assert_eq!(status.lists[0].domain_rules, 2);
+    assert_eq!(status.lists[0].domain_rules, 6);
     assert_eq!(status.network_rule_count, 1);
+    assert_eq!(status.personal_allow_content, "bad.example\n");
+
+    let shrunk = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceAdblockList {
+            list_id: 42,
+            name: "Test list".into(),
+            license: "MIT".into(),
+            url: None,
+            content: "only-one.example\n".into(),
+        },
+    )
+    .expect("shrunken list response");
+    let IpcResult::Error { message, .. } = shrunk else {
+        panic!("shrinking a list by more than 80% must preserve the old version")
+    };
+    assert!(message.contains("shrank"), "{message}");
+
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetAdblockListEnabled {
+            list_id: 42,
+            enabled: false,
+        },
+    )
+    .expect("disable list");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetPersonalAdblockList {
+            allow: true,
+            content: String::new(),
+        },
+    )
+    .expect("clear personal allowlist");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "www.bad.example".into(),
+        },
+    )
+    .expect("test disabled list domain");
+    let IpcResult::DomainTest(result) = result else {
+        panic!("unexpected domain test response: {result:?}")
+    };
+    assert_eq!(result.decision, "forwarded");
+
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("adblock status after list disable");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert!(!status.lists[0].enabled);
+
+    let paused_until = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 60_000;
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetAdblockPaused {
+            paused_until_unix_ms: paused_until,
+        },
+    )
+    .expect("pause adblock");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("paused adblock status");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert_eq!(status.paused_until_unix_ms, paused_until);
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetAdblockPaused {
+            paused_until_unix_ms: 0,
+        },
+    )
+    .expect("resume adblock");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetAdblockResolverOptions {
+            blocked_answer: Some("nxdomain".into()),
+            query_log_mode: Some("full".into()),
+        },
+    )
+    .expect("set resolver options");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("resolver option status");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert_eq!(status.paused_until_unix_ms, 0);
+    assert_eq!(status.blocked_answer, "Nxdomain");
+    assert_eq!(status.query_log_mode, "Full");
+
+    let ack =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::RemoveAdblockList { list_id: 42 })
+            .expect("remove list");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("adblock status after list removal");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert!(status.lists.is_empty());
 }

@@ -1646,6 +1646,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fst"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ab85b9b05e3978cc9a9cf8fea7f01b494e1a09ed3037e16ba39edc7a29eb61a"
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4982,6 +4988,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5229,6 +5245,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "slint",
+ "snm-core",
+ "snm-ipc",
  "sysinfo",
  "systemicons",
  "tray-icon",
@@ -5243,6 +5261,8 @@ dependencies = [
 name = "snm-core"
 version = "0.1.0"
 dependencies = [
+ "fst",
+ "idna",
  "ipnet",
  "serde",
 ]
@@ -5256,6 +5276,7 @@ dependencies = [
  "redb",
  "serde",
  "serde_json",
+ "signal-hook",
  "snm-core",
  "snm-dns",
  "snm-fw",
@@ -5270,7 +5291,9 @@ name = "snm-dns"
 version = "0.1.0"
 dependencies = [
  "hickory-proto",
+ "libc",
  "serde",
+ "serde_json",
  "snm-core",
 ]
 

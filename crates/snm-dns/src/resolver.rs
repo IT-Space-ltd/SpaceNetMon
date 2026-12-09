@@ -3,10 +3,10 @@ use hickory_proto::rr::rdata::{A, AAAA};
 use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
 use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -78,12 +78,14 @@ pub struct QueryLogEntry {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DnsStatistics {
+    pub statistics_day: u64,
     pub queries_total: u64,
     pub blocked_total: u64,
     pub forwarded_total: u64,
     pub upstream_errors_total: u64,
     pub dropped_overload_total: u64,
     pub recent_queries: VecDeque<QueryLogEntry>,
+    pub active_domains: HashSet<u64>,
 }
 
 impl DnsStatistics {
@@ -93,9 +95,24 @@ impl DnsStatistics {
         name: &str,
         query_type: RecordType,
         result: &str,
-        matched: Option<DomainMatch<'_>>,
+        matched: Option<DomainMatch>,
     ) {
+        let day = now_unix_ms() / 86_400_000;
+        if self.statistics_day != day {
+            let recent_queries = std::mem::take(&mut self.recent_queries);
+            *self = Self {
+                statistics_day: day,
+                recent_queries,
+                ..Self::default()
+            };
+        }
         self.queries_total += 1;
+        // Track unique name hashes independently of the displayable query log.
+        // This avoids storing another copy of the browsed names while the
+        // bound prevents unbounded memory growth on hostile/random traffic.
+        if self.active_domains.len() < 4096 {
+            self.active_domains.insert(fnv1a64(name.as_bytes()));
+        }
         match result {
             "blocked" => self.blocked_total += 1,
             "forwarded" => self.forwarded_total += 1,
@@ -115,8 +132,8 @@ impl DnsStatistics {
                 name: name.to_string(),
                 query_type: query_type.to_string(),
                 result: result.to_string(),
-                matched_pattern: matched.map(|m| m.pattern.to_string()),
-                list_id: matched.map(|m| m.list_id),
+                matched_pattern: matched.as_ref().map(|m| m.pattern.clone()),
+                list_id: matched.as_ref().map(|m| m.list_id),
             });
         }
     }
@@ -124,6 +141,15 @@ impl DnsStatistics {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 fn now_unix_ms() -> u64 {
@@ -137,6 +163,7 @@ fn now_unix_ms() -> u64 {
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     stats: Arc<Mutex<DnsStatistics>>,
+    paused_until_unix_ms: Arc<AtomicU64>,
 }
 
 impl Default for FilterRuntime {
@@ -150,6 +177,7 @@ impl FilterRuntime {
         Self {
             index: Arc::new(RwLock::new(Arc::new(index))),
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
+            paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -166,6 +194,19 @@ impl FilterRuntime {
             .read()
             .map(|guard| Arc::clone(&guard))
             .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
+    }
+
+    pub fn pause_until(&self, unix_ms: u64) {
+        self.paused_until_unix_ms.store(unix_ms, Ordering::SeqCst);
+    }
+
+    pub fn paused_until(&self) -> u64 {
+        self.paused_until_unix_ms.load(Ordering::SeqCst)
+    }
+
+    pub fn filtering_active(&self) -> bool {
+        let paused_until = self.paused_until();
+        paused_until == 0 || now_unix_ms() >= paused_until
     }
 
     pub fn stats(&self) -> DnsStatistics {
@@ -187,7 +228,7 @@ impl FilterRuntime {
         name: &str,
         query_type: RecordType,
         result: &str,
-        matched: Option<DomainMatch<'_>>,
+        matched: Option<DomainMatch>,
     ) {
         if let Ok(mut stats) = self.stats.lock() {
             stats.record_query(mode, name, query_type, result, matched);
@@ -475,38 +516,62 @@ fn process_query_packet(
         return Some(error_response(&request, ResponseCode::FormErr)?);
     };
     if name.is_empty() {
-        return forward_packet(packet, &request, runtime, config);
+        return forward_packet(packet, &request, runtime, config).map(|r| r.packet);
     }
 
     let index = runtime.index();
-    let decision = index.decide_normalized(name);
+    let decision = if runtime.filtering_active() {
+        index.decide_normalized(name)
+    } else {
+        DomainDecision::Forward
+    };
+    let blocked = matches!(decision, DomainDecision::Block(_));
     let matched = match decision {
         DomainDecision::Allow(m) => Some(m),
         DomainDecision::Block(m) => Some(m),
         DomainDecision::Forward => None,
     };
 
-    match decision {
-        DomainDecision::Block(_) => {
-            runtime.record_query(
-                config.query_log_mode,
-                name,
-                query.query_type(),
-                "blocked",
-                matched,
-            );
-            blocked_response(&request, query.clone(), config)
-                .and_then(|message| message.to_vec().ok())
-        }
-        DomainDecision::Allow(_) | DomainDecision::Forward => {
-            runtime.record_query(
-                config.query_log_mode,
-                name,
-                query.query_type(),
-                "forwarded",
-                matched,
-            );
-            forward_packet(packet, &request, runtime, config)
+    if blocked {
+        runtime.record_query(
+            config.query_log_mode,
+            name,
+            query.query_type(),
+            "blocked",
+            matched,
+        );
+        blocked_response(&request, query.clone(), config).and_then(|message| message.to_vec().ok())
+    } else {
+        {
+            let forwarded = forward_packet(packet, &request, runtime, config)?;
+            if let Some((pattern, list_id)) = forwarded.cname_match {
+                if let Ok(mut stats) = runtime.stats.lock() {
+                    stats.record_query(
+                        config.query_log_mode,
+                        name,
+                        query.query_type(),
+                        "blocked",
+                        None,
+                    );
+                    // CNAME answers are discovered only after the upstream
+                    // response. Preserve the exact target rule in the log even
+                    // though the borrowed FST match cannot leave the filter
+                    // function.
+                    if let Some(entry) = stats.recent_queries.back_mut() {
+                        entry.matched_pattern = Some(pattern);
+                        entry.list_id = Some(list_id);
+                    }
+                }
+            } else {
+                runtime.record_query(
+                    config.query_log_mode,
+                    name,
+                    query.query_type(),
+                    "forwarded",
+                    matched,
+                );
+            }
+            Some(forwarded.packet)
         }
     }
 }
@@ -568,31 +633,76 @@ fn blocked_response(
     Some(response)
 }
 
+struct ForwardedPacket {
+    packet: Vec<u8>,
+    cname_match: Option<(String, u32)>,
+}
+
 fn forward_packet(
     packet: &[u8],
     request: &Message,
     runtime: &FilterRuntime,
     config: &DnsResolverConfig,
-) -> Option<Vec<u8>> {
+) -> Option<ForwardedPacket> {
     match forward_udp_upstream(
         packet,
         &config.upstreams,
         Duration::from_millis(config.upstream_timeout_ms as u64),
     ) {
         Ok(response_packet) => {
-            if let Some(blocked) =
+            if let Some((blocked, pattern, list_id)) =
                 cname_filtered_response(&response_packet, request, runtime, config)
             {
-                return blocked.to_vec().ok();
+                return blocked.to_vec().ok().map(|packet| ForwardedPacket {
+                    packet,
+                    cname_match: Some((pattern, list_id)),
+                });
             }
-            Some(response_packet)
+            Some(ForwardedPacket {
+                packet: response_packet,
+                cname_match: None,
+            })
         }
         Err(e) => {
             runtime.record_upstream_error();
             eprintln!("snm-dns: upstream forwarding failed: {e}");
-            error_response(request, ResponseCode::ServFail)
+            error_response(request, ResponseCode::ServFail).map(|packet| ForwardedPacket {
+                packet,
+                cname_match: None,
+            })
         }
     }
+}
+
+fn forward_tcp_upstream(
+    packet: &[u8],
+    upstream: &SocketAddr,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    if packet.len() > u16::MAX as usize {
+        return Err("DNS TCP query exceeds the protocol length limit".into());
+    }
+    let mut stream = TcpStream::connect_timeout(upstream, timeout).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .and_then(|_| stream.set_write_timeout(Some(timeout)))
+        .map_err(|e| e.to_string())?;
+    let len = (packet.len() as u16).to_be_bytes();
+    stream
+        .write_all(&len)
+        .and_then(|_| stream.write_all(packet))
+        .map_err(|e| e.to_string())?;
+    let mut len_buf = [0u8; 2];
+    stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
+    let len = u16::from_be_bytes(len_buf) as usize;
+    if len == 0 {
+        return Err("upstream returned an empty TCP DNS response".into());
+    }
+    let mut response = vec![0u8; len];
+    stream
+        .read_exact(&mut response)
+        .map_err(|e| e.to_string())?;
+    Ok(response)
 }
 
 fn forward_udp_upstream(
@@ -615,6 +725,13 @@ fn forward_udp_upstream(
             let mut buf = vec![0u8; MAX_UDP_PACKET.max(65535)];
             let (len, _) = socket.recv_from(&mut buf)?;
             buf.truncate(len);
+            if Message::from_vec(&buf)
+                .map(|message| message.truncated())
+                .unwrap_or(false)
+            {
+                return forward_tcp_upstream(packet, upstream, timeout)
+                    .map_err(std::io::Error::other);
+            }
             Ok(buf)
         })();
         match result {
@@ -630,11 +747,11 @@ fn cname_filtered_response(
     request: &Message,
     runtime: &FilterRuntime,
     config: &DnsResolverConfig,
-) -> Option<Message> {
+) -> Option<(Message, String, u32)> {
     let response = Message::from_vec(response_packet).ok()?;
     let query = request.queries().first()?.clone();
     let index = runtime.index();
-    let mut cname_blocked = false;
+    let mut cname_match = None;
     for record in response.answers() {
         let target = match record.data() {
             RData::CNAME(cname) => Some(&cname.0),
@@ -644,15 +761,17 @@ fn cname_filtered_response(
         if let Some(target) = target {
             let mut buf = [0u8; 254];
             if let Some(name) = normalized_name_into(target, &mut buf) {
-                if index.decide_normalized(name).is_blocked() {
-                    cname_blocked = true;
+                if runtime.filtering_active()
+                    && let DomainDecision::Block(matched) = index.decide_normalized(name)
+                {
+                    cname_match = Some((matched.pattern.to_string(), matched.list_id));
                     break;
                 }
             }
         }
     }
-    if cname_blocked {
-        blocked_response(request, query, config)
+    if let Some((pattern, list_id)) = cname_match {
+        blocked_response(request, query, config).map(|message| (message, pattern, list_id))
     } else {
         None
     }

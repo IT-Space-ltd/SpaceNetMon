@@ -24,6 +24,7 @@ Type=simple
 ExecStart=/usr/local/sbin/spacenetmond run
 Restart=on-failure
 RestartSec=2
+ExecStopPost=/usr/local/sbin/spacenetmond disable-all
 StateDirectory=spacenetmon
 StateDirectoryMode=0700
 NoNewPrivileges=false

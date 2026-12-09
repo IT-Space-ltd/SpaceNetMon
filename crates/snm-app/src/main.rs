@@ -1,3 +1,4 @@
+mod adblock_client;
 mod capture;
 mod catalog;
 mod chart;
@@ -39,12 +40,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
-    AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow,
-    FavoriteRow, NetworkRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow,
-    TrayMenu, TrayPanel,
+    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
+    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow,
+    SecurityHistoryRow, SecurityMatchRow, SimpleRow, TrayMenu, TrayPanel,
 };
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
+static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
 
 struct RecommendedFeed {
     name: &'static str,
@@ -109,6 +112,386 @@ const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[
         bundled: None,
     },
 ];
+
+struct AdblockDefaultFeed {
+    list_id: u32,
+    name: &'static str,
+    license: &'static str,
+    url: &'static str,
+}
+
+const ADBLOCK_DEFAULT_FEEDS: &[AdblockDefaultFeed] = &[
+    AdblockDefaultFeed {
+        list_id: 1,
+        name: "StevenBlack unified hosts",
+        license: "MIT",
+        url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+    },
+    AdblockDefaultFeed {
+        list_id: 2,
+        name: "Phishing.Database active domains",
+        license: "MIT",
+        url: "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+    },
+];
+
+enum AdblockUiMessage {
+    Status(Result<snm_core::AdblockStatus, String>),
+    Test(Result<snm_core::DomainTestResult, String>),
+    PersonalImported(bool, String),
+    Notice(String),
+    UpdatesFinished(bool),
+}
+
+fn stable_adblock_list_id(url: &str) -> u32 {
+    // FNV-1a; stable across releases so refreshing the same URL replaces the
+    // same user-imported list.
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in url.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    // Keep user imports outside the small built-in ID range.
+    1000 + (hash % 2_000_000_000) as u32
+}
+
+fn adblock_http_cache_key(url: &str, kind: &str) -> String {
+    format!("adblock_http_{kind}:{url}")
+}
+
+/// Download a list with a hard byte/time cap. `Ok(None)` means the remote
+/// server confirmed the unchanged copy with HTTP 304; callers keep the
+/// existing daemon-side version in that case.
+fn download_text_capped(url: &str, db: &Db) -> Result<Option<String>, String> {
+    use std::io::Read;
+    const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
+    let mut request = ureq::get(url).timeout(Duration::from_secs(45));
+    let etag_key = adblock_http_cache_key(url, "etag");
+    let modified_key = adblock_http_cache_key(url, "last_modified");
+    let etag = db.get_setting(&etag_key, "");
+    let last_modified = db.get_setting(&modified_key, "");
+    if !etag.is_empty() {
+        request = request.set("If-None-Match", &etag);
+    }
+    if !last_modified.is_empty() {
+        request = request.set("If-Modified-Since", &last_modified);
+    }
+    let response = match request.call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(304, _)) => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let new_etag = response.header("ETag").map(str::to_string);
+    let new_modified = response.header("Last-Modified").map(str::to_string);
+    let mut body = String::new();
+    response
+        .into_reader()
+        .take(MAX_LIST_BYTES + 1)
+        .read_to_string(&mut body)
+        .map_err(|e| e.to_string())?;
+    if body.len() as u64 > MAX_LIST_BYTES {
+        return Err("list exceeds the 50 MiB safety limit".into());
+    }
+    if let Some(value) = new_etag.filter(|value| !value.is_empty()) {
+        db.set_setting(&etag_key, &value);
+    }
+    if let Some(value) = new_modified.filter(|value| !value.is_empty()) {
+        db.set_setting(&modified_key, &value);
+    }
+    Ok(Some(body))
+}
+
+fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
+    std::thread::spawn(move || {
+        loop {
+            let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
+    let status = adblock_client::status()?;
+    struct Job {
+        list_id: u32,
+        name: String,
+        license: String,
+        url: String,
+    }
+    let mut jobs = Vec::new();
+    for feed in ADBLOCK_DEFAULT_FEEDS {
+        if !status.lists.iter().any(|list| list.list_id == feed.list_id) {
+            jobs.push(Job {
+                list_id: feed.list_id,
+                name: feed.name.into(),
+                license: feed.license.into(),
+                url: feed.url.into(),
+            });
+        }
+    }
+    for list in status.lists {
+        if let Some(url) = list.url {
+            jobs.push(Job {
+                list_id: list.list_id,
+                name: list.name,
+                license: list.license,
+                url,
+            });
+        }
+    }
+    if jobs.is_empty() {
+        return Ok("No remote adblock lists are configured".into());
+    }
+    let mut updated = 0usize;
+    let mut unchanged = 0usize;
+    let mut errors = Vec::new();
+    for job in jobs {
+        let result = download_text_capped(&job.url, db).and_then(|content| {
+            let Some(content) = content else {
+                return Ok(false);
+            };
+            adblock_client::replace_list(
+                job.list_id,
+                &job.name,
+                &job.license,
+                Some(job.url.clone()),
+                content,
+            )?;
+            Ok(true)
+        });
+        match result {
+            Ok(true) => updated += 1,
+            Ok(false) => unchanged += 1,
+            Err(e) => errors.push(format!("{}: {e}", job.name)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(format!(
+            "Updated {updated} adblock lists; {unchanged} unchanged"
+        ))
+    } else if updated > 0 {
+        Ok(format!(
+            "Updated {updated} adblock lists; {}",
+            errors.join("; ")
+        ))
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn start_adblock_list_updates(
+    tx: crossbeam_channel::Sender<AdblockUiMessage>,
+    db: Arc<Db>,
+) -> bool {
+    if ADBLOCK_UPDATE_RUNNING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    std::thread::spawn(move || {
+        let (succeeded, message) = match update_all_adblock_lists(&db) {
+            Ok(message) => (true, message),
+            Err(e) => (false, format!("Adblock list update failed: {e}")),
+        };
+        let _ = tx.send(AdblockUiMessage::Notice(message));
+        let _ = tx.send(AdblockUiMessage::UpdatesFinished(succeeded));
+        let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+        ADBLOCK_UPDATE_RUNNING.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+fn maybe_schedule_adblock_updates(db: &Arc<Db>, tx: &crossbeam_channel::Sender<AdblockUiMessage>) {
+    let index = db
+        .get_setting("adblock_update_index", "1")
+        .parse::<i32>()
+        .unwrap_or(1);
+    let interval = match index {
+        1 => 24 * 60 * 60,
+        2 => 7 * 24 * 60 * 60,
+        _ => return,
+    };
+    let now = now_unix();
+    let last = db
+        .get_setting("last_adblock_update", "0")
+        .parse::<i64>()
+        .unwrap_or(0);
+    if now.saturating_sub(last) < interval {
+        return;
+    }
+    // Spread update requests without coordinating with any remote service. The
+    // first run uses a short delay; later daily/weekly runs use up to thirty
+    // minutes, as required for feed operators.
+    let maximum_jitter = if last == 0 { 120 } else { 30 * 60 };
+    let not_before = db
+        .get_setting("next_adblock_update", "0")
+        .parse::<i64>()
+        .unwrap_or(0);
+    if not_before == 0 {
+        let jitter = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos()
+            % (maximum_jitter as u32 + 1)) as i64;
+        db.set_setting("next_adblock_update", &(now + jitter).to_string());
+        return;
+    }
+    if now < not_before {
+        return;
+    }
+    start_adblock_list_updates(tx.clone(), Arc::clone(db));
+}
+
+fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_personal: bool) {
+    if let Ok(mut cached) = LAST_ADBLOCK_STATUS.lock() {
+        *cached = Some(status.clone());
+    }
+    app.set_adblock_enabled(status.enabled);
+    app.set_adblock_running(status.resolver_running);
+    app.set_adblock_paused(status.paused_until_unix_ms != 0);
+    app.set_adblock_error_text(status.last_error.clone().unwrap_or_default().into());
+    let blocked_percent = if status.stats.queries_total > 0 {
+        (status.stats.blocked_total as f64 * 100.0) / status.stats.queries_total as f64
+    } else {
+        0.0
+    };
+    app.set_adblock_status_text(
+        format!(
+            "{} · {} domain + {} network rules",
+            if status.paused_until_unix_ms != 0 {
+                "paused"
+            } else if status.resolver_running {
+                "active"
+            } else {
+                "stopped"
+            },
+            status.domain_rule_count,
+            status.network_rule_count,
+        )
+        .into(),
+    );
+    app.set_adblock_queries_text(status.stats.queries_total.to_string().into());
+    app.set_adblock_blocked_text(status.stats.blocked_total.to_string().into());
+    app.set_adblock_percent_text(format!("{blocked_percent:.1}%").into());
+    app.set_adblock_rules_text(
+        format!(
+            "{} domain + {} network",
+            status.domain_rule_count, status.network_rule_count
+        )
+        .into(),
+    );
+    app.set_adblock_listen_text(status.bound_addresses.join(", ").into());
+    app.set_adblock_active_domains_text(status.stats.active_unique_domains.to_string().into());
+    let mut blocked_counts = HashMap::<&str, u32>::new();
+    for query in &status.recent_queries {
+        if query.result == "blocked" {
+            *blocked_counts.entry(query.name.as_str()).or_insert(0) += 1;
+        }
+    }
+    let mut top_blocked = blocked_counts.into_iter().collect::<Vec<_>>();
+    top_blocked.sort_by(|(name_a, count_a), (name_b, count_b)| {
+        count_b.cmp(count_a).then_with(|| name_a.cmp(name_b))
+    });
+    app.set_adblock_top_blocked_text(if top_blocked.is_empty() {
+        "none".into()
+    } else {
+        top_blocked
+            .iter()
+            .take(2)
+            .map(|(name, count)| format!("{name} ×{count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into()
+    });
+    let last_update = status
+        .lists
+        .iter()
+        .map(|list| list.updated_unix_ms)
+        .max()
+        .unwrap_or(0);
+    app.set_adblock_last_update_text(
+        if last_update == 0 {
+            "never".into()
+        } else {
+            format_unix_time((last_update / 1000) as i64)
+        }
+        .into(),
+    );
+    app.set_adblock_block_answer_index(if status.blocked_answer == "Nxdomain" {
+        1
+    } else {
+        0
+    });
+    app.set_adblock_query_log_index(match status.query_log_mode.as_str() {
+        "Full" => 0,
+        "Off" => 2,
+        _ => 1,
+    });
+    if load_personal {
+        app.set_adblock_allow_text(status.personal_allow_content.clone().into());
+        app.set_adblock_block_text(status.personal_block_content.clone().into());
+    }
+
+    let lists = status
+        .lists
+        .iter()
+        .map(|list| AdblockListRow {
+            list_id: list.list_id as i32,
+            name: list.name.clone().into(),
+            url: list.url.clone().unwrap_or_else(|| "built in".into()).into(),
+            category: if list.category.is_empty() {
+                "Custom".into()
+            } else {
+                list.category.clone().into()
+            },
+            license: list.license.clone().into(),
+            rules: (list.domain_rules + list.network_rules).to_string().into(),
+            unsupported: list.unsupported_lines.to_string().into(),
+            updated: {
+                let updated = format_unix_time((list.updated_unix_ms / 1000) as i64);
+                let age_ms =
+                    ((now_unix().max(0) as u64) * 1000).saturating_sub(list.updated_unix_ms);
+                if age_ms > 30 * 86_400_000 {
+                    format!("{updated} · stale").into()
+                } else {
+                    updated.into()
+                }
+            },
+            enabled: list.enabled,
+        })
+        .collect::<Vec<_>>();
+    app.set_adblock_list_rows(ModelRc::new(VecModel::from(lists)));
+
+    let filter = app.get_adblock_query_filter().trim().to_lowercase();
+    let queries = status
+        .recent_queries
+        .iter()
+        .rev()
+        .filter(|query| {
+            filter.is_empty()
+                || query.name.to_lowercase().contains(&filter)
+                || query.query_type.to_lowercase().contains(&filter)
+                || query.result.to_lowercase().contains(&filter)
+                || query
+                    .matched_pattern
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&filter)
+        })
+        .map(|query| AdblockQueryRow {
+            time: format_unix_time((query.time_unix_ms / 1000) as i64).into(),
+            name: query.name.clone().into(),
+            query_type: query.query_type.clone().into(),
+            result: query.result.clone().into(),
+            pattern: query
+                .matched_pattern
+                .clone()
+                .or_else(|| query.list_id.map(|id| format!("list {id}")))
+                .unwrap_or_else(|| "—".into())
+                .into(),
+        })
+        .collect::<Vec<_>>();
+    app.set_adblock_query_rows(ModelRc::new(VecModel::from(queries)));
+}
 
 pub struct ControlState {
     pub paused: AtomicBool,
@@ -306,6 +689,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
     let (snapshot_tx, snapshot_rx) = unbounded::<Snapshot>();
     let (security_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
+    let (adblock_tx, adblock_rx) = unbounded::<AdblockUiMessage>();
+    start_adblock_status_worker(adblock_tx.clone());
     let (geo_tx, geo_rx) = unbounded::<Result<String, String>>();
     std::thread::spawn({
         let db = Arc::clone(&db);
@@ -465,6 +850,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         apply(&app, value);
     }
     app.invoke_apply_theme();
+    app.set_adblock_update_index(
+        db.get_setting("adblock_update_index", "1")
+            .parse::<i32>()
+            .unwrap_or(1)
+            .clamp(0, 2),
+    );
 
     if let (Ok(width), Ok(height)) = (
         db.get_setting("window_width", "0").parse::<f32>(),
@@ -1782,7 +2173,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    app.on_test_alert_sound({ move || play_alert_sound() });
+    app.on_test_alert_sound(move || play_alert_sound());
 
     app.on_tray_backend_selected({
         let db = Arc::clone(&db);
@@ -2143,6 +2534,508 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_adblock_refresh({
+        let tx = adblock_tx.clone();
+        move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_toggled({
+        let tx = adblock_tx.clone();
+        move |enabled| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_enabled(enabled) {
+                    Ok(()) => format!(
+                        "Adblock resolver {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
+                    Err(e) => format!("Could not change adblock state: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_test_requested({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let domain = app.get_adblock_test_text().trim().to_string();
+            if domain.is_empty() {
+                return;
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(AdblockUiMessage::Test(adblock_client::test_domain(domain)));
+            });
+        }
+    });
+
+    app.on_adblock_save_personal({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move |allow| {
+            let Some(app) = weak.upgrade() else { return };
+            let content = if allow {
+                app.get_adblock_allow_text().to_string()
+            } else {
+                app.get_adblock_block_text().to_string()
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_personal_list(allow, content) {
+                    Ok(()) => format!(
+                        "Saved personal adblock {}list",
+                        if allow { "allow" } else { "block" }
+                    ),
+                    Err(e) => format!("Could not save personal adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_export_personal({
+        let weak = app.as_weak();
+        move |allow| {
+            let Some(app) = weak.upgrade() else { return };
+            let content = if allow {
+                app.get_adblock_allow_text().to_string()
+            } else {
+                app.get_adblock_block_text().to_string()
+            };
+            let default_name = if allow {
+                "spacenetmon-adblock-allowlist.txt"
+            } else {
+                "spacenetmon-adblock-blocklist.txt"
+            };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Text list", &["txt"])
+                .set_file_name(default_name)
+                .save_file()
+            else {
+                return;
+            };
+            let message = match std::fs::write(&path, content) {
+                Ok(()) => format!("Exported personal adblock list to {}", path.display()),
+                Err(e) => format!("Could not export personal adblock list: {e}"),
+            };
+            app.set_status_text(message.into());
+        }
+    });
+
+    app.on_adblock_import_personal({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move |allow| {
+            let Some(_app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Adblock list", &["txt", "hosts", "list"])
+                .pick_file()
+            else {
+                return;
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = (|| -> Result<String, String> {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                    if bytes.len() > 2 * 1024 * 1024 {
+                        return Err("personal lists are limited to 2 MiB".into());
+                    }
+                    let content = String::from_utf8(bytes)
+                        .map_err(|_| "personal list is not valid UTF-8 text".to_string())?;
+                    adblock_client::set_personal_list(allow, content.clone())?;
+                    let _ = tx.send(AdblockUiMessage::PersonalImported(allow, content));
+                    Ok(format!(
+                        "Imported personal adblock {}list from {}",
+                        if allow { "allow" } else { "block" },
+                        path.display()
+                    ))
+                })();
+                let message = match message {
+                    Ok(message) => message,
+                    Err(e) => format!("Could not import personal adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_download_defaults({
+        let tx = adblock_tx.clone();
+        let db = Arc::clone(&db);
+        move || {
+            let db = Arc::clone(&db);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut messages = Vec::new();
+                for feed in ADBLOCK_DEFAULT_FEEDS {
+                    let result = download_text_capped(feed.url, &db).and_then(|content| {
+                        let Some(content) = content else {
+                            return Ok(false);
+                        };
+                        adblock_client::replace_list(
+                            feed.list_id,
+                            feed.name,
+                            feed.license,
+                            Some(feed.url.into()),
+                            content,
+                        )?;
+                        Ok(true)
+                    });
+                    messages.push(match result {
+                        Ok(true) => format!("updated {}", feed.name),
+                        Ok(false) => format!("{} unchanged", feed.name),
+                        Err(e) => format!("{} failed: {e}", feed.name),
+                    });
+                }
+                let _ = tx.send(AdblockUiMessage::Notice(format!(
+                    "Adblock list update: {}",
+                    messages.join("; ")
+                )));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_update_all({
+        let tx = adblock_tx.clone();
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_status_text("Adblock list update started".into());
+            }
+            if !start_adblock_list_updates(tx.clone(), Arc::clone(&db)) {
+                let _ = tx.send(AdblockUiMessage::Notice(
+                    "An adblock list update is already running".into(),
+                ));
+            }
+        }
+    });
+
+    app.on_adblock_import_url({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let db = Arc::clone(&db);
+            let Some(app) = weak.upgrade() else { return };
+            let url = app.get_adblock_url_text().trim().to_string();
+            if !url.starts_with("https://") {
+                let _ = tx.send(AdblockUiMessage::Notice(
+                    "Adblock list URLs must use HTTPS".into(),
+                ));
+                return;
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let id = stable_adblock_list_id(&url);
+                let name = url
+                    .trim_start_matches("https://")
+                    .split('/')
+                    .next()
+                    .unwrap_or("custom list")
+                    .to_string();
+                let message = match download_text_capped(&url, &db).and_then(|content| {
+                    let content = content
+                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                    adblock_client::replace_list(
+                        id,
+                        &name,
+                        "user supplied",
+                        Some(url.clone()),
+                        content,
+                    )
+                }) {
+                    Ok(()) => format!("Updated adblock list from {name}"),
+                    Err(e) => format!("Could not import adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_import_file({
+        let tx = adblock_tx.clone();
+        move || {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Adblock list", &["txt", "hosts", "list"])
+                .pick_file()
+            else {
+                return;
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = (|| -> Result<String, String> {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                    if bytes.len() > 50 * 1024 * 1024 {
+                        return Err("list exceeds the 50 MiB safety limit".into());
+                    }
+                    let content = String::from_utf8(bytes)
+                        .map_err(|_| "list is not valid UTF-8 text".to_string())?;
+                    let name = path
+                        .file_stem()
+                        .and_then(|name| name.to_str())
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or("imported-list")
+                        .to_string();
+                    let source = format!("file://{}", path.display());
+                    let list_id = stable_adblock_list_id(&source);
+                    adblock_client::replace_list(list_id, &name, "user supplied", None, content)?;
+                    Ok(format!("Imported adblock list {name}"))
+                })();
+                let message = match message {
+                    Ok(message) => message,
+                    Err(e) => format!("Could not import adblock file: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_remove_list({
+        let tx = adblock_tx.clone();
+        move |list_id| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::remove_list(list_id as u32) {
+                    Ok(()) => format!("Removed adblock list {list_id}"),
+                    Err(e) => format!("Could not remove adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_list_toggled({
+        let tx = adblock_tx.clone();
+        move |list_id, enabled| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_list_enabled(list_id as u32, enabled) {
+                    Ok(()) => format!(
+                        "Adblock list {list_id} {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
+                    Err(e) => format!("Could not change adblock list state: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_update_list({
+        let tx = adblock_tx.clone();
+        let db = Arc::clone(&db);
+        move |list_id| {
+            let db = Arc::clone(&db);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let list_id = list_id as u32;
+                let message: Result<String, String> = (|| {
+                    let status = adblock_client::status()?;
+                    let list = status
+                        .lists
+                        .iter()
+                        .find(|list| list.list_id == list_id)
+                        .cloned()
+                        .ok_or_else(|| format!("list {list_id} is not installed"))?;
+                    let url = list
+                        .url
+                        .clone()
+                        .ok_or_else(|| format!("{} has no remote URL", list.name))?;
+                    let Some(content) = download_text_capped(&url, &db)? else {
+                        return Ok(format!("{} is unchanged", list.name));
+                    };
+                    adblock_client::replace_list(
+                        list_id,
+                        &list.name,
+                        &list.license,
+                        Some(url),
+                        content,
+                    )?;
+                    Ok(format!("Updated adblock list {}", list.name))
+                })();
+                let message = match message {
+                    Ok(message) => message,
+                    Err(e) => format!("Could not update adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_pause_selected({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move |index| {
+            if let Some(app) = weak.upgrade() {
+                app.set_adblock_pause_index(0);
+            }
+            let until = match index {
+                1 => {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64
+                        + 5 * 60_000
+                }
+                2 => {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64
+                        + 30 * 60_000
+                }
+                3 => u64::MAX,
+                99 => 0,
+                _ => return,
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_paused_until(until) {
+                    Ok(()) if until == 0 => "Adblock filtering resumed".into(),
+                    Ok(()) => {
+                        "Adblock filtering paused; DNS continues through the local resolver".into()
+                    }
+                    Err(e) => format!("Could not change adblock pause state: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_query_filter_edited({
+        let weak = app.as_weak();
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_adblock_query_filter(text.into());
+            let status = LAST_ADBLOCK_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone());
+            if let Some(status) = status {
+                apply_adblock_status(&app, &status, false);
+            }
+        }
+    });
+
+    app.on_adblock_copy_selected({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let domain = app.get_adblock_selected_domain().to_string();
+            if copy_text_to_clipboard(&domain) {
+                app.set_status_text("Copied adblock domain".into());
+            } else {
+                app.set_status_text("Clipboard unavailable".into());
+            }
+        }
+    });
+
+    app.on_adblock_add_selected_rule({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move |allow| {
+            let Some(app) = weak.upgrade() else { return };
+            let domain = app.get_adblock_selected_domain().trim().to_string();
+            if domain.is_empty() {
+                return;
+            }
+            app.set_adblock_selected_domain("".into());
+            let mut content = if allow {
+                app.get_adblock_allow_text().to_string()
+            } else {
+                app.get_adblock_block_text().to_string()
+            };
+            if !content.lines().any(|line| line.trim() == domain) {
+                if !content.trim().is_empty() && !content.ends_with('\n') {
+                    content.push('\n');
+                }
+                content.push_str(&domain);
+                content.push('\n');
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_personal_list(allow, content) {
+                    Ok(()) => format!(
+                        "Added {domain} to the personal adblock {}list",
+                        if allow { "allow" } else { "block" }
+                    ),
+                    Err(e) => format!("Could not update the personal adblock list: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_update_selected({
+        let db = Arc::clone(&db);
+        move |index| {
+            db.set_setting("adblock_update_index", &index.to_string());
+        }
+    });
+
+    app.on_adblock_block_answer_selected({
+        let tx = adblock_tx.clone();
+        move |index| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let value = if index == 1 {
+                    "nxdomain"
+                } else {
+                    "zero_address"
+                };
+                let message = match adblock_client::set_resolver_options(Some(value.into()), None) {
+                    Ok(()) => "Updated blocked-answer mode".into(),
+                    Err(e) => format!("Could not update blocked-answer mode: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_query_log_selected({
+        let tx = adblock_tx.clone();
+        move |index| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let value = match index {
+                    0 => "full",
+                    2 => "off",
+                    _ => "blocked_only",
+                };
+                let message = match adblock_client::set_resolver_options(None, Some(value.into())) {
+                    Ok(()) => "Updated adblock query logging".into(),
+                    Err(e) => format!("Could not update query logging: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    let mut adblock_personal_loaded = false;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
         let state = Rc::clone(&state);
@@ -2175,6 +3068,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 start_blacklist_updates(sources, &security_tx);
             }
             maybe_schedule_blacklist_updates(&db, &security_tx);
+            maybe_schedule_adblock_updates(&db, &adblock_tx);
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
                 geo_results.push(result);
@@ -2208,6 +3102,59 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.log_event("security", &message);
                 }
                 render(&app, &mut state, &db, &tray, &panel);
+            }
+            let mut adblock_messages = Vec::new();
+            while let Ok(message) = adblock_rx.try_recv() {
+                adblock_messages.push(message);
+            }
+            for message in adblock_messages {
+                match message {
+                    AdblockUiMessage::Status(Ok(status)) => {
+                        let load_personal = !adblock_personal_loaded;
+                        apply_adblock_status(&app, &status, load_personal);
+                        adblock_personal_loaded = true;
+                        app.set_status_text("Adblock daemon status updated".into());
+                    }
+                    AdblockUiMessage::Status(Err(e)) => {
+                        app.set_adblock_status_text("Daemon unavailable".into());
+                        app.set_adblock_error_text(e.clone().into());
+                        app.set_adblock_running(false);
+                    }
+                    AdblockUiMessage::Test(Ok(result)) => {
+                        let detail = match (result.matched_pattern, result.list_id) {
+                            (Some(pattern), Some(list)) => {
+                                format!("{} — matched {pattern} in list {list}", result.decision)
+                            }
+                            _ => result.decision.clone(),
+                        };
+                        app.set_adblock_test_result(detail.into());
+                    }
+                    AdblockUiMessage::Test(Err(e)) => {
+                        app.set_adblock_test_result(format!("test failed: {e}").into());
+                    }
+                    AdblockUiMessage::PersonalImported(allow, content) => {
+                        if allow {
+                            app.set_adblock_allow_text(content.into());
+                        } else {
+                            app.set_adblock_block_text(content.into());
+                        }
+                    }
+                    AdblockUiMessage::Notice(message) => {
+                        db.log_event("adblock", &message);
+                        app.set_status_text(message.into());
+                    }
+                    AdblockUiMessage::UpdatesFinished(succeeded) => {
+                        if succeeded {
+                            db.set_setting("last_adblock_update", &now_unix().to_string());
+                            db.set_setting("next_adblock_update", "0");
+                        } else {
+                            db.set_setting(
+                                "next_adblock_update",
+                                &(now_unix() + 15 * 60).to_string(),
+                            );
+                        }
+                    }
+                }
             }
             let mut latest = None;
             while let Ok(snapshot) = snapshot_rx.try_recv() {

@@ -1,4 +1,5 @@
 pub mod resolver;
+pub mod system;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,10 +32,10 @@ impl Default for DnsFilterConfig {
     }
 }
 
-/// Phase 1 does not alter system DNS. Later resolver cleanup belongs here and
-/// must remain idempotent so recovery can run even after a partial failure.
+/// Restore DNS configuration owned by Space Net Monitor. This is deliberately
+/// idempotent so recovery can run even after a partial failure or daemon crash.
 pub fn remove_owned_dns_configuration() -> Result<Vec<String>, String> {
-    Ok(Vec::new())
+    system::remove_owned_dns_configuration_detailed()
 }
 
 #[cfg(test)]
@@ -43,7 +44,10 @@ mod tests {
 
     #[test]
     fn recovery_is_idempotent() {
-        remove_owned_dns_configuration().unwrap();
-        remove_owned_dns_configuration().unwrap();
+        let dir = std::env::temp_dir().join(format!("snm-dns-lib-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        system::restore_owned_dns_configuration_in_state_dir(&dir).unwrap();
+        system::restore_owned_dns_configuration_in_state_dir(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -315,6 +315,25 @@ pub fn replace_adblock_list(list_id: u32, metadata_json: &str, content: &str) ->
         .map_err(|e| io_db_error("cannot commit adblock list", e))
 }
 
+pub fn update_adblock_list_metadata(list_id: u32, metadata_json: &str) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+    {
+        let mut meta = txn
+            .open_table(ADBLOCK_LIST_META)
+            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+        meta.insert(list_id, metadata_json)
+            .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+    }
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit adblock metadata", e))
+}
+
 pub fn remove_adblock_list(list_id: u32) -> io::Result<()> {
     let _serialization = DB_OPERATION_LOCK
         .lock()

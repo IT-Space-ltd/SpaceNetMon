@@ -19,6 +19,32 @@ pub fn run_server() -> io::Result<()> {
 
 pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result<()> {
     let state = Arc::new(Mutex::new(DaemonState::load()));
+    {
+        let state = Arc::clone(&state);
+        let shutdown = shutdown.clone();
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(30));
+                if shutdown
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
+                {
+                    break;
+                }
+                if let Ok(mut guard) = state.lock() {
+                    guard.adblock.ensure_system_dns();
+                }
+            }
+        });
+    }
+    if let Some(flag) = shutdown.clone() {
+        thread::spawn(move || {
+            while !flag.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            wake_listener();
+        });
+    }
     let name = endpoint_name()?;
     if !name.is_namespaced() {
         #[cfg(unix)]
@@ -62,11 +88,22 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
             Err(e) => eprintln!("spacenetmond: IPC accept failed: {e}"),
         }
     }
+    if let Ok(mut guard) = state.lock() {
+        guard.adblock.shutdown();
+    }
     Ok(())
 }
 
 /// Wake a blocking accept loop after setting its shutdown flag. The connection
 /// is deliberately empty; the accept loop checks the flag before accepting again.
+#[cfg(unix)]
+pub fn wake_listener() {
+    use interprocess::local_socket::{ConnectOptions, Stream};
+    if let Ok(name) = endpoint_name() {
+        let _ = ConnectOptions::new().name(name).connect_sync_as::<Stream>();
+    }
+}
+
 #[cfg(windows)]
 pub fn wake_listener() {
     use interprocess::local_socket::{ConnectOptions, Stream};
@@ -326,6 +363,37 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::SetAdblockListEnabled { list_id, enabled } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_list_enabled(list_id, enabled, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_list_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetAdblockResolverOptions {
+            blocked_answer,
+            query_log_mode,
+        } => match state.lock() {
+            Ok(mut guard) => {
+                match guard
+                    .adblock
+                    .set_resolver_options(blocked_answer, query_log_mode, actor)
+                {
+                    Ok(()) => IpcResult::Ack,
+                    Err(e) => error_result("adblock_config_failed", e),
+                }
+            }
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetAdblockPaused {
+            paused_until_unix_ms,
+        } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_paused_until(paused_until_unix_ms, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_pause_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetPersonalAdblockList { allow, content } => match state.lock() {
             Ok(mut guard) => match guard.adblock.set_personal_list(allow, content, actor) {
                 Ok(()) => IpcResult::Ack,
@@ -360,6 +428,9 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             IpcResult::DisableReport(Box::new(report))
         }
         IpcCommand::Shutdown => {
+            if let Ok(mut guard) = state.lock() {
+                guard.adblock.shutdown();
+            }
             thread::spawn(|| {
                 thread::sleep(Duration::from_millis(100));
                 std::process::exit(0);

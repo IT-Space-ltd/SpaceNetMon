@@ -6,7 +6,7 @@ use snm_core::{
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
 pub const SOCKET_BASENAME: &str = "spacenetmon-daemon";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +35,17 @@ pub enum IpcCommand {
     },
     RemoveAdblockList {
         list_id: u32,
+    },
+    SetAdblockListEnabled {
+        list_id: u32,
+        enabled: bool,
+    },
+    SetAdblockResolverOptions {
+        blocked_answer: Option<String>,
+        query_log_mode: Option<String>,
+    },
+    SetAdblockPaused {
+        paused_until_unix_ms: u64,
     },
     SetPersonalAdblockList {
         allow: bool,

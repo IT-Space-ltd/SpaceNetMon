@@ -1,6 +1,6 @@
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView } from "std-widgets.slint";
+    import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 
     export struct ConnRow {
         key: string,
@@ -143,6 +143,26 @@ slint::slint! {
     export struct SecurityHistoryRow {
         time: string,
         text: string,
+    }
+
+    export struct AdblockQueryRow {
+        time: string,
+        name: string,
+        query-type: string,
+        result: string,
+        pattern: string,
+    }
+
+    export struct AdblockListRow {
+        list-id: int,
+        name: string,
+        url: string,
+        category: string,
+        license: string,
+        rules: string,
+        unsupported: string,
+        updated: string,
+        enabled: bool,
     }
 
     component RowText inherits Text {
@@ -853,6 +873,32 @@ slint::slint! {
         in-out property <[SecurityMatchRow]> security_match_rows: [];
         in-out property <[SecurityFeedRow]> security_feed_rows: [];
         in-out property <[SecurityHistoryRow]> security_history_rows: [];
+        in-out property <[AdblockQueryRow]> adblock_query_rows: [];
+        in-out property <[AdblockListRow]> adblock_list_rows: [];
+        in-out property <bool> adblock_enabled: false;
+        in-out property <bool> adblock_running: false;
+        in-out property <bool> adblock_paused: false;
+        in-out property <int> adblock_pause_index: 0;
+        in-out property <string> adblock_status_text: "Daemon not connected";
+        in-out property <string> adblock_queries_text: "0";
+        in-out property <string> adblock_blocked_text: "0";
+        in-out property <string> adblock_percent_text: "0%";
+        in-out property <string> adblock_rules_text: "0 rules";
+        in-out property <string> adblock_active_domains_text: "0";
+        in-out property <string> adblock_top_blocked_text: "none";
+        in-out property <string> adblock_last_update_text: "never";
+        in-out property <string> adblock_listen_text: "127.0.0.1:53";
+        in-out property <string> adblock_error_text: "";
+        in-out property <string> adblock_test_text: "";
+        in-out property <string> adblock_test_result: "";
+        in-out property <string> adblock_query_filter: "";
+        in-out property <string> adblock_selected_domain: "";
+        in-out property <string> adblock_allow_text: "";
+        in-out property <string> adblock_block_text: "";
+        in-out property <string> adblock_url_text: "";
+        in-out property <int> adblock_update_index: 1;
+        in-out property <int> adblock_block_answer_index: 0;
+        in-out property <int> adblock_query_log_index: 1;
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
@@ -966,6 +1012,26 @@ slint::slint! {
         callback load_recommended_security();
         callback security_update_selected(int);
         callback update_blacklists_now();
+        callback adblock_refresh();
+        callback adblock_toggled(bool);
+        callback adblock_test_requested();
+        callback adblock_save_personal(bool);
+        callback adblock_import_personal(bool);
+        callback adblock_export_personal(bool);
+        callback adblock_download_defaults();
+        callback adblock_update_all();
+        callback adblock_import_url();
+        callback adblock_import_file();
+        callback adblock_remove_list(int);
+        callback adblock_update_list(int);
+        callback adblock_list_toggled(int, bool);
+        callback adblock_update_selected(int);
+        callback adblock_block_answer_selected(int);
+        callback adblock_query_log_selected(int);
+        callback adblock_pause_selected(int);
+        callback adblock_query_filter_edited(string);
+        callback adblock_copy_selected();
+        callback adblock_add_selected_rule(bool);
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -1236,16 +1302,28 @@ slint::slint! {
                             clicked => { root.current_tab = 5; }
                         }
                         IconTabButton {
-                            title: "Events";
-                            icon: @image-url("../assets/tabs/events.svg");
+                            title: "Adblock";
+                            icon: @image-url("../assets/tabs/adblock.svg");
                             selected: root.current_tab == 6;
                             clicked => { root.current_tab = 6; }
                         }
                         IconTabButton {
-                            title: "Settings";
-                            icon: @image-url("../assets/tabs/settings.svg");
+                            title: "Firewall";
+                            icon: @image-url("../assets/tabs/firewall.svg");
                             selected: root.current_tab == 7;
                             clicked => { root.current_tab = 7; }
+                        }
+                        IconTabButton {
+                            title: "Events";
+                            icon: @image-url("../assets/tabs/events.svg");
+                            selected: root.current_tab == 8;
+                            clicked => { root.current_tab = 8; }
+                        }
+                        IconTabButton {
+                            title: "Settings";
+                            icon: @image-url("../assets/tabs/settings.svg");
+                            selected: root.current_tab == 9;
+                            clicked => { root.current_tab = 9; }
                         }
                     }
                 }
@@ -2375,7 +2453,266 @@ slint::slint! {
                         }
                     }
 
-                    if root.current_tab == 6:                     VerticalLayout {
+
+                    if root.current_tab == 6: VerticalLayout {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 1;
+                        padding: 10px;
+                        spacing: 9px;
+
+                        Panel {
+                            height: 72px;
+                            HorizontalLayout {
+                                padding-left: 13px;
+                                padding-right: 13px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Rectangle { vertical-stretch: 1; }
+                                    Text { text: "DNS Adblock"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                                    Text {
+                                        text: root.adblock_status_text;
+                                        color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.3) : #f2555a;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
+                                ComboBox {
+                                    width: 112px;
+                                    model: ["Pause…", "5 minutes", "30 minutes", "Until restart"];
+                                    current-index <=> root.adblock_pause_index;
+                                    selected(_) => { root.adblock_pause_selected(self.current-index); }
+                                }
+                                if root.adblock_paused: ToolbarButton { text: "Resume"; clicked => { root.adblock_pause_selected(99); } }
+                                ToolbarButton { text: "Refresh"; clicked => { root.adblock_refresh(); } }
+                                ToolbarSwitch {
+                                    text: root.adblock_enabled ? "Enabled" : "Disabled";
+                                    checked: root.adblock_enabled;
+                                    toggled(value) => { root.adblock_toggled(value); }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 82px;
+                            spacing: 8px;
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: "Queries"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_queries_text; color: Palette.foreground; font-size: 21px; font-weight: 700; }
+                                    Text { text: "today"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                }
+                            }
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: "Blocked"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_blocked_text; color: #f2555a; font-size: 21px; font-weight: 700; }
+                                    Text { text: root.adblock_percent_text + " of queries"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                }
+                            }
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: "Active domains"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_active_domains_text; color: Palette.foreground; font-size: 21px; font-weight: 700; }
+                                    Text { text: "in the local query log"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                }
+                            }
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: "Top blocked"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_top_blocked_text; color: Palette.foreground; font-size: 13px; font-weight: 700; overflow: elide; }
+                                    Text { text: "in the local query log"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                }
+                            }
+                            Panel {
+                                horizontal-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text { text: "Last update"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_last_update_text; color: Palette.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.adblock_rules_text + " compiled"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
+                                }
+                            }
+                        }
+
+                        Panel {
+                            height: 82px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+                                Text { text: "Test a domain"; width: 95px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    height: 34px;
+                                    placeholder-text: "example.com";
+                                    text <=> root.adblock_test_text;
+                                }
+                                ToolbarButton { text: "Test"; clicked => { root.adblock_test_requested(); } }
+                                Text {
+                                    width: 310px;
+                                    text: root.adblock_test_result;
+                                    color: Palette.foreground.transparentize(0.14);
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 8px;
+                                    Text { text: "Query log"; width: 72px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        height: 32px;
+                                        placeholder-text: "Filter domain, rule, result, or type";
+                                        text <=> root.adblock_query_filter;
+                                        edited(text) => { root.adblock_query_filter_edited(text); }
+                                    }
+                                    ToolbarButton {
+                                        text: "List settings";
+                                        clicked => {
+                                            root.current_tab = 9;
+                                            root.settings_category = 3;
+                                        }
+                                    }
+                                }
+                                if root.adblock_selected_domain != "": HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: root.adblock_selected_domain;
+                                        color: Palette.foreground;
+                                        font-size: 12.5px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    ToolbarButton { text: "Copy"; clicked => { root.adblock_copy_selected(); } }
+                                    ToolbarButton { text: "Allow"; clicked => { root.adblock_add_selected_rule(true); } }
+                                    ToolbarButton { text: "Block"; clicked => { root.adblock_add_selected_rule(false); } }
+                                    ToolbarButton {
+                                        text: "Connections";
+                                        clicked => {
+                                            root.current_tab = 1;
+                                            root.filter_text = root.adblock_selected_domain;
+                                            root.filter_changed(root.adblock_selected_domain);
+                                            root.adblock_selected_domain = "";
+                                        }
+                                    }
+                                    ToolbarButton { text: "Close"; clicked => { root.adblock_selected_domain = ""; } }
+                                }
+                                Rectangle {
+                                    height: 31px;
+                                    background: Palette.alternate-background;
+                                    border-radius: 6px;
+                                    clip: true;
+                                    HorizontalLayout {
+                                        padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                        HeaderText { text: "Time"; width: 86px; }
+                                        HeaderText { text: "Domain"; horizontal-stretch: 1; }
+                                        HeaderText { text: "Type"; width: 58px; }
+                                        HeaderText { text: "Result"; width: 82px; }
+                                        HeaderText { text: "Matching rule"; width: 188px; }
+                                        HeaderText { text: "Actions"; width: 58px; }
+                                    }
+                                }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for row in root.adblock_query_rows: Rectangle {
+                                        height: 29px;
+                                        clip: true;
+                                        HorizontalLayout {
+                                            padding-left: 10px; padding-right: 10px; spacing: 8px;
+                                            RowText { text: row.time; width: 86px; font-size: 12px; color: Palette.foreground.transparentize(0.3); }
+                                            SelectableText { text: row.name; horizontal-stretch: 1; font-size: 12.5px; single-line: true; wrap: no-wrap; }
+                                            RowText { text: row.query-type; width: 58px; font-size: 12px; }
+                                            RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : #35c46f; }
+                                            SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: Palette.foreground.transparentize(0.2); }
+                                            ToolbarButton {
+                                                text: "…";
+                                                width: 44px;
+                                                clicked => { root.adblock_selected_domain = row.name; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.adblock_query_rows.length == 0: Text {
+                                    height: 54px;
+                                    text: "No daemon query log entries yet. Query logging can be limited or disabled in Settings → Adblock lists; entries stay on this machine and are capped at 500.";
+                                    color: Palette.foreground.transparentize(0.36);
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        Text {
+                            height: 34px;
+                            text: "DNS blocking cannot remove advertisements served from the same domain as the content. Applications using their own encrypted DNS bypass it unless a later DNS-bypass protection option is enabled.";
+                            color: Palette.foreground.transparentize(0.38);
+                            font-size: 11.5px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.current_tab == 7: VerticalLayout {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 1;
+                        padding: 10px;
+                        spacing: 9px;
+                        Panel {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 8px;
+                                Rectangle { vertical-stretch: 1; }
+                                Text { horizontal-alignment: center; text: "Firewall enforcement is not enabled in this phase"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                                Text {
+                                    horizontal-alignment: center;
+                                    text: "Phase 1 installed the daemon, typed IPC, recovery path, and firewall backend boundary. nftables, Windows Filtering Platform, pf rules, inbound policy, and connection prompts are implemented in Phases 4–7.";
+                                    color: Palette.foreground.transparentize(0.3);
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    horizontal-alignment: center;
+                                    text: "No firewall object has been created and no system firewall rule has been changed.";
+                                    color: #35c46f;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                            }
+                        }
+                    }
+
+                    if root.current_tab == 8:                     VerticalLayout {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
                         padding: 8px;
@@ -2416,7 +2753,7 @@ slint::slint! {
                         }
                     }
 
-                    if root.current_tab == 7: HorizontalLayout {
+                    if root.current_tab == 9: HorizontalLayout {
                         vertical-stretch: 1;
                         horizontal-stretch: 1;
                         padding: 10px;
@@ -2435,7 +2772,7 @@ slint::slint! {
                                     font-weight: 700;
                                     vertical-alignment: center;
                                 }
-                                for item[index] in ["General", "Network", "Threat intelligence", "Data & storage"]: SettingsNavButton {
+                                for item[index] in ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage"]: SettingsNavButton {
                                     title: item;
                                     selected: root.settings_category == index;
                                     clicked => { root.settings_category = index; }
@@ -2465,13 +2802,13 @@ slint::slint! {
                                         spacing: 2px;
                                         Rectangle { height: 8px; }
                                         Text {
-                                            text: root.settings_category == 0 ? "General" : root.settings_category == 1 ? "Network" : root.settings_category == 2 ? "Threat intelligence" : "Data & storage";
+                                            text: root.settings_category == 0 ? "General" : root.settings_category == 1 ? "Network" : root.settings_category == 2 ? "Threat intelligence" : root.settings_category == 3 ? "Adblock lists" : "Data & storage";
                                             color: Palette.foreground;
                                             font-size: 15px;
                                             font-weight: 700;
                                         }
                                         Text {
-                                            text: root.settings_category == 0 ? "Alerts and application attribution" : root.settings_category == 1 ? "Interfaces, capture, and router flow input" : root.settings_category == 2 ? "Offline GeoIP, ASN, and local indicator feeds" : "Retention, backup, and local database cleanup";
+                                            text: root.settings_category == 0 ? "Alerts and application attribution" : root.settings_category == 1 ? "Interfaces, capture, and router flow input" : root.settings_category == 2 ? "Offline GeoIP, ASN, and local indicator feeds" : root.settings_category == 3 ? "Daemon-enforced DNS blocking lists and personal rules" : "Retention, backup, and local database cleanup";
                                             color: Palette.foreground.transparentize(0.36);
                                             font-size: 13px;
                                             overflow: elide;
@@ -2835,7 +3172,201 @@ slint::slint! {
                                             }
                                         }
 
+
                                         if root.settings_category == 3: VerticalLayout {
+                                            spacing: 9px;
+                                            Panel {
+                                                height: 142px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Recommended permissively licensed lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text {
+                                                        text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) are downloaded directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
+                                                        color: Palette.foreground.transparentize(0.2);
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        ToolbarButton { text: "Download defaults"; clicked => { root.adblock_download_defaults(); } }
+                                                        ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
+                                                        LineEdit {
+                                                            horizontal-stretch: 1;
+                                                            height: 32px;
+                                                            placeholder-text: "https://example.org/blocklist.txt";
+                                                            text <=> root.adblock_url_text;
+                                                        }
+                                                        ToolbarButton { text: "Add URL"; clicked => { root.adblock_import_url(); } }
+                                                        ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
+                                                    }
+                                                    Text {
+                                                        text: root.adblock_error_text;
+                                                        color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.4) : #f2555a;
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 128px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Resolver options"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 9px;
+                                                        Text { text: "Updates"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        ComboBox {
+                                                            width: 94px;
+                                                            model: ["Manual", "Daily", "Weekly"];
+                                                            current-index <=> root.adblock_update_index;
+                                                            selected(_) => { root.adblock_update_selected(self.current-index); }
+                                                        }
+                                                        Text { text: "Blocked answer"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        ComboBox {
+                                                            width: 118px;
+                                                            model: ["0.0.0.0 / ::", "NXDOMAIN"];
+                                                            current-index <=> root.adblock_block_answer_index;
+                                                            selected(_) => { root.adblock_block_answer_selected(self.current-index); }
+                                                        }
+                                                        Text { text: "Query log"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        ComboBox {
+                                                            width: 118px;
+                                                            model: ["Full", "Blocked only", "Off"];
+                                                            current-index <=> root.adblock_query_log_index;
+                                                            selected(_) => { root.adblock_query_log_selected(self.current-index); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: "DNS bypass protection (redirect or block other port 53/853 traffic and known DoH endpoints) is off and requires the firewall backend phase. Query logs remain local and blocked-only is the default.";
+                                                        color: Palette.foreground.transparentize(0.28);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 205px;
+                                                VerticalLayout {
+                                                    padding: 8px;
+                                                    spacing: 4px;
+                                                    Rectangle {
+                                                        height: 30px;
+                                                        background: Palette.alternate-background;
+                                                        border-radius: 6px;
+                                                        HorizontalLayout {
+                                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                            HeaderText { text: "List"; width: 160px; }
+                                                            HeaderText { text: "URL"; horizontal-stretch: 1; }
+                                                            HeaderText { text: "Category"; width: 92px; }
+                                                            HeaderText { text: "License"; width: 72px; }
+                                                            HeaderText { text: "Rules"; width: 72px; }
+                                                            HeaderText { text: "Skipped"; width: 58px; }
+                                                            HeaderText { text: "Updated"; width: 122px; }
+                                                            HeaderText { text: "Enabled"; width: 76px; }
+                                                            HeaderText { text: "Actions"; width: 132px; }
+                                                        }
+                                                    }
+                                                    ListView {
+                                                        vertical-stretch: 1;
+                                                        for row in root.adblock_list_rows: Rectangle {
+                                                            height: 34px;
+                                                            HorizontalLayout {
+                                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                                RowText { text: row.name; width: 160px; font-size: 12px; }
+                                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: Palette.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
+                                                                RowText { text: row.category; width: 92px; font-size: 11px; }
+                                                                RowText { text: row.license; width: 72px; font-size: 11px; }
+                                                                RowText { text: row.rules; width: 72px; font-size: 11px; horizontal-alignment: right; }
+                                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? Palette.foreground.transparentize(0.25) : #ffb020; }
+                                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: Palette.foreground.transparentize(0.28); }
+                                                                Rectangle {
+                                                                    width: 76px;
+                                                                    ToolbarSwitch {
+                                                                        height: 28px;
+                                                                        y: 3px;
+                                                                        text: row.enabled ? "On" : "Off";
+                                                                        checked: row.enabled;
+                                                                        toggled(value) => { root.adblock_list_toggled(row.list-id, value); }
+                                                                    }
+                                                                }
+                                                                HorizontalLayout {
+                                                                    width: 132px;
+                                                                    spacing: 5px;
+                                                                    ToolbarButton { text: "Update"; height: 28px; clicked => { root.adblock_update_list(row.list-id); } }
+                                                                    ToolbarButton { text: "Remove"; height: 28px; clicked => { root.adblock_remove_list(row.list-id); } }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.adblock_list_rows.length == 0: Text {
+                                                        height: 34px;
+                                                        text: "No daemon adblock subscriptions installed yet.";
+                                                        color: Palette.foreground.transparentize(0.38);
+                                                        font-size: 12px;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+
+                                            HorizontalLayout {
+                                                height: 250px;
+                                                spacing: 9px;
+                                                Panel {
+                                                    horizontal-stretch: 1;
+                                                    VerticalLayout {
+                                                        padding: 10px;
+                                                        spacing: 6px;
+                                                        Text { text: "My allowlist"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
+                                                        TextEdit {
+                                                            vertical-stretch: 1;
+                                                            text <=> root.adblock_allow_text;
+                                                        }
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(true); } }
+                                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(true); } }
+                                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(true); } }
+                                                            Rectangle { horizontal-stretch: 1; }
+                                                        }
+                                                    }
+                                                }
+                                                Panel {
+                                                    horizontal-stretch: 1;
+                                                    VerticalLayout {
+                                                        padding: 10px;
+                                                        spacing: 6px;
+                                                        Text { text: "My blocklist"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
+                                                        TextEdit {
+                                                            vertical-stretch: 1;
+                                                            text <=> root.adblock_block_text;
+                                                        }
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            ToolbarButton { text: "Save"; clicked => { root.adblock_save_personal(false); } }
+                                                            ToolbarButton { text: "Import"; clicked => { root.adblock_import_personal(false); } }
+                                                            ToolbarButton { text: "Export"; clicked => { root.adblock_export_personal(false); } }
+                                                            Rectangle { horizontal-stretch: 1; }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                height: 40px;
+                                                text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
+                                                color: Palette.foreground.transparentize(0.34);
+                                                font-size: 11.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        if root.settings_category == 4: VerticalLayout {
                                             spacing: 9px;
                                             HorizontalLayout {
                                                 height: 94px;

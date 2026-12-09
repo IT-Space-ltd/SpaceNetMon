@@ -56,6 +56,7 @@ pub struct AdblockStats {
     pub forwarded_total: u64,
     pub upstream_errors_total: u64,
     pub dropped_overload_total: u64,
+    pub active_unique_domains: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -68,11 +69,19 @@ pub struct AdblockQueryLogEntry {
     pub list_id: Option<u32>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdblockListInfo {
     pub list_id: u32,
     pub name: String,
     pub license: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     pub url: Option<String>,
     pub domain_rules: u32,
     pub network_rules: u32,
@@ -84,6 +93,7 @@ pub struct AdblockListInfo {
 pub struct AdblockStatus {
     pub enabled: bool,
     pub resolver_running: bool,
+    pub paused_until_unix_ms: u64,
     pub listen_port: u16,
     pub bound_addresses: Vec<String>,
     pub upstreams: Vec<String>,
@@ -95,6 +105,8 @@ pub struct AdblockStatus {
     pub lists: Vec<AdblockListInfo>,
     pub stats: AdblockStats,
     pub recent_queries: Vec<AdblockQueryLogEntry>,
+    pub personal_allow_content: String,
+    pub personal_block_content: String,
     pub last_error: Option<String>,
 }
 
