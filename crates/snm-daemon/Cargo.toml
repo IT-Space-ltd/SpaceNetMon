@@ -23,6 +23,12 @@ signal-hook = "0.3.18"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"
 
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nfq = "0.2.6"
+netstat2 = "0.11.2"
+sha2 = "0.10.9"
+
 [target.'cfg(windows)'.dependencies]
 widestring = "1.2.1"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }

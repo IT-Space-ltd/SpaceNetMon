@@ -44,7 +44,7 @@ Enforcement workspace crates:
 - `crates/snm-ipc/` — length-limited typed JSON IPC over Unix sockets/named pipes, using `interprocess` local sockets; no loopback TCP
 - `crates/snm-dns/` — loopback filtering resolver, system-DNS ownership/recovery, plaintext upstream handling, and encrypted DNS-over-TLS / DNS-over-HTTPS/2 upstream forwarding with failover, exceptions and captive-portal state
 - `crates/snm-fw/` — firewall backend trait, owned-object names and idempotent recovery boundary; enforcement starts in later phases
-- `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery
+- `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery, Linux NFQUEUE outbound prompt holding (`firewall_prompt.rs`)
 
 ## Important behavior boundaries
 
@@ -68,3 +68,8 @@ Enforcement workspace crates:
 - After changing desktop files/icons, `touch` the desktop file so gnome-shell rescans; otherwise it serves the cached lookup failure.
 - GNOME/Zorin StatusNotifier behavior is shell-controlled: `Activate` is only sent for a double left-click, while single left-click opens the shell menu or does nothing. This cannot be fixed through `ksni`/StatusNotifier. SpaceNetMon therefore uses tray backend selection `auto`/`modern`/`legacy` (`tray_backend` setting). Auto probes `_NET_SYSTEM_TRAY_S0` once at startup; when a legacy XEmbed host exists, it uses `tray_x11.rs`, giving direct left-click activation and an application-owned right-click menu. Windows/macOS always use the native `tray-icon` backend and are unaffected by this Linux decision.
 - Wayland intentionally does not let applications choose absolute window coordinates. When the legacy XEmbed backend is active, the app removes `WAYLAND_DISPLAY` before Slint initialization so its windows use X11/XWayland; tray-adjacent positioning then works even inside a Wayland desktop session. The quick panel and menu are converted to override-redirect popup windows after creation so mutter cannot clamp them away from the panel. Raw XInput button/key events are only used to implement outside-click/Escape dismissal; input is never recorded or sent anywhere.
+
+## Firewall prompt test
+
+- The NFQUEUE integration test is environment-gated because it needs CAP_NET_ADMIN in an isolated namespace. After `cargo test -p snm-daemon --test ipc --no-run`, run the printed test binary as: `unshare -Urn env SNM_TEST_NETNS=1 target/debug/deps/ipc-<hash> netns_prompt_rule_holds_and_releases_outbound_tcp_packet --nocapture`.
+- Prompt decisions are currently exact-flow or destination+port scoped. Do not describe them as complete per-application firewall rules until the process/cgroup backend exists.

@@ -405,6 +405,19 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         protocol: Some("tcp".into()),
         ..Default::default()
     };
+    let prompts = snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallPrompts)
+        .expect("firewall prompts response");
+    assert!(matches!(prompts, IpcResult::FirewallPrompts { ref prompts } if prompts.is_empty()));
+    let missing_prompt = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::DecideFirewallPrompt {
+            id: "missing".into(),
+            decision: snm_core::FirewallPromptDecision::BlockOnce,
+        },
+    )
+    .expect("missing prompt decision response");
+    assert!(matches!(missing_prompt, IpcResult::Error { .. }));
+
     let response = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::ReplaceFirewallRules {
@@ -492,4 +505,100 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         panic!("unexpected adblock status response: {status:?}")
     };
     assert!(status.lists.is_empty());
+}
+
+#[test]
+fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummy0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummy0"],
+        vec!["link", "set", "dummy0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let prompt_rule = snm_core::FirewallRule {
+        id: "ask-outbound".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Prompt,
+        direction: snm_core::RuleDirection::Outbound,
+        protocol: Some("tcp".into()),
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![prompt_rule],
+        },
+    )
+    .expect("replace prompt rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    std::thread::spawn(|| {
+        let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::new(192, 0, 2, 2), 80));
+    });
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let mut prompt = None;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallPrompts { prompts }) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallPrompts)
+        {
+            if let Some(first) = prompts.into_iter().next() {
+                prompt = Some(first);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let prompt = prompt.expect("outbound SYN did not produce a firewall prompt");
+    assert_eq!(prompt.destination, "192.0.2.2");
+    assert_eq!(prompt.destination_port, Some(80));
+    assert_eq!(prompt.protocol, "tcp");
+
+    let decision = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::DecideFirewallPrompt {
+            id: prompt.id,
+            decision: snm_core::FirewallPromptDecision::AllowOnce,
+        },
+    )
+    .expect("prompt decision response");
+    assert!(matches!(decision, IpcResult::Ack), "{decision:?}");
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
 }

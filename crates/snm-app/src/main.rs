@@ -36,8 +36,8 @@ use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_core::{
-    EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, cloudflare_encrypted_dns_servers,
-    quad9_encrypted_dns_servers,
+    EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
+    cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -48,8 +48,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow,
-    SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow,
+    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
+    TrayMenu, TrayPanel,
 };
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
@@ -1890,6 +1891,89 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tray_menu = Rc::new(TrayMenu::new()?);
     tray_menu.set_dark_theme(dark);
     tray_menu.invoke_apply_theme();
+
+    let firewall_prompt_window = Rc::new(FirewallPromptWindow::new()?);
+    let active_firewall_prompt = Rc::new(RefCell::new(Option::<String>::None));
+    let decided_firewall_prompts = Rc::new(RefCell::new(HashSet::<String>::new()));
+    macro_rules! wire_firewall_prompt_decision {
+        ($method:ident, $decision:expr, $label:expr) => {{
+            let tx = firewall_tx.clone();
+            let weak = firewall_prompt_window.as_weak();
+            let active = Rc::clone(&active_firewall_prompt);
+            let decided = Rc::clone(&decided_firewall_prompts);
+            firewall_prompt_window.$method(move || {
+                let id = active.borrow().clone();
+                if let Some(id) = id {
+                    decided.borrow_mut().insert(id.clone());
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let message = match firewall_client::decide_prompt(id, $decision) {
+                            Ok(()) => format!("Firewall prompt decision recorded: {}", $label),
+                            Err(e) => format!("Could not apply firewall prompt decision: {e}"),
+                        };
+                        let _ = tx.send(FirewallUiMessage::Notice(message));
+                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                    });
+                }
+                *active.borrow_mut() = None;
+                if let Some(window) = weak.upgrade() {
+                    let _ = window.hide();
+                }
+            });
+        }};
+    }
+    wire_firewall_prompt_decision!(
+        on_decide_allow_once,
+        FirewallPromptDecision::AllowOnce,
+        "allow once"
+    );
+    wire_firewall_prompt_decision!(
+        on_decide_block_once,
+        FirewallPromptDecision::BlockOnce,
+        "block once"
+    );
+    wire_firewall_prompt_decision!(
+        on_decide_allow_reboot,
+        FirewallPromptDecision::AllowUntilReboot,
+        "allow until reboot"
+    );
+    wire_firewall_prompt_decision!(
+        on_decide_block_reboot,
+        FirewallPromptDecision::BlockUntilReboot,
+        "block until reboot"
+    );
+    wire_firewall_prompt_decision!(
+        on_decide_allow_permanent,
+        FirewallPromptDecision::AllowPermanent,
+        "allow destination permanently"
+    );
+    wire_firewall_prompt_decision!(
+        on_decide_block_permanent,
+        FirewallPromptDecision::BlockPermanent,
+        "block destination permanently"
+    );
+    firewall_prompt_window.on_close_requested({
+        let weak = firewall_prompt_window.as_weak();
+        let active = Rc::clone(&active_firewall_prompt);
+        let decided = Rc::clone(&decided_firewall_prompts);
+        let tx = firewall_tx.clone();
+        move || {
+            if let Some(id) = active.borrow().clone() {
+                decided.borrow_mut().insert(id.clone());
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let _ = firewall_client::decide_prompt(id, FirewallPromptDecision::BlockOnce);
+                    let _ = tx.send(FirewallUiMessage::Notice(
+                        "Firewall prompt closed; connection blocked once".into(),
+                    ));
+                });
+            }
+            *active.borrow_mut() = None;
+            if let Some(window) = weak.upgrade() {
+                let _ = window.hide();
+            }
+        }
+    });
 
     let (tray_command_tx, tray_command_rx) = unbounded::<tray::TrayCommand>();
     let tray = Rc::new(tray::new_tray(tray_command_tx, tray_backend)?);
@@ -4283,6 +4367,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         let tray = Rc::clone(&tray);
         let panel = Rc::clone(&tray_panel);
+        let firewall_prompt_weak = firewall_prompt_window.as_weak();
+        let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
+        let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
         move || {
             let Some(app) = weak.upgrade() else { return };
             maybe_schedule_blacklist_updates(&db, &security_tx);
@@ -4332,6 +4419,70 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::ListenSockets(sockets) => {
                         firewall_ui::apply_listen_rows(&app, &sockets);
+                    }
+                    FirewallUiMessage::Prompts(prompts) => {
+                        let decided = decided_firewall_prompts.borrow();
+                        let prompt = prompts
+                            .iter()
+                            .find(|prompt| !decided.contains(&prompt.id))
+                            .cloned();
+                        drop(decided);
+                        if let (Some(prompt), Some(window)) =
+                            (prompt, firewall_prompt_weak.upgrade())
+                        {
+                            let remaining =
+                                prompt.expires_unix_ms.saturating_sub(epoch_millis()) / 1000;
+                            window.set_process_text(prompt.process_name.clone().into());
+                            window.set_target_text(
+                                format!(
+                                    "{}:{}/{}",
+                                    prompt.destination,
+                                    prompt.destination_port.unwrap_or(0),
+                                    prompt.protocol
+                                )
+                                .into(),
+                            );
+                            window.set_path_text(
+                                prompt
+                                    .process_path
+                                    .clone()
+                                    .unwrap_or_else(|| "unknown executable path".into())
+                                    .into(),
+                            );
+                            window.set_user_text(
+                                prompt
+                                    .user
+                                    .clone()
+                                    .unwrap_or_else(|| "unknown user".into())
+                                    .into(),
+                            );
+                            window.set_hash_text(
+                                prompt
+                                    .process_sha256
+                                    .clone()
+                                    .unwrap_or_else(|| "unavailable".into())
+                                    .into(),
+                            );
+                            window.set_detail_text(prompt.detail.clone().into());
+                            window.set_remaining_text(format!("{remaining}s").into());
+                            window.set_queue_text(
+                                format!("{} pending prompt(s)", prompts.len()).into(),
+                            );
+                            let mut active = active_firewall_prompt.borrow_mut();
+                            let changed = active.as_deref() != Some(prompt.id.as_str());
+                            *active = Some(prompt.id.clone());
+                            drop(active);
+                            if changed || !window.window().is_visible() {
+                                let _ = window.show();
+                            }
+                        } else {
+                            active_firewall_prompt.borrow_mut().take();
+                            if let Some(window) = firewall_prompt_weak.upgrade() {
+                                if window.window().is_visible() {
+                                    let _ = window.hide();
+                                }
+                            }
+                        }
                     }
                     FirewallUiMessage::Status(Err(e)) => {
                         app.set_firewall_status_text("Daemon unavailable".into());

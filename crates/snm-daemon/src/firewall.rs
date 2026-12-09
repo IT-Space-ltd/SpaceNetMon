@@ -160,6 +160,8 @@ pub struct FirewallManager {
     active: bool,
     last_error: String,
     executor: Box<dyn FirewallExecutor>,
+    #[cfg(target_os = "linux")]
+    prompt_engine: Option<crate::firewall_prompt::FirewallPromptEngine>,
 }
 
 impl FirewallManager {
@@ -183,6 +185,8 @@ impl FirewallManager {
             active: false,
             last_error: String::new(),
             executor,
+            #[cfg(target_os = "linux")]
+            prompt_engine: None,
         };
         if manager.config.enabled {
             if let Err(e) = manager.apply_current() {
@@ -234,10 +238,43 @@ impl FirewallManager {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn wants_prompt_engine(&self) -> bool {
+        self.config.enabled
+            && self.config.rules.iter().any(|rule| {
+                rule.enabled
+                    && matches!(rule.action, RuleAction::Prompt)
+                    && !matches!(rule.direction, RuleDirection::Inbound)
+            })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_prompt_engine(&mut self) -> Result<(), String> {
+        if self.wants_prompt_engine() {
+            if self.prompt_engine.is_none() {
+                self.prompt_engine = Some(crate::firewall_prompt::FirewallPromptEngine::start()?);
+            }
+        } else if let Some(mut engine) = self.prompt_engine.take() {
+            engine.shutdown();
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn sync_prompt_engine(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
         return match self.executor.apply(&self.config) {
             Ok(()) => {
+                if let Err(e) = self.sync_prompt_engine() {
+                    let _ = self.executor.clear();
+                    self.active = false;
+                    self.last_error = e.clone();
+                    return Err(e);
+                }
                 self.active = true;
                 self.last_error.clear();
                 Ok(())
@@ -269,8 +306,9 @@ impl FirewallManager {
         config.input_policy != FirewallInputPolicy::AllowAll
             || config.rules.iter().any(|rule| {
                 rule.enabled
-                    && matches!(rule.action, RuleAction::Block | RuleAction::Reject)
-                    && matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both)
+                    && ((matches!(rule.action, RuleAction::Block | RuleAction::Reject)
+                        && matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both))
+                        || matches!(rule.action, RuleAction::Prompt))
             })
     }
 
@@ -397,6 +435,10 @@ impl FirewallManager {
                 self.config = previous;
                 return Err(e);
             }
+            #[cfg(target_os = "linux")]
+            if let Some(mut engine) = self.prompt_engine.take() {
+                engine.shutdown();
+            }
             self.active = false;
             self.pending = None;
             self.persist()?;
@@ -444,6 +486,10 @@ impl FirewallManager {
                 self.last_error = format!("firewall rollback applied with error: {e}");
             }
         } else {
+            #[cfg(target_os = "linux")]
+            if let Some(mut engine) = self.prompt_engine.take() {
+                engine.shutdown();
+            }
             self.active = false;
             if let Err(e) = self.executor.clear() {
                 self.last_error = format!("firewall rollback cleanup failed: {e}");
@@ -463,8 +509,93 @@ impl FirewallManager {
     pub fn recovery_disable(&mut self) -> Result<(), String> {
         self.config.enabled = false;
         self.pending = None;
+        #[cfg(target_os = "linux")]
+        if let Some(mut engine) = self.prompt_engine.take() {
+            engine.shutdown();
+        }
         self.active = false;
         self.persist().map_err(|e| e.to_string())
+    }
+
+    pub fn prompts(&self) -> Vec<snm_core::FirewallPrompt> {
+        #[cfg(target_os = "linux")]
+        if let Some(engine) = &self.prompt_engine {
+            return engine.list();
+        }
+        Vec::new()
+    }
+
+    pub fn decide_prompt(
+        &mut self,
+        id: String,
+        decision: snm_core::FirewallPromptDecision,
+        actor: Actor,
+    ) -> Result<(), String> {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (id, decision, actor);
+            return Err("firewall prompts are not implemented on this platform".into());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let Some(engine) = &self.prompt_engine else {
+                return Err("firewall prompt engine is not active".into());
+            };
+            let prompt = engine
+                .get_prompt(&id)
+                .ok_or_else(|| "firewall prompt no longer exists or has timed out".to_string())?;
+            if matches!(
+                decision,
+                snm_core::FirewallPromptDecision::AllowPermanent
+                    | snm_core::FirewallPromptDecision::BlockPermanent
+            ) {
+                let action = if matches!(decision, snm_core::FirewallPromptDecision::AllowPermanent)
+                {
+                    RuleAction::Allow
+                } else {
+                    RuleAction::Block
+                };
+                let mut rules = self.config.rules.clone();
+                let now = state::now_unix_ms();
+                let process = prompt
+                    .process_path
+                    .as_deref()
+                    .unwrap_or(&prompt.process_name);
+                rules.push(FirewallRule {
+                    id: format!("prompt-{now:x}"),
+                    enabled: true,
+                    action,
+                    direction: RuleDirection::Outbound,
+                    program: None,
+                    program_sha256: None,
+                    remote_host: Some(prompt.destination.clone()),
+                    remote_port: None,
+                    remote_ports: prompt
+                        .destination_port
+                        .map(snm_core::PortRange::single)
+                        .into_iter()
+                        .collect(),
+                    protocol: matches!(prompt.protocol.as_str(), "tcp" | "udp")
+                        .then_some(prompt.protocol.clone()),
+                    user: None,
+                    interface: None,
+                    lifetime: snm_core::RuleLifetime::Permanent,
+                    priority: snm_core::RulePriority::Normal,
+                    group: "Uncategorized".into(),
+                    note: format!(
+                        "Created from a connection prompt for {process}; destination-scoped until per-application enforcement lands"
+                    ),
+                    created_unix_ms: now,
+                    hit_count: 0,
+                    last_hit_unix_ms: 0,
+                });
+                self.set_rules(rules, actor)?;
+            }
+            let Some(engine) = &self.prompt_engine else {
+                return Err("firewall prompt engine is not active".into());
+            };
+            return engine.decide(&id, decision).map(|_| ());
+        }
     }
 
     pub fn status(&self) -> FirewallDaemonStatus {
@@ -499,7 +630,19 @@ impl FirewallManager {
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
-            warnings: firewall_rule_warnings(&self.config.rules),
+            warnings: {
+                let mut warnings = firewall_rule_warnings(&self.config.rules);
+                #[cfg(target_os = "linux")]
+                if let Some(engine) = &self.prompt_engine {
+                    let overflow = engine.overflow_count();
+                    if overflow > 0 {
+                        warnings.push(format!(
+                            "{overflow} connection(s) were blocked because the firewall prompt queue was full"
+                        ));
+                    }
+                }
+                warnings
+            },
         }
     }
 }

@@ -1,4 +1,6 @@
-use snm_core::{FirewallDaemonStatus, FirewallRule, InboundService};
+use snm_core::{
+    FirewallDaemonStatus, FirewallPrompt, FirewallPromptDecision, FirewallRule, InboundService,
+};
 use snm_ipc::{IpcCommand, IpcResult};
 
 fn request(command: IpcCommand) -> Result<IpcResult, String> {
@@ -41,4 +43,20 @@ pub fn replace_rules(rules: Vec<FirewallRule>) -> Result<FirewallDaemonStatus, S
 
 pub fn confirm_apply() -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::ConfirmFirewallApply)?)
+}
+
+pub fn prompts() -> Result<Vec<FirewallPrompt>, String> {
+    match request(IpcCommand::FirewallPrompts)? {
+        IpcResult::FirewallPrompts { prompts } => Ok(prompts),
+        IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
+}
+
+pub fn decide_prompt(id: String, decision: FirewallPromptDecision) -> Result<(), String> {
+    match request(IpcCommand::DecideFirewallPrompt { id, decision })? {
+        IpcResult::Ack => Ok(()),
+        IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
 }

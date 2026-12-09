@@ -17,6 +17,7 @@ pub struct FirewallListenSocket {
 pub enum FirewallUiMessage {
     Status(Result<snm_core::FirewallDaemonStatus, String>),
     ListenSockets(Vec<FirewallListenSocket>),
+    Prompts(Vec<snm_core::FirewallPrompt>),
     Notice(String),
     CustomServiceAdded,
     RuleSaved,
@@ -29,6 +30,9 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
         let mut socket_tick = 4_u32;
         loop {
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            let _ = tx.send(FirewallUiMessage::Prompts(
+                firewall_client::prompts().unwrap_or_default(),
+            ));
             socket_tick += 1;
             if socket_tick >= 5 {
                 socket_tick = 0;
@@ -358,6 +362,7 @@ fn firewall_rule_from_form(
         action: match app.get_firewall_rule_action_index() {
             0 => snm_core::RuleAction::Allow,
             2 => snm_core::RuleAction::Reject,
+            3 => snm_core::RuleAction::Prompt,
             _ => snm_core::RuleAction::Block,
         },
         direction: match app.get_firewall_rule_direction_index() {
@@ -921,6 +926,7 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
             app.set_firewall_rule_action_index(match rule.action {
                 snm_core::RuleAction::Allow => 0,
                 snm_core::RuleAction::Reject => 2,
+                snm_core::RuleAction::Prompt => 3,
                 _ => 1,
             });
             app.set_firewall_rule_direction_index(match rule.direction {

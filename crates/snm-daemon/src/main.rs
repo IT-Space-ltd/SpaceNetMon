@@ -1,5 +1,7 @@
 mod adblock;
 mod firewall;
+#[cfg(target_os = "linux")]
+mod firewall_prompt;
 mod server;
 mod service;
 mod state;

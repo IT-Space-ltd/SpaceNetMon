@@ -1,0 +1,540 @@
+//! Linux NFQUEUE-backed outbound connection prompting.
+//!
+//! The queue is deliberately bounded and fail-closed. A packet is never kept
+//! longer than the user-visible thirty-second prompt timeout; duplicate or
+//! overflow packets are dropped rather than unboundedly queued.
+
+#![cfg(target_os = "linux")]
+
+use nfq::{Queue, Verdict};
+use sha2::{Digest, Sha256};
+use snm_core::{FirewallPrompt, FirewallPromptDecision};
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+pub const PROMPT_QUEUE_NUM: u16 = 100;
+pub const MAX_PENDING_PROMPTS: usize = 100;
+pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
+const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct FlowKey {
+    version: u8,
+    protocol: u8,
+    source: IpAddr,
+    destination: IpAddr,
+    source_port: u16,
+    destination_port: u16,
+}
+
+impl FlowKey {
+    fn text(&self) -> String {
+        format!(
+            "ip{}:{}:{}:{}->{}:{}",
+            self.version,
+            self.protocol,
+            self.source,
+            self.source_port,
+            self.destination,
+            self.destination_port
+        )
+    }
+
+    fn protocol_name(&self) -> String {
+        match self.protocol {
+            6 => "tcp".into(),
+            17 => "udp".into(),
+            other => format!("ip-protocol-{other}"),
+        }
+    }
+}
+
+fn parse_flow(payload: &[u8]) -> Option<FlowKey> {
+    match payload.first().copied()? >> 4 {
+        4 => {
+            if payload.len() < 20 {
+                return None;
+            }
+            let ihl = usize::from(payload[0] & 0x0f) * 4;
+            if ihl < 20 || payload.len() < ihl + 4 {
+                return None;
+            }
+            let protocol = payload[9];
+            if !matches!(protocol, 6 | 17) {
+                return None;
+            }
+            Some(FlowKey {
+                version: 4,
+                protocol,
+                source: IpAddr::V4(Ipv4Addr::new(
+                    payload[12],
+                    payload[13],
+                    payload[14],
+                    payload[15],
+                )),
+                destination: IpAddr::V4(Ipv4Addr::new(
+                    payload[16],
+                    payload[17],
+                    payload[18],
+                    payload[19],
+                )),
+                source_port: u16::from_be_bytes([payload[ihl], payload[ihl + 1]]),
+                destination_port: u16::from_be_bytes([payload[ihl + 2], payload[ihl + 3]]),
+            })
+        }
+        6 => {
+            if payload.len() < 44 {
+                return None;
+            }
+            let protocol = payload[6];
+            if !matches!(protocol, 6 | 17) {
+                return None;
+            }
+            let mut source = [0_u8; 16];
+            source.copy_from_slice(&payload[8..24]);
+            let mut destination = [0_u8; 16];
+            destination.copy_from_slice(&payload[24..40]);
+            Some(FlowKey {
+                version: 6,
+                protocol,
+                source: IpAddr::V6(Ipv6Addr::from(source)),
+                destination: IpAddr::V6(Ipv6Addr::from(destination)),
+                source_port: u16::from_be_bytes([payload[40], payload[41]]),
+                destination_port: u16::from_be_bytes([payload[42], payload[43]]),
+            })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ProcessIdentity {
+    name: String,
+    path: Option<String>,
+    sha256: Option<String>,
+    user: Option<String>,
+}
+
+fn sha256_file(path: &str) -> Option<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn process_identity(flow: &FlowKey) -> ProcessIdentity {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
+    let flags = if flow.version == 4 {
+        AddressFamilyFlags::IPV4
+    } else {
+        AddressFamilyFlags::IPV6
+    };
+    let protocols = match flow.protocol {
+        6 => ProtocolFlags::TCP,
+        17 => ProtocolFlags::UDP,
+        _ => ProtocolFlags::empty(),
+    };
+    let sockets = netstat2::get_sockets_info(flags, protocols).unwrap_or_default();
+    let socket = sockets.iter().find(|socket| {
+        match &socket.protocol_socket_info {
+            ProtocolSocketInfo::Tcp(tcp) => {
+                flow.protocol == 6
+                    && tcp.local_addr == flow.source
+                    && tcp.local_port == flow.source_port
+                    && tcp.remote_addr == flow.destination
+                    && tcp.remote_port == flow.destination_port
+            }
+            ProtocolSocketInfo::Udp(udp) => {
+                // Linux does not expose a remote endpoint for every UDP socket
+                // through the uniform netstat model. The ephemeral local port is
+                // still a strong short-lived correlation for the queued first packet.
+                flow.protocol == 17 && udp.local_port == flow.source_port
+            }
+        }
+    });
+    let Some(socket) = socket else {
+        return ProcessIdentity {
+            name: "unknown process".into(),
+            path: None,
+            sha256: None,
+            user: None,
+        };
+    };
+    let pid = socket.associated_pids.first().copied().unwrap_or(0);
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|name| name.trim().to_string())
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("pid {pid}"));
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string());
+    let sha256 = path.as_deref().and_then(sha256_file);
+    ProcessIdentity {
+        name,
+        path,
+        sha256,
+        user: Some(format!("uid {}", socket.uid)),
+    }
+}
+
+struct PendingPrompt {
+    prompt: FirewallPrompt,
+    decision: Option<FirewallPromptDecision>,
+}
+
+struct PromptShared {
+    pending: Mutex<HashMap<String, PendingPrompt>>,
+    decisions: Mutex<HashMap<String, (bool, Option<Instant>)>>,
+    condvar: Condvar,
+    overflow_count: AtomicUsize,
+    next_id: AtomicU64,
+}
+
+impl PromptShared {
+    fn cached_decision(&self, key: &str) -> Option<bool> {
+        let now = Instant::now();
+        let mut decisions = self.decisions.lock().ok()?;
+        if decisions
+            .get(key)
+            .is_some_and(|(_, expiry)| expiry.is_some_and(|expiry| expiry <= now))
+        {
+            decisions.remove(key);
+        }
+        decisions.get(key).map(|(allow, _)| *allow)
+    }
+
+    fn remember_decision(&self, key: &str, decision: FirewallPromptDecision) {
+        let allow = matches!(
+            decision,
+            FirewallPromptDecision::AllowOnce
+                | FirewallPromptDecision::AllowUntilReboot
+                | FirewallPromptDecision::AllowPermanent
+        );
+        let expires = match decision {
+            FirewallPromptDecision::AllowOnce | FirewallPromptDecision::BlockOnce => {
+                Some(Instant::now() + ONCE_DECISION_TTL)
+            }
+            _ => None,
+        };
+        if let Ok(mut decisions) = self.decisions.lock() {
+            decisions.insert(key.into(), (allow, expires));
+        }
+    }
+}
+
+pub struct FirewallPromptEngine {
+    shared: Arc<PromptShared>,
+    queue: Arc<Mutex<Queue>>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl FirewallPromptEngine {
+    pub fn start() -> Result<Self, String> {
+        let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
+        queue
+            .bind(PROMPT_QUEUE_NUM)
+            .map_err(|e| format!("cannot bind NFQUEUE {PROMPT_QUEUE_NUM}: {e}"))?;
+        let _ = queue.set_fail_open(PROMPT_QUEUE_NUM, false);
+        let _ = queue.set_queue_max_len(PROMPT_QUEUE_NUM, MAX_PENDING_PROMPTS as u32);
+        let _ = queue.set_recv_uid_gid(PROMPT_QUEUE_NUM, true);
+        queue.set_nonblocking(true);
+        let queue = Arc::new(Mutex::new(queue));
+        let shared = Arc::new(PromptShared {
+            pending: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(HashMap::new()),
+            condvar: Condvar::new(),
+            overflow_count: AtomicUsize::new(0),
+            next_id: AtomicU64::new(1),
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let queue = Arc::clone(&queue);
+            let shared = Arc::clone(&shared);
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("snm-firewall-prompts".into())
+                .spawn(move || {
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let received = match queue.lock() {
+                            Ok(mut queue) => queue.recv(),
+                            Err(_) => break,
+                        };
+                        match received {
+                            Ok(message) => {
+                                handle_packet(message, Arc::clone(&queue), Arc::clone(&shared))
+                            }
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(e) => {
+                                eprintln!("spacenetmond: NFQUEUE receive failed: {e}");
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                        }
+                    }
+                })
+                .map_err(|e| format!("cannot start firewall prompt worker: {e}"))?
+        };
+        Ok(Self {
+            shared,
+            queue,
+            stop,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn list(&self) -> Vec<FirewallPrompt> {
+        self.shared
+            .pending
+            .lock()
+            .map(|pending| {
+                let mut prompts = pending
+                    .values()
+                    .map(|pending| pending.prompt.clone())
+                    .collect::<Vec<_>>();
+                prompts.sort_by_key(|prompt| prompt.created_unix_ms);
+                prompts
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn get_prompt(&self, id: &str) -> Option<FirewallPrompt> {
+        self.shared.pending.lock().ok().and_then(|pending| {
+            pending
+                .values()
+                .find(|pending| pending.prompt.id == id)
+                .map(|pending| pending.prompt.clone())
+        })
+    }
+
+    pub fn overflow_count(&self) -> usize {
+        self.shared.overflow_count.load(Ordering::SeqCst)
+    }
+
+    pub fn decide(
+        &self,
+        id: &str,
+        decision: FirewallPromptDecision,
+    ) -> Result<FirewallPrompt, String> {
+        let (prompt, key) = {
+            let mut pending = self
+                .shared
+                .pending
+                .lock()
+                .map_err(|_| "prompt state lock is poisoned".to_string())?;
+            let Some((key, pending)) = pending.iter_mut().find_map(|(key, pending)| {
+                (pending.prompt.id == id).then_some((key.clone(), pending))
+            }) else {
+                return Err("firewall prompt no longer exists or has timed out".into());
+            };
+            pending.decision = Some(decision);
+            (pending.prompt.clone(), key)
+        };
+        self.shared.remember_decision(&key, decision);
+        self.shared.condvar.notify_all();
+        Ok(prompt)
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        if let Ok(mut queue) = self.queue.lock() {
+            let _ = queue.unbind(PROMPT_QUEUE_NUM);
+        }
+    }
+}
+
+impl Drop for FirewallPromptEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn verdict_message(queue: &Arc<Mutex<Queue>>, mut message: nfq::Message, verdict: Verdict) {
+    message.set_verdict(verdict);
+    if let Ok(mut queue) = queue.lock() {
+        if let Err(e) = queue.verdict(message) {
+            eprintln!("spacenetmond: NFQUEUE verdict failed: {e}");
+        }
+    }
+}
+
+fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<PromptShared>) {
+    let Some(flow) = parse_flow(message.get_payload()) else {
+        verdict_message(&queue, message, Verdict::Accept);
+        return;
+    };
+    let key = flow.text();
+    if let Some(allow) = shared.cached_decision(&key) {
+        verdict_message(
+            &queue,
+            message,
+            if allow {
+                Verdict::Accept
+            } else {
+                Verdict::Drop
+            },
+        );
+        return;
+    }
+    {
+        let Ok(pending) = shared.pending.lock() else {
+            verdict_message(&queue, message, Verdict::Drop);
+            return;
+        };
+        if pending.contains_key(&key) {
+            // The original packet is already held. Dropping retransmitted
+            // duplicates prevents queue amplification and does not affect the
+            // pending first-packet decision.
+            drop(pending);
+            verdict_message(&queue, message, Verdict::Drop);
+            return;
+        }
+        if pending.len() >= MAX_PENDING_PROMPTS {
+            shared.overflow_count.fetch_add(1, Ordering::SeqCst);
+            drop(pending);
+            verdict_message(&queue, message, Verdict::Drop);
+            return;
+        }
+    }
+
+    let now = crate::state::now_unix_ms();
+    let id = format!("prompt-{}", shared.next_id.fetch_add(1, Ordering::SeqCst));
+    let prompt = FirewallPrompt {
+        id: id.clone(),
+        flow_key: key.clone(),
+        process_name: "identifying process…".into(),
+        process_path: None,
+        process_sha256: None,
+        user: None,
+        destination: flow.destination.to_string(),
+        destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
+        protocol: flow.protocol_name(),
+        interface: None,
+        created_unix_ms: now,
+        expires_unix_ms: now + PROMPT_TIMEOUT.as_millis() as u64,
+        detail: "Outbound connection is held in the bounded NFQUEUE prompt queue".into(),
+    };
+    {
+        let Ok(mut pending) = shared.pending.lock() else {
+            verdict_message(&queue, message, Verdict::Drop);
+            return;
+        };
+        pending.insert(
+            key.clone(),
+            PendingPrompt {
+                prompt,
+                decision: None,
+            },
+        );
+    }
+
+    std::thread::spawn(move || {
+        let identity = process_identity(&flow);
+        if let Ok(mut pending) = shared.pending.lock() {
+            if let Some(entry) = pending.get_mut(&key) {
+                entry.prompt.process_name = identity.name;
+                entry.prompt.process_path = identity.path;
+                entry.prompt.process_sha256 = identity.sha256;
+                entry.prompt.user = identity.user;
+            }
+        }
+        let started = Instant::now();
+        let decision = loop {
+            let remaining = PROMPT_TIMEOUT.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break None;
+            }
+            let wait = {
+                let Ok(pending) = shared.pending.lock() else {
+                    break None;
+                };
+                match shared.condvar.wait_timeout(pending, remaining) {
+                    Ok(wait) => wait,
+                    Err(_) => break None,
+                }
+            };
+            let (pending, timeout) = wait;
+            if timeout.timed_out() {
+                break None;
+            }
+            if let Some(decision) = pending.get(&key).and_then(|pending| pending.decision) {
+                break Some(decision);
+            }
+        };
+        if let Ok(mut pending) = shared.pending.lock() {
+            pending.remove(&key);
+        }
+        let accept = matches!(
+            decision,
+            Some(
+                FirewallPromptDecision::AllowOnce
+                    | FirewallPromptDecision::AllowUntilReboot
+                    | FirewallPromptDecision::AllowPermanent
+            )
+        );
+        verdict_message(
+            &queue,
+            message,
+            if accept {
+                Verdict::Accept
+            } else {
+                Verdict::Drop
+            },
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ipv4_tcp_flows_are_parsed() {
+        let mut packet = vec![0_u8; 24];
+        packet[0] = 0x45;
+        packet[9] = 6;
+        packet[12..16].copy_from_slice(&[192, 0, 2, 1]);
+        packet[16..20].copy_from_slice(&[198, 51, 100, 2]);
+        packet[20..24].copy_from_slice(&[0x30, 0x39, 0x01, 0xbb]);
+        let flow = parse_flow(&packet).unwrap();
+        assert_eq!(flow.source_port, 12345);
+        assert_eq!(flow.destination_port, 443);
+        assert_eq!(flow.protocol_name(), "tcp");
+    }
+    #[test]
+    fn ipv6_udp_flows_are_parsed() {
+        let mut packet = vec![0_u8; 44];
+        packet[0] = 0x60;
+        packet[6] = 17;
+        packet[8..24].copy_from_slice(&[0x20, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        packet[24..40].copy_from_slice(&[0x20, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        packet[40..44].copy_from_slice(&[0x04, 0xd2, 0x00, 0x35]);
+        let flow = parse_flow(&packet).unwrap();
+        assert_eq!(flow.version, 6);
+        assert_eq!(flow.source_port, 1234);
+        assert_eq!(flow.destination_port, 53);
+        assert_eq!(flow.protocol_name(), "udp");
+    }
+}

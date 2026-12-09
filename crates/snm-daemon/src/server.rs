@@ -448,6 +448,19 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::FirewallPrompts => match state.lock() {
+            Ok(guard) => IpcResult::FirewallPrompts {
+                prompts: guard.firewall.prompts(),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::DecideFirewallPrompt { id, decision } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.decide_prompt(id, decision, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("firewall_prompt_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::ConfirmFirewallApply => match state.lock() {
             Ok(mut guard) => match guard.firewall.confirm_apply(actor) {
                 Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),

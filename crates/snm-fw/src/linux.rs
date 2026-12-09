@@ -131,8 +131,9 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
     if !rule.enabled {
         return Ok(None);
     }
-    if matches!(rule.action, RuleAction::Prompt) {
-        return Err("prompt rules need the connection-holding phase".into());
+    if matches!(rule.action, RuleAction::Prompt) && matches!(rule.direction, RuleDirection::Inbound)
+    {
+        return Err("inbound prompt rules are not supported; use outbound prompts".into());
     }
     let outbound = chain == "output";
     let applies = match rule.direction {
@@ -156,7 +157,7 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
         RuleAction::Allow => "accept",
         RuleAction::Block => "drop",
         RuleAction::Reject => "reject",
-        RuleAction::Prompt => unreachable!(),
+        RuleAction::Prompt => "queue num 100",
     };
     let address_family = if outbound { "daddr" } else { "saddr" };
     let mut dest = destination_clause(rule)?;
@@ -173,9 +174,15 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
     } else {
         String::new()
     };
+    let prompt_state = if matches!(rule.action, RuleAction::Prompt) {
+        "ct state new"
+    } else {
+        ""
+    };
     Ok(Some(format!(
-        "    {}{}{} counter {verdict}\n",
+        "    {}{}{}{} counter {verdict}\n",
         interface,
+        prompt_state,
         dest,
         protocol_clause(rule)?
     )))
@@ -584,8 +591,8 @@ mod tests {
     }
 
     #[test]
-    fn prompt_rules_are_rejected_until_connection_holding_exists() {
-        let rule = FirewallRule {
+    fn prompt_rules_render_to_the_bounded_userspace_queue() {
+        let mut rule = FirewallRule {
             id: "ask".into(),
             enabled: true,
             action: RuleAction::Prompt,
@@ -596,6 +603,9 @@ mod tests {
             protocol: None,
             ..Default::default()
         };
+        let script = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
+        assert!(script.contains("ct state new counter queue num 100"));
+        rule.direction = RuleDirection::Inbound;
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
     }
 

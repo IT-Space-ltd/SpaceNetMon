@@ -3994,6 +3994,110 @@ slint::slint! {
         }
     }
 
+    export component FirewallPromptWindow inherits Window {
+        title: "Space Net Monitor — Connection prompt";
+        icon: @image-url("../assets/app-icon/spacenetmon.png");
+        preferred-width: 620px;
+        preferred-height: 390px;
+        min-width: 620px;
+        max-width: 620px;
+        min-height: 390px;
+        max-height: 390px;
+        always-on-top: true;
+        background: Palette.background;
+        in-out property <string> process_text: "";
+        in-out property <string> target_text: "";
+        in-out property <string> path_text: "";
+        in-out property <string> user_text: "";
+        in-out property <string> hash_text: "";
+        in-out property <string> detail_text: "";
+        in-out property <string> remaining_text: "";
+        in-out property <string> queue_text: "";
+        callback decide_allow_once();
+        callback decide_block_once();
+        callback decide_allow_reboot();
+        callback decide_block_reboot();
+        callback decide_allow_permanent();
+        callback decide_block_permanent();
+        callback close_requested();
+        forward-focus: prompt_scope;
+
+        prompt_scope := FocusScope {
+            width: 0px;
+            height: 0px;
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.close_requested();
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Palette.background;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                Text {
+                    text: "Allow this outbound connection?";
+                    color: Palette.foreground;
+                    font-size: 20px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.process_text + " → " + root.target_text;
+                    color: Palette.foreground;
+                    font-size: 15px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 102px;
+                    border-radius: 7px;
+                    background: Palette.alternate-background;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 5px;
+                        Text { text: "Program: " + root.path_text; color: Palette.foreground.transparentize(0.18); font-size: 11.5px; overflow: elide; }
+                        Text { text: "User: " + root.user_text + " · SHA-256: " + root.hash_text; color: Palette.foreground.transparentize(0.30); font-size: 11px; overflow: elide; }
+                        Text { text: root.detail_text; color: #e5c07b; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Timeout: " + root.remaining_text + " · " + root.queue_text; color: Palette.foreground.transparentize(0.34); font-size: 11px; }
+                    }
+                }
+                Text {
+                    text: "No answer is the safe answer: when the timer expires this held packet is blocked. Until-reboot choices apply to this exact flow in memory. Permanent choices currently create destination+port rules because per-application kernel enforcement is not implemented yet.";
+                    color: Palette.foreground.transparentize(0.38);
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: "Allow once"; clicked => { root.decide_allow_once(); } }
+                        Button { text: "Block once"; clicked => { root.decide_block_once(); } }
+                        Button { text: "Allow flow until reboot"; clicked => { root.decide_allow_reboot(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button { text: "Block flow until reboot"; clicked => { root.decide_block_reboot(); } }
+                        Button { text: "Allow dest. always"; clicked => { root.decide_allow_permanent(); } }
+                        Button { text: "Block dest. always"; clicked => { root.decide_block_permanent(); } }
+                    }
+                }
+                Text {
+                    text: "Esc chooses Block once. No button has default keyboard focus.";
+                    color: Palette.foreground.transparentize(0.48);
+                    font-size: 10.5px;
+                }
+            }
+        }
+    }
+
     export component TrayPanel inherits Window {
         title: "Space Net Monitor — Activity";
         icon: @image-url("../assets/app-icon/spacenetmon.png");

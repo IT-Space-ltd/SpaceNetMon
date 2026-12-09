@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 1;
+pub const IPC_PROTOCOL_VERSION: u16 = 2;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -361,6 +361,34 @@ pub fn inbound_service_presets() -> Vec<InboundService> {
         ),
         service("ping", "ICMP ping", Vec::new(), "icmp", None),
     ]
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FirewallPromptDecision {
+    AllowOnce,
+    BlockOnce,
+    AllowUntilReboot,
+    BlockUntilReboot,
+    AllowPermanent,
+    BlockPermanent,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FirewallPrompt {
+    pub id: String,
+    pub flow_key: String,
+    pub process_name: String,
+    pub process_path: Option<String>,
+    pub process_sha256: Option<String>,
+    pub user: Option<String>,
+    pub destination: String,
+    pub destination_port: Option<u16>,
+    pub protocol: String,
+    pub interface: Option<String>,
+    pub created_unix_ms: u64,
+    pub expires_unix_ms: u64,
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
