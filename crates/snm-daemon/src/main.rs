@@ -71,6 +71,7 @@ fn main() -> ExitCode {
                     list_id,
                     name: args[2].clone(),
                     license: args[3].clone(),
+                    category: String::new(),
                     url: (!args[4].is_empty() && args[4] != "-").then(|| args[4].clone()),
                     content,
                 }),

@@ -270,6 +270,30 @@ impl Db {
         .unwrap_or_default()
     }
 
+    pub fn blacklists_after_id(&self, after_id: i64, limit: usize) -> Vec<BlacklistEntry> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT id,kind,value,source,enabled,usage_count,last_used
+             FROM blacklists WHERE id>?1 ORDER BY id LIMIT ?2",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![after_id, limit as i64], |r| {
+            Ok(BlacklistEntry {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                value: r.get(2)?,
+                source: r.get(3)?,
+                enabled: r.get::<_, i64>(4)? != 0,
+                usage_count: r.get(5)?,
+                last_used: r.get(6)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
     fn bump_blacklist_revision_tx(conn: &rusqlite::Connection) {
         let current = conn
             .query_row(

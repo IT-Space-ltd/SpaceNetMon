@@ -344,12 +344,13 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             list_id,
             name,
             license,
+            category,
             url,
             content,
         } => match state.lock() {
             Ok(mut guard) => match guard
                 .adblock
-                .replace_list(list_id, name, license, url, content, actor)
+                .replace_list(list_id, name, license, category, url, content, actor)
             {
                 Ok(()) => IpcResult::Ack,
                 Err(e) => error_result("adblock_list_failed", e),

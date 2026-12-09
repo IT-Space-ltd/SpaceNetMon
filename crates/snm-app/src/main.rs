@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
@@ -48,7 +48,12 @@ use ui::{
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
+static PENDING_SUGGESTED_ADBLOCK: LazyLock<Mutex<HashSet<usize>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 struct RecommendedFeed {
     name: &'static str,
@@ -584,13 +589,33 @@ fn adblock_http_cache_key(url: &str, kind: &str) -> String {
 /// server confirmed the unchanged copy with HTTP 304; callers keep the
 /// existing daemon-side version in that case.
 fn download_text_capped(url: &str, db: &Db) -> Result<Option<String>, String> {
+    download_text_capped_with_cache(url, db, true)
+}
+
+fn download_text_capped_fresh(url: &str, db: &Db) -> Result<Option<String>, String> {
+    download_text_capped_with_cache(url, db, false)
+}
+
+fn download_text_capped_with_cache(
+    url: &str,
+    db: &Db,
+    use_cache: bool,
+) -> Result<Option<String>, String> {
     use std::io::Read;
     const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
     let mut request = ureq::get(url).timeout(Duration::from_secs(45));
     let etag_key = adblock_http_cache_key(url, "etag");
     let modified_key = adblock_http_cache_key(url, "last_modified");
-    let etag = db.get_setting(&etag_key, "");
-    let last_modified = db.get_setting(&modified_key, "");
+    let etag = if use_cache {
+        db.get_setting(&etag_key, "")
+    } else {
+        String::new()
+    };
+    let last_modified = if use_cache {
+        db.get_setting(&modified_key, "")
+    } else {
+        String::new()
+    };
     if !etag.is_empty() {
         request = request.set("If-None-Match", &etag);
     }
@@ -622,6 +647,14 @@ fn download_text_capped(url: &str, db: &Db) -> Result<Option<String>, String> {
     Ok(Some(body))
 }
 
+fn default_adblock_category(list_id: u32) -> &'static str {
+    match list_id {
+        1 => "Ads & trackers",
+        2 => "Malware & phishing",
+        _ => "Custom",
+    }
+}
+
 fn seed_missing_bundled_adblock_lists(status: &snm_core::AdblockStatus) -> Result<usize, String> {
     let mut inserted = 0usize;
     for feed in ADBLOCK_DEFAULT_FEEDS {
@@ -637,12 +670,125 @@ fn seed_missing_bundled_adblock_lists(status: &snm_core::AdblockStatus) -> Resul
             feed.list_id,
             feed.name,
             feed.license,
+            default_adblock_category(feed.list_id),
             Some(feed.url.into()),
             content,
         )?;
         inserted += 1;
     }
     Ok(inserted)
+}
+
+fn daemon_binary_path() -> Result<std::path::PathBuf, String> {
+    if let Ok(path) = std::env::var("SPACENETMON_DAEMON_BINARY") {
+        let path = std::path::PathBuf::from(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "SPACENETMON_DAEMON_BINARY does not exist: {}",
+            path.display()
+        ));
+    }
+    let current = std::env::current_exe()
+        .map_err(|e| format!("cannot locate the application executable: {e}"))?;
+    let binary_name = if cfg!(windows) {
+        "spacenetmond.exe"
+    } else {
+        "spacenetmond"
+    };
+    let mut candidates = Vec::new();
+    if let Some(parent) = current.parent() {
+        candidates.push(parent.join(binary_name));
+        candidates.push(parent.join("../sbin").join(binary_name));
+        candidates.push(parent.join("../libexec").join(binary_name));
+    }
+    #[cfg(target_os = "linux")]
+    candidates.push(std::path::PathBuf::from("/usr/local/sbin/spacenetmond"));
+    #[cfg(target_os = "macos")]
+    candidates.push(std::path::PathBuf::from("/usr/local/libexec/spacenetmond"));
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            "spacenetmond was not found beside the application; install or rebuild the complete package".into()
+        })
+}
+
+#[cfg(target_os = "linux")]
+fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
+    let output = std::process::Command::new("pkexec")
+        .arg(daemon)
+        .arg("install")
+        .output()
+        .map_err(|e| format!("cannot start the system authorization prompt (pkexec): {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(format!(
+            "service installation was not completed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
+    fn shell_single_quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+    fn applescript_escape(value: &str) -> String {
+        value.replace('\\', "\\\\").replace('"', "\\\"")
+    }
+    let command = format!("{} install", shell_single_quote(&daemon.to_string_lossy()));
+    let script = format!(
+        "do shell script \"{}\" with administrator privileges",
+        applescript_escape(&command)
+    );
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .output()
+        .map_err(|e| format!("cannot start the macOS administrator prompt: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(format!(
+            "service installation was not completed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn run_daemon_installer(daemon: &std::path::Path) -> Result<String, String> {
+    let path = daemon.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Start-Process -FilePath '{}' -ArgumentList 'install' -Verb RunAs -Wait",
+        path
+    );
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .map_err(|e| format!("cannot start the Windows UAC prompt: {e}"))?;
+    if output.status.success() {
+        Ok("service installation finished".into())
+    } else {
+        Err(format!(
+            "service installation was not completed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn run_daemon_installer(_daemon: &std::path::Path) -> Result<String, String> {
+    Err("service installation is not supported on this platform".into())
+}
+
+fn install_daemon_service() -> Result<String, String> {
+    let daemon = daemon_binary_path()?;
+    run_daemon_installer(&daemon)
 }
 
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
@@ -673,6 +819,7 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
         list_id: u32,
         name: String,
         license: String,
+        category: String,
         url: String,
     }
     let mut jobs = Vec::new();
@@ -682,6 +829,7 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
                 list_id: feed.list_id,
                 name: feed.name.into(),
                 license: feed.license.into(),
+                category: default_adblock_category(feed.list_id).into(),
                 url: feed.url.into(),
             });
         }
@@ -692,6 +840,7 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
                 list_id: list.list_id,
                 name: list.name,
                 license: list.license,
+                category: list.category,
                 url,
             });
         }
@@ -711,6 +860,7 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
                 job.list_id,
                 &job.name,
                 &job.license,
+                &job.category,
                 Some(job.url.clone()),
                 content,
             )?;
@@ -795,6 +945,91 @@ fn maybe_schedule_adblock_updates(db: &Arc<Db>, tx: &crossbeam_channel::Sender<A
         return;
     }
     start_adblock_list_updates(tx.clone(), Arc::clone(db));
+}
+
+fn suggested_category_rank(category: &str) -> usize {
+    match category {
+        "Core & Privacy" => 0,
+        "Security" => 1,
+        "Multipurpose" => 2,
+        "Annoyances" => 3,
+        "Resource Abuse & Mining" => 4,
+        "Regional" => 5,
+        _ => 6,
+    }
+}
+
+fn suggested_adblock_rows() -> Vec<SuggestedAdblockRow> {
+    let installed_urls = LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|status| {
+            status.as_ref().map(|status| {
+                status
+                    .lists
+                    .iter()
+                    .filter_map(|list| list.url.clone())
+                    .collect::<HashSet<_>>()
+            })
+        })
+        .unwrap_or_default();
+    let pending = PENDING_SUGGESTED_ADBLOCK
+        .lock()
+        .map(|pending| pending.clone())
+        .unwrap_or_default();
+    let mut rows = SUGGESTED_ADBLOCK_FEEDS
+        .iter()
+        .enumerate()
+        .map(|(index, feed)| SuggestedAdblockRow {
+            feed_index: index as i32,
+            name: feed.name.into(),
+            url: feed.url.into(),
+            category: feed.category.into(),
+            license: feed.license.into(),
+            description: feed.description.into(),
+            installed: installed_urls.contains(feed.url),
+            pending: pending.contains(&index),
+            is_header: false,
+            collapsed: false,
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| suggested_category_rank(&row.category));
+    let collapsed_groups = COLLAPSED_ADBLOCK_GROUPS
+        .lock()
+        .map(|groups| groups.clone())
+        .unwrap_or_default();
+    let mut grouped = Vec::with_capacity(rows.len() + 8);
+    let mut index = 0usize;
+    while index < rows.len() {
+        let category = rows[index].category.clone();
+        let end = rows[index..]
+            .iter()
+            .position(|row| row.category != category)
+            .map(|offset| index + offset)
+            .unwrap_or(rows.len());
+        let collapsed = collapsed_groups.contains(category.as_str());
+        grouped.push(SuggestedAdblockRow {
+            feed_index: -1,
+            name: category.clone(),
+            url: "".into(),
+            category: category.clone(),
+            license: "".into(),
+            description: format!("{} lists", end - index).into(),
+            installed: false,
+            pending: false,
+            is_header: true,
+            collapsed,
+        });
+        if !collapsed {
+            grouped.extend(rows[index..end].iter().cloned());
+        }
+        index = end;
+    }
+    grouped
+}
+
+fn refresh_suggested_adblock_rows(app: &AppWindow) {
+    app.set_suggested_adblock_rows(ModelRc::new(VecModel::from(suggested_adblock_rows())));
 }
 
 fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_personal: bool) {
@@ -917,25 +1152,7 @@ fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_
         .collect::<Vec<_>>();
     app.set_adblock_list_rows(ModelRc::new(VecModel::from(lists)));
 
-    let installed_urls = status
-        .lists
-        .iter()
-        .filter_map(|list| list.url.as_deref())
-        .collect::<HashSet<_>>();
-    let suggested = SUGGESTED_ADBLOCK_FEEDS
-        .iter()
-        .enumerate()
-        .map(|(index, feed)| SuggestedAdblockRow {
-            feed_index: index as i32,
-            name: feed.name.into(),
-            url: feed.url.into(),
-            category: feed.category.into(),
-            license: feed.license.into(),
-            description: feed.description.into(),
-            installed: installed_urls.contains(feed.url),
-        })
-        .collect::<Vec<_>>();
-    app.set_suggested_adblock_rows(ModelRc::new(VecModel::from(suggested)));
+    refresh_suggested_adblock_rows(app);
 
     let filter = app.get_adblock_query_filter().trim().to_lowercase();
     let queries = status
@@ -1123,17 +1340,36 @@ impl AppState {
         Rc<Vec<(String, usize, usize, i64, i64)>>,
     ) {
         if db.blacklist_revision() != self.blacklist_revision {
-            let entries = db.blacklists();
-            let matcher = BlacklistMatcher::compile(&entries);
+            let mut matcher = BlacklistMatcher::default();
+            let mut preview = Vec::new();
             let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
-            for entry in &entries {
-                let stat = feed_stats.entry(entry.source.clone()).or_default();
-                stat.0 += 1;
-                if entry.enabled {
-                    stat.1 += 1;
+            let mut after_id = 0_i64;
+            let mut ordinal = 0_usize;
+            loop {
+                let entries = db.blacklists_after_id(after_id, 1000);
+                let Some(last) = entries.last() else {
+                    break;
+                };
+                after_id = last.id;
+                let count = entries.len();
+                if preview.len() < 500 {
+                    let needed = 500 - preview.len();
+                    preview.extend(entries.iter().take(needed).cloned());
                 }
-                stat.2 += entry.usage_count;
-                stat.3 = stat.3.max(entry.last_used);
+                for entry in &entries {
+                    let stat = feed_stats.entry(entry.source.clone()).or_default();
+                    stat.0 += 1;
+                    if entry.enabled {
+                        stat.1 += 1;
+                    }
+                    stat.2 += entry.usage_count;
+                    stat.3 = stat.3.max(entry.last_used);
+                    matcher.add_entry(entry, ordinal);
+                    ordinal += 1;
+                }
+                if count < 1000 {
+                    break;
+                }
             }
             self.blacklist_feed_stats = Rc::new(
                 feed_stats
@@ -1143,9 +1379,13 @@ impl AppState {
                     })
                     .collect(),
             );
-            self.blacklists = Rc::new(entries);
-            self.blacklist_matcher = Rc::new(matcher);
+            self.blacklists = Rc::new(preview);
+            self.blacklist_matcher = Rc::new(matcher.finish());
             self.blacklist_revision = db.blacklist_revision();
+            #[cfg(target_os = "linux")]
+            unsafe {
+                libc::malloc_trim(0);
+            }
         }
         (
             Rc::clone(&self.blacklists),
@@ -1254,6 +1494,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_history_index(history_index);
     app.set_sort_index(sort_index);
     app.set_chart_image(render_chart(&History::new(), dark));
+    refresh_suggested_adblock_rows(&app);
     app.set_home_location_text(db.get_setting("home_location", "").into());
     app.set_process_aliases_text(db.get_setting("process_alias_rules", "").into());
     app.set_runtime_processes_text(db.get_setting("runtime_processes", "").into());
@@ -3056,6 +3297,40 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_adblock_install_confirmed({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            if ADBLOCK_INSTALL_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                return;
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_adblock_install_open(false);
+                app.set_adblock_installing(true);
+                app.set_adblock_notice_text(
+                    "Installing the privileged protection service; approve the system prompt…"
+                        .into(),
+                );
+            }
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match install_daemon_service() {
+                    Ok(output) if output.is_empty() => {
+                        "Protection service installed and started".into()
+                    }
+                    Ok(output) => format!("Protection service installed: {output}"),
+                    Err(e) => format!("Could not install protection service: {e}"),
+                };
+                ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
     app.on_adblock_refresh({
         let tx = adblock_tx.clone();
         move || {
@@ -3210,6 +3485,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             feed.list_id,
                             feed.name,
                             feed.license,
+                            default_adblock_category(feed.list_id),
                             Some(feed.url.into()),
                             content,
                         )?;
@@ -3276,6 +3552,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         id,
                         &name,
                         "user supplied",
+                        "Custom",
                         Some(url.clone()),
                         content,
                     )
@@ -3289,23 +3566,52 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_adblock_suggested_group_toggled({
+        let weak = app.as_weak();
+        move |category| {
+            let category = category.to_string();
+            if let Ok(mut groups) = COLLAPSED_ADBLOCK_GROUPS.lock() {
+                if !groups.remove(&category) {
+                    groups.insert(category);
+                }
+            }
+            if let Some(app) = weak.upgrade() {
+                refresh_suggested_adblock_rows(&app);
+            }
+        }
+    });
+
     app.on_adblock_add_suggested({
         let tx = adblock_tx.clone();
         let db = Arc::clone(&db);
+        let weak = app.as_weak();
         move |index| {
             let Some(feed) = SUGGESTED_ADBLOCK_FEEDS.get(index.max(0) as usize) else {
                 return;
             };
+            let feed_index = index.max(0) as usize;
+            let newly_pending = PENDING_SUGGESTED_ADBLOCK
+                .lock()
+                .map(|mut pending| pending.insert(feed_index))
+                .unwrap_or(false);
+            if !newly_pending {
+                return;
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_adblock_notice_text(format!("Downloading {}…", feed.name).into());
+                refresh_suggested_adblock_rows(&app);
+            }
             let tx = tx.clone();
             let db = Arc::clone(&db);
             std::thread::spawn(move || {
-                let message = match download_text_capped(feed.url, &db).and_then(|content| {
+                let message = match download_text_capped_fresh(feed.url, &db).and_then(|content| {
                     let content = content
                         .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
                     adblock_client::replace_list(
                         stable_adblock_list_id(feed.url),
                         feed.name,
                         feed.license,
+                        feed.category,
                         Some(feed.url.into()),
                         content,
                     )
@@ -3313,6 +3619,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Ok(()) => format!("Added adblock list {}", feed.name),
                     Err(e) => format!("Could not add {}: {e}", feed.name),
                 };
+                if let Ok(mut pending) = PENDING_SUGGESTED_ADBLOCK.lock() {
+                    pending.remove(&feed_index);
+                }
                 let _ = tx.send(AdblockUiMessage::Notice(message));
                 let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
             });
@@ -3346,7 +3655,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .to_string();
                     let source = format!("file://{}", path.display());
                     let list_id = stable_adblock_list_id(&source);
-                    adblock_client::replace_list(list_id, &name, "user supplied", None, content)?;
+                    adblock_client::replace_list(
+                        list_id,
+                        &name,
+                        "user supplied",
+                        "Custom",
+                        None,
+                        content,
+                    )?;
                     Ok(format!("Imported adblock list {name}"))
                 })();
                 let message = match message {
@@ -3419,6 +3735,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         list_id,
                         &list.name,
                         &list.license,
+                        &list.category,
                         Some(url),
                         content,
                     )?;
@@ -3667,6 +3984,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     AdblockUiMessage::Status(Ok(status)) => {
                         let load_personal = !adblock_personal_loaded;
                         apply_adblock_status(&app, &status, load_personal);
+                        app.set_adblock_daemon_available(true);
                         adblock_personal_loaded = true;
                         app.set_status_text("Adblock daemon status updated".into());
                     }
@@ -3674,6 +3992,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_adblock_status_text("Daemon unavailable".into());
                         app.set_adblock_error_text(e.clone().into());
                         app.set_adblock_running(false);
+                        app.set_adblock_daemon_available(false);
+                        refresh_suggested_adblock_rows(&app);
                     }
                     AdblockUiMessage::Test(Ok(result)) => {
                         let detail = match (result.matched_pattern, result.list_id) {
@@ -3696,6 +4016,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     AdblockUiMessage::Notice(message) => {
                         db.log_event("adblock", &message);
+                        app.set_adblock_notice_text(message.clone().into());
+                        app.set_adblock_installing(false);
                         app.set_status_text(message.into());
                     }
                     AdblockUiMessage::UpdatesFinished(succeeded) => {
@@ -4422,7 +4744,7 @@ fn update_intelligence_map(
         {
             continue;
         }
-        let malicious = blacklist_matcher.match_index(conn).is_some()
+        let malicious = blacklist_matcher.match_entry(conn).is_some()
             || matches!(conn.service_category.as_str(), "trojan" | "worm");
         let entry = countries
             .entry(geo.country_code.clone())
@@ -5029,7 +5351,7 @@ fn detect_events(
         return;
     }
     let favorites = db.favorites();
-    let (blacklists, blacklist_matcher, _) = state.blacklist_data(db);
+    let (_blacklists, blacklist_matcher, _) = state.blacklist_data(db);
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
         if !conn.remote_ip.is_empty() {
@@ -5074,8 +5396,7 @@ fn detect_events(
                 conn.service_category, conn.remote_port, conn.service
             ));
         }
-        if let Some(index) = blacklist_matcher.match_index(conn) {
-            let indicator = &blacklists[index];
+        if let Some(indicator) = blacklist_matcher.match_entry(conn) {
             blacklist_hit = true;
             db.record_blacklist_use(indicator.id);
             hits.push(format!(
@@ -6284,10 +6605,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     for conn in &source_conns {
         let indicator_text;
         let source_text;
-        if let Some(index) = blacklist_matcher.match_index(conn) {
-            let indicator = &blacklists[index];
+        if let Some(indicator) = blacklist_matcher.match_entry(conn) {
             indicator_text = format!("{} {}", indicator.kind, indicator.value);
-            source_text = indicator.source.clone();
+            source_text = indicator.source;
         } else if matches!(conn.service_category.as_str(), "trojan" | "worm") {
             indicator_text = format!("known {} service port", conn.service_category);
             source_text = "built-in service database".to_string();
@@ -8289,7 +8609,7 @@ fn conn_tone(
     blacklist_matcher: &BlacklistMatcher,
 ) -> i32 {
     if matches!(conn.service_category.as_str(), "trojan" | "worm")
-        || blacklist_matcher.match_index(conn).is_some()
+        || blacklist_matcher.match_entry(conn).is_some()
     {
         1
     } else if favorites.iter().any(|f| {

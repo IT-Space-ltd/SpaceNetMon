@@ -1,7 +1,9 @@
 use crate::models::{BlacklistEntry, Connection};
+use fst::Map;
 use ipnet::IpNet;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
+use std::rc::Rc;
 
 pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
     let mut output = Vec::new();
@@ -105,57 +107,165 @@ fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
 
 /// Compiled in-memory indicator index. The raw blacklist can contain
 /// hundreds of thousands of domains; scanning it once per connection is not
-/// viable, so exact addresses/domains are hash-indexed and only CIDRs use a
-/// small linear fallback.
+/// viable, so exact addresses are hash-indexed and domains use a compressed
+/// finite-state index. Only CIDRs use a small linear fallback. Source strings
+/// are interned because feed rows share one long source URL.
 #[derive(Default)]
 pub struct BlacklistMatcher {
-    domains: HashMap<String, usize>,
-    ips: HashMap<IpAddr, usize>,
-    ipports: HashMap<(IpAddr, u16), usize>,
-    cidrs: Vec<(IpNet, usize)>,
+    domains: Map<Vec<u8>>,
+    domain_meta: Vec<MatchMeta>,
+    pending_domains: Vec<(String, MatchMeta)>,
+    ips: HashMap<IpAddr, MatchMeta>,
+    ipports: HashMap<(IpAddr, u16), MatchMeta>,
+    cidrs: Vec<(IpNet, MatchMeta)>,
+    sources: HashMap<String, Rc<str>>,
+}
+
+#[derive(Clone)]
+struct MatchMeta {
+    id: i64,
+    ordinal: usize,
+    source: Rc<str>,
+}
+
+pub struct BlacklistMatch {
+    pub id: i64,
+    pub kind: &'static str,
+    pub value: String,
+    pub source: String,
 }
 
 impl BlacklistMatcher {
+    #[cfg(test)]
     pub fn compile(entries: &[BlacklistEntry]) -> Self {
         let mut matcher = Self::default();
-        for (index, entry) in entries.iter().enumerate() {
-            if !entry.enabled {
-                continue;
-            }
-            match entry.kind.as_str() {
-                "domain" => {
-                    let value = normalize_domain(&entry.value);
-                    if !value.is_empty() {
-                        matcher.domains.entry(value).or_insert(index);
-                    }
-                }
-                "ip" => {
-                    if let Ok(ip) = entry.value.parse::<IpAddr>() {
-                        matcher.ips.entry(ip).or_insert(index);
-                    }
-                }
-                "ipport" => {
-                    if let Some(key) = parse_ip_port(&entry.value) {
-                        matcher.ipports.entry(key).or_insert(index);
-                    }
-                }
-                "cidr" => {
-                    if let Ok(network) = entry.value.parse::<IpNet>() {
-                        matcher.cidrs.push((network, index));
-                    }
-                }
-                _ => {}
-            }
+        for (ordinal, entry) in entries.iter().enumerate() {
+            matcher.add_entry(entry, ordinal);
         }
-        matcher
+        matcher.finish()
     }
 
-    /// Return the index of the first matching row in the original entry vector.
-    pub fn match_index(&self, conn: &Connection) -> Option<usize> {
-        let mut best: Option<usize> = None;
-        let mut consider = |index: usize| {
-            if best.is_none_or(|current| index < current) {
-                best = Some(index);
+    pub fn finish(mut self) -> Self {
+        self.pending_domains
+            .sort_unstable_by(|(value_a, meta_a), (value_b, meta_b)| {
+                value_a
+                    .cmp(value_b)
+                    .then_with(|| meta_a.ordinal.cmp(&meta_b.ordinal))
+            });
+        self.pending_domains.dedup_by(
+            |next, previous| {
+                if next.0 == previous.0 { true } else { false }
+            },
+        );
+        self.pending_domains.shrink_to_fit();
+
+        self.domain_meta = Vec::with_capacity(self.pending_domains.len());
+        let mut rows = Vec::with_capacity(self.pending_domains.len());
+        for (value, meta) in std::mem::take(&mut self.pending_domains) {
+            let index = self.domain_meta.len() as u64;
+            self.domain_meta.push(meta);
+            rows.push((value.into_bytes(), index));
+        }
+        self.domain_meta.shrink_to_fit();
+        self.domains = Map::from_iter(rows).unwrap_or_default();
+        self
+    }
+
+    /// Add one row incrementally. `ordinal` preserves the original database
+    /// ordering when callers stream rows instead of materializing them all.
+    pub fn add_entry(&mut self, entry: &BlacklistEntry, ordinal: usize) {
+        if !entry.enabled {
+            return;
+        }
+        let meta = MatchMeta {
+            id: entry.id,
+            ordinal,
+            source: self.intern_source(&entry.source),
+        };
+        match entry.kind.as_str() {
+            "domain" => {
+                let value = normalize_domain(&entry.value);
+                if !value.is_empty() {
+                    self.pending_domains.push((value, meta));
+                }
+            }
+            "ip" => {
+                if let Ok(ip) = entry.value.parse::<IpAddr>() {
+                    self.ips.entry(ip).or_insert(meta);
+                }
+            }
+            "ipport" => {
+                if let Some(key) = parse_ip_port(&entry.value) {
+                    self.ipports.entry(key).or_insert(meta);
+                }
+            }
+            "cidr" => {
+                if let Ok(network) = entry.value.parse::<IpNet>() {
+                    self.cidrs.push((network, meta));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn intern_source(&mut self, source: &str) -> Rc<str> {
+        if let Some(existing) = self.sources.get(source) {
+            return Rc::clone(existing);
+        }
+        let interned: Rc<str> = Rc::from(source);
+        self.sources
+            .insert(source.to_string(), Rc::clone(&interned));
+        interned
+    }
+
+    fn make_match(kind: &'static str, value: &str, meta: &MatchMeta) -> BlacklistMatch {
+        BlacklistMatch {
+            id: meta.id,
+            kind,
+            value: value.to_string(),
+            source: meta.source.to_string(),
+        }
+    }
+
+    /// Return the first matching row in original blacklist order.
+    pub fn match_entry(&self, conn: &Connection) -> Option<BlacklistMatch> {
+        #[derive(Clone)]
+        enum Hit {
+            Domain(String, MatchMeta),
+            Ip(String, MatchMeta),
+            IpPort(String, MatchMeta),
+            Cidr(String, MatchMeta),
+        }
+        impl Hit {
+            fn ordinal(&self) -> usize {
+                match self {
+                    Self::Domain(_, meta)
+                    | Self::Ip(_, meta)
+                    | Self::IpPort(_, meta)
+                    | Self::Cidr(_, meta) => meta.ordinal,
+                }
+            }
+            fn finish(self) -> BlacklistMatch {
+                match self {
+                    Self::Domain(value, meta) => {
+                        BlacklistMatcher::make_match("domain", &value, &meta)
+                    }
+                    Self::Ip(value, meta) => BlacklistMatcher::make_match("ip", &value, &meta),
+                    Self::IpPort(value, meta) => {
+                        BlacklistMatcher::make_match("ipport", &value, &meta)
+                    }
+                    Self::Cidr(value, meta) => BlacklistMatcher::make_match("cidr", &value, &meta),
+                }
+            }
+        }
+
+        let mut best: Option<Hit> = None;
+        let mut consider = |hit: Hit| {
+            if best
+                .as_ref()
+                .is_none_or(|current| hit.ordinal() < current.ordinal())
+            {
+                best = Some(hit);
             }
         };
 
@@ -163,8 +273,10 @@ impl BlacklistMatcher {
         if !host.is_empty() {
             let mut suffix = host.as_str();
             loop {
-                if let Some(index) = self.domains.get(suffix) {
-                    consider(*index);
+                if let Some(index) = self.domains.get(suffix)
+                    && let Some(meta) = self.domain_meta.get(index as usize)
+                {
+                    consider(Hit::Domain(suffix.to_string(), meta.clone()));
                 }
                 let Some(dot) = suffix.find('.') else {
                     break;
@@ -177,19 +289,24 @@ impl BlacklistMatcher {
         }
 
         if let Ok(ip) = conn.remote_ip.parse::<IpAddr>() {
-            if let Some(index) = self.ips.get(&ip) {
-                consider(*index);
+            if let Some(meta) = self.ips.get(&ip) {
+                consider(Hit::Ip(ip.to_string(), meta.clone()));
             }
-            if let Some(index) = self.ipports.get(&(ip, conn.remote_port)) {
-                consider(*index);
+            if let Some(meta) = self.ipports.get(&(ip, conn.remote_port)) {
+                let value = if ip.is_ipv6() {
+                    format!("[{ip}]:{}", conn.remote_port)
+                } else {
+                    format!("{ip}:{}", conn.remote_port)
+                };
+                consider(Hit::IpPort(value, meta.clone()));
             }
-            for (network, index) in &self.cidrs {
+            for (network, meta) in &self.cidrs {
                 if network.contains(&ip) {
-                    consider(*index);
+                    consider(Hit::Cidr(network.to_string(), meta.clone()));
                 }
             }
         }
-        best
+        best.map(Hit::finish)
     }
 }
 
@@ -255,7 +372,7 @@ mod tests {
         ] {
             let entries = vec![entry(kind, value)];
             let matcher = BlacklistMatcher::compile(&entries);
-            assert_eq!(matcher.match_index(&conn).is_some(), expected);
+            assert_eq!(matcher.match_entry(&conn).is_some(), expected);
         }
     }
     #[test]
@@ -291,8 +408,11 @@ mod tests {
             entry("domain", "disabled.example", false),
         ];
         let matcher = BlacklistMatcher::compile(&entries);
-        assert_eq!(matcher.match_index(&conn), Some(0));
-        assert!(matcher.domains.contains_key("example.com"));
-        assert!(!matcher.domains.contains_key("disabled.example"));
+        assert_eq!(
+            matcher.match_entry(&conn).map(|hit| hit.value),
+            Some("example.com".into())
+        );
+        assert!(matcher.domains.get("example.com").is_some());
+        assert!(matcher.domains.get("disabled.example").is_none());
     }
 }

@@ -173,6 +173,9 @@ slint::slint! {
         license: string,
         description: string,
         installed: bool,
+        pending: bool,
+        is-header: bool,
+        collapsed: bool,
     }
 
     component RowText inherits Text {
@@ -889,6 +892,9 @@ slint::slint! {
         in-out property <bool> adblock_enabled: false;
         in-out property <bool> adblock_running: false;
         in-out property <bool> adblock_paused: false;
+        in-out property <bool> adblock_daemon_available: false;
+        in-out property <bool> adblock_install_open: false;
+        in-out property <bool> adblock_installing: false;
         in-out property <int> adblock_pause_index: 0;
         in-out property <string> adblock_status_text: "Daemon not connected";
         in-out property <string> adblock_queries_text: "0";
@@ -900,6 +906,7 @@ slint::slint! {
         in-out property <string> adblock_last_update_text: "never";
         in-out property <string> adblock_listen_text: "127.0.0.1:53";
         in-out property <string> adblock_error_text: "";
+        in-out property <string> adblock_notice_text: "";
         in-out property <string> adblock_test_text: "";
         in-out property <string> adblock_test_result: "";
         in-out property <string> adblock_query_filter: "";
@@ -1024,6 +1031,7 @@ slint::slint! {
         callback security_update_selected(int);
         callback update_blacklists_now();
         callback adblock_refresh();
+        callback adblock_install_confirmed();
         callback adblock_toggled(bool);
         callback adblock_test_requested();
         callback adblock_save_personal(bool);
@@ -1034,6 +1042,7 @@ slint::slint! {
         callback adblock_import_url();
         callback adblock_import_file();
         callback adblock_add_suggested(int);
+        callback adblock_suggested_group_toggled(string);
         callback adblock_remove_list(int);
         callback adblock_update_list(int);
         callback adblock_list_toggled(int, bool);
@@ -2503,6 +2512,15 @@ slint::slint! {
                                             selected(_) => { root.adblock_pause_selected(self.current-index); }
                                         }
                                         if root.adblock_paused: ToolbarButton { text: "Resume"; clicked => { root.adblock_pause_selected(99); } }
+                                        if !root.adblock_daemon_available: ToolbarButton {
+                                            text: root.adblock_installing ? "Installing…" : "Install service";
+                                            prominent: true;
+                                            clicked => {
+                                                if !root.adblock_installing {
+                                                    root.adblock_install_open = true;
+                                                }
+                                            }
+                                        }
                                         ToolbarButton { text: "Refresh"; clicked => { root.adblock_refresh(); } }
                                         ToolbarSwitch {
                                             text: root.adblock_enabled ? "Enabled" : "Disabled";
@@ -3210,7 +3228,7 @@ slint::slint! {
                                         if root.settings_category == 3: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 142px;
+                                                height: 158px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -3223,6 +3241,15 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
+                                                        if !root.adblock_daemon_available: ToolbarButton {
+                                                            text: root.adblock_installing ? "Installing…" : "Install service";
+                                                            prominent: true;
+                                                            clicked => {
+                                                                if !root.adblock_installing {
+                                                                    root.adblock_install_open = true;
+                                                                }
+                                                            }
+                                                        }
                                                         ToolbarButton { text: "Refresh defaults"; clicked => { root.adblock_download_defaults(); } }
                                                         ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
                                                         LineEdit {
@@ -3235,6 +3262,14 @@ slint::slint! {
                                                         ToolbarButton { text: "Add file"; clicked => { root.adblock_import_file(); } }
                                                     }
                                                     Text {
+                                                        height: 15px;
+                                                        text: root.adblock_notice_text;
+                                                        color: root.adblock_notice_text == "" ? Palette.foreground.transparentize(0.42) : Palette.accent-background;
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        height: 15px;
                                                         text: root.adblock_error_text;
                                                         color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.4) : #f2555a;
                                                         font-size: 11.5px;
@@ -3244,14 +3279,14 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 216px;
+                                                height: 336px;
                                                 VerticalLayout {
                                                     padding: 8px;
                                                     spacing: 4px;
-                                                    Text { text: "Arktos-curated community lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Community adblock lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         height: 18px;
-                                                        text: "Curated from the Arktos Desktop preset catalog. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
+                                                        text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
                                                         color: Palette.foreground.transparentize(0.26);
                                                         font-size: 11.5px;
                                                         overflow: elide;
@@ -3272,8 +3307,52 @@ slint::slint! {
                                                     ListView {
                                                         vertical-stretch: 1;
                                                         for row in root.suggested_adblock_rows: Rectangle {
-                                                            height: 31px;
-                                                            HorizontalLayout {
+                                                            height: row.is-header ? 30px : 32px;
+                                                            if row.is-header: Rectangle {
+                                                                x: 0px;
+                                                                y: 0px;
+                                                                width: parent.width;
+                                                                height: 30px;
+                                                                border-radius: 5px;
+                                                                background: group_touch.has-hover ? Palette.accent-background.transparentize(0.9) : Palette.accent-background.transparentize(0.94);
+                                                                group_touch := TouchArea {
+                                                                    mouse-cursor: pointer;
+                                                                    clicked => { root.adblock_suggested_group_toggled(row.category); }
+                                                                }
+                                                                Text {
+                                                                    x: 9px;
+                                                                    width: 22px;
+                                                                    height: parent.height;
+                                                                    text: row.collapsed ? "▸" : "▾";
+                                                                    color: Palette.accent-background;
+                                                                    font-size: 12px;
+                                                                    font-weight: 800;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                                Text {
+                                                                    x: 29px;
+                                                                    width: 220px;
+                                                                    height: parent.height;
+                                                                    text: row.category;
+                                                                    color: Palette.accent-background;
+                                                                    font-size: 11px;
+                                                                    font-weight: 800;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                                Text {
+                                                                    x: parent.width - 82px;
+                                                                    width: 70px;
+                                                                    height: parent.height;
+                                                                    text: row.description;
+                                                                    color: Palette.foreground.transparentize(0.42);
+                                                                    font-size: 10px;
+                                                                    horizontal-alignment: right;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                            if !row.is-header: HorizontalLayout {
+                                                                y: 0px;
+                                                                height: 32px;
                                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
                                                                 RowText { text: row.name; width: 210px; font-size: 11.5px; }
                                                                 RowText { text: row.category; width: 118px; font-size: 10.5px; color: Palette.foreground.transparentize(0.2); }
@@ -3281,11 +3360,22 @@ slint::slint! {
                                                                 RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: Palette.foreground.transparentize(0.28); }
                                                                 Rectangle {
                                                                     width: 82px;
-                                                                    if !row.installed: ToolbarButton {
+                                                                    if !row.installed && !row.pending: ToolbarButton {
                                                                         height: 26px;
                                                                         y: 2px;
                                                                         text: "Add";
                                                                         clicked => { root.adblock_add_suggested(row.feed-index); }
+                                                                    }
+                                                                    if row.pending: Text {
+                                                                        width: parent.width;
+                                                                        height: 26px;
+                                                                        y: 2px;
+                                                                        text: "Adding…";
+                                                                        color: Palette.accent-background;
+                                                                        font-size: 10.5px;
+                                                                        font-weight: 700;
+                                                                        horizontal-alignment: center;
+                                                                        vertical-alignment: center;
                                                                     }
                                                                     if row.installed: Text {
                                                                         width: parent.width;
@@ -3706,6 +3796,69 @@ slint::slint! {
             reset_detail_overrides => { root.reset_detail_overrides(); }
             add_detail_description => { root.add_detail_description(); }
             toggle_detail_edit => { root.toggle_detail_edit(); }
+        }
+
+        if root.adblock_install_open: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: #00000088;
+            TouchArea { }
+            Panel {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: 620px;
+                height: 392px;
+                border-color: Palette.accent-background.transparentize(0.45);
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 11px;
+                    Text {
+                        text: "Install the protection service?";
+                        color: Palette.foreground;
+                        font-size: 19px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: "Adblock lists are compiled and applied by the small privileged spacenetmond service. The service is required before lists can be added or enabled.";
+                        color: Palette.foreground.transparentize(0.12);
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
+                        color: Palette.foreground.transparentize(0.18);
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
+                        color: #ffb020;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 9px;
+                        Rectangle { horizontal-stretch: 1; }
+                        ToolbarButton {
+                            text: "Cancel";
+                            clicked => { root.adblock_install_open = false; }
+                        }
+                        ToolbarButton {
+                            text: root.adblock_installing ? "Installing…" : "Install service";
+                            prominent: true;
+                            clicked => {
+                                if !root.adblock_installing {
+                                    root.adblock_install_confirmed();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         }
     }

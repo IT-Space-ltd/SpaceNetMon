@@ -1,5 +1,8 @@
 use snm_core::{AdblockStatus, DomainTestResult};
 use snm_ipc::{IpcCommand, IpcResult};
+use std::sync::{LazyLock, Mutex};
+
+static REPLACE_LIST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn request(command: IpcCommand) -> Result<IpcResult, String> {
     snm_ipc::request(command).map_err(|e| format!("cannot connect to spacenetmond: {e}"))
@@ -37,13 +40,18 @@ pub fn replace_list(
     list_id: u32,
     name: &str,
     license: &str,
+    category: &str,
     url: Option<String>,
     content: String,
 ) -> Result<(), String> {
+    let _guard = REPLACE_LIST_LOCK
+        .lock()
+        .map_err(|_| "adblock list update lock is poisoned".to_string())?;
     ack(request(IpcCommand::ReplaceAdblockList {
         list_id,
         name: name.into(),
         license: license.into(),
+        category: category.into(),
         url,
         content,
     })?)

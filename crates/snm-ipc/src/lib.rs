@@ -30,6 +30,8 @@ pub enum IpcCommand {
         list_id: u32,
         name: String,
         license: String,
+        #[serde(default)]
+        category: String,
         url: Option<String>,
         content: String,
     },
@@ -173,8 +175,8 @@ pub fn request_with_namespace(namespace: &str, command: IpcCommand) -> io::Resul
     let stream = ConnectOptions::new()
         .name(endpoint_name_for(namespace)?)
         .connect_sync_as::<Stream>()?;
-    let _ = stream.set_recv_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_send_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_recv_timeout(Some(Duration::from_secs(60)));
+    let _ = stream.set_send_timeout(Some(Duration::from_secs(60)));
     write_frame(
         &stream,
         &WireRequest {

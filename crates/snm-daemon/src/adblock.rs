@@ -173,6 +173,10 @@ impl AdblockManager {
         self.lists = lists;
         self.network_rule_count = network_count;
         self.unsupported_lines = unsupported;
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::malloc_trim(0);
+        }
         Ok(())
     }
 
@@ -221,6 +225,7 @@ impl AdblockManager {
         list_id: u32,
         name: String,
         license: String,
+        category: String,
         url: Option<String>,
         content: String,
         actor: Actor,
@@ -253,13 +258,17 @@ impl AdblockManager {
             list_id,
             name,
             license,
-            category: previous
-                .map(|list| list.category.clone())
-                .unwrap_or_else(|| match list_id {
-                    1 => "Ads & trackers".into(),
-                    2 => "Malware & phishing".into(),
-                    _ => "Custom".into(),
-                }),
+            category: if category.is_empty() {
+                previous
+                    .map(|list| list.category.clone())
+                    .unwrap_or_else(|| match list_id {
+                        1 => "Ads & trackers".into(),
+                        2 => "Malware & phishing".into(),
+                        _ => "Custom".into(),
+                    })
+            } else {
+                category
+            },
             enabled: previous.map(|list| list.enabled).unwrap_or(true),
             url,
             domain_rules: parsed.domain_rules.len() as u32,
