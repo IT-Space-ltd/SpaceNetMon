@@ -1,0 +1,444 @@
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use snm_core::DaemonConfig;
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SETTINGS: TableDefinition<&str, &str> = TableDefinition::new("settings");
+const AUTHORIZED_UNIX_UIDS: TableDefinition<u32, u8> = TableDefinition::new("authorized_unix_uids");
+const AUTHORIZED_WINDOWS_SIDS: TableDefinition<&str, u8> =
+    TableDefinition::new("authorized_windows_sids");
+const AUDIT: TableDefinition<u64, &str> = TableDefinition::new("audit");
+static DB_OPERATION_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Debug)]
+pub struct DaemonState {
+    pub config: DaemonConfig,
+    pub started_unix_ms: u64,
+}
+
+impl DaemonState {
+    pub fn load() -> Self {
+        let config = read_config().unwrap_or_else(|e| {
+            eprintln!("spacenetmond: using default configuration: {e}");
+            DaemonConfig::default()
+        });
+        Self {
+            config,
+            started_unix_ms: now_unix_ms(),
+        }
+    }
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn now_unix_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64
+}
+
+pub fn state_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("SNM_DAEMON_STATE_DIR") {
+        return PathBuf::from(dir);
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        base.join("SpaceNetMon")
+    }
+    #[cfg(not(windows))]
+    {
+        if is_root() {
+            PathBuf::from("/var/lib/spacenetmon")
+        } else {
+            let base = std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join("spacenetmon")
+        }
+    }
+}
+
+pub fn config_path() -> PathBuf {
+    state_dir().join("policy.redb")
+}
+
+#[cfg(windows)]
+fn secure_windows_state_dir(dir: &std::path::Path) -> io::Result<()> {
+    // The GUI never reads the daemon policy database directly. Restrict it to
+    // LocalSystem and Administrators; access for the installing user is mediated
+    // through the authenticated named pipe instead.
+    let path = dir.to_string_lossy().into_owned();
+    let status = std::process::Command::new("icacls")
+        .args([
+            path.as_str(),
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "/t",
+        ])
+        .output()
+        .map_err(|e| io::Error::other(format!("cannot execute icacls: {e}")))?;
+    if status.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "cannot restrict daemon policy directory ACL: {}",
+            String::from_utf8_lossy(&status.stderr).trim()
+        )))
+    }
+}
+
+fn io_db_error(context: &str, error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{context}: {error}"))
+}
+
+fn open_database() -> io::Result<Database> {
+    let dir = state_dir();
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(windows)]
+    secure_windows_state_dir(&dir)?;
+    let path = config_path();
+    let db = if path.exists() {
+        Database::open(&path)
+    } else {
+        Database::create(&path)
+    }
+    .map_err(|e| io_db_error("cannot open daemon policy database", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(db)
+}
+
+pub fn read_config() -> io::Result<DaemonConfig> {
+    if !config_path().exists() {
+        return Ok(DaemonConfig::default());
+    }
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_read()
+        .map_err(|e| io_db_error("cannot read daemon policy database", e))?;
+    let mut config = DaemonConfig::default();
+
+    if let Ok(settings) = txn.open_table(SETTINGS) {
+        if let Ok(Some(value)) = settings.get("schema_version") {
+            config.schema_version = value.value().parse().unwrap_or(config.schema_version);
+        }
+        if let Ok(Some(value)) = settings.get("protection_enabled") {
+            config.protection_enabled = value.value() == "true";
+        }
+    }
+    if let Ok(table) = txn.open_table(AUTHORIZED_UNIX_UIDS) {
+        if let Ok(rows) = table.iter() {
+            for row in rows.flatten() {
+                config.authorized_unix_uids.push(row.0.value());
+            }
+        }
+    }
+    if let Ok(table) = txn.open_table(AUTHORIZED_WINDOWS_SIDS) {
+        if let Ok(rows) = table.iter() {
+            for row in rows.flatten() {
+                config
+                    .authorized_windows_sids
+                    .push(row.0.value().to_string());
+            }
+        }
+    }
+    Ok(config)
+}
+
+pub fn write_config(config: &DaemonConfig) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    write_config_locked(config, None)
+}
+
+pub fn write_config_with_audit(
+    config: &DaemonConfig,
+    actor: Actor,
+    action: &str,
+    detail: &str,
+) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    write_config_locked(config, Some((actor, action, detail)))
+}
+
+fn write_config_locked(
+    config: &DaemonConfig,
+    audit: Option<(Actor, &str, &str)>,
+) -> io::Result<()> {
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write daemon policy database", e))?;
+    {
+        let mut settings = txn
+            .open_table(SETTINGS)
+            .map_err(|e| io_db_error("cannot open settings table", e))?;
+        settings
+            .insert("schema_version", config.schema_version.to_string().as_str())
+            .map_err(|e| io_db_error("cannot write schema version", e))?;
+        settings
+            .insert(
+                "protection_enabled",
+                if config.protection_enabled {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| io_db_error("cannot write protection state", e))?;
+
+        let mut unix = txn
+            .open_table(AUTHORIZED_UNIX_UIDS)
+            .map_err(|e| io_db_error("cannot open Unix authorization table", e))?;
+        unix.retain(|_, _| false)
+            .map_err(|e| io_db_error("cannot replace Unix authorization table", e))?;
+        for uid in &config.authorized_unix_uids {
+            unix.insert(*uid, 0u8)
+                .map_err(|e| io_db_error("cannot write authorized Unix uid", e))?;
+        }
+
+        let mut windows = txn
+            .open_table(AUTHORIZED_WINDOWS_SIDS)
+            .map_err(|e| io_db_error("cannot open Windows authorization table", e))?;
+        windows
+            .retain(|_, _| false)
+            .map_err(|e| io_db_error("cannot replace Windows authorization table", e))?;
+        for sid in &config.authorized_windows_sids {
+            windows
+                .insert(sid.as_str(), 0u8)
+                .map_err(|e| io_db_error("cannot write authorized Windows SID", e))?;
+        }
+
+        if let Some((actor, action, detail)) = audit {
+            insert_audit_in_transaction(&txn, actor, action, detail)?;
+        }
+    }
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit daemon policy database", e))
+}
+
+#[cfg(unix)]
+pub fn is_root() -> bool {
+    (unsafe { libc::geteuid() }) == 0
+}
+
+#[cfg(unix)]
+pub fn current_uid() -> Option<u32> {
+    Some(unsafe { libc::geteuid() })
+}
+
+#[cfg(unix)]
+pub fn installer_user_ids() -> Vec<u32> {
+    let mut out = Vec::new();
+    for key in ["SUDO_UID", "PKEXEC_UID"] {
+        if let Ok(raw) = std::env::var(key) {
+            if let Ok(uid) = raw.parse::<u32>() {
+                if uid != 0 && !out.contains(&uid) {
+                    out.push(uid);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn sid_from_token(token: windows_sys::Win32::Foundation::HANDLE) -> Option<String> {
+    use windows_sys::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_USER, TokenUser};
+
+    unsafe {
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        if GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) == 0 {
+            return None;
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 || text.is_null() {
+            return None;
+        }
+        let mut len16 = 0usize;
+        while *text.add(len16) != 0 {
+            len16 += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len16));
+        let _ = LocalFree(text as HLOCAL);
+        Some(sid)
+    }
+}
+
+#[cfg(windows)]
+pub fn current_user_sid() -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let result = sid_from_token(token);
+        let _ = CloseHandle(token);
+        result
+    }
+}
+
+#[cfg(windows)]
+pub fn user_sid_for_pid(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let result = (|| {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+                return None;
+            }
+            let sid = sid_from_token(token);
+            let _ = CloseHandle(token);
+            sid
+        })();
+        let _ = CloseHandle(process);
+        result
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Actor {
+    #[cfg(unix)]
+    Unix { uid: u32 },
+    #[cfg(windows)]
+    Windows { pid: u32, sid: Option<String> },
+    #[cfg(not(any(unix, windows)))]
+    Unknown,
+}
+
+pub fn local_cli_actor() -> Actor {
+    #[cfg(unix)]
+    {
+        let uid = installer_user_ids()
+            .first()
+            .copied()
+            .or_else(current_uid)
+            .unwrap_or(0);
+        Actor::Unix { uid }
+    }
+    #[cfg(windows)]
+    {
+        Actor::Windows {
+            pid: std::process::id(),
+            sid: current_user_sid(),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Actor::Unknown
+    }
+}
+
+impl Actor {
+    pub fn audit_label(self) -> String {
+        match self {
+            #[cfg(unix)]
+            Self::Unix { uid } => format!("unix-uid:{uid}"),
+            #[cfg(windows)]
+            Self::Windows { pid, sid } => sid
+                .as_ref()
+                .map(|sid| format!("windows-sid:{sid}"))
+                .unwrap_or_else(|| format!("windows-pid:{pid}")),
+            #[cfg(not(any(unix, windows)))]
+            Self::Unknown => "unknown".into(),
+        }
+    }
+}
+
+fn audit_json(actor: Actor, action: &str, detail: &str) -> String {
+    serde_json::json!({
+        "time_unix_ms": now_unix_ms(),
+        "actor": actor.audit_label(),
+        "action": action,
+        "detail": detail,
+    })
+    .to_string()
+}
+
+fn insert_audit_in_transaction(
+    txn: &redb::WriteTransaction,
+    actor: Actor,
+    action: &str,
+    detail: &str,
+) -> io::Result<()> {
+    let line = audit_json(actor, action, detail);
+    let mut table = txn
+        .open_table(AUDIT)
+        .map_err(|e| io_db_error("cannot open audit table", e))?;
+    let mut key = now_unix_ns();
+    while table
+        .get(key)
+        .map_err(|e| io_db_error("cannot check audit key", e))?
+        .is_some()
+    {
+        key = key.saturating_add(1);
+    }
+    table
+        .insert(key, line.as_str())
+        .map_err(|e| io_db_error("cannot append audit entry", e))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_serializes_as_domain_data() {
+        let cfg = DaemonConfig::default();
+        let text = serde_json::to_string(&cfg).unwrap();
+        let decoded: DaemonConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(decoded.schema_version, cfg.schema_version);
+        assert!(!decoded.protection_enabled);
+    }
+}

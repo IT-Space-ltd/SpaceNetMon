@@ -8,35 +8,43 @@
 
 ## Build, run, verify
 
-- Check: `cargo check`
-- Test: `cargo test`
-- Run: `cargo run --bin spacenetmon` (plain `cargo run` is ambiguous because the catalog builder is a second binary)
-- Rebuild offline catalog: `cargo run --bin catalog-builder`
+- Check: `cargo check --workspace`
+- Test: `cargo test --workspace`
+- Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
+- Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
 - Release: `cargo build --release`
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
 ## Architecture
 
-- `src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
-- `src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
-- `src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
-- `src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata, anomalies
-- `src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
-- `src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
-- `src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
-- `src/security.rs` — indicator parsing and matching
-- `src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
-- `src/map.rs` — public-domain Natural Earth map rendering
-- `src/icons.rs` — cross-platform icon resolution and generated fallbacks
-- `src/chart.rs` — software-rendered smoothed traffic chart and tray icon
-- `src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
-- `src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
-- `src/services.rs` — curated service/malware-port metadata
-- `src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
-- `src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
-- `src/identify.rs` — platform-specific process/service identity collection and local system descriptions
-- `src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
-- `assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable threat-feed snapshots (`threat-feeds/`, see its `NOTICES.md`)
+- `crates/snm-app/src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
+- `crates/snm-app/src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
+- `crates/snm-app/src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
+- `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata, anomalies
+- `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
+- `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
+- `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
+- `crates/snm-app/src/security.rs` — indicator parsing and matching
+- `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
+- `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering
+- `crates/snm-app/src/icons.rs` — cross-platform icon resolution and generated fallbacks
+- `crates/snm-app/src/chart.rs` — software-rendered smoothed traffic chart and tray icon
+- `crates/snm-app/src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
+- `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
+- `crates/snm-app/src/services.rs` — curated service/malware-port metadata
+- `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
+- `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
+- `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
+- `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
+- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable threat-feed snapshots (`threat-feeds/`, see its `NOTICES.md`)
+
+Enforcement workspace crates:
+
+- `crates/snm-core/` — shared versioned daemon/rule domain types; no OS calls
+- `crates/snm-ipc/` — length-limited typed JSON IPC over Unix sockets/named pipes, using `interprocess` local sockets; no loopback TCP
+- `crates/snm-dns/` — DNS-filter configuration and idempotent recovery boundary; resolver implementation starts in Phase 2
+- `crates/snm-fw/` — firewall backend trait, owned-object names and idempotent recovery boundary; enforcement starts in later phases
+- `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery
 
 ## Important behavior boundaries
 

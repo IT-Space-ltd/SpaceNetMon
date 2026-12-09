@@ -313,6 +313,7 @@ fn catalog_path(file_name: &str) -> Option<PathBuf> {
         candidates.push(imported_catalog_path());
     }
     candidates.push(PathBuf::from("assets").join(file_name));
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(file_name));
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {

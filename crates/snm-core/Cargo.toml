@@ -1,0 +1,9 @@
+[package]
+name = "snm-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared Space Net Monitor domain types"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }

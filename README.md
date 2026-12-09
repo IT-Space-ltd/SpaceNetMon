@@ -28,13 +28,13 @@ Packet capture is optional and disabled by default. When enabled and permitted b
 ## Build and run
 
 ```sh
-cargo run
+cargo run -p snm-app --bin spacenetmon
 ```
 
 Run tests:
 
 ```sh
-cargo test
+cargo test --workspace
 ```
 
 Release build:
@@ -45,6 +45,20 @@ cargo build --release
 
 The release profile is optimized for small size (`opt-level = "z"`, LTO, symbol stripping).
 
+## Privileged enforcement daemon scaffold
+
+The workspace now contains the Phase 1 `spacenetmond` service scaffold. It currently provides versioned local IPC, an admin-only embedded policy database with audit entries, service installation and idempotent recovery; DNS/firewall enforcement is implemented in later phases and is intentionally still disabled.
+
+```sh
+cargo build -p snm-daemon
+sudo target/debug/spacenetmond install
+target/debug/spacenetmond status
+sudo target/debug/spacenetmond --disable-all
+sudo target/debug/spacenetmond uninstall
+```
+
+`spacenetmond --disable-all` is the recovery entry point. It is safe to run repeatedly and is also the cleanup hook used before later firewall/DNS backends remove objects they own.
+
 ## Data location
 
 - Linux/macOS: `~/.spacenetmon/spacenetmon.db`
@@ -54,6 +68,6 @@ GeoIP MMDB files are stored beside the database. DB-IP Lite data requires attrib
 
 ## Map and icon assets
 
-- `assets/ne_110m_land.geojson` and `assets/country_centroids.tsv` are derived from public-domain Natural Earth data.
-- `assets/tabs/*.svg` are original project-generated vector icons and are covered by the repository MIT license.
-- `assets/app-icon/` contains the original Space Net Monitor application icon as SVG/PNG plus Windows `.ico` and macOS `.icns` variants. `packaging/` contains the Linux desktop entry, macOS bundle metadata, and Windows resource script for installers or bundles.
+- `crates/snm-app/assets/ne_110m_land.geojson` and `crates/snm-app/assets/country_centroids.tsv` are derived from public-domain Natural Earth data.
+- `crates/snm-app/assets/tabs/*.svg` are original project-generated vector icons and are covered by the repository MIT license.
+- `crates/snm-app/assets/app-icon/` contains the original Space Net Monitor application icon as SVG/PNG plus Windows `.ico` and macOS `.icns` variants. `packaging/` contains the Linux desktop entry, macOS bundle metadata, and Windows resource script for installers or bundles.

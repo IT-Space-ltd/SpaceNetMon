@@ -1,0 +1,9 @@
+[package]
+name = "snm-fw"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Firewall backend abstractions for Space Net Monitor"
+
+[dependencies]
+snm-core = { path = "../snm-core" }

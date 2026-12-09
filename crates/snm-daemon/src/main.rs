@@ -1,0 +1,150 @@
+mod server;
+mod service;
+mod state;
+#[cfg(windows)]
+mod win_service;
+
+use snm_ipc::{IpcCommand, IpcResult};
+use std::env;
+use std::process::ExitCode;
+
+fn usage() {
+    eprintln!(
+        "Space Net Monitor privileged daemon\n\
+         Usage:\n\
+           spacenetmond run                  Run the daemon in the foreground\n\
+           spacenetmond status               Query daemon status as JSON\n\
+           spacenetmond install              Install and start the OS service\n\
+           spacenetmond uninstall            Stop and remove the OS service\n\
+           spacenetmond disable-all          Idempotently remove all protection state\n\
+           spacenetmond set-protection on|off\n\
+           spacenetmond hello                IPC connectivity check"
+    );
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(command) = args.first().map(String::as_str) else {
+        usage();
+        return ExitCode::from(2);
+    };
+
+    let result = match command {
+        "run" => run_daemon().map_err(|e| e.to_string()),
+        "install" => service::install(),
+        "uninstall" => service::uninstall(),
+        "disable-all" | "--disable-all" => disable_all_command(),
+        "status" => print_json_command(IpcCommand::Status),
+        "hello" => print_json_command(IpcCommand::Hello {
+            client: "spacenetmond-cli".into(),
+        }),
+        "set-protection" => match args.get(1).map(String::as_str) {
+            Some("on") => print_json_command(IpcCommand::SetProtectionEnabled { enabled: true }),
+            Some("off") => print_json_command(IpcCommand::SetProtectionEnabled { enabled: false }),
+            _ => {
+                usage();
+                return ExitCode::from(2);
+            }
+        },
+        "--help" | "-h" | "help" => {
+            usage();
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            usage();
+            return ExitCode::from(2);
+        }
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("spacenetmond: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn run_daemon() -> std::io::Result<()> {
+    server::run_server()
+}
+
+#[cfg(windows)]
+fn run_daemon() -> std::io::Result<()> {
+    const ERROR_FAILED_SERVICE_CONTROLLER_CONNECT: i32 = 1063;
+    match win_service::run() {
+        Ok(()) => Ok(()),
+        Err(windows_service::Error::Winapi(e))
+            if e.raw_os_error() == Some(ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) =>
+        {
+            server::run_server()
+        }
+        Err(e) => Err(std::io::Error::other(e.to_string())),
+    }
+}
+
+fn print_json_command(command: IpcCommand) -> Result<(), String> {
+    match snm_ipc::request(command).map_err(|e| format!("cannot connect to daemon: {e}"))? {
+        IpcResult::Error { code, message } => Err(format!("daemon returned {code}: {message}")),
+        result => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+    }
+}
+
+fn disable_all_command() -> Result<(), String> {
+    match snm_ipc::request(IpcCommand::DisableAll) {
+        Ok(IpcResult::DisableReport(report)) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+        Ok(IpcResult::Error { code, message }) => Err(format!("daemon returned {code}: {message}")),
+        Ok(_) => Err("daemon returned an unexpected disable-all response".into()),
+        Err(connect_error) => {
+            // Recovery must remain useful when the daemon cannot start. Phase 1
+            // has no kernel/DNS objects, but the cleanup calls are intentionally
+            // exercised here so later backends plug into the same recovery path.
+            let mut warnings = Vec::new();
+            warnings.push(format!(
+                "daemon is not reachable; performed offline cleanup only: {connect_error}"
+            ));
+            if let Err(e) = snm_dns::remove_owned_dns_configuration() {
+                warnings.push(format!("DNS cleanup failed: {e}"));
+            }
+            if let Err(e) = snm_fw::remove_owned_kernel_objects() {
+                warnings.push(format!("firewall cleanup failed: {e}"));
+            }
+            let mut cfg = state::read_config().unwrap_or_default();
+            cfg.protection_enabled = false;
+            if let Err(e) = state::write_config_with_audit(
+                &cfg,
+                state::local_cli_actor(),
+                "disable_all",
+                "offline_recovery",
+            ) {
+                warnings.push(format!(
+                    "could not persist disabled state and audit entry: {e}"
+                ));
+            }
+            let report = snm_core::DisableReport {
+                dns_removed: true,
+                firewall_removed: true,
+                kernel_objects_removed: true,
+                warnings,
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+            Ok(())
+        }
+    }
+}

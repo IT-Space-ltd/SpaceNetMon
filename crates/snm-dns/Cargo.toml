@@ -1,0 +1,9 @@
+[package]
+name = "snm-dns"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "DNS filtering primitives for Space Net Monitor"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }

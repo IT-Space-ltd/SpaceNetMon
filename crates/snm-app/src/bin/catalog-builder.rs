@@ -34,10 +34,11 @@ struct EntrySpec {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let root = std::env::current_dir()?;
-    let sources = root.join("catalog-sources");
-    let main_output = root.join("assets").join("catalog.sqlite");
-    let ccbysa_output = root.join("assets").join("catalog-ccbysa.sqlite");
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir.parent().and_then(Path::parent).unwrap_or(manifest_dir);
+    let sources = workspace_root.join("catalog-sources");
+    let main_output = manifest_dir.join("assets").join("catalog.sqlite");
+    let ccbysa_output = manifest_dir.join("assets").join("catalog-ccbysa.sqlite");
     for output in [&main_output, &ccbysa_output] {
         if output.exists() {
             fs::remove_file(output)?;
@@ -79,7 +80,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     report.push(format!("SRC-WIKI CC BY-SA Windows service entries: {wiki_count}"));
 
-    write_license_notices(&root, &sources)?;
+    write_license_notices(manifest_dir, &sources)?;
     println!("catalog written to {}", main_output.display());
     println!("CC BY-SA catalog written to {}", ccbysa_output.display());
     for line in report {

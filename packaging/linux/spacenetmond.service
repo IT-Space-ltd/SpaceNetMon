@@ -1,0 +1,17 @@
+[Unit]
+Description=Space Net Monitor privileged daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/spacenetmond run
+Restart=on-failure
+RestartSec=2
+StateDirectory=spacenetmon
+StateDirectoryMode=0700
+NoNewPrivileges=false
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
