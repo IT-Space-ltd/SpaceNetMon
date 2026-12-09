@@ -342,6 +342,45 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     assert_eq!(status.blocked_answer, "Nxdomain");
     assert_eq!(status.query_log_mode, "Full");
 
+    let mut encrypted = snm_core::EncryptedDnsConfig::default();
+    encrypted.enabled = true;
+    encrypted.protocol = snm_core::EncryptedDnsProtocol::Https;
+    encrypted.servers = vec![snm_core::EncryptedDnsServer {
+        name: "unreachable integration resolver".into(),
+        server_name: "dns.test".into(),
+        address: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 9)),
+        path: "/dns-query".into(),
+    }];
+    encrypted.exceptions = vec!["lan".into(), "corp.example".into()];
+    encrypted.allow_plain_fallback = true;
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetEncryptedDnsConfig { config: encrypted },
+    )
+    .expect("set encrypted dns config");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let captive_enabled = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetEncryptedDnsCaptivePortal { active: true },
+    )
+    .expect("captive portal state response");
+    assert!(matches!(captive_enabled, IpcResult::Ack));
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("encrypted dns status");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert_eq!(
+        status.encrypted_dns.protocol,
+        snm_core::EncryptedDnsProtocol::Https
+    );
+    assert_eq!(status.encrypted_dns.exceptions.len(), 2);
+    assert!(status.encrypted_dns.allow_plain_fallback);
+    assert!(status.encrypted_dns.captive_portal_until_unix_ms > 0);
+    let disabled_test = snm_ipc::request_with_namespace(namespace, IpcCommand::TestEncryptedDns)
+        .expect("encrypted dns test response");
+    assert!(matches!(disabled_test, IpcResult::Error { .. }));
+
     let ack =
         snm_ipc::request_with_namespace(namespace, IpcCommand::RemoveAdblockList { list_id: 42 })
             .expect("remove list");

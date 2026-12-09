@@ -45,9 +45,13 @@ cargo build --release
 
 The release profile is optimized for small size (`opt-level = "z"`, LTO, symbol stripping).
 
-## Privileged enforcement daemon scaffold
+## Privileged enforcement daemon
 
-The workspace now contains the Phase 1 `spacenetmond` service scaffold. It currently provides versioned local IPC, an admin-only embedded policy database with audit entries, service installation and idempotent recovery; DNS/firewall enforcement is implemented in later phases and is intentionally still disabled.
+The workspace contains the opt-in `spacenetmond` service. It provides versioned local IPC, an admin-only embedded policy database with audit entries, service installation, a loopback DNS filtering resolver, community list management, personal allow/block rules, and idempotent DNS recovery.
+
+Encrypted DNS is available as an opt-in foundation with DNS-over-TLS and DNS-over-HTTPS/2, primary/secondary failover, certificate verification, local-name exceptions, a visible five-minute captive-portal mode, latency/failure status, and test controls. Plaintext fallback is disabled by default and is used only when explicitly enabled, for configured exceptions, or during captive-portal mode. Exceptions and captive-portal traffic prefer the plaintext DNS servers learned from the network before loopback DNS was applied.
+
+Firewall enforcement, DNS-bypass protection, per-application rules, and prompts are later-phase work and are not yet enforced.
 
 ```sh
 cargo build -p snm-daemon

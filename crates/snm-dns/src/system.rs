@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,6 +48,8 @@ pub struct SystemDnsBackup {
     pub resolved_links: Vec<String>,
     pub nm_connections: Vec<NetworkManagerConnectionBackup>,
     pub resolv_conf: Option<Vec<u8>>,
+    #[serde(default)]
+    pub network_dns_servers: Vec<String>,
     pub windows_interfaces: Vec<WindowsInterfaceBackup>,
     pub mac_services: Vec<MacServiceBackup>,
 }
@@ -62,6 +63,7 @@ impl SystemDnsBackup {
             resolved_links: Vec::new(),
             nm_connections: Vec::new(),
             resolv_conf: None,
+            network_dns_servers: Vec::new(),
             windows_interfaces: Vec::new(),
             mac_services: Vec::new(),
         }
@@ -232,6 +234,62 @@ fn detect_linux_backend() -> Result<SystemDnsBackend, String> {
     Err("no supported Linux DNS configuration mechanism was found".into())
 }
 
+fn push_unique_dns_server(out: &mut Vec<String>, value: &str) {
+    let value = value
+        .trim()
+        .trim_matches(|c| c == ',' || c == ';')
+        .split('%')
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if value.is_empty() || out.iter().any(|existing| existing == value) {
+        return;
+    }
+    if value.parse::<IpAddr>().is_ok() {
+        out.push(value.to_string());
+    }
+}
+
+fn parse_resolvectl_dns_servers(output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let line = line.trim();
+        for prefix in ["Current DNS Server:", "DNS Servers:"] {
+            if let Some(rest) = line.strip_prefix(prefix) {
+                for value in rest.split_whitespace() {
+                    push_unique_dns_server(&mut out, value);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_resolv_conf_dns_servers(contents: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in String::from_utf8_lossy(contents).lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        let Some(value) = line.strip_prefix("nameserver") else {
+            continue;
+        };
+        let value = value.trim();
+        if value.parse::<IpAddr>().is_ok_and(|ip| !ip.is_loopback()) {
+            push_unique_dns_server(&mut out, value);
+        }
+    }
+    out
+}
+
+fn network_servers_socket_addrs(servers: &[String]) -> Vec<SocketAddr> {
+    servers
+        .iter()
+        .filter_map(|server| server.parse::<IpAddr>().ok())
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        .take(4)
+        .map(|ip| SocketAddr::from((ip, 53)))
+        .collect()
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn parse_resolved_links(output: &str) -> Vec<String> {
     output
@@ -289,6 +347,7 @@ fn default_route_interfaces() -> Vec<String> {
 fn capture_systemd_backup() -> Result<SystemDnsBackup, String> {
     let status = run("resolvectl", &["--no-pager", "status"])?;
     let mut backup = SystemDnsBackup::empty(SystemDnsBackend::LinuxSystemdResolved);
+    backup.network_dns_servers = parse_resolvectl_dns_servers(&status);
     let links = parse_resolved_links(&status);
     #[cfg(target_os = "linux")]
     {
@@ -381,7 +440,15 @@ fn capture_nm_backup() -> Result<SystemDnsBackup, String> {
         if !(ty.contains("ethernet") || ty.contains("wifi")) {
             continue;
         }
-        backup.nm_connections.push(nm_connection_settings(&name)?);
+        let connection = nm_connection_settings(&name)?;
+        for value in connection
+            .ipv4_dns
+            .split([',', ' '])
+            .chain(connection.ipv6_dns.split([',', ' ']))
+        {
+            push_unique_dns_server(&mut backup.network_dns_servers, value);
+        }
+        backup.nm_connections.push(connection);
     }
     if backup.nm_connections.is_empty() {
         return Err("NetworkManager reported no active Ethernet or Wi-Fi connections".into());
@@ -475,6 +542,7 @@ fn capture_resolv_conf_backup() -> Result<SystemDnsBackup, String> {
     let original =
         fs::read("/etc/resolv.conf").map_err(|e| format!("cannot read /etc/resolv.conf: {e}"))?;
     let mut backup = SystemDnsBackup::empty(SystemDnsBackend::LinuxResolvConf);
+    backup.network_dns_servers = parse_resolv_conf_dns_servers(&original);
     backup.resolv_conf = Some(original);
     Ok(backup)
 }
@@ -523,8 +591,12 @@ fn capture_mac_backup() -> Result<SystemDnsBackup, String> {
     }
     let mut backup = SystemDnsBackup::empty(SystemDnsBackend::MacNetworkSetup);
     for service in services {
+        let servers = mac_dns_servers(&service)?;
+        for server in &servers {
+            push_unique_dns_server(&mut backup.network_dns_servers, server);
+        }
         backup.mac_services.push(MacServiceBackup {
-            servers: mac_dns_servers(&service)?,
+            servers,
             name: service,
         });
     }
@@ -654,9 +726,11 @@ fn windows_interface_backup(name: &str) -> Result<WindowsInterfaceBackup, String
 fn capture_windows_backup() -> Result<SystemDnsBackup, String> {
     let mut backup = SystemDnsBackup::empty(SystemDnsBackend::WindowsPowerShell);
     for name in windows_interface_names()? {
-        backup
-            .windows_interfaces
-            .push(windows_interface_backup(&name)?);
+        let interface = windows_interface_backup(&name)?;
+        for server in &interface.servers {
+            push_unique_dns_server(&mut backup.network_dns_servers, server);
+        }
+        backup.windows_interfaces.push(interface);
     }
     Ok(backup)
 }
@@ -862,6 +936,31 @@ pub fn ensure_loopback_dns() -> Result<DnsChangeReport, String> {
     })
 }
 
+/// Discover the network's plaintext DNS servers before loopback ownership is
+/// applied. Saved backup data wins because it is the only trustworthy source
+/// after the system has already been pointed at the local resolver.
+pub fn discover_network_dns_servers() -> Vec<SocketAddr> {
+    let saved = saved_network_dns_servers();
+    if !saved.is_empty() {
+        return saved;
+    }
+    capture_backup()
+        .map(|backup| network_servers_socket_addrs(&backup.network_dns_servers))
+        .unwrap_or_default()
+}
+
+/// DNS servers used by the network before SpaceNetMon pointed the system at
+/// loopback. They are used only for explicit local-name exceptions and the
+/// time-limited captive-portal mode; ordinary encrypted queries never use them.
+pub fn saved_network_dns_servers() -> Vec<SocketAddr> {
+    let path = backup_path_in(&default_dns_state_dir());
+    read_backup(&path)
+        .ok()
+        .flatten()
+        .map(|backup| network_servers_socket_addrs(&backup.network_dns_servers))
+        .unwrap_or_default()
+}
+
 pub fn restore_owned_dns_configuration() -> Result<DnsChangeReport, String> {
     restore_owned_dns_configuration_in_state_dir(&default_dns_state_dir())
 }
@@ -940,6 +1039,25 @@ mod tests {
         assert!(text.contains("search home.arpa"));
         assert!(text.contains("options edns0"));
         assert!(!text.contains("192.168.1.1"));
+    }
+
+    #[test]
+    fn resolvectl_network_dns_servers_are_parsed_without_duplicates() {
+        let output = "Global\nLink 2 (wlp0s20f3)\n  Current DNS Server: 192.168.1.1\n  DNS Servers: 192.168.1.1 1.1.1.1 fe80::1%wlp0s20f3\nLink 3 (wg0)\n  DNS Servers: 10.2.0.1\n";
+        assert_eq!(
+            parse_resolvectl_dns_servers(output),
+            vec!["192.168.1.1", "1.1.1.1", "fe80::1", "10.2.0.1"]
+        );
+    }
+
+    #[test]
+    fn resolv_conf_network_dns_servers_skip_loopback() {
+        let servers = parse_resolv_conf_dns_servers(
+            b"nameserver 127.0.0.53\nnameserver 192.168.1.1 # router\nnameserver fe80::1\n",
+        );
+        assert_eq!(servers, vec!["192.168.1.1", "fe80::1"]);
+        let addrs = network_servers_socket_addrs(&servers);
+        assert_eq!(addrs[0].port(), 53);
     }
 
     #[test]

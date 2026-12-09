@@ -8,8 +8,13 @@ description = "DNS filtering primitives for Space Net Monitor"
 [dependencies]
 snm-core = { path = "../snm-core" }
 serde = { version = "1.0.229", features = ["derive"] }
-hickory-proto = { version = "=0.25.2", default-features = false, features = ["std"] }
+hickory-proto = { version = "=0.25.2", default-features = false, features = ["std", "tokio", "https-ring"] }
+futures-util = "=0.3.34"
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "time"] }
 serde_json = "1.0.157"
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "=1.16.0"
+webpki-roots = "=0.26.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"

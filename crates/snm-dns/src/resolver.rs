@@ -1,8 +1,10 @@
+use crate::encrypted::{encrypted_exception_matches, forward_encrypted_upstream};
 use hickory_proto::op::{Message, MessageType, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA};
 use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
 use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch};
+use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -49,6 +51,13 @@ pub struct DnsResolverConfig {
     pub blocked_answer: BlockedAnswer,
     pub query_log_mode: QueryLogMode,
     pub upstream_timeout_ms: u32,
+    /// Plaintext servers learned from the network before loopback DNS was
+    /// applied. Used only for explicit exceptions, captive-portal mode and
+    /// user-approved plaintext fallback.
+    #[serde(default)]
+    pub network_upstreams: Vec<SocketAddr>,
+    #[serde(default)]
+    pub encrypted_dns: EncryptedDnsConfig,
 }
 
 impl Default for DnsResolverConfig {
@@ -62,6 +71,8 @@ impl Default for DnsResolverConfig {
             blocked_answer: BlockedAnswer::ZeroAddress,
             query_log_mode: QueryLogMode::BlockedOnly,
             upstream_timeout_ms: 2500,
+            network_upstreams: Vec::new(),
+            encrypted_dns: EncryptedDnsConfig::default(),
         }
     }
 }
@@ -163,6 +174,8 @@ fn now_unix_ms() -> u64 {
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     stats: Arc<Mutex<DnsStatistics>>,
+    encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
+    filtering_enabled: Arc<AtomicBool>,
     paused_until_unix_ms: Arc<AtomicU64>,
 }
 
@@ -177,6 +190,8 @@ impl FilterRuntime {
         Self {
             index: Arc::new(RwLock::new(Arc::new(index))),
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
+            encrypted_status: Arc::new(Mutex::new(EncryptedDnsRuntimeStatus::default())),
+            filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -204,7 +219,14 @@ impl FilterRuntime {
         self.paused_until_unix_ms.load(Ordering::SeqCst)
     }
 
+    pub fn set_filtering_enabled(&self, enabled: bool) {
+        self.filtering_enabled.store(enabled, Ordering::SeqCst);
+    }
+
     pub fn filtering_active(&self) -> bool {
+        if !self.filtering_enabled.load(Ordering::SeqCst) {
+            return false;
+        }
         let paused_until = self.paused_until();
         paused_until == 0 || now_unix_ms() >= paused_until
     }
@@ -219,6 +241,47 @@ impl FilterRuntime {
     pub fn reset_stats(&self) {
         if let Ok(mut stats) = self.stats.lock() {
             stats.reset();
+        }
+    }
+
+    pub fn encrypted_status(&self) -> EncryptedDnsRuntimeStatus {
+        self.encrypted_status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_default()
+    }
+
+    fn record_encrypted_success(
+        &self,
+        server_label: &str,
+        server_name: &str,
+        protocol: snm_core::EncryptedDnsProtocol,
+        latency_ms: u64,
+    ) {
+        if let Ok(mut status) = self.encrypted_status.lock() {
+            status.active = true;
+            status.last_server = if server_label.is_empty() {
+                server_name.into()
+            } else {
+                server_label.into()
+            };
+            status.last_protocol = protocol.as_str().into();
+            status.last_latency_ms = latency_ms;
+            status.encrypted_queries_total += 1;
+            status.last_error.clear();
+        }
+    }
+
+    fn record_encrypted_failure(&self, error: &str) {
+        if let Ok(mut status) = self.encrypted_status.lock() {
+            status.encrypted_failures_total += 1;
+            status.last_error = error.to_string();
+        }
+    }
+
+    fn record_plain_fallback(&self) {
+        if let Ok(mut status) = self.encrypted_status.lock() {
+            status.plain_fallback_total += 1;
         }
     }
 
@@ -332,6 +395,10 @@ pub fn start_resolver(
     })
 }
 
+pub fn validate_resolver_config(config: &DnsResolverConfig) -> Result<(), String> {
+    validate_upstream_config(config)
+}
+
 fn validate_upstream_config(config: &DnsResolverConfig) -> Result<(), String> {
     if config.upstreams.is_empty() {
         return Err("at least one upstream DNS server is required".into());
@@ -341,6 +408,25 @@ fn validate_upstream_config(config: &DnsResolverConfig) -> Result<(), String> {
             return Err(format!(
                 "upstream {upstream} would recursively point at this resolver"
             ));
+        }
+    }
+    if config.encrypted_dns.enabled {
+        if config.encrypted_dns.servers.is_empty() {
+            return Err("encrypted DNS is enabled but no encrypted resolver is configured".into());
+        }
+        for server in &config.encrypted_dns.servers {
+            if server.address.ip().is_loopback() && server.address.port() == config.listen_port {
+                return Err(format!(
+                    "encrypted upstream {} would recursively point at this resolver",
+                    server.address
+                ));
+            }
+            if server.server_name.trim().is_empty() {
+                return Err(format!(
+                    "encrypted resolver {} has an empty TLS name",
+                    server.name
+                ));
+            }
         }
     }
     Ok(())
@@ -516,7 +602,7 @@ fn process_query_packet(
         return Some(error_response(&request, ResponseCode::FormErr)?);
     };
     if name.is_empty() {
-        return forward_packet(packet, &request, runtime, config).map(|r| r.packet);
+        return forward_packet(packet, &request, runtime, config, name).map(|r| r.packet);
     }
 
     let index = runtime.index();
@@ -543,7 +629,7 @@ fn process_query_packet(
         blocked_response(&request, query.clone(), config).and_then(|message| message.to_vec().ok())
     } else {
         {
-            let forwarded = forward_packet(packet, &request, runtime, config)?;
+            let forwarded = forward_packet(packet, &request, runtime, config, name)?;
             if let Some((pattern, list_id)) = forwarded.cname_match {
                 if let Ok(mut stats) = runtime.stats.lock() {
                     stats.record_query(
@@ -643,12 +729,54 @@ fn forward_packet(
     request: &Message,
     runtime: &FilterRuntime,
     config: &DnsResolverConfig,
+    normalized_name: &str,
 ) -> Option<ForwardedPacket> {
-    match forward_udp_upstream(
-        packet,
-        &config.upstreams,
-        Duration::from_millis(config.upstream_timeout_ms as u64),
-    ) {
+    let encrypted = &config.encrypted_dns;
+    let captive_portal_active = encrypted.captive_portal_until_unix_ms > now_unix_ms();
+    let encrypted_active = encrypted.enabled && !captive_portal_active;
+    let exception = encrypted_exception_matches(normalized_name, &encrypted.exceptions);
+    let plaintext_upstreams = if config.network_upstreams.is_empty() {
+        &config.upstreams
+    } else {
+        &config.network_upstreams
+    };
+    let upstream_result = if encrypted_active && !exception {
+        match forward_encrypted_upstream(packet, encrypted) {
+            Ok(response) => {
+                runtime.record_encrypted_success(
+                    &response.server_label,
+                    &response.server_name,
+                    response.protocol,
+                    response.latency_ms,
+                );
+                Ok(response.packet)
+            }
+            Err(encrypted_error) => {
+                runtime.record_encrypted_failure(&encrypted_error);
+                if encrypted.allow_plain_fallback {
+                    runtime.record_plain_fallback();
+                    forward_udp_upstream(
+                        packet,
+                        plaintext_upstreams,
+                        Duration::from_millis(config.upstream_timeout_ms as u64),
+                    )
+                    .map_err(|plain_error| {
+                        format!("{encrypted_error}; plaintext fallback also failed: {plain_error}")
+                    })
+                } else {
+                    Err(encrypted_error)
+                }
+            }
+        }
+    } else {
+        forward_udp_upstream(
+            packet,
+            plaintext_upstreams,
+            Duration::from_millis(config.upstream_timeout_ms as u64),
+        )
+    };
+
+    match upstream_result {
         Ok(response_packet) => {
             if let Some((blocked, pattern, list_id)) =
                 cname_filtered_response(&response_packet, request, runtime, config)
@@ -947,5 +1075,129 @@ mod tests {
         assert_eq!(response.answers().len(), 1);
         assert!(matches!(response.answers()[0].data(), RData::A(_)));
         handle.shutdown();
+    }
+    fn spawn_plain_upstream() -> (SocketAddr, JoinHandle<bool>) {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = socket.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            socket
+                .set_read_timeout(Some(Duration::from_millis(700)))
+                .unwrap();
+            let mut buf = [0u8; 2048];
+            let Ok((len, peer)) = socket.recv_from(&mut buf) else {
+                return false;
+            };
+            let request = Message::from_vec(&buf[..len]).unwrap();
+            let mut response = Message::new();
+            response
+                .set_id(request.id())
+                .set_message_type(MessageType::Response)
+                .set_response_code(ResponseCode::NoError)
+                .set_recursion_available(true);
+            for query in request.queries() {
+                response.add_query(query.clone());
+            }
+            socket.send_to(&response.to_vec().unwrap(), peer).unwrap();
+            true
+        });
+        (address, handle)
+    }
+
+    fn encrypted_test_config(
+        plain_upstream: SocketAddr,
+        allow_plain_fallback: bool,
+    ) -> DnsResolverConfig {
+        let mut config = DnsResolverConfig::default();
+        config.upstreams = vec![plain_upstream];
+        config.encrypted_dns.enabled = true;
+        config.encrypted_dns.allow_plain_fallback = allow_plain_fallback;
+        config.encrypted_dns.failover_timeout_ms = 250;
+        config.encrypted_dns.servers = vec![snm_core::EncryptedDnsServer {
+            name: "unreachable test resolver".into(),
+            server_name: "dns.test".into(),
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 9)),
+            path: "/dns-query".into(),
+        }];
+        config
+    }
+
+    #[test]
+    fn filtering_can_be_disabled_while_resolver_stays_active_for_encrypted_dns() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let runtime = runtime_with_bad_test();
+        runtime.set_filtering_enabled(false);
+        let mut config = DnsResolverConfig::default();
+        config.upstreams = vec![plain_addr];
+        let packet = query_packet(204, "bad.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime, &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(plain_handle.join().unwrap());
+        assert_eq!(runtime.stats().blocked_total, 0);
+    }
+
+    #[test]
+    fn encrypted_failure_does_not_fall_back_to_plaintext_by_default() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let config = encrypted_test_config(plain_addr, false);
+        let packet = query_packet(201, "allowed.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime_with_bad_test(), &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::ServFail);
+        assert!(!plain_handle.join().unwrap());
+    }
+
+    #[test]
+    fn explicit_plaintext_fallback_is_used_after_encrypted_failure() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let config = encrypted_test_config(plain_addr, true);
+        let packet = query_packet(202, "allowed.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime_with_bad_test(), &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(plain_handle.join().unwrap());
+    }
+
+    #[test]
+    fn encrypted_dns_exceptions_use_plaintext_without_counting_as_fallback() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let mut config = encrypted_test_config(plain_addr, false);
+        config.encrypted_dns.exceptions = vec!["allowed.test".into()];
+        let runtime = runtime_with_bad_test();
+        let packet = query_packet(203, "www.allowed.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime, &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(plain_handle.join().unwrap());
+        assert_eq!(runtime.encrypted_status().plain_fallback_total, 0);
+    }
+
+    #[test]
+    fn local_exceptions_prefer_discovered_network_dns_over_static_fallback() {
+        let (static_addr, static_handle) = spawn_plain_upstream();
+        let (network_addr, network_handle) = spawn_plain_upstream();
+        let mut config = encrypted_test_config(static_addr, false);
+        config.network_upstreams = vec![network_addr];
+        config.encrypted_dns.exceptions = vec!["allowed.test".into()];
+        let packet = query_packet(206, "printer.allowed.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime_with_bad_test(), &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(network_handle.join().unwrap());
+        assert!(!static_handle.join().unwrap());
+    }
+
+    #[test]
+    fn captive_portal_mode_temporarily_uses_plaintext_network_dns() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let mut config = encrypted_test_config(plain_addr, false);
+        config.encrypted_dns.captive_portal_until_unix_ms = now_unix_ms() + 60_000;
+        let runtime = runtime_with_bad_test();
+        let packet = query_packet(205, "portal-captive.test.", RecordType::A);
+        let response = process_query_packet(&packet, &runtime, &config).unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(plain_handle.join().unwrap());
+        assert_eq!(runtime.encrypted_status().plain_fallback_total, 0);
     }
 }

@@ -32,6 +32,10 @@ use models::{BlacklistEntry, Connection, Favorite, Snapshot};
 use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use snm_core::{
+    EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, cloudflare_encrypted_dns_servers,
+    quad9_encrypted_dns_servers,
+};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -791,6 +795,221 @@ fn install_daemon_service() -> Result<String, String> {
     run_daemon_installer(&daemon)
 }
 
+fn encrypted_dns_custom_text(config: &EncryptedDnsConfig) -> String {
+    config
+        .servers
+        .iter()
+        .map(|server| {
+            format!(
+                "{} | {} | {} | {}",
+                server.name, server.server_name, server.address, server.path
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn encrypted_dns_index(config: &EncryptedDnsConfig) -> i32 {
+    if !config.enabled {
+        return 0;
+    }
+    let provider = config
+        .servers
+        .first()
+        .map(|server| server.server_name.as_str())
+        .unwrap_or_default();
+    match (provider, config.protocol) {
+        ("cloudflare-dns.com", EncryptedDnsProtocol::Tls) => 1,
+        ("cloudflare-dns.com", EncryptedDnsProtocol::Https) => 2,
+        ("dns.quad9.net", EncryptedDnsProtocol::Tls) => 3,
+        ("dns.quad9.net", EncryptedDnsProtocol::Https) => 4,
+        (_, EncryptedDnsProtocol::Tls) => 5,
+        (_, EncryptedDnsProtocol::Https) => 6,
+    }
+}
+
+fn parse_encrypted_custom_servers(text: &str) -> Result<Vec<EncryptedDnsServer>, String> {
+    let mut servers = Vec::new();
+    for (index, raw) in text
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .enumerate()
+    {
+        let parts = raw.split('|').map(str::trim).collect::<Vec<_>>();
+        if parts.len() < 3 || parts.len() > 4 {
+            return Err(format!(
+                "custom resolver {} must use name | TLS host | IP:port | /dns-query",
+                index + 1
+            ));
+        }
+        let address = parts[2].parse().map_err(|_| {
+            format!(
+                "custom resolver {} has invalid IP:port {}",
+                index + 1,
+                parts[2]
+            )
+        })?;
+        servers.push(EncryptedDnsServer {
+            name: parts[0].into(),
+            server_name: parts[1].into(),
+            address,
+            path: parts.get(3).copied().unwrap_or("/dns-query").into(),
+        });
+    }
+    if servers.len() > 2 {
+        servers.truncate(2);
+    }
+    if servers.is_empty() {
+        Err("enter at least one custom encrypted resolver".into())
+    } else {
+        Ok(servers)
+    }
+}
+
+fn encrypted_config_for_index(
+    index: i32,
+    base: &EncryptedDnsConfig,
+    custom_text: &str,
+) -> Result<EncryptedDnsConfig, String> {
+    let mut config = base.clone();
+    config.enabled = index != 0;
+    let (protocol, mut servers, preset_ports) = match index {
+        0 => return Ok(config),
+        1 => (
+            EncryptedDnsProtocol::Tls,
+            cloudflare_encrypted_dns_servers(),
+            true,
+        ),
+        2 => (
+            EncryptedDnsProtocol::Https,
+            cloudflare_encrypted_dns_servers(),
+            true,
+        ),
+        3 => (
+            EncryptedDnsProtocol::Tls,
+            quad9_encrypted_dns_servers(),
+            true,
+        ),
+        4 => (
+            EncryptedDnsProtocol::Https,
+            quad9_encrypted_dns_servers(),
+            true,
+        ),
+        5 => (
+            EncryptedDnsProtocol::Tls,
+            parse_encrypted_custom_servers(custom_text)?,
+            false,
+        ),
+        6 => (
+            EncryptedDnsProtocol::Https,
+            parse_encrypted_custom_servers(custom_text)?,
+            false,
+        ),
+        _ => return Err("unsupported encrypted DNS selection".into()),
+    };
+    if preset_ports {
+        for server in &mut servers {
+            server
+                .address
+                .set_port(if protocol == EncryptedDnsProtocol::Https {
+                    443
+                } else {
+                    853
+                });
+        }
+    }
+    config.protocol = protocol;
+    config.servers = servers;
+    Ok(config)
+}
+
+fn apply_encrypted_detail_text(
+    config: &mut EncryptedDnsConfig,
+    exceptions_text: &str,
+    timeout_text: &str,
+) -> Result<(), String> {
+    let exceptions = exceptions_text
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            part.trim_start_matches('.')
+                .trim_end_matches('.')
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    if exceptions
+        .iter()
+        .any(|part| part.len() > 253 || part.contains(char::is_whitespace))
+    {
+        return Err("encrypted DNS exceptions must be domain suffixes".into());
+    }
+    let timeout = timeout_text
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "encrypted DNS failover timeout must be milliseconds".to_string())?;
+    if !(250..=10_000).contains(&timeout) {
+        return Err("encrypted DNS failover timeout must be 250–10000 ms".into());
+    }
+    config.exceptions = exceptions;
+    config.failover_timeout_ms = timeout;
+    Ok(())
+}
+
+fn current_encrypted_dns_config() -> EncryptedDnsConfig {
+    LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|status| status.as_ref().map(|status| status.encrypted_dns.clone()))
+        .unwrap_or_default()
+}
+
+fn encrypted_dns_status_text(status: &snm_core::AdblockStatus) -> String {
+    let config = &status.encrypted_dns;
+    if !config.enabled {
+        return "Encrypted DNS off".into();
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    if config.captive_portal_until_unix_ms > now_ms {
+        return "Captive-portal mode: using plaintext network DNS temporarily".into();
+    }
+    let runtime = &status.encrypted_dns_status;
+    if !runtime.last_error.is_empty() {
+        return format!("Encrypted DNS error: {}", runtime.last_error);
+    }
+    if !runtime.last_server.is_empty() {
+        let fallback = if runtime.plain_fallback_total > 0 {
+            format!(" · {} plaintext fallback", runtime.plain_fallback_total)
+        } else {
+            String::new()
+        };
+        return format!(
+            "{} · {} · {} ms · {} failures{}",
+            runtime.last_server,
+            if runtime.last_protocol == "https" {
+                "DoH"
+            } else {
+                "DoT"
+            },
+            runtime.last_latency_ms,
+            runtime.encrypted_failures_total,
+            fallback
+        );
+    }
+    format!(
+        "Encrypted DNS enabled · {} · no query yet",
+        if config.protocol == EncryptedDnsProtocol::Https {
+            "DoH"
+        } else {
+            "DoT"
+        }
+    )
+}
+
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
     std::thread::spawn(move || {
         loop {
@@ -1040,6 +1259,20 @@ fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_
     app.set_adblock_running(status.resolver_running);
     app.set_adblock_paused(status.paused_until_unix_ms != 0);
     app.set_adblock_error_text(status.last_error.clone().unwrap_or_default().into());
+    app.set_adblock_encrypted_status_text(encrypted_dns_status_text(status).into());
+    if load_personal {
+        app.set_adblock_encrypted_dns_index(encrypted_dns_index(&status.encrypted_dns));
+        app.set_adblock_encrypted_custom_text(
+            encrypted_dns_custom_text(&status.encrypted_dns).into(),
+        );
+        app.set_adblock_encrypted_exceptions_text(
+            status.encrypted_dns.exceptions.join(", ").into(),
+        );
+        app.set_adblock_encrypted_timeout_text(
+            status.encrypted_dns.failover_timeout_ms.to_string().into(),
+        );
+        app.set_adblock_encrypted_fallback(status.encrypted_dns.allow_plain_fallback);
+    }
     let blocked_percent = if status.stats.queries_total > 0 {
         (status.stats.blocked_total as f64 * 100.0) / status.stats.queries_total as f64
     } else {
@@ -3897,6 +4130,112 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let message = match adblock_client::set_resolver_options(None, Some(value.into())) {
                     Ok(()) => "Updated adblock query logging".into(),
                     Err(e) => format!("Could not update query logging: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_encrypted_dns_selected({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move |index| {
+            let custom_text = weak
+                .upgrade()
+                .map(|app| app.get_adblock_encrypted_custom_text().to_string())
+                .unwrap_or_default();
+            let base = current_encrypted_dns_config();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match encrypted_config_for_index(index, &base, &custom_text).and_then(
+                    |config| {
+                        adblock_client::set_encrypted_dns_config(config)?;
+                        Ok(())
+                    },
+                ) {
+                    Ok(()) => "Updated encrypted DNS configuration".into(),
+                    Err(e) => format!("Could not update encrypted DNS: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_encrypted_apply_custom({
+        let tx = adblock_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let custom_text = app.get_adblock_encrypted_custom_text().to_string();
+            let exceptions_text = app.get_adblock_encrypted_exceptions_text().to_string();
+            let timeout_text = app.get_adblock_encrypted_timeout_text().to_string();
+            let selected = app.get_adblock_encrypted_dns_index();
+            let index = selected;
+            let mut base = current_encrypted_dns_config();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message =
+                    match apply_encrypted_detail_text(&mut base, &exceptions_text, &timeout_text)
+                        .and_then(|()| encrypted_config_for_index(index, &base, &custom_text))
+                        .and_then(|config| {
+                            adblock_client::set_encrypted_dns_config(config)?;
+                            Ok(())
+                        }) {
+                        Ok(()) => "Applied encrypted DNS settings".into(),
+                        Err(e) => format!("Could not apply encrypted DNS settings: {e}"),
+                    };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_encrypted_fallback_toggled({
+        let tx = adblock_tx.clone();
+        move |enabled| {
+            let mut config = current_encrypted_dns_config();
+            config.allow_plain_fallback = enabled;
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_encrypted_dns_config(config) {
+                    Ok(()) if enabled => "Explicit plaintext DNS fallback enabled".into(),
+                    Ok(()) => "Plaintext DNS fallback disabled".into(),
+                    Err(e) => format!("Could not update plaintext fallback: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_encrypted_test({
+        let tx = adblock_tx.clone();
+        move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::test_encrypted_dns() {
+                    Ok(result) => format!("Encrypted DNS test succeeded: {result}"),
+                    Err(e) => format!("Encrypted DNS test failed: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    app.on_adblock_captive_portal({
+        let tx = adblock_tx.clone();
+        move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_encrypted_captive_portal(true) {
+                    Ok(()) => {
+                        "Using plaintext network DNS for 5 minutes for captive-portal sign-in"
+                            .into()
+                    }
+                    Err(e) => format!("Could not enable captive-portal mode: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
                 let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
@@ -8728,6 +9067,29 @@ mod tests {
         anchor.y = 24.0;
         anchor.screen = Some((0.0, 48.0, 1920.0, 1032.0));
         assert_eq!(tray_popover_position(anchor, 1.0), (1484, 54));
+    }
+
+    #[test]
+    fn encrypted_custom_servers_parse_and_preserve_custom_ports() {
+        let servers = parse_encrypted_custom_servers(
+            "Primary | dns.example.net | 192.0.2.10:4443 | /dns-query; Backup | backup.example.net | 192.0.2.11:8853",
+        )
+        .unwrap();
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].address.port(), 4443);
+        assert_eq!(servers[1].address.port(), 8853);
+        assert_eq!(servers[1].path, "/dns-query");
+        assert!(parse_encrypted_custom_servers("bad entry").is_err());
+    }
+
+    #[test]
+    fn encrypted_detail_text_validates_exceptions_and_timeout() {
+        let mut config = EncryptedDnsConfig::default();
+        apply_encrypted_detail_text(&mut config, "lan, corp.example", "1200").unwrap();
+        assert_eq!(config.exceptions, vec!["lan", "corp.example"]);
+        assert_eq!(config.failover_timeout_ms, 1200);
+        assert!(apply_encrypted_detail_text(&mut config, "bad name", "1200").is_err());
+        assert!(apply_encrypted_detail_text(&mut config, "lan", "50").is_err());
     }
 
     #[test]

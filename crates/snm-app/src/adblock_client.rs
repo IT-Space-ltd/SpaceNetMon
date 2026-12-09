@@ -1,4 +1,4 @@
-use snm_core::{AdblockStatus, DomainTestResult};
+use snm_core::{AdblockStatus, DomainTestResult, EncryptedDnsConfig};
 use snm_ipc::{IpcCommand, IpcResult};
 use std::sync::{LazyLock, Mutex};
 
@@ -66,6 +66,26 @@ pub fn set_list_enabled(list_id: u32, enabled: bool) -> Result<(), String> {
         list_id,
         enabled,
     })?)
+}
+
+pub fn set_encrypted_dns_config(config: EncryptedDnsConfig) -> Result<(), String> {
+    ack(request(IpcCommand::SetEncryptedDnsConfig { config })?)
+}
+
+pub fn set_encrypted_captive_portal(active: bool) -> Result<(), String> {
+    ack(request(IpcCommand::SetEncryptedDnsCaptivePortal {
+        active,
+    })?)
+}
+
+pub fn test_encrypted_dns() -> Result<String, String> {
+    match request(IpcCommand::TestEncryptedDns)
+        .map_err(|e| format!("cannot connect to spacenetmond: {e}"))?
+    {
+        IpcResult::EncryptedDnsTest { message } => Ok(message),
+        IpcResult::Error { message, .. } => Err(message),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
 }
 
 pub fn set_resolver_options(

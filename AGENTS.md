@@ -42,7 +42,7 @@ Enforcement workspace crates:
 
 - `crates/snm-core/` — shared versioned daemon/rule domain types; no OS calls
 - `crates/snm-ipc/` — length-limited typed JSON IPC over Unix sockets/named pipes, using `interprocess` local sockets; no loopback TCP
-- `crates/snm-dns/` — DNS-filter configuration and idempotent recovery boundary; resolver implementation starts in Phase 2
+- `crates/snm-dns/` — loopback filtering resolver, system-DNS ownership/recovery, plaintext upstream handling, and encrypted DNS-over-TLS / DNS-over-HTTPS/2 upstream forwarding with failover, exceptions and captive-portal state
 - `crates/snm-fw/` — firewall backend trait, owned-object names and idempotent recovery boundary; enforcement starts in later phases
 - `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery
 

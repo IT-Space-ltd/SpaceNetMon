@@ -8,6 +8,7 @@ use snm_core::{
 };
 use snm_dns::resolver::{
     BlockedAnswer, DnsResolverConfig, FilterRuntime, QueryLogMode, ResolverHandle, start_resolver,
+    validate_resolver_config,
 };
 use std::io;
 
@@ -33,11 +34,14 @@ impl AdblockManager {
             .ok()
             .flatten()
             .is_some_and(|v| v == "true");
-        let resolver_config = state::read_setting(RESOLVER_CONFIG_KEY)
+        let mut resolver_config: DnsResolverConfig = state::read_setting(RESOLVER_CONFIG_KEY)
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        if resolver_config.network_upstreams.is_empty() {
+            resolver_config.network_upstreams = snm_dns::system::discover_network_dns_servers();
+        }
         let mut manager = Self {
             runtime: FilterRuntime::default(),
             enabled,
@@ -48,10 +52,11 @@ impl AdblockManager {
             network_rule_count: 0,
             unsupported_lines: 0,
         };
+        manager.runtime.set_filtering_enabled(enabled);
         if let Err(e) = manager.reload_rules() {
             manager.last_error = Some(format!("could not load adblock rules: {e}"));
         }
-        if enabled {
+        if enabled || manager.resolver_config.encrypted_dns.enabled {
             manager.start_resolver();
         }
         manager
@@ -70,6 +75,13 @@ impl AdblockManager {
     }
 
     fn start_resolver(&mut self) {
+        if self.resolver_config.network_upstreams.is_empty() {
+            self.resolver_config.network_upstreams =
+                snm_dns::system::discover_network_dns_servers();
+            if let Ok(serialized) = serde_json::to_string(&self.resolver_config) {
+                let _ = state::write_setting(RESOLVER_CONFIG_KEY, &serialized);
+            }
+        }
         // Stop any old listener first, but do not restore system DNS here: the
         // ownership file may belong to a crashed previous daemon and is needed
         // if the new listener cannot be established. Restoration happens only
@@ -195,6 +207,11 @@ impl AdblockManager {
     pub fn recovery_disable(&mut self) -> Result<(), String> {
         state::write_setting(ENABLED_KEY, "false").map_err(|e| e.to_string())?;
         self.enabled = false;
+        self.runtime.set_filtering_enabled(false);
+        self.resolver_config.encrypted_dns.enabled = false;
+        if let Ok(serialized) = serde_json::to_string(&self.resolver_config) {
+            let _ = state::write_setting(RESOLVER_CONFIG_KEY, &serialized);
+        }
         self.shutdown();
         Ok(())
     }
@@ -203,8 +220,11 @@ impl AdblockManager {
         state::write_setting(ENABLED_KEY, if enabled { "true" } else { "false" })
             .map_err(|e| format!("could not persist adblock state: {e}"))?;
         self.enabled = enabled;
+        self.runtime.set_filtering_enabled(enabled);
         if enabled {
             self.runtime.pause_until(0);
+        }
+        if enabled || self.resolver_config.encrypted_dns.enabled {
             self.start_resolver();
         } else {
             self.shutdown();
@@ -312,6 +332,80 @@ impl AdblockManager {
         )
         .map_err(|e| format!("could not audit adblock pause: {e}"))?;
         Ok(())
+    }
+
+    pub fn set_encrypted_dns_config(
+        &mut self,
+        config: snm_core::EncryptedDnsConfig,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut candidate = self.resolver_config.clone();
+        candidate.encrypted_dns = config;
+        validate_resolver_config(&candidate)?;
+        self.resolver_config = candidate;
+        let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
+        state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
+            .map_err(|e| format!("could not persist encrypted DNS configuration: {e}"))?;
+        if self.enabled || self.resolver_config.encrypted_dns.enabled {
+            self.start_resolver();
+        } else {
+            self.shutdown();
+            self.last_error = None;
+        }
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_encrypted_dns",
+            if self.resolver_config.encrypted_dns.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
+        )
+        .map_err(|e| format!("could not audit encrypted DNS configuration: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_encrypted_captive_portal(
+        &mut self,
+        active: bool,
+        actor: Actor,
+    ) -> Result<(), String> {
+        if active && !self.resolver_config.encrypted_dns.enabled {
+            return Err("encrypted DNS must be enabled before captive-portal mode".into());
+        }
+        self.resolver_config
+            .encrypted_dns
+            .captive_portal_until_unix_ms = if active {
+            state::now_unix_ms() + 5 * 60 * 1000
+        } else {
+            0
+        };
+        let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
+        state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
+            .map_err(|e| format!("could not persist captive-portal state: {e}"))?;
+        if self.enabled || self.resolver_config.encrypted_dns.enabled {
+            self.start_resolver();
+        }
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_encrypted_dns_captive_portal",
+            if active {
+                "active_5_minutes"
+            } else {
+                "cleared"
+            },
+        )
+        .map_err(|e| format!("could not audit captive-portal state: {e}"))?;
+        Ok(())
+    }
+
+    pub fn test_encrypted_dns(&self) -> Result<String, String> {
+        if !self.resolver_config.encrypted_dns.enabled {
+            return Err("encrypted DNS is disabled".into());
+        }
+        snm_dns::encrypted::test_encrypted_dns(&self.resolver_config.encrypted_dns)
     }
 
     pub fn set_resolver_options(
@@ -471,6 +565,14 @@ impl AdblockManager {
             0
         };
         let active_unique_domains = stats.active_domains.len();
+        let mut encrypted_dns_status = self.runtime.encrypted_status();
+        encrypted_dns_status.active = self.resolver.is_some()
+            && self.resolver_config.encrypted_dns.enabled
+            && self
+                .resolver_config
+                .encrypted_dns
+                .captive_portal_until_unix_ms
+                <= state::now_unix_ms();
         AdblockStatus {
             enabled: self.enabled,
             resolver_running: self.resolver.is_some(),
@@ -489,6 +591,8 @@ impl AdblockManager {
                 .collect(),
             blocked_answer: format!("{:?}", self.resolver_config.blocked_answer),
             query_log_mode: format!("{:?}", self.resolver_config.query_log_mode),
+            encrypted_dns: self.resolver_config.encrypted_dns.clone(),
+            encrypted_dns_status,
             domain_rule_count: self.runtime.index().domain_rule_count,
             network_rule_count: self.network_rule_count,
             unsupported_lines: self.unsupported_lines,
@@ -533,6 +637,8 @@ fn safety_rules() -> Vec<DomainFilterRule> {
         "localhost.localdomain",
         "local",
         "home.arpa",
+        "cloudflare-dns.com",
+        "dns.quad9.net",
         "invalid",
         // List sources must remain reachable; otherwise a subscription could
         // block its own update host and make recovery unnecessarily hard.

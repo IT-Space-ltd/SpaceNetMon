@@ -1,7 +1,8 @@
 use interprocess::local_socket::{GenericFilePath, GenericNamespaced, Name, prelude::*};
 use serde::{Deserialize, Serialize};
 use snm_core::{
-    AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, IPC_PROTOCOL_VERSION,
+    AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, EncryptedDnsConfig,
+    IPC_PROTOCOL_VERSION,
 };
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -46,6 +47,13 @@ pub enum IpcCommand {
         blocked_answer: Option<String>,
         query_log_mode: Option<String>,
     },
+    SetEncryptedDnsConfig {
+        config: EncryptedDnsConfig,
+    },
+    SetEncryptedDnsCaptivePortal {
+        active: bool,
+    },
+    TestEncryptedDns,
     SetAdblockPaused {
         paused_until_unix_ms: u64,
     },
@@ -74,6 +82,9 @@ pub enum IpcResult {
     Status(Box<DaemonStatus>),
     AdblockStatus(Box<AdblockStatus>),
     DomainTest(Box<DomainTestResult>),
+    EncryptedDnsTest {
+        message: String,
+    },
     Ack,
     DisableReport(Box<DisableReport>),
     Error {

@@ -386,6 +386,27 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             }
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::SetEncryptedDnsConfig { config } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_encrypted_dns_config(config, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("encrypted_dns_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetEncryptedDnsCaptivePortal { active } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_encrypted_captive_portal(active, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("encrypted_dns_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::TestEncryptedDns => match state.lock() {
+            Ok(guard) => match guard.adblock.test_encrypted_dns() {
+                Ok(message) => IpcResult::EncryptedDnsTest { message },
+                Err(e) => error_result("encrypted_dns_test_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetAdblockPaused {
             paused_until_unix_ms,
         } => match state.lock() {

@@ -59,6 +59,136 @@ pub struct AdblockStats {
     pub active_unique_domains: usize,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EncryptedDnsProtocol {
+    Tls,
+    Https,
+}
+
+impl Default for EncryptedDnsProtocol {
+    fn default() -> Self {
+        Self::Tls
+    }
+}
+
+impl EncryptedDnsProtocol {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Tls => "tls",
+            Self::Https => "https",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EncryptedDnsServer {
+    pub name: String,
+    pub server_name: String,
+    pub address: std::net::SocketAddr,
+    #[serde(default = "default_doh_path")]
+    pub path: String,
+}
+
+fn default_doh_path() -> String {
+    "/dns-query".into()
+}
+
+pub fn cloudflare_encrypted_dns_servers() -> Vec<EncryptedDnsServer> {
+    vec![
+        EncryptedDnsServer {
+            name: "Cloudflare primary".into(),
+            server_name: "cloudflare-dns.com".into(),
+            address: std::net::SocketAddr::from(([1, 1, 1, 1], 853)),
+            path: default_doh_path(),
+        },
+        EncryptedDnsServer {
+            name: "Cloudflare secondary".into(),
+            server_name: "cloudflare-dns.com".into(),
+            address: std::net::SocketAddr::from(([1, 0, 0, 1], 853)),
+            path: default_doh_path(),
+        },
+    ]
+}
+
+pub fn quad9_encrypted_dns_servers() -> Vec<EncryptedDnsServer> {
+    vec![
+        EncryptedDnsServer {
+            name: "Quad9 primary".into(),
+            server_name: "dns.quad9.net".into(),
+            address: std::net::SocketAddr::from(([9, 9, 9, 9], 853)),
+            path: default_doh_path(),
+        },
+        EncryptedDnsServer {
+            name: "Quad9 secondary".into(),
+            server_name: "dns.quad9.net".into(),
+            address: std::net::SocketAddr::from(([149, 112, 112, 112], 853)),
+            path: default_doh_path(),
+        },
+    ]
+}
+
+fn default_encrypted_servers() -> Vec<EncryptedDnsServer> {
+    cloudflare_encrypted_dns_servers()
+}
+
+fn default_encrypted_timeout() -> u32 {
+    1800
+}
+
+fn default_encrypted_exceptions() -> Vec<String> {
+    vec![
+        "local".into(),
+        "lan".into(),
+        "home.arpa".into(),
+        "internal".into(),
+        "corp".into(),
+    ]
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EncryptedDnsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub protocol: EncryptedDnsProtocol,
+    #[serde(default = "default_encrypted_servers")]
+    pub servers: Vec<EncryptedDnsServer>,
+    #[serde(default = "default_encrypted_timeout")]
+    pub failover_timeout_ms: u32,
+    #[serde(default = "default_encrypted_exceptions")]
+    pub exceptions: Vec<String>,
+    #[serde(default)]
+    pub allow_plain_fallback: bool,
+    #[serde(default)]
+    pub captive_portal_until_unix_ms: u64,
+}
+
+impl Default for EncryptedDnsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            protocol: EncryptedDnsProtocol::Tls,
+            servers: default_encrypted_servers(),
+            failover_timeout_ms: default_encrypted_timeout(),
+            exceptions: default_encrypted_exceptions(),
+            allow_plain_fallback: false,
+            captive_portal_until_unix_ms: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct EncryptedDnsRuntimeStatus {
+    pub active: bool,
+    pub last_server: String,
+    pub last_protocol: String,
+    pub last_latency_ms: u64,
+    pub encrypted_queries_total: u64,
+    pub encrypted_failures_total: u64,
+    pub plain_fallback_total: u64,
+    pub last_error: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AdblockQueryLogEntry {
     pub time_unix_ms: u64,
@@ -99,6 +229,10 @@ pub struct AdblockStatus {
     pub upstreams: Vec<String>,
     pub blocked_answer: String,
     pub query_log_mode: String,
+    #[serde(default)]
+    pub encrypted_dns: EncryptedDnsConfig,
+    #[serde(default)]
+    pub encrypted_dns_status: EncryptedDnsRuntimeStatus,
     pub domain_rule_count: usize,
     pub network_rule_count: usize,
     pub unsupported_lines: u32,

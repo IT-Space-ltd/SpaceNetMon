@@ -917,6 +917,12 @@ slint::slint! {
         in-out property <int> adblock_update_index: 1;
         in-out property <int> adblock_block_answer_index: 0;
         in-out property <int> adblock_query_log_index: 1;
+        in-out property <int> adblock_encrypted_dns_index: 0;
+        in-out property <string> adblock_encrypted_custom_text: "";
+        in-out property <string> adblock_encrypted_exceptions_text: "";
+        in-out property <string> adblock_encrypted_timeout_text: "1800";
+        in-out property <bool> adblock_encrypted_fallback: false;
+        in-out property <string> adblock_encrypted_status_text: "Encrypted DNS off";
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
@@ -1049,6 +1055,11 @@ slint::slint! {
         callback adblock_update_selected(int);
         callback adblock_block_answer_selected(int);
         callback adblock_query_log_selected(int);
+        callback adblock_encrypted_dns_selected(int);
+        callback adblock_encrypted_apply_custom();
+        callback adblock_encrypted_fallback_toggled(bool);
+        callback adblock_encrypted_test();
+        callback adblock_captive_portal();
         callback adblock_pause_selected(int);
         callback adblock_query_filter_edited(string);
         callback adblock_copy_selected();
@@ -3395,7 +3406,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 128px;
+                                                height: 254px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -3425,8 +3436,57 @@ slint::slint! {
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Encrypted DNS"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        ComboBox {
+                                                            width: 142px;
+                                                            model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom DoT", "Custom DoH"];
+                                                            current-index <=> root.adblock_encrypted_dns_index;
+                                                            selected(_) => { root.adblock_encrypted_dns_selected(self.current-index); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Plain fallback";
+                                                            checked: root.adblock_encrypted_fallback;
+                                                            toggled(value) => { root.adblock_encrypted_fallback_toggled(value); }
+                                                        }
+                                                        ToolbarButton { text: "Test"; clicked => { root.adblock_encrypted_test(); } }
+                                                        ToolbarButton { text: "Network DNS 5 min"; clicked => { root.adblock_captive_portal(); } }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Custom"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            horizontal-stretch: 1;
+                                                            text <=> root.adblock_encrypted_custom_text;
+                                                            placeholder-text: "name | TLS host | IP:port | /dns-query; backup | TLS host | IP:port | /dns-query";
+                                                        }
+                                                        ToolbarButton { text: "Apply encrypted"; clicked => { root.adblock_encrypted_apply_custom(); } }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Exceptions"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            horizontal-stretch: 1;
+                                                            text <=> root.adblock_encrypted_exceptions_text;
+                                                            placeholder-text: "local, lan, home.arpa, corp.example";
+                                                        }
+                                                        Text { text: "Failover ms"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            width: 66px;
+                                                            text <=> root.adblock_encrypted_timeout_text;
+                                                        }
+                                                    }
                                                     Text {
-                                                        text: "DNS bypass protection (redirect or block other port 53/853 traffic and known DoH endpoints) is off and requires the firewall backend phase. Query logs remain local and blocked-only is the default.";
+                                                        height: 17px;
+                                                        text: root.adblock_encrypted_status_text;
+                                                        color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? Palette.foreground.transparentize(0.38) : Palette.accent-background;
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. DNS bypass protection requires the firewall backend phase. Query logs remain local.";
                                                         color: Palette.foreground.transparentize(0.28);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;

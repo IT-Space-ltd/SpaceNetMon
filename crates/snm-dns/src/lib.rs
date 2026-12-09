@@ -1,3 +1,4 @@
+pub mod encrypted;
 pub mod resolver;
 pub mod system;
 
