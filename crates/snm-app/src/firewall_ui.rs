@@ -2,6 +2,7 @@ use crate::firewall_client;
 use crate::ui::{
     AppWindow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
+use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -24,6 +25,26 @@ pub enum FirewallUiMessage {
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
+static PENDING_GROUP_IMPORT: Mutex<Option<FirewallGroupImport>> = Mutex::new(None);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct FirewallGroupImport {
+    format: String,
+    version: u32,
+    group: snm_core::FirewallRuleGroup,
+    rules: Vec<snm_core::FirewallRule>,
+}
+
+impl FirewallGroupImport {
+    fn new(group: snm_core::FirewallRuleGroup, rules: Vec<snm_core::FirewallRule>) -> Self {
+        Self {
+            format: "spacenetmon-firewall-group".into(),
+            version: 1,
+            group,
+            rules,
+        }
+    }
+}
 
 pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     std::thread::spawn(move || {
@@ -501,16 +522,77 @@ fn replace_firewall_rules_async(
     });
 }
 
+fn firewall_group_action_async<F>(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    action: F,
+    success: String,
+) where
+    F: FnOnce() -> Result<snm_core::FirewallDaemonStatus, String> + Send + 'static,
+{
+    std::thread::spawn(move || match action() {
+        Ok(status) => {
+            let _ = tx.send(FirewallUiMessage::Notice(success));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+        }
+        Err(e) => {
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Could not update firewall rule groups: {e}"
+            )));
+            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+        }
+    });
+}
+
+fn unique_import_group_name(base: &str, existing: &[snm_core::FirewallRuleGroup]) -> String {
+    let base = {
+        let trimmed = base.trim();
+        if trimmed.is_empty() {
+            "Imported group"
+        } else {
+            trimmed
+        }
+    };
+    let mut candidate = format!("{base} imported");
+    let mut index = 2_u32;
+    while candidate.len() > 96 || existing.iter().any(|group| group.name == candidate) {
+        candidate = format!("{base} imported {index}");
+        index += 1;
+    }
+    candidate
+}
+
+fn enforceable_status_rules(
+    status: &snm_core::FirewallDaemonStatus,
+) -> Vec<snm_core::FirewallRule> {
+    status
+        .rules
+        .iter()
+        .filter(|rule| {
+            status
+                .rule_groups
+                .iter()
+                .find(|group| group.name == rule.group)
+                .is_none_or(|group| group.enabled)
+        })
+        .cloned()
+        .collect()
+}
+
 fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     if cfg!(target_os = "linux") {
         let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
             return "Could not parse the daemon input policy".into();
         };
-        match snm_fw::linux::render_nftables_script_full(
+        let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
+            return "Could not parse the daemon firewall mode".into();
+        };
+        match snm_fw::linux::render_nftables_script_full_with_mode(
             snm_fw::LINUX_NFT_TABLE,
-            &status.rules,
+            &enforceable_status_rules(status),
             policy,
             &status.inbound_services,
+            status.prompt_fail_open,
+            mode,
         ) {
             Ok(script) => script,
             Err(e) => format!("Could not render the nftables ruleset: {e}"),
@@ -527,6 +609,7 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     app.set_firewall_enabled(status.enabled);
     app.set_firewall_active(status.active);
     app.set_firewall_backend_text(status.backend.clone().into());
+    app.set_firewall_prompt_fail_open(status.prompt_fail_open);
     app.set_firewall_ruleset_text(rendered_ruleset_text(status).into());
     let diagnostic = if status.last_error.is_empty() {
         status.warnings.join(" · ")
@@ -554,6 +637,11 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
         "reject" => 2,
         _ => 0,
     });
+    app.set_firewall_mode_index(match status.mode.as_str() {
+        "silent_deny" => 1,
+        "ask" => 2,
+        _ => 0,
+    });
     app.set_firewall_pending_confirmation(status.pending_confirmation);
     app.set_firewall_pending_text(format!("{}s", status.pending_seconds_remaining).into());
     let rule_rows = status
@@ -562,20 +650,44 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
         .map(firewall_rule_row)
         .collect::<Vec<_>>();
     app.set_firewall_rule_rows(ModelRc::new(VecModel::from(rule_rows)));
-    let mut groups = std::collections::BTreeMap::<String, (i32, i32)>::new();
+    let mut counts = std::collections::BTreeMap::<String, (i32, i32)>::new();
     for rule in &status.rules {
-        let entry = groups.entry(rule.group.clone()).or_insert((0, 0));
+        let entry = counts.entry(rule.group.clone()).or_insert((0, 0));
         entry.0 += 1;
         if rule.enabled {
             entry.1 += 1;
         }
     }
+    let mut groups = status.rule_groups.clone();
+    for name in counts.keys() {
+        if !groups.iter().any(|group| &group.name == name) {
+            groups.push(snm_core::FirewallRuleGroup {
+                name: name.clone(),
+                enabled: true,
+                built_in: false,
+                protected: false,
+                note: "metadata missing; recreated on next daemon save".into(),
+            });
+        }
+    }
+    groups.sort_by(|a, b| {
+        b.built_in
+            .cmp(&a.built_in)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     let group_rows = groups
         .into_iter()
-        .map(|(name, (total, enabled_count))| FirewallRuleGroupRow {
-            name: name.into(),
-            total,
-            enabled_count,
+        .map(|group| {
+            let (total, enabled_count) = counts.get(&group.name).copied().unwrap_or((0, 0));
+            FirewallRuleGroupRow {
+                name: group.name.into(),
+                total,
+                enabled_count,
+                enabled: group.enabled,
+                built_in: group.built_in,
+                protected: group.protected,
+                note: group.note.into(),
+            }
         })
         .collect::<Vec<_>>();
     app.set_firewall_rule_group_rows(ModelRc::new(VecModel::from(group_rows)));
@@ -623,6 +735,60 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
                         "Could not change firewall state: {e}"
+                    )));
+                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                }
+            });
+        }
+    });
+
+    app.on_firewall_prompt_fail_open_toggled({
+        let tx = firewall_tx.clone();
+        move |fail_open| {
+            let tx = tx.clone();
+            std::thread::spawn(
+                move || match firewall_client::set_prompt_fail_open(fail_open) {
+                    Ok(status) => {
+                        let mode = if fail_open {
+                            "fail open"
+                        } else {
+                            "fail closed"
+                        };
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Firewall daemon-down behavior set to {mode}"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Could not update daemon-down behavior: {e}"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                    }
+                },
+            );
+        }
+    });
+
+    app.on_firewall_mode_selected({
+        let tx = firewall_tx.clone();
+        move |index| {
+            let mode = match index {
+                1 => "silent_deny",
+                2 => "ask",
+                _ => "silent_allow",
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || match firewall_client::set_mode(mode) {
+                Ok(status) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(
+                        "Firewall outbound mode updated; confirm safe apply if prompted".into(),
+                    ));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                }
+                Err(e) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Could not update firewall outbound mode: {e}"
                     )));
                     let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
                 }
@@ -1057,29 +1223,58 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
     app.on_firewall_group_set_enabled({
         let tx = firewall_tx.clone();
         move |name, enabled| {
-            let Some(cached) = LAST_FIREWALL_STATUS
-                .lock()
-                .ok()
-                .and_then(|cached| cached.clone())
-            else {
-                return;
-            };
-            let mut rules = cached.rules.clone();
-            let mut changed = 0usize;
-            for rule in rules.iter_mut().filter(|rule| rule.group == name.as_str()) {
-                rule.enabled = enabled;
-                changed += 1;
-            }
-            if changed == 0 {
-                return;
-            }
-            replace_firewall_rules_async(
+            let action_name = name.to_string();
+            let success = format!(
+                "{} firewall rule group {action_name}",
+                if enabled { "Enabled" } else { "Disabled" }
+            );
+            firewall_group_action_async(
                 tx.clone(),
-                rules,
-                format!(
-                    "{} {changed} firewall rule(s) in group {name}",
-                    if enabled { "Enabled" } else { "Disabled" }
-                ),
+                move || firewall_client::set_rule_group_enabled(action_name, enabled),
+                success,
+            );
+        }
+    });
+
+    app.on_firewall_create_group({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let name = app.get_firewall_group_name_text().to_string();
+            if name.trim().is_empty() {
+                app.set_firewall_error_text("Enter a firewall rule group name first".into());
+                return;
+            }
+            app.set_firewall_group_name_text("".into());
+            let success = format!("Created firewall rule group {}", name.trim());
+            firewall_group_action_async(
+                tx.clone(),
+                move || firewall_client::create_rule_group(name),
+                success,
+            );
+        }
+    });
+
+    app.on_firewall_rename_group({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move |old_name| {
+            let Some(app) = weak.upgrade() else { return };
+            let new_name = app.get_firewall_group_name_text().to_string();
+            if new_name.trim().is_empty() {
+                app.set_firewall_error_text(
+                    "Enter the new firewall rule group name in the group field first".into(),
+                );
+                return;
+            }
+            app.set_firewall_group_name_text("".into());
+            let old = old_name.to_string();
+            let success = format!("Renamed firewall rule group {old} to {}", new_name.trim());
+            firewall_group_action_async(
+                tx.clone(),
+                move || firewall_client::rename_rule_group(old, new_name),
+                success,
             );
         }
     });
@@ -1094,6 +1289,19 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                 return;
             }
             app.set_firewall_group_delete_confirm("".into());
+            let action_name = name.to_string();
+            let success = format!("Deleted firewall rule group {action_name}");
+            firewall_group_action_async(
+                tx.clone(),
+                move || firewall_client::delete_rule_group(action_name),
+                success,
+            );
+        }
+    });
+
+    app.on_firewall_export_group({
+        let tx = firewall_tx.clone();
+        move |name| {
             let Some(cached) = LAST_FIREWALL_STATUS
                 .lock()
                 .ok()
@@ -1101,18 +1309,147 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
             else {
                 return;
             };
-            let before = cached.rules.len();
+            let Some(group) = cached
+                .rule_groups
+                .iter()
+                .find(|group| group.name == name.as_str())
+                .cloned()
+            else {
+                return;
+            };
             let rules = cached
                 .rules
-                .into_iter()
-                .filter(|rule| rule.group != name.as_str())
+                .iter()
+                .filter(|rule| rule.group == name.as_str())
+                .cloned()
                 .collect::<Vec<_>>();
-            let removed = before - rules.len();
-            replace_firewall_rules_async(
-                tx.clone(),
-                rules,
-                format!("Deleted firewall rule group {name} ({removed} rule(s))"),
+            let export = FirewallGroupImport::new(group, rules);
+            let default_name = format!(
+                "spacenetmon-{}-firewall-group.json",
+                name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
             );
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("SpaceNetMon firewall group", &["json"])
+                .set_file_name(&default_name)
+                .save_file()
+            else {
+                return;
+            };
+            let message = match serde_json::to_string_pretty(&export)
+                .map_err(|e| e.to_string())
+                .and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string()))
+            {
+                Ok(()) => format!(
+                    "Exported firewall rule group {} with {} rule(s)",
+                    name,
+                    export.rules.len()
+                ),
+                Err(e) => format!("Could not export firewall rule group {name}: {e}"),
+            };
+            let _ = tx.send(FirewallUiMessage::Notice(message));
+        }
+    });
+
+    app.on_firewall_import_group({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("SpaceNetMon firewall group", &["json"])
+                .pick_file()
+            else {
+                return;
+            };
+            let result = std::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| {
+                    serde_json::from_str::<FirewallGroupImport>(&text).map_err(|e| e.to_string())
+                });
+            match result {
+                Ok(import)
+                    if import.format == "spacenetmon-firewall-group"
+                        && import.version == 1
+                        && !import.rules.is_empty()
+                        && import.rules.len() <= 1000 =>
+                {
+                    let preview = format!(
+                        "Import {:?} with {} rule(s)? Rules start disabled in a new group.",
+                        import.group.name,
+                        import.rules.len()
+                    );
+                    if let Ok(mut pending) = PENDING_GROUP_IMPORT.lock() {
+                        *pending = Some(import);
+                    }
+                    app.set_firewall_group_import_preview(preview.into());
+                }
+                Ok(_) => app.set_firewall_error_text(
+                    "Unsupported, empty, or too-large firewall group export".into(),
+                ),
+                Err(e) => app.set_firewall_error_text(
+                    format!("Could not read firewall group export: {e}").into(),
+                ),
+            }
+        }
+    });
+
+    app.on_firewall_cancel_group_import({
+        let weak = app.as_weak();
+        move || {
+            if let Ok(mut pending) = PENDING_GROUP_IMPORT.lock() {
+                pending.take();
+            }
+            if let Some(app) = weak.upgrade() {
+                app.set_firewall_group_import_preview("".into());
+            }
+        }
+    });
+
+    app.on_firewall_confirm_group_import({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(import) = PENDING_GROUP_IMPORT
+                .lock()
+                .ok()
+                .and_then(|mut pending| pending.take())
+            else {
+                app.set_firewall_group_import_preview("".into());
+                return;
+            };
+            let outcome = (|| -> Result<String, String> {
+                let status = firewall_client::status()?;
+                let group_name = unique_import_group_name(&import.group.name, &status.rule_groups);
+                firewall_client::create_rule_group(group_name.clone())?;
+                let mut status =
+                    firewall_client::set_rule_group_enabled(group_name.clone(), false)?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis() as u64)
+                    .unwrap_or_default();
+                let mut imported = import.rules.clone();
+                for (index, rule) in imported.iter_mut().enumerate() {
+                    rule.id = format!("import-{now:x}-{index}");
+                    rule.enabled = false;
+                    rule.group = group_name.clone();
+                    rule.created_unix_ms = now;
+                    rule.hit_count = 0;
+                    rule.last_hit_unix_ms = 0;
+                }
+                let count = imported.len();
+                status.rules.extend(imported);
+                firewall_client::replace_rules(status.rules)?;
+                Ok(format!(
+                    "Imported {count} disabled firewall rule(s) into group {group_name}"
+                ))
+            })();
+            app.set_firewall_group_import_preview("".into());
+            let message = match outcome {
+                Ok(message) => message,
+                Err(e) => format!("Could not import firewall rule group: {e}"),
+            };
+            let _ = tx.send(FirewallUiMessage::Notice(message));
+            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
         }
     });
 

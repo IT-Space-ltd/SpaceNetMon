@@ -37,7 +37,8 @@ use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_core::{
     EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
-    cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
+    PromptDestinationScope, PromptDuration, PromptPortScope, cloudflare_encrypted_dns_servers,
+    quad9_encrypted_dns_servers,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -1895,63 +1896,69 @@ fn main() -> Result<(), Box<dyn Error>> {
     let firewall_prompt_window = Rc::new(FirewallPromptWindow::new()?);
     let active_firewall_prompt = Rc::new(RefCell::new(Option::<String>::None));
     let decided_firewall_prompts = Rc::new(RefCell::new(HashSet::<String>::new()));
-    macro_rules! wire_firewall_prompt_decision {
-        ($method:ident, $decision:expr, $label:expr) => {{
-            let tx = firewall_tx.clone();
-            let weak = firewall_prompt_window.as_weak();
-            let active = Rc::clone(&active_firewall_prompt);
-            let decided = Rc::clone(&decided_firewall_prompts);
-            firewall_prompt_window.$method(move || {
-                let id = active.borrow().clone();
-                if let Some(id) = id {
-                    decided.borrow_mut().insert(id.clone());
-                    let tx = tx.clone();
-                    std::thread::spawn(move || {
-                        let message = match firewall_client::decide_prompt(id, $decision) {
-                            Ok(()) => format!("Firewall prompt decision recorded: {}", $label),
-                            Err(e) => format!("Could not apply firewall prompt decision: {e}"),
-                        };
-                        let _ = tx.send(FirewallUiMessage::Notice(message));
-                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
-                    });
-                }
-                *active.borrow_mut() = None;
-                if let Some(window) = weak.upgrade() {
-                    let _ = window.hide();
-                }
-            });
-        }};
-    }
-    wire_firewall_prompt_decision!(
-        on_decide_allow_once,
-        FirewallPromptDecision::AllowOnce,
-        "allow once"
-    );
-    wire_firewall_prompt_decision!(
-        on_decide_block_once,
-        FirewallPromptDecision::BlockOnce,
-        "block once"
-    );
-    wire_firewall_prompt_decision!(
-        on_decide_allow_reboot,
-        FirewallPromptDecision::AllowUntilReboot,
-        "allow until reboot"
-    );
-    wire_firewall_prompt_decision!(
-        on_decide_block_reboot,
-        FirewallPromptDecision::BlockUntilReboot,
-        "block until reboot"
-    );
-    wire_firewall_prompt_decision!(
-        on_decide_allow_permanent,
-        FirewallPromptDecision::AllowPermanent,
-        "allow destination permanently"
-    );
-    wire_firewall_prompt_decision!(
-        on_decide_block_permanent,
-        FirewallPromptDecision::BlockPermanent,
-        "block destination permanently"
-    );
+    firewall_prompt_window.set_group_model(ModelRc::new(VecModel::from(
+        snm_core::builtin_firewall_rule_groups()
+            .iter()
+            .map(|group| SharedString::from(*group))
+            .collect::<Vec<_>>(),
+    )));
+    firewall_prompt_window.on_decide({
+        let tx = firewall_tx.clone();
+        let weak = firewall_prompt_window.as_weak();
+        let active = Rc::clone(&active_firewall_prompt);
+        let decided = Rc::clone(&decided_firewall_prompts);
+        move |allow| {
+            let Some(window) = weak.upgrade() else { return };
+            let id = active.borrow().clone();
+            let duration = match window.get_duration_index() {
+                1 => PromptDuration::UntilAppExits,
+                2 => PromptDuration::FiveMinutes,
+                3 => PromptDuration::OneHour,
+                4 => PromptDuration::UntilReboot,
+                5 => PromptDuration::Forever,
+                _ => PromptDuration::Once,
+            };
+            let destination_scope = match window.get_scope_index() {
+                1 => PromptDestinationScope::WholeDomain,
+                2 => PromptDestinationScope::ThisIp,
+                3 => PromptDestinationScope::AnyDestination,
+                _ => PromptDestinationScope::ThisHost,
+            };
+            let port_scope = match window.get_port_scope_index() {
+                1 => PromptPortScope::AnyPort,
+                _ => PromptPortScope::ThisPort,
+            };
+            let group = snm_core::builtin_firewall_rule_groups()
+                .get(window.get_group_index().max(0) as usize)
+                .copied()
+                .unwrap_or("User rules")
+                .to_string();
+            let decision = FirewallPromptDecision {
+                allow,
+                duration,
+                destination_scope,
+                port_scope,
+                group,
+            };
+            if let Some(id) = id {
+                decided.borrow_mut().insert(id.clone());
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let message = match firewall_client::decide_prompt(id, decision) {
+                        Ok(()) => format!(
+                            "Firewall prompt decision recorded: {}",
+                            if allow { "allow" } else { "deny" }
+                        ),
+                        Err(e) => format!("Could not apply firewall prompt decision: {e}"),
+                    };
+                    let _ = tx.send(FirewallUiMessage::Notice(message));
+                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                });
+            }
+            *active.borrow_mut() = None;
+            let _ = window.hide();
+        }
+    });
     firewall_prompt_window.on_close_requested({
         let weak = firewall_prompt_window.as_weak();
         let active = Rc::clone(&active_firewall_prompt);
@@ -1962,7 +1969,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 decided.borrow_mut().insert(id.clone());
                 let tx = tx.clone();
                 std::thread::spawn(move || {
-                    let _ = firewall_client::decide_prompt(id, FirewallPromptDecision::BlockOnce);
+                    let _ = firewall_client::decide_prompt(id, FirewallPromptDecision::once(false));
                     let _ = tx.send(FirewallUiMessage::Notice(
                         "Firewall prompt closed; connection blocked once".into(),
                     ));
@@ -4464,6 +4471,103 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .into(),
                             );
                             window.set_detail_text(prompt.detail.clone().into());
+                            window.set_identity_text(
+                                format!(
+                                    "PID {} · parent {}",
+                                    prompt
+                                        .pid
+                                        .map(|pid| pid.to_string())
+                                        .unwrap_or_else(|| "unknown".into()),
+                                    prompt
+                                        .parent_name
+                                        .clone()
+                                        .unwrap_or_else(|| "unknown".into())
+                                )
+                                .into(),
+                            );
+                            {
+                                let state = state.borrow();
+                                let process_match = prompt
+                                    .process_path
+                                    .as_deref()
+                                    .and_then(|path| state.catalog.lookup_exe_path(path))
+                                    .or_else(|| {
+                                        state.catalog.lookup_process(
+                                            &prompt.process_name,
+                                            prompt
+                                                .process_path
+                                                .as_deref()
+                                                .unwrap_or(&prompt.process_name),
+                                        )
+                                    });
+                                window.set_app_catalog_text(
+                                    catalog_prompt_line("Application", process_match).into(),
+                                );
+                                let domain_match =
+                                    if prompt.destination.parse::<std::net::IpAddr>().is_err() {
+                                        state.catalog.lookup_domain(&prompt.destination)
+                                    } else {
+                                        None
+                                    };
+                                let port_match = prompt.destination_port.and_then(|port| {
+                                    state.catalog.lookup_port(port, &prompt.protocol)
+                                });
+                                let destination_text = if domain_match.is_some() {
+                                    catalog_prompt_line("Destination", domain_match)
+                                } else if port_match.is_some() {
+                                    catalog_prompt_line("Service", port_match)
+                                } else {
+                                    "Destination: no offline catalog match".to_string()
+                                };
+                                window.set_destination_catalog_text(destination_text.into());
+                                let geo = state.geo.lookup(&prompt.destination);
+                                let geo_text =
+                                    match (geo.country_name.is_empty(), geo.asn_org.is_empty()) {
+                                        (false, false) => format!(
+                                            "Country/ASN: {} ({}) · {}",
+                                            geo.country_name, geo.country_code, geo.asn_org
+                                        ),
+                                        (false, true) => format!(
+                                            "Country/ASN: {} ({}) · ASN unknown",
+                                            geo.country_name, geo.country_code
+                                        ),
+                                        (true, false) => {
+                                            format!(
+                                                "Country/ASN: country unknown · {}",
+                                                geo.asn_org
+                                            )
+                                        }
+                                        _ => "Country/ASN: offline data unavailable".into(),
+                                    };
+                                window.set_geo_text(geo_text.into());
+                                let probe = Connection {
+                                    key: prompt.flow_key.clone(),
+                                    app: prompt.process_name.clone(),
+                                    exe: prompt.process_path.clone().unwrap_or_default(),
+                                    pid: prompt.pid.unwrap_or_default(),
+                                    proto: prompt.protocol.clone(),
+                                    local_ip: String::new(),
+                                    local_port: 0,
+                                    remote_ip: prompt.destination.clone(),
+                                    remote_port: prompt.destination_port.unwrap_or_default(),
+                                    remote_host: prompt.destination.clone(),
+                                    state: String::new(),
+                                    is_local: false,
+                                    service: String::new(),
+                                    service_category: String::new(),
+                                };
+                                let threat_text = if let Some(hit) =
+                                    state.blacklist_matcher.match_entry(&probe)
+                                {
+                                    format!(
+                                        "Threat lists: matched {} {} from {}",
+                                        hit.kind, hit.value, hit.source
+                                    )
+                                } else {
+                                    "Threat lists: no match".into()
+                                };
+                                window.set_threat_text(threat_text.into());
+                            }
                             window.set_remaining_text(format!("{remaining}s").into());
                             window.set_queue_text(
                                 format!("{} pending prompt(s)", prompts.len()).into(),
@@ -6054,6 +6158,38 @@ fn render_signature(state: &AppState) -> u64 {
     state.expanded_apps.len().hash(&mut hasher);
     state.zoom_range.is_some().hash(&mut hasher);
     hasher.finish()
+}
+
+fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
+    let Some(found) = found else {
+        return format!("{label}: no offline catalog match");
+    };
+    let summary = if found.summary.is_empty() {
+        found.description.clone()
+    } else {
+        found.summary.clone()
+    };
+    let publisher = if found.publisher.is_empty() {
+        "publisher unknown".to_string()
+    } else {
+        found.publisher.clone()
+    };
+    let recommendation = if found.recommendation.is_empty() {
+        "no recommendation".to_string()
+    } else {
+        found.recommendation.clone()
+    };
+    format!(
+        "{label}: {} — {} · {} · {}",
+        if found.display_name.is_empty() {
+            found.name
+        } else {
+            found.display_name
+        },
+        summary,
+        publisher,
+        recommendation
+    )
 }
 
 fn epoch_millis() -> u64 {

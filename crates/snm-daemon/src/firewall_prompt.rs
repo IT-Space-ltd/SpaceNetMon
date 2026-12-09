@@ -1,14 +1,15 @@
 //! Linux NFQUEUE-backed outbound connection prompting.
 //!
-//! The queue is deliberately bounded and fail-closed. A packet is never kept
-//! longer than the user-visible thirty-second prompt timeout; duplicate or
-//! overflow packets are dropped rather than unboundedly queued.
+//! The queue is deliberately bounded. A packet is never kept longer than the
+//! user-visible thirty-second prompt timeout; duplicate or overflow packets are
+//! dropped rather than unboundedly queued. Kernel fail-open/fail-closed policy
+//! for daemon absence is configurable in the firewall ruleset.
 
 #![cfg(target_os = "linux")]
 
 use nfq::{Queue, Verdict};
 use sha2::{Digest, Sha256};
-use snm_core::{FirewallPrompt, FirewallPromptDecision};
+use snm_core::{FirewallPrompt, FirewallPromptDecision, PromptDuration};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -115,6 +116,8 @@ fn parse_flow(payload: &[u8]) -> Option<FlowKey> {
 #[derive(Clone, Debug)]
 struct ProcessIdentity {
     name: String,
+    pid: Option<u32>,
+    parent_name: Option<String>,
     path: Option<String>,
     sha256: Option<String>,
     user: Option<String>,
@@ -168,6 +171,8 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
     let Some(socket) = socket else {
         return ProcessIdentity {
             name: "unknown process".into(),
+            pid: None,
+            parent_name: None,
             path: None,
             sha256: None,
             user: None,
@@ -184,8 +189,26 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
         .map(|path| path.to_string_lossy().into_owned())
         .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string());
     let sha256 = path.as_deref().and_then(sha256_file);
+    let parent_pid = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
+        })
+        .unwrap_or(0);
+    let parent_name = (parent_pid != 0)
+        .then(|| {
+            std::fs::read_to_string(format!("/proc/{parent_pid}/comm"))
+                .map(|name| name.trim().to_string())
+                .ok()
+        })
+        .flatten()
+        .filter(|name| !name.is_empty());
     ProcessIdentity {
         name,
+        pid: (pid != 0).then_some(pid),
+        parent_name,
         path,
         sha256,
         user: Some(format!("uid {}", socket.uid)),
@@ -194,45 +217,116 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
 
 struct PendingPrompt {
     prompt: FirewallPrompt,
+    flow: FlowKey,
     decision: Option<FirewallPromptDecision>,
 }
 
 struct PromptShared {
     pending: Mutex<HashMap<String, PendingPrompt>>,
-    decisions: Mutex<HashMap<String, (bool, Option<Instant>)>>,
+    decisions: Mutex<Vec<CachedDecision>>,
     condvar: Condvar,
     overflow_count: AtomicUsize,
     next_id: AtomicU64,
 }
 
-impl PromptShared {
-    fn cached_decision(&self, key: &str) -> Option<bool> {
-        let now = Instant::now();
-        let mut decisions = self.decisions.lock().ok()?;
-        if decisions
-            .get(key)
-            .is_some_and(|(_, expiry)| expiry.is_some_and(|expiry| expiry <= now))
-        {
-            decisions.remove(key);
+#[derive(Clone, Debug)]
+struct CachedDecision {
+    allow: bool,
+    exact_flow: Option<String>,
+    any_destination: bool,
+    destination_ip: Option<IpAddr>,
+    protocol: u8,
+    destination_port: Option<u16>,
+    expires_at: Option<Instant>,
+    until_pid: Option<u32>,
+}
+
+impl CachedDecision {
+    fn matches(&self, flow: &FlowKey) -> bool {
+        if let Some(exact) = &self.exact_flow {
+            return exact == &flow.text();
         }
-        decisions.get(key).map(|(allow, _)| *allow)
+        if self.protocol != flow.protocol {
+            return false;
+        }
+        if let Some(port) = self.destination_port {
+            if port != flow.destination_port {
+                return false;
+            }
+        }
+        self.any_destination || self.destination_ip == Some(flow.destination)
     }
 
-    fn remember_decision(&self, key: &str, decision: FirewallPromptDecision) {
-        let allow = matches!(
-            decision,
-            FirewallPromptDecision::AllowOnce
-                | FirewallPromptDecision::AllowUntilReboot
-                | FirewallPromptDecision::AllowPermanent
-        );
-        let expires = match decision {
-            FirewallPromptDecision::AllowOnce | FirewallPromptDecision::BlockOnce => {
+    fn expired(&self, now: Instant) -> bool {
+        self.expires_at.is_some_and(|expiry| expiry <= now)
+            || self
+                .until_pid
+                .is_some_and(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists())
+    }
+}
+
+impl PromptShared {
+    fn cached_decision(&self, flow: &FlowKey) -> Option<bool> {
+        let now = Instant::now();
+        let mut decisions = self.decisions.lock().ok()?;
+        decisions.retain(|decision| !decision.expired(now));
+        decisions
+            .iter()
+            .find(|decision| decision.matches(flow))
+            .map(|decision| decision.allow)
+    }
+
+    fn remember_decision(
+        &self,
+        flow: &FlowKey,
+        pid: Option<u32>,
+        decision: &FirewallPromptDecision,
+    ) {
+        let until_app_exit_without_pid =
+            matches!(decision.duration, PromptDuration::UntilAppExits) && pid.is_none();
+        let expires_at = match decision.duration {
+            PromptDuration::Once | PromptDuration::Forever => {
                 Some(Instant::now() + ONCE_DECISION_TTL)
             }
-            _ => None,
+            PromptDuration::UntilAppExits if until_app_exit_without_pid => {
+                // Never turn an unidentifiable process into a broad indefinite
+                // destination decision. Fall back to the held connection only.
+                Some(Instant::now() + ONCE_DECISION_TTL)
+            }
+            PromptDuration::FiveMinutes | PromptDuration::OneHour => decision
+                .duration
+                .seconds()
+                .map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+            PromptDuration::UntilAppExits | PromptDuration::UntilReboot => None,
         };
+        let exact_flow = (matches!(
+            decision.duration,
+            PromptDuration::Once | PromptDuration::Forever
+        ) || until_app_exit_without_pid)
+            .then(|| flow.text());
+        let any_destination = matches!(
+            decision.destination_scope,
+            snm_core::PromptDestinationScope::AnyDestination
+        );
+        let destination_port = match decision.port_scope {
+            snm_core::PromptPortScope::ThisPort => Some(flow.destination_port),
+            snm_core::PromptPortScope::AnyPort => None,
+        };
+        let until_pid = matches!(decision.duration, PromptDuration::UntilAppExits)
+            .then_some(pid)
+            .flatten();
         if let Ok(mut decisions) = self.decisions.lock() {
-            decisions.insert(key.into(), (allow, expires));
+            decisions.retain(|cached| cached.exact_flow.as_deref() != Some(&flow.text()));
+            decisions.push(CachedDecision {
+                allow: decision.allow,
+                exact_flow,
+                any_destination,
+                destination_ip: Some(flow.destination),
+                protocol: flow.protocol,
+                destination_port,
+                expires_at,
+                until_pid,
+            });
         }
     }
 }
@@ -245,19 +339,19 @@ pub struct FirewallPromptEngine {
 }
 
 impl FirewallPromptEngine {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(fail_open: bool) -> Result<Self, String> {
         let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
         queue
             .bind(PROMPT_QUEUE_NUM)
             .map_err(|e| format!("cannot bind NFQUEUE {PROMPT_QUEUE_NUM}: {e}"))?;
-        let _ = queue.set_fail_open(PROMPT_QUEUE_NUM, false);
+        let _ = queue.set_fail_open(PROMPT_QUEUE_NUM, fail_open);
         let _ = queue.set_queue_max_len(PROMPT_QUEUE_NUM, MAX_PENDING_PROMPTS as u32);
         let _ = queue.set_recv_uid_gid(PROMPT_QUEUE_NUM, true);
         queue.set_nonblocking(true);
         let queue = Arc::new(Mutex::new(queue));
         let shared = Arc::new(PromptShared {
             pending: Mutex::new(HashMap::new()),
-            decisions: Mutex::new(HashMap::new()),
+            decisions: Mutex::new(Vec::new()),
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -302,6 +396,12 @@ impl FirewallPromptEngine {
         })
     }
 
+    pub fn set_fail_open(&self, fail_open: bool) {
+        if let Ok(mut queue) = self.queue.lock() {
+            let _ = queue.set_fail_open(PROMPT_QUEUE_NUM, fail_open);
+        }
+    }
+
     pub fn list(&self) -> Vec<FirewallPrompt> {
         self.shared
             .pending
@@ -335,21 +435,21 @@ impl FirewallPromptEngine {
         id: &str,
         decision: FirewallPromptDecision,
     ) -> Result<FirewallPrompt, String> {
-        let (prompt, key) = {
+        let (prompt, flow) = {
             let mut pending = self
                 .shared
                 .pending
                 .lock()
                 .map_err(|_| "prompt state lock is poisoned".to_string())?;
-            let Some((key, pending)) = pending.iter_mut().find_map(|(key, pending)| {
+            let Some((_key, pending)) = pending.iter_mut().find_map(|(key, pending)| {
                 (pending.prompt.id == id).then_some((key.clone(), pending))
             }) else {
                 return Err("firewall prompt no longer exists or has timed out".into());
             };
-            pending.decision = Some(decision);
-            (pending.prompt.clone(), key)
+            pending.decision = Some(decision.clone());
+            (pending.prompt.clone(), pending.flow.clone())
         };
-        self.shared.remember_decision(&key, decision);
+        self.shared.remember_decision(&flow, prompt.pid, &decision);
         self.shared.condvar.notify_all();
         Ok(prompt)
     }
@@ -386,7 +486,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         return;
     };
     let key = flow.text();
-    if let Some(allow) = shared.cached_decision(&key) {
+    if let Some(allow) = shared.cached_decision(&flow) {
         verdict_message(
             &queue,
             message,
@@ -425,6 +525,8 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         id: id.clone(),
         flow_key: key.clone(),
         process_name: "identifying process…".into(),
+        pid: None,
+        parent_name: None,
         process_path: None,
         process_sha256: None,
         user: None,
@@ -445,6 +547,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
             key.clone(),
             PendingPrompt {
                 prompt,
+                flow: flow.clone(),
                 decision: None,
             },
         );
@@ -455,6 +558,8 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         if let Ok(mut pending) = shared.pending.lock() {
             if let Some(entry) = pending.get_mut(&key) {
                 entry.prompt.process_name = identity.name;
+                entry.prompt.pid = identity.pid;
+                entry.prompt.parent_name = identity.parent_name;
                 entry.prompt.process_path = identity.path;
                 entry.prompt.process_sha256 = identity.sha256;
                 entry.prompt.user = identity.user;
@@ -479,21 +584,17 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
             if timeout.timed_out() {
                 break None;
             }
-            if let Some(decision) = pending.get(&key).and_then(|pending| pending.decision) {
+            if let Some(decision) = pending
+                .get(&key)
+                .and_then(|pending| pending.decision.clone())
+            {
                 break Some(decision);
             }
         };
         if let Ok(mut pending) = shared.pending.lock() {
             pending.remove(&key);
         }
-        let accept = matches!(
-            decision,
-            Some(
-                FirewallPromptDecision::AllowOnce
-                    | FirewallPromptDecision::AllowUntilReboot
-                    | FirewallPromptDecision::AllowPermanent
-            )
-        );
+        let accept = decision.as_ref().is_some_and(|decision| decision.allow);
         verdict_message(
             &queue,
             message,

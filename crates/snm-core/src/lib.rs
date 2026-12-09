@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 2;
+pub const IPC_PROTOCOL_VERSION: u16 = 3;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -288,6 +288,39 @@ impl FirewallInputPolicy {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FirewallMode {
+    Ask,
+    SilentAllow,
+    SilentDeny,
+}
+
+impl Default for FirewallMode {
+    fn default() -> Self {
+        Self::SilentAllow
+    }
+}
+
+impl FirewallMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::SilentAllow => "silent_allow",
+            Self::SilentDeny => "silent_deny",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "ask" | "prompt" => Ok(Self::Ask),
+            "silent_allow" | "allow" => Ok(Self::SilentAllow),
+            "silent_deny" | "deny" | "block" => Ok(Self::SilentDeny),
+            _ => Err(format!("unsupported firewall mode {value:?}")),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PortRange {
     pub start: u16,
     pub end: u16,
@@ -363,15 +396,78 @@ pub fn inbound_service_presets() -> Vec<InboundService> {
     ]
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum FirewallPromptDecision {
-    AllowOnce,
-    BlockOnce,
-    AllowUntilReboot,
-    BlockUntilReboot,
-    AllowPermanent,
-    BlockPermanent,
+pub enum PromptDuration {
+    #[default]
+    Once,
+    UntilAppExits,
+    FiveMinutes,
+    OneHour,
+    UntilReboot,
+    Forever,
+}
+
+impl PromptDuration {
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            Self::FiveMinutes => Some(5 * 60),
+            Self::OneHour => Some(60 * 60),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptDestinationScope {
+    #[default]
+    ThisHost,
+    WholeDomain,
+    ThisIp,
+    AnyDestination,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptPortScope {
+    #[default]
+    ThisPort,
+    AnyPort,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallPromptDecision {
+    pub allow: bool,
+    #[serde(default)]
+    pub duration: PromptDuration,
+    #[serde(default)]
+    pub destination_scope: PromptDestinationScope,
+    #[serde(default)]
+    pub port_scope: PromptPortScope,
+    #[serde(default = "default_rule_group")]
+    pub group: String,
+}
+
+impl Default for FirewallPromptDecision {
+    fn default() -> Self {
+        Self {
+            allow: false,
+            duration: PromptDuration::Once,
+            destination_scope: PromptDestinationScope::ThisHost,
+            port_scope: PromptPortScope::ThisPort,
+            group: default_rule_group(),
+        }
+    }
+}
+
+impl FirewallPromptDecision {
+    pub fn once(allow: bool) -> Self {
+        Self {
+            allow,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -379,6 +475,10 @@ pub struct FirewallPrompt {
     pub id: String,
     pub flow_key: String,
     pub process_name: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub parent_name: Option<String>,
     pub process_path: Option<String>,
     pub process_sha256: Option<String>,
     pub user: Option<String>,
@@ -391,18 +491,28 @@ pub struct FirewallPrompt {
     pub detail: String,
 }
 
+fn default_prompt_fail_open() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FirewallDaemonStatus {
     pub enabled: bool,
     pub active: bool,
     pub backend: String,
     pub input_policy: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default = "default_prompt_fail_open")]
+    pub prompt_fail_open: bool,
     pub rule_count: usize,
     pub inbound_service_count: usize,
     #[serde(default)]
     pub inbound_services: Vec<InboundService>,
     #[serde(default)]
     pub rules: Vec<FirewallRule>,
+    #[serde(default)]
+    pub rule_groups: Vec<FirewallRuleGroup>,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,
@@ -487,19 +597,57 @@ fn default_rule_group() -> String {
     "User rules".into()
 }
 
-/// Built-in organizational groups used by prompts and the rule editor. They
-/// are intentionally metadata-only until per-application/catalog enforcement
-/// is available.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallRuleGroup {
+    pub name: String,
+    pub enabled: bool,
+    pub built_in: bool,
+    pub protected: bool,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn builtin_group(name: &str, protected: bool, note: &str) -> FirewallRuleGroup {
+    FirewallRuleGroup {
+        name: name.into(),
+        enabled: true,
+        built_in: true,
+        protected,
+        note: note.into(),
+    }
+}
+
+/// Required built-in firewall groups. `Essentials` is protected because it
+/// contains connectivity rules that must not be disabled as a group.
+pub fn builtin_firewall_rule_group_definitions() -> Vec<FirewallRuleGroup> {
+    vec![
+        builtin_group(
+            "Essentials",
+            true,
+            "Protected loopback, established-traffic, DHCP, IPv6 neighbour-discovery and resolver essentials",
+        ),
+        builtin_group(
+            "System updates",
+            false,
+            "Operating-system update service rules",
+        ),
+        builtin_group("Time sync", false, "Network time synchronization rules"),
+        builtin_group(
+            "Local network",
+            false,
+            "Local-network discovery and service rules",
+        ),
+    ]
+}
+
+/// Groups offered by prompts and the rule editor. The first four are the
+/// protected/built-in organizational groups; User rules is the default home
+/// for interactive decisions.
 pub fn builtin_firewall_rule_groups() -> &'static [&'static str] {
     &[
-        "Web browsing",
-        "Email",
-        "Messaging",
-        "OS updates",
-        "Cloud storage",
-        "Gaming",
-        "Remote access",
-        "Development tools",
+        "Essentials",
+        "System updates",
+        "Time sync",
         "Local network",
         "User rules",
         "Uncategorized",

@@ -443,24 +443,25 @@ slint::slint! {
                     }
                 }
                 Rectangle {
-                    width: 32px;
-                    height: 32px;
-                    border-radius: 16px;
-                    background: close_touch.has-hover ? Palette.accent-background.transparentize(0.72) : Palette.foreground.transparentize(0.92);
+                    width: 58px;
+                    height: 30px;
+                    y: 8px;
+                    border-radius: 7px;
+                    background: close_touch.has-hover ? #c84d5a : #9f3d4c;
                     border-width: 1px;
-                    border-color: close_touch.has-hover ? Palette.accent-background.transparentize(0.35) : Palette.foreground.transparentize(0.78);
+                    border-color: #e0838d;
                     close_touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.close_details(); }
                     }
                     Text {
-                        text: "✕";
+                        text: "Close";
                         width: parent.width;
                         height: parent.height;
                         horizontal-alignment: center;
                         vertical-alignment: center;
-                        color: close_touch.has-hover ? Palette.accent-background : Palette.foreground.transparentize(0.18);
-                        font-size: 16px;
+                        color: white;
+                        font-size: 12px;
                         font-weight: 700;
                     }
                 }
@@ -929,7 +930,9 @@ slint::slint! {
         in-out property <string> firewall_error_text: "";
         in-out property <bool> firewall_enabled: false;
         in-out property <bool> firewall_active: false;
+        in-out property <bool> firewall_prompt_fail_open: true;
         in-out property <int> firewall_input_policy_index: 0;
+        in-out property <int> firewall_mode_index: 0;
         in-out property <bool> firewall_pending_confirmation: false;
         in-out property <string> firewall_pending_text: "";
         in-out property <[FirewallServiceRow]> firewall_service_rows: [];
@@ -937,6 +940,8 @@ slint::slint! {
         in-out property <[FirewallRuleRow]> firewall_rule_rows: [];
         in-out property <[FirewallRuleGroupRow]> firewall_rule_group_rows: [];
         in-out property <string> firewall_group_delete_confirm: "";
+        in-out property <string> firewall_group_name_text: "";
+        in-out property <string> firewall_group_import_preview: "";
         in-out property <string> firewall_ruleset_text: "";
         in-out property <string> firewall_rule_edit_id: "";
         in-out property <int> firewall_rule_action_index: 1;
@@ -1100,6 +1105,8 @@ slint::slint! {
         callback firewall_refresh();
         callback firewall_enabled_toggled(bool);
         callback firewall_input_policy_selected(int);
+        callback firewall_mode_selected(int);
+        callback firewall_prompt_fail_open_toggled(bool);
         callback firewall_service_toggled(string, bool);
         callback firewall_confirm_apply();
         callback firewall_add_custom_service();
@@ -1113,6 +1120,12 @@ slint::slint! {
         callback firewall_remove_rule(string);
         callback firewall_group_set_enabled(string, bool);
         callback firewall_delete_group(string);
+        callback firewall_create_group();
+        callback firewall_rename_group(string);
+        callback firewall_export_group(string);
+        callback firewall_import_group();
+        callback firewall_confirm_group_import();
+        callback firewall_cancel_group_import();
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -2801,7 +2814,9 @@ slint::slint! {
                         error_text: root.firewall_error_text;
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
+                        prompt_fail_open: root.firewall_prompt_fail_open;
                         input_policy_index: root.firewall_input_policy_index;
+                        mode_index: root.firewall_mode_index;
                         pending_confirmation: root.firewall_pending_confirmation;
                         pending_text: root.firewall_pending_text;
                         service_rows: root.firewall_service_rows;
@@ -2809,6 +2824,8 @@ slint::slint! {
                         rule_rows: root.firewall_rule_rows;
                         rule_group_rows: root.firewall_rule_group_rows;
                         group_delete_confirm <=> root.firewall_group_delete_confirm;
+                        group_name_text <=> root.firewall_group_name_text;
+                        group_import_preview <=> root.firewall_group_import_preview;
                         ruleset_text: root.firewall_ruleset_text;
                         rule_edit_id <=> root.firewall_rule_edit_id;
                         rule_action_index <=> root.firewall_rule_action_index;
@@ -2830,6 +2847,8 @@ slint::slint! {
                         custom_anyone_confirmed <=> root.firewall_custom_anyone_confirmed;
                         enabled_toggled(enabled) => { root.firewall_enabled_toggled(enabled); }
                         input_policy_selected(index) => { root.firewall_input_policy_selected(index); }
+                        mode_selected(index) => { root.firewall_mode_selected(index); }
+                        prompt_fail_open_toggled(enabled) => { root.firewall_prompt_fail_open_toggled(enabled); }
                         service_toggled(id, enabled) => { root.firewall_service_toggled(id, enabled); }
                         confirm_apply() => { root.firewall_confirm_apply(); }
                         add_custom_service() => { root.firewall_add_custom_service(); }
@@ -2843,6 +2862,12 @@ slint::slint! {
                         remove_rule(id) => { root.firewall_remove_rule(id); }
                         group_set_enabled(name, enabled) => { root.firewall_group_set_enabled(name, enabled); }
                         delete_group(name) => { root.firewall_delete_group(name); }
+                        create_group() => { root.firewall_create_group(); }
+                        rename_group(name) => { root.firewall_rename_group(name); }
+                        export_group(name) => { root.firewall_export_group(name); }
+                        import_group() => { root.firewall_import_group(); }
+                        confirm_group_import() => { root.firewall_confirm_group_import(); }
+                        cancel_group_import() => { root.firewall_cancel_group_import(); }
                         refresh() => { root.firewall_refresh(); }
                     }
 
@@ -3890,6 +3915,19 @@ slint::slint! {
             }
         }
 
+        if root.details_visible: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: transparent;
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.close_details(); }
+            }
+        }
+
         if root.details_visible: DetailsPanel {
             x: root.width - self.width - 10px;
             y: 52px;
@@ -3997,12 +4035,12 @@ slint::slint! {
     export component FirewallPromptWindow inherits Window {
         title: "Space Net Monitor — Connection prompt";
         icon: @image-url("../assets/app-icon/spacenetmon.png");
-        preferred-width: 620px;
-        preferred-height: 390px;
-        min-width: 620px;
-        max-width: 620px;
-        min-height: 390px;
-        max-height: 390px;
+        preferred-width: 660px;
+        preferred-height: 560px;
+        min-width: 660px;
+        max-width: 660px;
+        min-height: 560px;
+        max-height: 560px;
         always-on-top: true;
         background: Palette.background;
         in-out property <string> process_text: "";
@@ -4010,15 +4048,21 @@ slint::slint! {
         in-out property <string> path_text: "";
         in-out property <string> user_text: "";
         in-out property <string> hash_text: "";
+        in-out property <string> identity_text: "";
         in-out property <string> detail_text: "";
         in-out property <string> remaining_text: "";
         in-out property <string> queue_text: "";
-        callback decide_allow_once();
-        callback decide_block_once();
-        callback decide_allow_reboot();
-        callback decide_block_reboot();
-        callback decide_allow_permanent();
-        callback decide_block_permanent();
+        in-out property <string> app_catalog_text: "Application catalog: no match";
+        in-out property <string> destination_catalog_text: "Destination catalog: no match";
+        in-out property <string> geo_text: "Country/ASN: offline data unavailable";
+        in-out property <string> threat_text: "Threat lists: no match";
+        in-out property <int> duration_index: 0;
+        in-out property <int> scope_index: 0;
+        in-out property <int> port_scope_index: 0;
+        in-out property <int> group_index: 0;
+        in-out property <[string]> group_model: ["User rules"];
+        in-out property <bool> details_open: false;
+        callback decide(bool);
         callback close_requested();
         forward-focus: prompt_scope;
 
@@ -4040,15 +4084,27 @@ slint::slint! {
             height: parent.height;
             background: Palette.background;
             VerticalLayout {
-                padding: 18px;
-                spacing: 10px;
-                Text {
-                    text: "Allow this outbound connection?";
-                    color: Palette.foreground;
-                    font-size: 20px;
-                    font-weight: 700;
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Allow this outbound connection?";
+                        color: Palette.foreground;
+                        font-size: 19px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        width: 76px;
+                        text: root.details_open ? "Less" : "Details";
+                        clicked => { root.details_open = !root.details_open; }
+                    }
                 }
                 Text {
+                    height: 38px;
                     text: root.process_text + " → " + root.target_text;
                     color: Palette.foreground;
                     font-size: 15px;
@@ -4056,43 +4112,81 @@ slint::slint! {
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    height: 102px;
+                    height: root.details_open ? 152px : 100px;
                     border-radius: 7px;
                     background: Palette.alternate-background;
                     VerticalLayout {
-                        padding: 10px;
-                        spacing: 5px;
-                        Text { text: "Program: " + root.path_text; color: Palette.foreground.transparentize(0.18); font-size: 11.5px; overflow: elide; }
-                        Text { text: "User: " + root.user_text + " · SHA-256: " + root.hash_text; color: Palette.foreground.transparentize(0.30); font-size: 11px; overflow: elide; }
+                        padding: 9px;
+                        spacing: 4px;
+                        Text { text: "Program: " + root.path_text; color: Palette.foreground.transparentize(0.16); font-size: 11.5px; overflow: elide; }
+                        Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: Palette.foreground.transparentize(0.28); font-size: 11px; overflow: elide; }
+                        Text { text: "SHA-256: " + root.hash_text; color: Palette.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
                         Text { text: root.detail_text; color: #e5c07b; font-size: 11px; wrap: word-wrap; }
-                        Text { text: "Timeout: " + root.remaining_text + " · " + root.queue_text; color: Palette.foreground.transparentize(0.34); font-size: 11px; }
+                        if root.details_open: Text { text: root.app_catalog_text; color: Palette.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
+                        if root.details_open: Text { text: root.destination_catalog_text; color: Palette.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
+                        if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? Palette.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 7px;
+                    Text { width: 58px; text: "Duration"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["Once", "Until app quits", "5 minutes", "1 hour", "Until reboot", "Forever"];
+                        current-index <=> root.duration_index;
+                    }
+                    Text { width: 38px; text: "Scope"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["This host", "Whole domain", "This IP", "Any destination"];
+                        current-index <=> root.scope_index;
+                    }
+                }
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 7px;
+                    Text { width: 58px; text: "Port"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: ["This port", "Any port"];
+                        current-index <=> root.port_scope_index;
+                    }
+                    Text { width: 38px; text: "Group"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: root.group_model;
+                        current-index <=> root.group_index;
                     }
                 }
                 Text {
-                    text: "No answer is the safe answer: when the timer expires this held packet is blocked. Until-reboot choices apply to this exact flow in memory. Permanent choices currently create destination+port rules because per-application kernel enforcement is not implemented yet.";
+                    height: 42px;
+                    text: "No answer is the safe answer: when the timer expires this held packet is blocked. Hostname/domain scope requires DNS correlation; current NFQUEUE packets normally expose only the destination IP, so those choices are enforced no broader than the observed destination until correlation is available.";
                     color: Palette.foreground.transparentize(0.38);
-                    font-size: 11px;
+                    font-size: 10.8px;
                     wrap: word-wrap;
                 }
-                VerticalLayout {
-                    spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Allow once"; clicked => { root.decide_allow_once(); } }
-                        Button { text: "Block once"; clicked => { root.decide_block_once(); } }
-                        Button { text: "Allow flow until reboot"; clicked => { root.decide_allow_reboot(); } }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Timeout: " + root.remaining_text + " · " + root.queue_text + " · Esc denies once";
+                        color: Palette.foreground.transparentize(0.38);
+                        font-size: 10.5px;
+                        vertical-alignment: center;
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Block flow until reboot"; clicked => { root.decide_block_reboot(); } }
-                        Button { text: "Allow dest. always"; clicked => { root.decide_allow_permanent(); } }
-                        Button { text: "Block dest. always"; clicked => { root.decide_block_permanent(); } }
+                    Button {
+                        width: 108px;
+                        text: "Deny";
+                        clicked => { root.decide(false); }
                     }
-                }
-                Text {
-                    text: "Esc chooses Block once. No button has default keyboard focus.";
-                    color: Palette.foreground.transparentize(0.48);
-                    font-size: 10.5px;
+                    Button {
+                        width: 108px;
+                        text: "Allow";
+                        clicked => { root.decide(true); }
+                    }
                 }
             }
         }

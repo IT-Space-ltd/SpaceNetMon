@@ -431,10 +431,55 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::CreateFirewallRuleGroup { name } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.create_rule_group(name, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::RenameFirewallRuleGroup { old_name, new_name } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.rename_rule_group(old_name, new_name, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallRuleGroupEnabled { name, enabled } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_rule_group_enabled(name, enabled, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::DeleteFirewallRuleGroup { name } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.delete_rule_group(name, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetFirewallInputPolicy { policy } => match state.lock() {
             Ok(mut guard) => match snm_core::FirewallInputPolicy::parse(&policy)
                 .map_err(|e| e.to_string())
                 .and_then(|policy| guard.firewall.set_input_policy(policy, actor))
+            {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallPromptFailOpen { fail_open } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_prompt_fail_open(fail_open, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallMode { mode } => match state.lock() {
+            Ok(mut guard) => match snm_core::FirewallMode::parse(&mode)
+                .map_err(|e| e.to_string())
+                .and_then(|mode| guard.firewall.set_mode(mode, actor))
             {
                 Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
                 Err(e) => error_result("firewall_failed", e),

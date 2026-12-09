@@ -1,7 +1,7 @@
 use crate::state::{self, Actor};
 use snm_core::{
-    FirewallDaemonStatus, FirewallInputPolicy, FirewallRule, InboundService, RuleAction,
-    RuleDirection,
+    FirewallDaemonStatus, FirewallInputPolicy, FirewallMode, FirewallRule, FirewallRuleGroup,
+    InboundService, RuleAction, RuleDirection,
 };
 use snm_fw::FirewallBackend;
 
@@ -9,13 +9,83 @@ const CONFIG_KEY: &str = "firewall_config_v1";
 const PENDING_KEY: &str = "firewall_pending_apply_v1";
 const SAFE_APPLY_MS: u64 = 30_000;
 
+fn default_prompt_fail_open() -> bool {
+    true
+}
+
+fn default_rule_groups() -> Vec<FirewallRuleGroup> {
+    let mut groups = snm_core::builtin_firewall_rule_group_definitions();
+    groups.push(FirewallRuleGroup {
+        name: "User rules".into(),
+        enabled: true,
+        built_in: false,
+        protected: false,
+        note: "Default group for interactive user decisions".into(),
+    });
+    groups
+}
+
+fn normalized_rule_groups(groups: Vec<FirewallRuleGroup>) -> Vec<FirewallRuleGroup> {
+    let mut output = Vec::<FirewallRuleGroup>::new();
+    for mut group in groups {
+        group.name = group.name.trim().to_string();
+        if group.name.is_empty()
+            || group.name.len() > 96
+            || output.iter().any(|existing| existing.name == group.name)
+        {
+            continue;
+        }
+        if let Some(builtin) = snm_core::builtin_firewall_rule_group_definitions()
+            .into_iter()
+            .find(|builtin| builtin.name == group.name)
+        {
+            group.built_in = true;
+            group.protected = builtin.protected;
+            if builtin.protected {
+                group.enabled = true;
+            }
+        }
+        output.push(group);
+    }
+    for required in default_rule_groups() {
+        if let Some(existing) = output.iter_mut().find(|group| group.name == required.name) {
+            existing.built_in = required.built_in;
+            existing.protected = required.protected;
+            if required.protected {
+                existing.enabled = true;
+            }
+        } else {
+            output.push(required);
+        }
+    }
+    output
+}
+
+fn config_with_enforceable_rules(config: &FirewallConfigState) -> FirewallConfigState {
+    let mut effective = config.clone();
+    effective.rules.retain(|rule| {
+        config
+            .groups
+            .iter()
+            .find(|group| group.name == rule.group)
+            .is_none_or(|group| group.enabled)
+    });
+    effective
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct FirewallConfigState {
     enabled: bool,
     #[serde(default)]
     input_policy: FirewallInputPolicy,
     #[serde(default)]
+    mode: FirewallMode,
+    #[serde(default = "default_prompt_fail_open")]
+    prompt_fail_open: bool,
+    #[serde(default)]
     rules: Vec<FirewallRule>,
+    #[serde(default = "default_rule_groups")]
+    groups: Vec<FirewallRuleGroup>,
     #[serde(default = "snm_core::inbound_service_presets")]
     services: Vec<InboundService>,
 }
@@ -25,7 +95,10 @@ impl Default for FirewallConfigState {
         Self {
             enabled: false,
             input_policy: FirewallInputPolicy::AllowAll,
+            mode: FirewallMode::SilentAllow,
+            prompt_fail_open: true,
             rules: Vec::new(),
+            groups: default_rule_groups(),
             services: snm_core::inbound_service_presets(),
         }
     }
@@ -48,11 +121,13 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let script = snm_fw::linux::render_nftables_script_full(
+            let script = snm_fw::linux::render_nftables_script_full_with_mode(
                 snm_fw::LINUX_NFT_TABLE,
-                &config.rules,
+                &config_with_enforceable_rules(config).rules,
                 config.input_policy,
                 &config.services,
+                config.prompt_fail_open,
+                config.mode,
             )?;
             return snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
         }
@@ -170,11 +245,12 @@ impl FirewallManager {
     }
 
     fn load_with_executor(executor: Box<dyn FirewallExecutor>) -> Self {
-        let config = state::read_setting(CONFIG_KEY)
+        let mut config: FirewallConfigState = state::read_setting(CONFIG_KEY)
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        config.groups = normalized_rule_groups(config.groups);
         let pending = state::read_setting(PENDING_KEY)
             .ok()
             .flatten()
@@ -226,12 +302,32 @@ impl FirewallManager {
                 ));
             }
         }
+        let mut group_names = std::collections::HashSet::new();
+        for group in &config.groups {
+            if group.name.trim().is_empty()
+                || group.name.len() > 96
+                || !group_names.insert(group.name.clone())
+            {
+                return Err(format!(
+                    "invalid or duplicate firewall rule group {:?}",
+                    group.name
+                ));
+            }
+            if group.protected && !group.enabled {
+                return Err(format!(
+                    "protected firewall rule group {:?} cannot be disabled",
+                    group.name
+                ));
+            }
+        }
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_full(
+        snm_fw::linux::render_nftables_script_full_with_mode(
             snm_fw::LINUX_NFT_TABLE,
-            &config.rules,
+            &config_with_enforceable_rules(config).rules,
             config.input_policy,
             &config.services,
+            config.prompt_fail_open,
+            config.mode,
         )?;
         #[cfg(not(target_os = "linux"))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -241,18 +337,23 @@ impl FirewallManager {
     #[cfg(target_os = "linux")]
     fn wants_prompt_engine(&self) -> bool {
         self.config.enabled
-            && self.config.rules.iter().any(|rule| {
-                rule.enabled
-                    && matches!(rule.action, RuleAction::Prompt)
-                    && !matches!(rule.direction, RuleDirection::Inbound)
-            })
+            && (matches!(self.config.mode, FirewallMode::Ask)
+                || self.config.rules.iter().any(|rule| {
+                    rule.enabled
+                        && matches!(rule.action, RuleAction::Prompt)
+                        && !matches!(rule.direction, RuleDirection::Inbound)
+                }))
     }
 
     #[cfg(target_os = "linux")]
     fn sync_prompt_engine(&mut self) -> Result<(), String> {
         if self.wants_prompt_engine() {
             if self.prompt_engine.is_none() {
-                self.prompt_engine = Some(crate::firewall_prompt::FirewallPromptEngine::start()?);
+                self.prompt_engine = Some(crate::firewall_prompt::FirewallPromptEngine::start(
+                    self.config.prompt_fail_open,
+                )?);
+            } else if let Some(engine) = &self.prompt_engine {
+                engine.set_fail_open(self.config.prompt_fail_open);
             }
         } else if let Some(mut engine) = self.prompt_engine.take() {
             engine.shutdown();
@@ -304,6 +405,7 @@ impl FirewallManager {
 
     fn requires_safe_apply(config: &FirewallConfigState) -> bool {
         config.input_policy != FirewallInputPolicy::AllowAll
+            || !matches!(config.mode, FirewallMode::SilentAllow)
             || config.rules.iter().any(|rule| {
                 rule.enabled
                     && ((matches!(rule.action, RuleAction::Block | RuleAction::Reject)
@@ -318,6 +420,7 @@ impl FirewallManager {
         actor: Actor,
         action: &str,
     ) -> Result<(), String> {
+        next.groups = normalized_rule_groups(next.groups);
         Self::validate(&next)?;
         let previous = self.config.clone();
         let previous_pending = self.pending.clone();
@@ -378,6 +481,105 @@ impl FirewallManager {
         self.replace_config(next, actor, "replace_firewall_rules")
     }
 
+    pub fn create_rule_group(&mut self, name: String, actor: Actor) -> Result<(), String> {
+        let name = name.trim().to_string();
+        if name.is_empty() || name.len() > 96 {
+            return Err("firewall rule group names must be 1-96 characters".into());
+        }
+        if self.config.groups.iter().any(|group| group.name == name) {
+            return Err(format!("firewall rule group {name:?} already exists"));
+        }
+        let mut next = self.config.clone();
+        next.groups.push(FirewallRuleGroup {
+            name,
+            enabled: true,
+            built_in: false,
+            protected: false,
+            note: String::new(),
+        });
+        self.replace_config(next, actor, "create_firewall_rule_group")
+    }
+
+    pub fn rename_rule_group(
+        &mut self,
+        old_name: String,
+        new_name: String,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let new_name = new_name.trim().to_string();
+        if new_name.is_empty() || new_name.len() > 96 {
+            return Err("firewall rule group names must be 1-96 characters".into());
+        }
+        let Some(existing) = self
+            .config
+            .groups
+            .iter()
+            .find(|group| group.name == old_name)
+            .cloned()
+        else {
+            return Err(format!("firewall rule group {old_name:?} does not exist"));
+        };
+        if existing.built_in {
+            return Err("built-in firewall rule groups cannot be renamed".into());
+        }
+        if self
+            .config
+            .groups
+            .iter()
+            .any(|group| group.name == new_name)
+        {
+            return Err(format!("firewall rule group {new_name:?} already exists"));
+        }
+        let mut next = self.config.clone();
+        for group in &mut next.groups {
+            if group.name == old_name {
+                group.name = new_name.clone();
+            }
+        }
+        for rule in &mut next.rules {
+            if rule.group == old_name {
+                rule.group = new_name.clone();
+            }
+        }
+        self.replace_config(next, actor, "rename_firewall_rule_group")
+    }
+
+    pub fn set_rule_group_enabled(
+        &mut self,
+        name: String,
+        enabled: bool,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut next = self.config.clone();
+        let Some(group) = next.groups.iter_mut().find(|group| group.name == name) else {
+            return Err(format!("firewall rule group {name:?} does not exist"));
+        };
+        if group.protected && !enabled {
+            return Err("the protected Essentials group cannot be disabled".into());
+        }
+        group.enabled = enabled;
+        self.replace_config(next, actor, "set_firewall_rule_group_enabled")
+    }
+
+    pub fn delete_rule_group(&mut self, name: String, actor: Actor) -> Result<(), String> {
+        let Some(group) = self
+            .config
+            .groups
+            .iter()
+            .find(|group| group.name == name)
+            .cloned()
+        else {
+            return Err(format!("firewall rule group {name:?} does not exist"));
+        };
+        if group.built_in {
+            return Err("built-in firewall rule groups cannot be deleted".into());
+        }
+        let mut next = self.config.clone();
+        next.groups.retain(|group| group.name != name);
+        next.rules.retain(|rule| rule.group != name);
+        self.replace_config(next, actor, "delete_firewall_rule_group")
+    }
+
     pub fn set_input_policy(
         &mut self,
         policy: FirewallInputPolicy,
@@ -386,6 +588,18 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.input_policy = policy;
         self.replace_config(next, actor, "set_firewall_input_policy")
+    }
+
+    pub fn set_mode(&mut self, mode: FirewallMode, actor: Actor) -> Result<(), String> {
+        let mut next = self.config.clone();
+        next.mode = mode;
+        self.replace_config(next, actor, "set_firewall_mode")
+    }
+
+    pub fn set_prompt_fail_open(&mut self, fail_open: bool, actor: Actor) -> Result<(), String> {
+        let mut next = self.config.clone();
+        next.prompt_fail_open = fail_open;
+        self.replace_config(next, actor, "set_firewall_prompt_fail_open")
     }
 
     pub fn set_inbound_services(
@@ -544,13 +758,8 @@ impl FirewallManager {
             let prompt = engine
                 .get_prompt(&id)
                 .ok_or_else(|| "firewall prompt no longer exists or has timed out".to_string())?;
-            if matches!(
-                decision,
-                snm_core::FirewallPromptDecision::AllowPermanent
-                    | snm_core::FirewallPromptDecision::BlockPermanent
-            ) {
-                let action = if matches!(decision, snm_core::FirewallPromptDecision::AllowPermanent)
-                {
+            if matches!(decision.duration, snm_core::PromptDuration::Forever) {
+                let action = if decision.allow {
                     RuleAction::Allow
                 } else {
                     RuleAction::Block
@@ -561,27 +770,44 @@ impl FirewallManager {
                     .process_path
                     .as_deref()
                     .unwrap_or(&prompt.process_name);
+                let destination_is_ip = prompt.destination.parse::<std::net::IpAddr>().is_ok();
+                let remote_host = match decision.destination_scope {
+                    snm_core::PromptDestinationScope::AnyDestination => None,
+                    snm_core::PromptDestinationScope::WholeDomain if !destination_is_ip => {
+                        let host = prompt.destination.trim_end_matches('.').to_lowercase();
+                        let mut parts = host.split('.').collect::<Vec<_>>();
+                        if parts.len() > 2 {
+                            parts.remove(0);
+                        }
+                        Some(parts.join("."))
+                    }
+                    _ => Some(prompt.destination.clone()),
+                };
+                let remote_ports = match decision.port_scope {
+                    snm_core::PromptPortScope::ThisPort => prompt
+                        .destination_port
+                        .map(snm_core::PortRange::single)
+                        .into_iter()
+                        .collect(),
+                    snm_core::PromptPortScope::AnyPort => Vec::new(),
+                };
                 rules.push(FirewallRule {
-                    id: format!("prompt-{now:x}"),
+                    id: format!("prompt-{}-{now:x}", prompt.id),
                     enabled: true,
                     action,
                     direction: RuleDirection::Outbound,
                     program: None,
                     program_sha256: None,
-                    remote_host: Some(prompt.destination.clone()),
+                    remote_host,
                     remote_port: None,
-                    remote_ports: prompt
-                        .destination_port
-                        .map(snm_core::PortRange::single)
-                        .into_iter()
-                        .collect(),
+                    remote_ports,
                     protocol: matches!(prompt.protocol.as_str(), "tcp" | "udp")
                         .then_some(prompt.protocol.clone()),
                     user: None,
                     interface: None,
                     lifetime: snm_core::RuleLifetime::Permanent,
                     priority: snm_core::RulePriority::Normal,
-                    group: "Uncategorized".into(),
+                    group: decision.group.clone(),
                     note: format!(
                         "Created from a connection prompt for {process}; destination-scoped until per-application enforcement lands"
                     ),
@@ -618,6 +844,8 @@ impl FirewallManager {
                 "unsupported".into()
             },
             input_policy: self.config.input_policy.as_str().into(),
+            mode: self.config.mode.as_str().into(),
+            prompt_fail_open: self.config.prompt_fail_open,
             rule_count: self.config.rules.len(),
             inbound_service_count: self
                 .config
@@ -627,6 +855,7 @@ impl FirewallManager {
                 .count(),
             inbound_services: self.config.services.clone(),
             rules: self.config.rules.clone(),
+            rule_groups: self.config.groups.clone(),
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
@@ -747,7 +976,10 @@ mod tests {
         let config = FirewallConfigState {
             enabled: false,
             input_policy: FirewallInputPolicy::AllowAll,
+            mode: FirewallMode::SilentAllow,
+            prompt_fail_open: true,
             rules: vec![broad, narrow],
+            groups: default_rule_groups(),
             services: Vec::new(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();

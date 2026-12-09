@@ -19,6 +19,10 @@ export struct FirewallRuleGroupRow {
     name: string,
     total: int,
     enabled_count: int,
+    enabled: bool,
+    built_in: bool,
+    protected: bool,
+    note: string,
 }
 
 export struct FirewallRuleRow {
@@ -41,7 +45,9 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> error_text: "";
     in-out property <bool> enabled: false;
     in-out property <bool> active: false;
+    in-out property <bool> prompt_fail_open: true;
     in-out property <int> input_policy_index: 0;
+    in-out property <int> mode_index: 0;
     in-out property <bool> pending_confirmation: false;
     in-out property <string> pending_text: "";
     in-out property <[FirewallServiceRow]> service_rows: [];
@@ -49,6 +55,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <[FirewallRuleRow]> rule_rows: [];
     in-out property <[FirewallRuleGroupRow]> rule_group_rows: [];
     in-out property <string> group_delete_confirm: "";
+    in-out property <string> group_name_text: "";
+    in-out property <string> group_import_preview: "";
     in-out property <string> ruleset_text: "";
     in-out property <string> rule_edit_id: "";
     in-out property <int> rule_action_index: 1;
@@ -70,6 +78,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> custom_anyone_confirmed: false;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
+    callback mode_selected(int);
+    callback prompt_fail_open_toggled(bool);
     callback service_toggled(string, bool);
     callback confirm_apply();
     callback add_custom_service();
@@ -83,6 +93,12 @@ export component FirewallTab inherits Rectangle {
     callback remove_rule(string);
     callback group_set_enabled(string, bool);
     callback delete_group(string);
+    callback create_group();
+    callback rename_group(string);
+    callback export_group(string);
+    callback import_group();
+    callback confirm_group_import();
+    callback cancel_group_import();
     callback refresh();
 
     background: transparent;
@@ -135,15 +151,35 @@ export component FirewallTab inherits Rectangle {
                         current-index: root.input_policy_index;
                         selected(_) => { root.input_policy_selected(self.current-index); }
                     }
+                    Text { width: 58px; text: "Outbound"; color: Palette.foreground; vertical-alignment: center; font-size: 12px; }
+                    ComboBox {
+                        width: 112px;
+                        height: 29px;
+                        model: ["Silent allow", "Silent deny", "Ask"];
+                        current-index: root.mode_index;
+                        selected(_) => { root.mode_selected(self.current-index); }
+                    }
                     Rectangle {
-                        width: 232px;
+                        width: 196px;
                         height: 29px;
                         CheckBox {
                             x: 0px;
                             y: 2px;
                             height: 25px;
-                            text: "I understand remote-access risk";
+                            text: "Remote-access risk accepted";
                             checked <=> root.risk_acknowledged;
+                        }
+                    }
+                    Rectangle {
+                        width: 150px;
+                        height: 29px;
+                        CheckBox {
+                            x: 0px;
+                            y: 2px;
+                            height: 25px;
+                            text: "Daemon-down: fail open";
+                            checked: root.prompt_fail_open;
+                            toggled => { root.prompt_fail_open_toggled(self.checked); }
                         }
                     }
                     if root.pending_confirmation: Button {
@@ -220,6 +256,26 @@ export component FirewallTab inherits Rectangle {
                             font-size: 11px;
                             wrap: word-wrap;
                         }
+                        HorizontalLayout {
+                            height: 31px;
+                            spacing: 7px;
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "new or renamed group name"; text <=> root.group_name_text; }
+                            Button { width: 96px; text: "Create group"; clicked => { root.create_group(); } }
+                            Button { width: 96px; text: "Import group"; clicked => { root.import_group(); } }
+                        }
+                        if !root.group_import_preview.is-empty: Rectangle {
+                            height: 54px;
+                            border-radius: 6px;
+                            background: #584d22;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                Text { text: root.group_import_preview; color: #ffe2a8; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                                Button { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
+                                Button { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
+                            }
+                        }
                         Rectangle {
                             height: 108px;
                             border-radius: 6px;
@@ -259,12 +315,14 @@ export component FirewallTab inherits Rectangle {
                                 padding-left: 8px;
                                 padding-right: 8px;
                                 spacing: 8px;
-                                Text { width: 150px; text: group.name; color: #61afef; font-size: 11.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                                Text { text: group.enabled_count + "/" + group.total + " enabled"; color: Palette.foreground.transparentize(0.34); font-size: 10.5px; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { width: 132px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: #61afef; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 if root.group_delete_confirm == group.name: Text { text: "Deletes every rule in this group"; color: #e5c07b; font-size: 10px; vertical-alignment: center; }
-                                Button { text: "Enable"; clicked => { root.group_set_enabled(group.name, true); } }
-                                Button { text: "Disable"; clicked => { root.group_set_enabled(group.name, false); } }
-                                Button { text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; clicked => { root.delete_group(group.name); } }
+                                Button { width: 58px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
+                                Button { width: 62px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
+                                Button { width: 62px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
+                                Button { width: 58px; text: "Export"; clicked => { root.export_group(group.name); } }
+                                Button { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
                             }
                         }
                         for row in root.rule_rows: Rectangle {

@@ -62,8 +62,28 @@ pub enum IpcCommand {
     ReplaceFirewallRules {
         rules: Vec<FirewallRule>,
     },
+    CreateFirewallRuleGroup {
+        name: String,
+    },
+    RenameFirewallRuleGroup {
+        old_name: String,
+        new_name: String,
+    },
+    SetFirewallRuleGroupEnabled {
+        name: String,
+        enabled: bool,
+    },
+    DeleteFirewallRuleGroup {
+        name: String,
+    },
     SetFirewallInputPolicy {
         policy: String,
+    },
+    SetFirewallMode {
+        mode: String,
+    },
+    SetFirewallPromptFailOpen {
+        fail_open: bool,
     },
     ReplaceFirewallInboundServices {
         services: Vec<InboundService>,

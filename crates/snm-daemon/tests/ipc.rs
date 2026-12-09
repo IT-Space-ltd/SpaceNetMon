@@ -412,7 +412,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         namespace,
         IpcCommand::DecideFirewallPrompt {
             id: "missing".into(),
-            decision: snm_core::FirewallPromptDecision::BlockOnce,
+            decision: snm_core::FirewallPromptDecision::once(false),
         },
     )
     .expect("missing prompt decision response");
@@ -586,7 +586,7 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
         namespace,
         IpcCommand::DecideFirewallPrompt {
             id: prompt.id,
-            decision: snm_core::FirewallPromptDecision::AllowOnce,
+            decision: snm_core::FirewallPromptDecision::once(true),
         },
     )
     .expect("prompt decision response");

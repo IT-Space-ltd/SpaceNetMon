@@ -29,6 +29,41 @@ pub fn set_input_policy(policy: &str) -> Result<FirewallDaemonStatus, String> {
     })?)
 }
 
+pub fn set_mode(mode: &str) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallMode { mode: mode.into() })?)
+}
+
+pub fn set_prompt_fail_open(fail_open: bool) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallPromptFailOpen {
+        fail_open,
+    })?)
+}
+
+pub fn create_rule_group(name: String) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::CreateFirewallRuleGroup { name })?)
+}
+
+pub fn rename_rule_group(
+    old_name: String,
+    new_name: String,
+) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::RenameFirewallRuleGroup {
+        old_name,
+        new_name,
+    })?)
+}
+
+pub fn set_rule_group_enabled(name: String, enabled: bool) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallRuleGroupEnabled {
+        name,
+        enabled,
+    })?)
+}
+
+pub fn delete_rule_group(name: String) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::DeleteFirewallRuleGroup { name })?)
+}
+
 pub fn replace_inbound_services(
     services: Vec<InboundService>,
 ) -> Result<FirewallDaemonStatus, String> {

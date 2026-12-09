@@ -1,7 +1,7 @@
 use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
 use snm_core::{
-    FirewallInputPolicy, FirewallRule, InboundService, InboundSource, RuleAction, RuleDirection,
-    RuleLifetime, RulePriority,
+    FirewallInputPolicy, FirewallMode, FirewallRule, InboundService, InboundSource, RuleAction,
+    RuleDirection, RuleLifetime, RulePriority,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -127,7 +127,11 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
     Ok(out)
 }
 
-fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String> {
+fn rule_line(
+    rule: &FirewallRule,
+    chain: &str,
+    prompt_fail_open: bool,
+) -> Result<Option<String>, String> {
     if !rule.enabled {
         return Ok(None);
     }
@@ -157,7 +161,13 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
         RuleAction::Allow => "accept",
         RuleAction::Block => "drop",
         RuleAction::Reject => "reject",
-        RuleAction::Prompt => "queue num 100",
+        RuleAction::Prompt => {
+            if prompt_fail_open {
+                "queue num 100 bypass"
+            } else {
+                "queue num 100"
+            }
+        }
     };
     let address_family = if outbound { "daddr" } else { "saddr" };
     let mut dest = destination_clause(rule)?;
@@ -334,6 +344,40 @@ pub fn render_nftables_script_full(
     input_policy: FirewallInputPolicy,
     inbound_services: &[InboundService],
 ) -> Result<String, String> {
+    render_nftables_script_full_with_prompt_policy(
+        table,
+        rules,
+        input_policy,
+        inbound_services,
+        true,
+    )
+}
+
+pub fn render_nftables_script_full_with_prompt_policy(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    prompt_fail_open: bool,
+) -> Result<String, String> {
+    render_nftables_script_full_with_mode(
+        table,
+        rules,
+        input_policy,
+        inbound_services,
+        prompt_fail_open,
+        FirewallMode::SilentAllow,
+    )
+}
+
+pub fn render_nftables_script_full_with_mode(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    prompt_fail_open: bool,
+    mode: FirewallMode,
+) -> Result<String, String> {
     let table_name = nft_identifier(table)?;
     let input_chain_policy = match input_policy {
         FirewallInputPolicy::Drop => "drop",
@@ -349,17 +393,19 @@ pub fn render_nftables_script_full(
          \x20   iifname \"lo\" accept\n\
          \x20   meta l4proto ipv6-icmp accept\n"
     );
-    let ordered_rules = rules
-        .iter()
-        .filter(|rule| rule.priority == RulePriority::High)
-        .chain(
-            rules
-                .iter()
-                .filter(|rule| rule.priority != RulePriority::High),
+    let mut ordered_rules = rules.iter().collect::<Vec<_>>();
+    // Concrete verdicts must precede prompt fallback rules. Otherwise a broad
+    // Ask rule would queue a flow again even after the user permanently allowed
+    // or blocked a narrower destination. The sort is stable, preserving the
+    // daemon/user ordering inside each class.
+    ordered_rules.sort_by_key(|rule| {
+        (
+            usize::from(rule.priority != RulePriority::High),
+            usize::from(matches!(rule.action, RuleAction::Prompt)),
         )
-        .collect::<Vec<_>>();
+    });
     for rule in &ordered_rules {
-        if let Some(line) = rule_line(rule, "input")? {
+        if let Some(line) = rule_line(rule, "input", prompt_fail_open)? {
             out.push_str(&line);
         }
     }
@@ -375,8 +421,21 @@ pub fn render_nftables_script_full(
         "  }\n  chain output {\n    type filter hook output priority filter; policy accept;\n    ct state established,related accept\n    oifname \"lo\" accept\n",
     );
     for rule in &ordered_rules {
-        if let Some(line) = rule_line(rule, "output")? {
+        if let Some(line) = rule_line(rule, "output", prompt_fail_open)? {
             out.push_str(&line);
+        }
+    }
+    match mode {
+        FirewallMode::SilentAllow => {}
+        FirewallMode::SilentDeny => {
+            out.push_str("    ct state new counter drop\n");
+        }
+        FirewallMode::Ask => {
+            out.push_str(if prompt_fail_open {
+                "    ct state new counter queue num 100 bypass\n"
+            } else {
+                "    ct state new counter queue num 100\n"
+            });
         }
     }
     out.push_str("  }\n}\n");
@@ -604,9 +663,55 @@ mod tests {
             ..Default::default()
         };
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
-        assert!(script.contains("ct state new counter queue num 100"));
+        assert!(script.contains("ct state new counter queue num 100 bypass"));
         rule.direction = RuleDirection::Inbound;
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
+    }
+
+    #[test]
+    fn outbound_modes_render_fallback_behavior_and_verdicts_precede_prompts() {
+        let ask = render_nftables_script_full_with_mode(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::Ask,
+        )
+        .unwrap();
+        assert!(ask.contains("ct state new counter queue num 100 bypass"));
+        let deny = render_nftables_script_full_with_mode(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentDeny,
+        )
+        .unwrap();
+        assert!(deny.contains("ct state new counter drop"));
+
+        let prompt = FirewallRule {
+            id: "prompt".into(),
+            enabled: true,
+            action: RuleAction::Prompt,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        let allow = FirewallRule {
+            id: "allow".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            protocol: Some("tcp".into()),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            ..Default::default()
+        };
+        let script = render_nftables_script(LINUX_NFT_TABLE, &[prompt, allow]).unwrap();
+        let allow_pos = script.find("ip daddr 192.0.2.10").unwrap();
+        let prompt_pos = script.find("counter queue num 100 bypass").unwrap();
+        assert!(allow_pos < prompt_pos);
     }
 
     #[test]
