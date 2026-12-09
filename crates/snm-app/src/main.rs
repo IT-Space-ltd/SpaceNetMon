@@ -4330,6 +4330,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     FirewallUiMessage::Status(Ok(status)) => {
                         firewall_ui::apply_status(&app, &status);
                     }
+                    FirewallUiMessage::ListenSockets(sockets) => {
+                        firewall_ui::apply_listen_rows(&app, &sockets);
+                    }
                     FirewallUiMessage::Status(Err(e)) => {
                         app.set_firewall_status_text("Daemon unavailable".into());
                         app.set_firewall_backend_text("unknown".into());

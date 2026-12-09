@@ -1,11 +1,20 @@
 use crate::firewall_client;
-use crate::ui::{AppWindow, FirewallServiceRow};
+use crate::ui::{AppWindow, FirewallListenRow, FirewallServiceRow};
 use slint::{ComponentHandle, ModelRc, VecModel};
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub struct FirewallListenSocket {
+    pub key: String,
+    pub endpoint: String,
+    pub process: String,
+    pub detail: String,
+}
+
 pub enum FirewallUiMessage {
     Status(Result<snm_core::FirewallDaemonStatus, String>),
+    ListenSockets(Vec<FirewallListenSocket>),
     Notice(String),
     CustomServiceAdded,
 }
@@ -14,8 +23,14 @@ static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mut
 
 pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     std::thread::spawn(move || {
+        let mut socket_tick = 4_u32;
         loop {
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            socket_tick += 1;
+            if socket_tick >= 5 {
+                socket_tick = 0;
+                let _ = tx.send(FirewallUiMessage::ListenSockets(scan_listen_sockets()));
+            }
             std::thread::sleep(Duration::from_secs(2));
         }
     });
@@ -45,6 +60,82 @@ fn firewall_service_detail(service: &snm_core::InboundService) -> String {
     };
     let interface = service.interface.as_deref().unwrap_or("all interfaces");
     format!("{ports} · {source} · {interface}")
+}
+
+fn process_label(pid: u32) -> String {
+    if pid == 0 {
+        return "system/kernel".into();
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(name) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+        let name = name.trim();
+        if !name.is_empty() {
+            return format!("{name} ({pid})");
+        }
+    }
+    format!("pid {pid}")
+}
+
+fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
+    let flags = AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6;
+    let protocols = ProtocolFlags::TCP | ProtocolFlags::UDP;
+    let Ok(sockets) = netstat2::get_sockets_info(flags, protocols) else {
+        return rows;
+    };
+    for socket in sockets {
+        let pid = socket.associated_pids.first().copied().unwrap_or(0);
+        let (proto, ip, port, detail) = match socket.protocol_socket_info {
+            ProtocolSocketInfo::Tcp(tcp) => {
+                if tcp.state != TcpState::Listen {
+                    continue;
+                }
+                (
+                    "tcp",
+                    tcp.local_addr.to_string(),
+                    tcp.local_port,
+                    "TCP listener".to_string(),
+                )
+            }
+            ProtocolSocketInfo::Udp(udp) => (
+                "udp",
+                udp.local_addr.to_string(),
+                udp.local_port,
+                "open UDP endpoint".to_string(),
+            ),
+        };
+        if port == 0 {
+            continue;
+        }
+        let key = format!("{proto}:{port}");
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        rows.push(FirewallListenSocket {
+            key,
+            endpoint: format!("{ip}:{port}/{proto}"),
+            process: process_label(pid),
+            detail,
+        });
+    }
+    rows.sort_by(|a, b| a.key.cmp(&b.key));
+    rows.truncate(200);
+    rows
+}
+
+pub fn apply_listen_rows(app: &AppWindow, sockets: &[FirewallListenSocket]) {
+    let rows = sockets
+        .iter()
+        .map(|socket| FirewallListenRow {
+            key: socket.key.clone().into(),
+            endpoint: socket.endpoint.clone().into(),
+            process: socket.process.clone().into(),
+            detail: socket.detail.clone().into(),
+        })
+        .collect::<Vec<_>>();
+    app.set_firewall_listen_rows(ModelRc::new(VecModel::from(rows)));
 }
 
 fn parse_firewall_port_ranges(text: &str) -> Result<Vec<snm_core::PortRange>, String> {
@@ -164,6 +255,25 @@ fn firewall_ssh_cutoff_risk(
         && status.enabled
 }
 
+fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    if cfg!(target_os = "linux") {
+        let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
+            return "Could not parse the daemon input policy".into();
+        };
+        match snm_fw::linux::render_nftables_script_full(
+            snm_fw::LINUX_NFT_TABLE,
+            &status.rules,
+            policy,
+            &status.inbound_services,
+        ) {
+            Ok(script) => script,
+            Err(e) => format!("Could not render the nftables ruleset: {e}"),
+        }
+    } else {
+        "Firewall enforcement is not implemented on this platform yet.".into()
+    }
+}
+
 pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     if let Ok(mut cached) = LAST_FIREWALL_STATUS.lock() {
         *cached = Some(status.clone());
@@ -171,6 +281,7 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     app.set_firewall_enabled(status.enabled);
     app.set_firewall_active(status.active);
     app.set_firewall_backend_text(status.backend.clone().into());
+    app.set_firewall_ruleset_text(rendered_ruleset_text(status).into());
     app.set_firewall_error_text(status.last_error.clone().into());
     app.set_firewall_status_text(
         format!(
@@ -441,6 +552,90 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                     }
                 },
             );
+        }
+    });
+
+    app.on_firewall_listen_allow({
+        let tx = firewall_tx.clone();
+        move |key| {
+            let Some((protocol, port_text)) = key.split_once(':') else {
+                return;
+            };
+            let Ok(port) = port_text.parse::<u16>() else {
+                return;
+            };
+            let protocol = protocol.to_string();
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut services = cached.inbound_services.clone();
+            let existing = services.iter_mut().find(|service| {
+                !service.id.starts_with("custom-")
+                    && service
+                        .ports
+                        .iter()
+                        .any(|range| port >= range.start && port <= range.end)
+                    && (service.protocol == protocol.as_str() || service.protocol == "tcp_udp")
+            });
+            let service_id = if let Some(service) = existing {
+                service.enabled = true;
+                service.id.clone()
+            } else {
+                let id = format!("custom-listen-{protocol}-{port}");
+                if let Some(service) = services.iter_mut().find(|service| service.id == id) {
+                    service.enabled = true;
+                } else {
+                    services.push(snm_core::InboundService {
+                        id: id.clone(),
+                        name: format!("{} {port}/{protocol}", "Listening service"),
+                        enabled: true,
+                        ports: vec![snm_core::PortRange::single(port)],
+                        protocol: protocol.clone().into(),
+                        source: snm_core::InboundSource::Lan,
+                        interface: None,
+                    });
+                }
+                id
+            };
+            let tx = tx.clone();
+            std::thread::spawn(
+                move || match firewall_client::replace_inbound_services(services) {
+                    Ok(status) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Allowed inbound {port}/{protocol} from LAN ({service_id})"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Could not allow inbound listener: {e}"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                    }
+                },
+            );
+        }
+    });
+
+    app.on_firewall_copy_ruleset({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let text = app.get_firewall_ruleset_text().to_string();
+            let copied = !text.is_empty()
+                && arboard::Clipboard::new()
+                    .and_then(|mut clipboard| clipboard.set_text(text))
+                    .is_ok();
+            let _ = tx.send(FirewallUiMessage::Notice(if copied {
+                "Firewall ruleset copied".into()
+            } else {
+                "Clipboard unavailable or ruleset is empty".into()
+            }));
         }
     });
 

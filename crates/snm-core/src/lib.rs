@@ -373,6 +373,8 @@ pub struct FirewallDaemonStatus {
     pub inbound_service_count: usize,
     #[serde(default)]
     pub inbound_services: Vec<InboundService>,
+    #[serde(default)]
+    pub rules: Vec<FirewallRule>,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,

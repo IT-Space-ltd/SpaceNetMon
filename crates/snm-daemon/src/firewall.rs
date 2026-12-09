@@ -376,6 +376,7 @@ impl FirewallManager {
                 .filter(|service| service.enabled)
                 .count(),
             inbound_services: self.config.services.clone(),
+            rules: self.config.rules.clone(),
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),

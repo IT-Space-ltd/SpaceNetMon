@@ -439,6 +439,55 @@ mod tests {
     }
 
     #[test]
+    fn applying_owned_table_in_namespace_leaves_other_tables_unchanged() {
+        let probe = std::process::Command::new("unshare")
+            .args(["-Urn", "true"])
+            .status();
+        if !probe.is_ok_and(|status| status.success()) {
+            eprintln!("skipping nftables namespace test: user/network namespaces unavailable");
+            return;
+        }
+        let mut services = snm_core::inbound_service_presets();
+        services
+            .iter_mut()
+            .find(|service| service.id == "ssh")
+            .unwrap()
+            .enabled = true;
+        let rendered =
+            render_nftables_script_full(LINUX_NFT_TABLE, &[], FirewallInputPolicy::Drop, &services)
+                .unwrap();
+        let baseline = "table inet filter {
+  chain input {
+    type filter hook input priority filter; policy accept;
+  }
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let rendered_path = dir.path().join("rendered.nft");
+        let baseline_path = dir.path().join("baseline.nft");
+        std::fs::write(&rendered_path, rendered).unwrap();
+        std::fs::write(&baseline_path, baseline).unwrap();
+        let script = format!(
+            "nft -f '{}' && nft -f '{}' && nft list table inet filter",
+            baseline_path.display(),
+            rendered_path.display()
+        );
+        let output = std::process::Command::new("unshare")
+            .args(["-Urn", "sh", "-c", &script])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "namespace nft command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let filter = String::from_utf8_lossy(&output.stdout);
+        assert!(filter.contains("table inet filter"));
+        assert!(filter.contains("policy accept"));
+        assert!(!filter.contains("spacenetmon"));
+    }
+
+    #[test]
     fn invalid_inbound_services_are_rejected() {
         let mut service = snm_core::inbound_service_presets()
             .into_iter()

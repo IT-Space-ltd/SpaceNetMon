@@ -42,6 +42,7 @@ sha2 = "0.10.9"
 idna = "=1.1.0"
 webbrowser = "=1.2.8"
 zip = { version = "=2.2.2", default-features = false, features = ["flate2", "deflate-flate2"] }
+snm-fw = { version = "0.1.0", path = "../snm-fw" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }

@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallListenRow, FirewallServiceRow } from "firewall_tab.slint";
 
     export struct ConnRow {
         key: string,
@@ -933,6 +933,8 @@ slint::slint! {
         in-out property <bool> firewall_pending_confirmation: false;
         in-out property <string> firewall_pending_text: "";
         in-out property <[FirewallServiceRow]> firewall_service_rows: [];
+        in-out property <[FirewallListenRow]> firewall_listen_rows: [];
+        in-out property <string> firewall_ruleset_text: "";
         in-out property <bool> firewall_risk_acknowledged: false;
         in-out property <string> firewall_custom_name: "";
         in-out property <string> firewall_custom_ports: "";
@@ -1089,6 +1091,8 @@ slint::slint! {
         callback firewall_confirm_apply();
         callback firewall_add_custom_service();
         callback firewall_remove_service(string);
+        callback firewall_listen_allow(string);
+        callback firewall_copy_ruleset();
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -2781,6 +2785,8 @@ slint::slint! {
                         pending_confirmation: root.firewall_pending_confirmation;
                         pending_text: root.firewall_pending_text;
                         service_rows: root.firewall_service_rows;
+                        listen_rows: root.firewall_listen_rows;
+                        ruleset_text: root.firewall_ruleset_text;
                         risk_acknowledged <=> root.firewall_risk_acknowledged;
                         custom_name <=> root.firewall_custom_name;
                         custom_ports <=> root.firewall_custom_ports;
@@ -2795,6 +2801,8 @@ slint::slint! {
                         confirm_apply() => { root.firewall_confirm_apply(); }
                         add_custom_service() => { root.firewall_add_custom_service(); }
                         remove_service(id) => { root.firewall_remove_service(id); }
+                        listen_allow(key) => { root.firewall_listen_allow(key); }
+                        copy_ruleset() => { root.firewall_copy_ruleset(); }
                         refresh() => { root.firewall_refresh(); }
                     }
 

@@ -5283,6 +5283,7 @@ dependencies = [
  "sha2",
  "slint",
  "snm-core",
+ "snm-fw",
  "snm-ipc",
  "sysinfo",
  "systemicons",

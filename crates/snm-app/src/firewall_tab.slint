@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 
 export struct FirewallServiceRow {
     id: string,
@@ -6,6 +6,13 @@ export struct FirewallServiceRow {
     detail: string,
     enabled: bool,
     is_custom: bool,
+}
+
+export struct FirewallListenRow {
+    key: string,
+    endpoint: string,
+    process: string,
+    detail: string,
 }
 
 export component FirewallTab inherits Rectangle {
@@ -18,6 +25,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> pending_confirmation: false;
     in-out property <string> pending_text: "";
     in-out property <[FirewallServiceRow]> service_rows: [];
+    in-out property <[FirewallListenRow]> listen_rows: [];
+    in-out property <string> ruleset_text: "";
     in-out property <bool> risk_acknowledged: false;
     in-out property <string> custom_name: "";
     in-out property <string> custom_ports: "";
@@ -32,6 +41,8 @@ export component FirewallTab inherits Rectangle {
     callback confirm_apply();
     callback add_custom_service();
     callback remove_service(string);
+    callback listen_allow(string);
+    callback copy_ruleset();
     callback refresh();
 
     background: transparent;
@@ -147,6 +158,41 @@ export component FirewallTab inherits Rectangle {
                                 }
                                 Text { text: row.detail; color: Palette.foreground.transparentize(0.32); font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; }
                                 if row.is_custom: Button { text: "Remove"; clicked => { root.remove_service(row.id); } }
+                            }
+                        }
+                        Text { text: "Listening endpoints"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
+                        Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: Palette.foreground.transparentize(0.42); font-size: 11px; wrap: word-wrap; }
+                        for row in root.listen_rows: Rectangle {
+                            height: 38px;
+                            border-radius: 6px;
+                            background: Palette.background;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                Text { width: 190px; text: row.endpoint; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                Text { width: 150px; text: row.process; color: Palette.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; }
+                                Text { text: row.detail; color: Palette.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                                Button { text: "Allow inbound"; clicked => { root.listen_allow(row.key); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "System ruleset"; color: Palette.foreground; font-size: 14px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                            Button { text: "Copy"; clicked => { root.copy_ruleset(); } }
+                        }
+                        Rectangle {
+                            height: 150px;
+                            border-radius: 6px;
+                            background: Palette.background;
+                            TextEdit {
+                                x: 6px;
+                                y: 4px;
+                                width: parent.width - 12px;
+                                height: parent.height - 8px;
+                                text: root.ruleset_text;
+                                read-only: true;
+                                font-size: 10.5px;
                             }
                         }
                     }
