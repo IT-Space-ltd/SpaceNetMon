@@ -16,6 +16,7 @@ pub struct CatalogMatch {
     pub os_versions: String,
     pub default_startup: String,
     pub recommendation: String,
+    pub source_id: String,
     pub source_label: String,
     pub source_url: String,
     pub attribution: String,
@@ -145,11 +146,17 @@ impl Catalog {
         if domain.is_empty() {
             return None;
         }
-        if let Some(found) = self.lookup_both("domain", &domain, "", "exact") {
-            return Some(found);
+        let mut exact_host_matches = Vec::new();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+            exact_host_matches.extend(lookup_identifier_all(conn, "domain", &domain));
+            exact_host_matches.extend(lookup_identifier_all(conn, "domain_suffix", &domain));
+        }
+        if !exact_host_matches.is_empty() {
+            exact_host_matches.sort_by_key(|found| catalog_source_rank(&found.source_id));
+            return exact_host_matches.into_iter().next();
         }
         let labels = domain.split('.').filter(|part| !part.is_empty()).collect::<Vec<_>>();
-        for start in 0..labels.len() {
+        for start in 1..labels.len() {
             let candidate = labels[start..].join(".");
             if let Some(found) = self.lookup_both("domain_suffix", &candidate, "", "exact") {
                 return Some(found);
@@ -199,6 +206,17 @@ fn lookup_identifier_all(conn: &Connection, id_type: &str, value: &str) -> Vec<C
         .unwrap_or_default()
 }
 
+fn catalog_source_rank(source_id: &str) -> usize {
+    match source_id {
+        "SRC-MSDOCS" | "SRC-WIN-LOCAL" | "SRC-MAC-LOCAL" | "SRC-LINUX-LOCAL" => 0,
+        "SRC-PROJECT" => 1,
+        "SRC-V2FLY" => 2,
+        "SRC-WIKI" => 3,
+        "SRC-IANA" => 4,
+        _ => 2,
+    }
+}
+
 fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
     let get = |index: usize| row.get::<_, String>(index).unwrap_or_default();
     let source_id = get(12);
@@ -218,6 +236,7 @@ fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
         os_versions: get(9),
         default_startup: get(10),
         recommendation: get(11),
+        source_id: source_id.clone(),
         source_label: if source_id.is_empty() {
             licence.clone()
         } else {
@@ -347,6 +366,61 @@ mod tests {
         assert!(dnscache_matches.len() > 1);
         assert!(dnscache_matches.iter().any(|item| item.source_label.contains("Wikipedia")));
         assert!(!catalog.related_names("dnscache", "hosted_by").is_empty());
+    }
+
+    #[test]
+    fn project_additions_are_lookupable_by_platform_identifier_type() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+
+        let defender = catalog.lookup_process("msmpeng", "MsMpEng.exe").expect("Defender process");
+        assert_eq!(defender.name, "msmpeng");
+        assert_eq!(defender.confidence, "probable");
+        assert_eq!(defender.source_id, "SRC-PROJECT");
+
+        let safari = catalog.lookup_service_identifier("bundle_id", "com.apple.Safari").expect("Safari bundle");
+        assert_eq!(safari.name, "safari");
+        assert_eq!(safari.confidence, "exact");
+        assert_eq!(safari.source_id, "SRC-PROJECT");
+
+        let chrony = catalog.lookup_service_identifier("systemd_unit", "chrony.service").expect("chrony unit");
+        assert_eq!(chrony.name, "chronyd");
+        assert_eq!(chrony.confidence, "exact");
+        assert_eq!(chrony.source_id, "SRC-PROJECT");
+
+        let ubuntu = catalog.lookup_domain("archive.ubuntu.com").expect("Ubuntu archive");
+        assert_eq!(ubuntu.name, "ubuntu-package-updates");
+        assert_eq!(ubuntu.confidence, "exact");
+        assert_eq!(ubuntu.source_id, "SRC-PROJECT");
+    }
+
+    #[test]
+    fn specific_project_domain_rows_win_over_parent_domains() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+
+        for host in ["ocsp.apple.com", "test.ocsp.apple.com"] {
+            let found = catalog.lookup_domain(host).expect("Apple certificate check");
+            assert_eq!(found.name, "apple-certificate-checks");
+            assert_eq!(found.source_id, "SRC-PROJECT");
+        }
+        for host in ["archive.ubuntu.com", "mirror.archive.ubuntu.com"] {
+            let found = catalog.lookup_domain(host).expect("Ubuntu archive");
+            assert_eq!(found.name, "ubuntu-package-updates");
+            assert_eq!(found.source_id, "SRC-PROJECT");
+        }
+    }
+
+    #[test]
+    fn missing_catalog_degrades_to_no_matches() {
+        let catalog = Catalog { conn: None, ccbysa_conn: None, status: "catalog not installed".into() };
+        assert!(catalog.lookup_process("msmpeng", "MsMpEng.exe").is_none());
+        assert!(catalog.lookup_domain("archive.ubuntu.com").is_none());
+        assert!(catalog.lookup_port(443, "tcp").is_none());
     }
 
     #[test]

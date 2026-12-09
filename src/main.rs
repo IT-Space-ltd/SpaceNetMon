@@ -4275,6 +4275,7 @@ fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
         os_versions: entry.os_versions.clone(),
         default_startup: entry.default_startup.clone(),
         recommendation: entry.recommendation.clone(),
+        source_id: "USER".into(),
         source_label: "Your entry".into(),
         source_url: entry.homepage_url.clone(),
         attribution: "User-provided information".into(),

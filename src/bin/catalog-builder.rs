@@ -12,7 +12,7 @@ const MSDOC_IOT_URL: &str = "https://learn.microsoft.com/windows/iot/iot-enterpr
 const V2FLY_URL: &str = "https://github.com/v2fly/domain-list-community";
 const WIKIPEDIA_URL: &str = "https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_components";
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 struct EntrySpec {
     kind: String,
     platform: String,
@@ -176,36 +176,128 @@ fn entry_template(kind: &str, platform: &str, name: &str, source_id: &str, sourc
     }
 }
 
-fn import_core_entries(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
-    let entries = fs::read_to_string(sources.join("core-entries.tsv")).unwrap_or_default();
-    let mut count = 0;
-    for line in entries.lines().skip(1).filter(|line| !line.trim().is_empty()) {
+#[derive(Debug)]
+struct CoreIdentifierSpec {
+    entry_name: String,
+    id_type: String,
+    value: String,
+    protocol: String,
+    platform: String,
+}
+
+fn parse_core_entries(text: &str, source_version: &str) -> Result<(Vec<EntrySpec>, HashSet<String>), Box<dyn Error>> {
+    let mut entries = Vec::new();
+    let mut names = HashSet::new();
+    for (line_index, line) in text.lines().enumerate().skip(1).filter(|(_, line)| !line.trim().is_empty()) {
+        let line_number = line_index + 1;
+        if line.contains('\r') {
+            return Err(format!("core-entries.tsv line {line_number}: use LF line endings").into());
+        }
         let c = line.split('\t').collect::<Vec<_>>();
-        if c.len() < 12 {
-            continue;
+        if c.len() != 12 {
+            return Err(format!("core-entries.tsv line {line_number}: expected 12 columns, found {}", c.len()).into());
+        }
+        for (index, label) in [
+            (0, "kind"),
+            (1, "platform"),
+            (2, "name"),
+            (3, "display name"),
+            (4, "summary"),
+            (5, "description"),
+            (6, "publisher"),
+            (7, "category"),
+            (9, "source id"),
+            (10, "licence"),
+            (11, "attribution"),
+        ] {
+            if c[index].trim().is_empty() {
+                return Err(format!("core-entries.tsv line {line_number}: empty {label}").into());
+            }
+        }
+        let normalized_name = normalize(c[2]);
+        if !names.insert(normalized_name.clone()) {
+            return Err(format!("core-entries.tsv line {line_number}: duplicate entry name {normalized_name}").into());
         }
         let mut entry = entry_template(c[0], c[1], c[2], c[9], "catalog-sources/core-entries.tsv", c[10], c[11]);
-        entry.source_version = recorded_retrieval_date("core-entries.tsv");
+        entry.source_version = source_version.into();
         entry.display_name = c[3].into();
         entry.summary = c[4].into();
         entry.description = c[5].into();
         entry.publisher = c[6].into();
         entry.category = c[7].into();
         entry.homepage_url = c[8].into();
-        insert_entry(conn, &entry, &[])?;
-        count += 1;
+        entries.push(entry);
     }
+    Ok((entries, names))
+}
 
-    let identifiers = fs::read_to_string(sources.join("core-identifiers.tsv")).unwrap_or_default();
-    for line in identifiers.lines().skip(1).filter(|line| !line.trim().is_empty()) {
-        let c = line.split('\t').collect::<Vec<_>>();
-        if c.len() < 5 {
-            continue;
+fn parse_core_identifiers(text: &str, entry_names: &HashSet<String>) -> Result<Vec<CoreIdentifierSpec>, Box<dyn Error>> {
+    let mut identifiers = Vec::new();
+    let mut owners: HashMap<(String, String), String> = HashMap::new();
+    for (line_index, line) in text.lines().enumerate().skip(1).filter(|(_, line)| !line.trim().is_empty()) {
+        let line_number = line_index + 1;
+        if line.contains('\r') {
+            return Err(format!("core-identifiers.tsv line {line_number}: use LF line endings").into());
         }
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() != 5 {
+            return Err(format!("core-identifiers.tsv line {line_number}: expected 5 columns, found {}", c.len()).into());
+        }
+        let entry_name = normalize(c[0]);
+        if !entry_names.contains(&entry_name) {
+            return Err(format!("core-identifiers.tsv line {line_number}: identifier references missing entry {entry_name}").into());
+        }
+        let id_type = c[1].trim();
+        if !matches!(id_type, "exe_name" | "exe_path" | "bundle_id" | "systemd_unit" | "win_service" | "launchd_label" | "domain" | "domain_suffix" | "signing_identity") {
+            return Err(format!("core-identifiers.tsv line {line_number}: unsupported identifier type {id_type}").into());
+        }
+        if c[2].trim().is_empty() {
+            return Err(format!("core-identifiers.tsv line {line_number}: empty identifier value").into());
+        }
+        if c[4].trim() == "windows" && id_type == "exe_name" && !c[2].trim().to_lowercase().ends_with(".exe") {
+            return Err(format!("core-identifiers.tsv line {line_number}: Windows executable identifiers must use the .exe form").into());
+        }
+        let normalized_value = normalize_identifier(id_type, c[2]);
+        let key = (id_type.to_string(), normalized_value.clone());
+        if let Some(existing) = owners.insert(key, entry_name.clone()) {
+            return Err(format!(
+                "core-identifiers.tsv line {line_number}: {id_type} identifier {normalized_value} is used by both {existing} and {entry_name}"
+            ).into());
+        }
+        identifiers.push(CoreIdentifierSpec {
+            entry_name,
+            id_type: id_type.into(),
+            value: normalized_value,
+            protocol: c[3].into(),
+            platform: c[4].into(),
+        });
+    }
+    Ok(identifiers)
+}
+
+fn load_core_catalog(sources: &Path) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>), Box<dyn Error>> {
+    let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
+    let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
+    let (entries, names) = parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
+    let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
+    Ok((entries, identifiers))
+}
+
+fn import_core_entries(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
+    let (entries, identifiers) = load_core_catalog(sources)?;
+    let count = entries.len();
+    let mut entry_ids = HashMap::new();
+    for entry in &entries {
+        insert_entry(conn, entry, &[])?;
+        entry_ids.insert(normalize(&entry.name), conn.last_insert_rowid());
+    }
+    for identifier in identifiers {
+        let entry_id = *entry_ids.get(&identifier.entry_name).ok_or_else(|| {
+            format!("internal catalog error: missing inserted entry {}", identifier.entry_name)
+        })?;
         conn.execute(
-            "INSERT INTO identifier (entry_id,id_type,value,protocol,platform)
-             SELECT id,?2,?3,NULLIF(?4,''),?5 FROM entry WHERE name=?1",
-            params![normalize(c[0]), c[1], normalize_identifier(c[1], c[2]), c[3], c[4]],
+            "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,?2,?3,NULLIF(?4,''),?5)",
+            params![entry_id, identifier.id_type, identifier.value, identifier.protocol, identifier.platform],
         )?;
     }
     Ok(count)
@@ -764,5 +856,57 @@ mod tests {
         let mut entry = entry_template("process", "any", "test", "SRC-TEST", "local:test", "", "test");
         entry.summary = "test".into();
         assert!(insert_entry(&conn, &entry, &[("exe_name", "test", "", "any")]).is_err());
+    }
+
+    fn valid_entries_text() -> &'static str {
+        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription\tPublisher\tcategory\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\n"
+    }
+
+    fn valid_identifiers_text() -> &'static str {
+        "entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_name\tTestApp.exe\t\twindows\n"
+    }
+
+    #[test]
+    fn core_entry_column_count_is_enforced() {
+        let error = parse_core_entries("kind\nprocess\twindows\n", "test").unwrap_err().to_string();
+        assert!(error.contains("expected 12 columns"));
+    }
+
+    #[test]
+    fn duplicate_core_entry_names_are_rejected() {
+        let text = format!("{}{}", valid_entries_text(), valid_entries_text().lines().nth(1).unwrap());
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(error.contains("duplicate entry name"));
+    }
+
+    #[test]
+    fn identifier_must_reference_an_entry() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let error = parse_core_identifiers("entry_name\tid_type\tvalue\tprotocol\tplatform\nmissing\texe_name\tMissing.exe\t\twindows\n", &names).unwrap_err().to_string();
+        assert!(error.contains("missing entry"));
+    }
+
+    #[test]
+    fn duplicate_project_identifier_is_rejected() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let text = format!("{}test-app\texe_name\ttestapp.exe\t\twindows\n", valid_identifiers_text());
+        let error = parse_core_identifiers(&text, &names).unwrap_err().to_string();
+        assert!(error.contains("is used by both"));
+    }
+
+    #[test]
+    fn windows_executable_identifier_requires_exe_suffix() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let error = parse_core_identifiers("entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_name\tTestApp\t\twindows\n", &names).unwrap_err().to_string();
+        assert!(error.contains(".exe form"));
+    }
+
+    #[test]
+    fn valid_core_catalog_rows_are_accepted() {
+        let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(identifiers.len(), 1);
+        assert_eq!(identifiers[0].value, "testapp.exe");
     }
 }
