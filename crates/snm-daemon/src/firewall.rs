@@ -71,6 +71,89 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     }
 }
 
+fn firewall_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
+    let mut ports = rule.remote_ports.clone();
+    if let Some(port) = rule.remote_port {
+        if !ports
+            .iter()
+            .any(|range| range.start == port && range.end == port)
+        {
+            ports.push(snm_core::PortRange::single(port));
+        }
+    }
+    ports
+}
+
+fn firewall_match_signature(rule: &FirewallRule) -> String {
+    format!(
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+        rule.direction,
+        rule.program,
+        rule.remote_host,
+        firewall_rule_ports(rule),
+        rule.protocol.as_deref().unwrap_or("any"),
+        rule.user,
+        rule.interface
+    )
+}
+
+fn firewall_directions_overlap(a: RuleDirection, b: RuleDirection) -> bool {
+    a == b || a == RuleDirection::Both || b == RuleDirection::Both
+}
+
+fn firewall_optional_text_covers(outer: Option<&str>, inner: Option<&str>) -> bool {
+    outer.is_none() || outer == inner
+}
+
+fn firewall_ports_cover(outer: &[snm_core::PortRange], inner: &[snm_core::PortRange]) -> bool {
+    outer.is_empty()
+        || (!inner.is_empty()
+            && inner.iter().all(|inner_range| {
+                outer.iter().any(|outer_range| {
+                    inner_range.start >= outer_range.start && inner_range.end <= outer_range.end
+                })
+            }))
+}
+
+fn firewall_rule_covers(outer: &FirewallRule, inner: &FirewallRule) -> bool {
+    firewall_directions_overlap(outer.direction, inner.direction)
+        && outer.program == inner.program
+        && firewall_optional_text_covers(outer.remote_host.as_deref(), inner.remote_host.as_deref())
+        && firewall_optional_text_covers(outer.protocol.as_deref(), inner.protocol.as_deref())
+        && firewall_optional_text_covers(outer.user.as_deref(), inner.user.as_deref())
+        && firewall_optional_text_covers(outer.interface.as_deref(), inner.interface.as_deref())
+        && firewall_ports_cover(&firewall_rule_ports(outer), &firewall_rule_ports(inner))
+}
+
+fn ordered_enabled_rules(rules: &[FirewallRule]) -> Vec<&FirewallRule> {
+    rules
+        .iter()
+        .filter(|rule| rule.enabled && rule.priority == snm_core::RulePriority::High)
+        .chain(
+            rules
+                .iter()
+                .filter(|rule| rule.enabled && rule.priority != snm_core::RulePriority::High),
+        )
+        .collect()
+}
+
+fn firewall_rule_warnings(rules: &[FirewallRule]) -> Vec<String> {
+    let ordered = ordered_enabled_rules(rules);
+    let mut warnings = Vec::new();
+    for (index, inner) in ordered.iter().enumerate() {
+        for outer in &ordered[..index] {
+            if outer != inner && firewall_rule_covers(outer, inner) {
+                warnings.push(format!(
+                    "rule {:?} is shadowed by earlier broader rule {:?}",
+                    inner.id, outer.id
+                ));
+                break;
+            }
+        }
+    }
+    warnings
+}
+
 pub struct FirewallManager {
     config: FirewallConfigState,
     pending: Option<PendingApply>,
@@ -116,6 +199,16 @@ impl FirewallManager {
             if rule.id.trim().is_empty() || rule.id.len() > 96 || !ids.insert(rule.id.clone()) {
                 return Err(format!(
                     "invalid or duplicate firewall rule id {:?}",
+                    rule.id
+                ));
+            }
+        }
+        let mut match_signatures = std::collections::HashMap::new();
+        for rule in config.rules.iter().filter(|rule| rule.enabled) {
+            let signature = firewall_match_signature(rule);
+            if let Some(previous) = match_signatures.insert(signature, rule.id.clone()) {
+                return Err(format!(
+                    "duplicate or conflicting firewall rule match between {previous:?} and {:?}",
                     rule.id
                 ));
             }
@@ -176,7 +269,7 @@ impl FirewallManager {
         config.input_policy != FirewallInputPolicy::AllowAll
             || config.rules.iter().any(|rule| {
                 rule.enabled
-                    && matches!(rule.action, RuleAction::Block)
+                    && matches!(rule.action, RuleAction::Block | RuleAction::Reject)
                     && matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both)
             })
     }
@@ -406,6 +499,7 @@ impl FirewallManager {
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
+            warnings: firewall_rule_warnings(&self.config.rules),
         }
     }
 }
@@ -480,5 +574,40 @@ mod tests {
         assert!(manager.status().active);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn duplicate_matches_are_rejected_and_shadowing_is_warned() {
+        let broad = FirewallRule {
+            id: "broad".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let mut narrow = FirewallRule {
+            id: "narrow".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            firewall_rule_warnings(&[broad.clone(), narrow.clone()]).len(),
+            1
+        );
+        narrow.remote_host = None;
+        narrow.remote_ports.clear();
+        let config = FirewallConfigState {
+            enabled: false,
+            input_policy: FirewallInputPolicy::AllowAll,
+            rules: vec![broad, narrow],
+            services: Vec::new(),
+        };
+        let error = FirewallManager::validate(&config).unwrap_err();
+        assert!(error.contains("duplicate or conflicting"));
     }
 }

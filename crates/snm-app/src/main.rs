@@ -4352,6 +4352,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_firewall_custom_interface("".into());
                         app.set_firewall_custom_anyone_confirmed(false);
                     }
+                    FirewallUiMessage::RuleSaved => {
+                        app.set_firewall_rule_edit_id("".into());
+                        app.set_firewall_rule_action_index(1);
+                        app.set_firewall_rule_direction_index(0);
+                        app.set_firewall_rule_protocol_index(1);
+                        app.set_firewall_rule_destination("".into());
+                        app.set_firewall_rule_ports("".into());
+                        app.set_firewall_rule_interface("".into());
+                        app.set_firewall_rule_group("User rules".into());
+                        app.set_firewall_rule_note("".into());
+                        app.set_firewall_rule_priority_high(false);
+                    }
                 }
             }
             let mut adblock_messages = Vec::new();

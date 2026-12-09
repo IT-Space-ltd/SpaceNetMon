@@ -378,6 +378,8 @@ pub struct FirewallDaemonStatus {
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -455,6 +457,25 @@ impl Default for RuleLifetime {
 
 fn default_rule_group() -> String {
     "User rules".into()
+}
+
+/// Built-in organizational groups used by prompts and the rule editor. They
+/// are intentionally metadata-only until per-application/catalog enforcement
+/// is available.
+pub fn builtin_firewall_rule_groups() -> &'static [&'static str] {
+    &[
+        "Web browsing",
+        "Email",
+        "Messaging",
+        "OS updates",
+        "Cloud storage",
+        "Gaming",
+        "Remote access",
+        "Development tools",
+        "Local network",
+        "User rules",
+        "Uncategorized",
+    ]
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

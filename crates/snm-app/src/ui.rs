@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallListenRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
 
     export struct ConnRow {
         key: string,
@@ -934,7 +934,20 @@ slint::slint! {
         in-out property <string> firewall_pending_text: "";
         in-out property <[FirewallServiceRow]> firewall_service_rows: [];
         in-out property <[FirewallListenRow]> firewall_listen_rows: [];
+        in-out property <[FirewallRuleRow]> firewall_rule_rows: [];
+        in-out property <[FirewallRuleGroupRow]> firewall_rule_group_rows: [];
+        in-out property <string> firewall_group_delete_confirm: "";
         in-out property <string> firewall_ruleset_text: "";
+        in-out property <string> firewall_rule_edit_id: "";
+        in-out property <int> firewall_rule_action_index: 1;
+        in-out property <int> firewall_rule_direction_index: 0;
+        in-out property <int> firewall_rule_protocol_index: 1;
+        in-out property <string> firewall_rule_destination: "";
+        in-out property <string> firewall_rule_ports: "";
+        in-out property <string> firewall_rule_interface: "";
+        in-out property <string> firewall_rule_group: "User rules";
+        in-out property <string> firewall_rule_note: "";
+        in-out property <bool> firewall_rule_priority_high: false;
         in-out property <bool> firewall_risk_acknowledged: false;
         in-out property <string> firewall_custom_name: "";
         in-out property <string> firewall_custom_ports: "";
@@ -1093,6 +1106,13 @@ slint::slint! {
         callback firewall_remove_service(string);
         callback firewall_listen_allow(string);
         callback firewall_copy_ruleset();
+        callback firewall_save_rule();
+        callback firewall_edit_rule(string);
+        callback firewall_clear_rule_form();
+        callback firewall_rule_toggled(string, bool);
+        callback firewall_remove_rule(string);
+        callback firewall_group_set_enabled(string, bool);
+        callback firewall_delete_group(string);
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -2786,7 +2806,20 @@ slint::slint! {
                         pending_text: root.firewall_pending_text;
                         service_rows: root.firewall_service_rows;
                         listen_rows: root.firewall_listen_rows;
+                        rule_rows: root.firewall_rule_rows;
+                        rule_group_rows: root.firewall_rule_group_rows;
+                        group_delete_confirm <=> root.firewall_group_delete_confirm;
                         ruleset_text: root.firewall_ruleset_text;
+                        rule_edit_id <=> root.firewall_rule_edit_id;
+                        rule_action_index <=> root.firewall_rule_action_index;
+                        rule_direction_index <=> root.firewall_rule_direction_index;
+                        rule_protocol_index <=> root.firewall_rule_protocol_index;
+                        rule_destination <=> root.firewall_rule_destination;
+                        rule_ports <=> root.firewall_rule_ports;
+                        rule_interface <=> root.firewall_rule_interface;
+                        rule_group <=> root.firewall_rule_group;
+                        rule_note <=> root.firewall_rule_note;
+                        rule_priority_high <=> root.firewall_rule_priority_high;
                         risk_acknowledged <=> root.firewall_risk_acknowledged;
                         custom_name <=> root.firewall_custom_name;
                         custom_ports <=> root.firewall_custom_ports;
@@ -2803,6 +2836,13 @@ slint::slint! {
                         remove_service(id) => { root.firewall_remove_service(id); }
                         listen_allow(key) => { root.firewall_listen_allow(key); }
                         copy_ruleset() => { root.firewall_copy_ruleset(); }
+                        save_rule() => { root.firewall_save_rule(); }
+                        edit_rule(id) => { root.firewall_edit_rule(id); }
+                        clear_rule_form() => { root.firewall_clear_rule_form(); }
+                        rule_toggled(id, enabled) => { root.firewall_rule_toggled(id, enabled); }
+                        remove_rule(id) => { root.firewall_remove_rule(id); }
+                        group_set_enabled(name, enabled) => { root.firewall_group_set_enabled(name, enabled); }
+                        delete_group(name) => { root.firewall_delete_group(name); }
                         refresh() => { root.firewall_refresh(); }
                     }
 

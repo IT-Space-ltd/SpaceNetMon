@@ -1,4 +1,4 @@
-use snm_core::{FirewallDaemonStatus, InboundService};
+use snm_core::{FirewallDaemonStatus, FirewallRule, InboundService};
 use snm_ipc::{IpcCommand, IpcResult};
 
 fn request(command: IpcCommand) -> Result<IpcResult, String> {
@@ -33,6 +33,10 @@ pub fn replace_inbound_services(
     firewall_status(request(IpcCommand::ReplaceFirewallInboundServices {
         services,
     })?)
+}
+
+pub fn replace_rules(rules: Vec<FirewallRule>) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::ReplaceFirewallRules { rules })?)
 }
 
 pub fn confirm_apply() -> Result<FirewallDaemonStatus, String> {

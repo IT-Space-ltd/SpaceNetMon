@@ -1,5 +1,7 @@
 use crate::firewall_client;
-use crate::ui::{AppWindow, FirewallListenRow, FirewallServiceRow};
+use crate::ui::{
+    AppWindow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
+};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -17,6 +19,7 @@ pub enum FirewallUiMessage {
     ListenSockets(Vec<FirewallListenSocket>),
     Notice(String),
     CustomServiceAdded,
+    RuleSaved,
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
@@ -277,6 +280,222 @@ fn firewall_ssh_cutoff_risk(
         })
 }
 
+fn parse_optional_firewall_port_ranges(text: &str) -> Result<Vec<snm_core::PortRange>, String> {
+    if text.trim().is_empty() {
+        Ok(Vec::new())
+    } else {
+        parse_firewall_port_ranges(text)
+    }
+}
+
+fn firewall_rule_destination(text: &str) -> Result<Option<String>, String> {
+    let value = text.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("any") {
+        return Ok(None);
+    }
+    if value.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(Some(value.into()));
+    }
+    if let Some((ip_text, bits_text)) = value.split_once('/') {
+        let ip = ip_text
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| "enter an IP address, CIDR range, or any".to_string())?;
+        let bits = bits_text
+            .parse::<u8>()
+            .map_err(|_| "invalid CIDR prefix length".to_string())?;
+        if (ip.is_ipv4() && bits > 32) || (ip.is_ipv6() && bits > 128) {
+            return Err("invalid CIDR prefix length".into());
+        }
+        return Ok(Some(value.into()));
+    }
+    Err("hostnames need DNS-correlated firewall support in a later phase; enter an IP, CIDR, or any".into())
+}
+
+fn firewall_rule_from_form(
+    app: &AppWindow,
+    existing: Option<&snm_core::FirewallRule>,
+    existing_ids: &HashSet<String>,
+) -> Result<snm_core::FirewallRule, String> {
+    let destination = firewall_rule_destination(&app.get_firewall_rule_destination())?;
+    let ports = parse_optional_firewall_port_ranges(&app.get_firewall_rule_ports())?;
+    let protocol_index = app.get_firewall_rule_protocol_index();
+    if !ports.is_empty() && !matches!(protocol_index, 1 | 2) {
+        return Err("destination ports require TCP or UDP".into());
+    }
+    let interface = app.get_firewall_rule_interface().trim().to_string();
+    if !interface.is_empty()
+        && (interface.len() > 32
+            || !interface
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')))
+    {
+        return Err("interface names may contain letters, digits, '_', '-' and '.' only".into());
+    }
+    let mut group = app.get_firewall_rule_group().trim().to_string();
+    if group.is_empty() {
+        group = "User rules".into();
+    }
+    if group.len() > 64 || group.len() < 2 {
+        return Err("rule group names must be 2–64 characters".into());
+    }
+    let note = app.get_firewall_rule_note().trim().to_string();
+    if note.len() > 240 {
+        return Err("rule notes are limited to 240 characters".into());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let mut id = existing
+        .map(|rule| rule.id.clone())
+        .unwrap_or_else(|| format!("user-{now:x}-{:x}", existing_ids.len()));
+    while existing_ids.contains(&id) && existing.is_none_or(|rule| rule.id != id) {
+        id.push('x');
+    }
+    Ok(snm_core::FirewallRule {
+        id,
+        enabled: existing.map(|rule| rule.enabled).unwrap_or(true),
+        action: match app.get_firewall_rule_action_index() {
+            0 => snm_core::RuleAction::Allow,
+            2 => snm_core::RuleAction::Reject,
+            _ => snm_core::RuleAction::Block,
+        },
+        direction: match app.get_firewall_rule_direction_index() {
+            1 => snm_core::RuleDirection::Inbound,
+            2 => snm_core::RuleDirection::Both,
+            _ => snm_core::RuleDirection::Outbound,
+        },
+        program: None,
+        program_sha256: None,
+        remote_host: destination,
+        remote_port: None,
+        remote_ports: ports,
+        protocol: match protocol_index {
+            1 => Some("tcp".into()),
+            2 => Some("udp".into()),
+            3 => Some("icmp".into()),
+            _ => None,
+        },
+        user: None,
+        interface: (!interface.is_empty()).then_some(interface),
+        lifetime: snm_core::RuleLifetime::Permanent,
+        priority: if app.get_firewall_rule_priority_high() {
+            snm_core::RulePriority::High
+        } else {
+            snm_core::RulePriority::Normal
+        },
+        group,
+        note,
+        created_unix_ms: existing.map(|rule| rule.created_unix_ms).unwrap_or(now),
+        hit_count: existing.map(|rule| rule.hit_count).unwrap_or(0),
+        last_hit_unix_ms: existing.map(|rule| rule.last_hit_unix_ms).unwrap_or(0),
+    })
+}
+
+fn firewall_rule_ports_text(rule: &snm_core::FirewallRule) -> String {
+    let mut ports = rule
+        .remote_ports
+        .iter()
+        .map(|range| {
+            if range.start == range.end {
+                range.start.to_string()
+            } else {
+                format!("{}-{}", range.start, range.end)
+            }
+        })
+        .collect::<Vec<_>>();
+    if let Some(port) = rule.remote_port {
+        let text = port.to_string();
+        if !ports.contains(&text) {
+            ports.push(text);
+        }
+    }
+    if ports.is_empty() {
+        "any".into()
+    } else {
+        ports.join(",")
+    }
+}
+
+fn editable_firewall_ports_text(rule: &snm_core::FirewallRule) -> String {
+    let text = firewall_rule_ports_text(rule);
+    if text == "any" { String::new() } else { text }
+}
+
+fn firewall_rule_row(rule: &snm_core::FirewallRule) -> FirewallRuleRow {
+    FirewallRuleRow {
+        id: rule.id.clone().into(),
+        action: match rule.action {
+            snm_core::RuleAction::Allow => "allow",
+            snm_core::RuleAction::Block => "block",
+            snm_core::RuleAction::Reject => "reject",
+            snm_core::RuleAction::Prompt => "prompt",
+        }
+        .into(),
+        direction: match rule.direction {
+            snm_core::RuleDirection::Outbound => "outbound",
+            snm_core::RuleDirection::Inbound => "inbound",
+            snm_core::RuleDirection::Both => "both",
+        }
+        .into(),
+        destination: rule
+            .remote_host
+            .clone()
+            .unwrap_or_else(|| "any".into())
+            .into(),
+        ports: firewall_rule_ports_text(rule).into(),
+        protocol: rule.protocol.clone().unwrap_or_else(|| "any".into()).into(),
+        interface: rule
+            .interface
+            .clone()
+            .unwrap_or_else(|| "all interfaces".into())
+            .into(),
+        group: rule.group.clone().into(),
+        note: rule.note.clone().into(),
+        enabled: rule.enabled,
+        priority_high: rule.priority == snm_core::RulePriority::High,
+    }
+}
+
+fn clear_firewall_rule_form(app: &AppWindow) {
+    app.set_firewall_rule_edit_id("".into());
+    app.set_firewall_rule_action_index(1);
+    app.set_firewall_rule_direction_index(0);
+    app.set_firewall_rule_protocol_index(1);
+    app.set_firewall_rule_destination("".into());
+    app.set_firewall_rule_ports("".into());
+    app.set_firewall_rule_interface("".into());
+    app.set_firewall_rule_group("User rules".into());
+    app.set_firewall_rule_note("".into());
+    app.set_firewall_rule_priority_high(false);
+}
+
+fn replace_firewall_rules_async(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    rules: Vec<snm_core::FirewallRule>,
+    success: String,
+) {
+    std::thread::spawn(move || match firewall_client::replace_rules(rules) {
+        Ok(status) => {
+            let clear_form = matches!(
+                success.as_str(),
+                "Firewall rule added" | "Firewall rule updated"
+            );
+            let _ = tx.send(FirewallUiMessage::Notice(success));
+            if clear_form {
+                let _ = tx.send(FirewallUiMessage::RuleSaved);
+            }
+            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+        }
+        Err(e) => {
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Could not update firewall rules: {e}"
+            )));
+            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+        }
+    });
+}
+
 fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     if cfg!(target_os = "linux") {
         let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
@@ -304,7 +523,12 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     app.set_firewall_active(status.active);
     app.set_firewall_backend_text(status.backend.clone().into());
     app.set_firewall_ruleset_text(rendered_ruleset_text(status).into());
-    app.set_firewall_error_text(status.last_error.clone().into());
+    let diagnostic = if status.last_error.is_empty() {
+        status.warnings.join(" · ")
+    } else {
+        status.last_error.clone()
+    };
+    app.set_firewall_error_text(diagnostic.into());
     app.set_firewall_status_text(
         format!(
             "{} · {} rule(s) · {} inbound service(s)",
@@ -327,6 +551,33 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     });
     app.set_firewall_pending_confirmation(status.pending_confirmation);
     app.set_firewall_pending_text(format!("{}s", status.pending_seconds_remaining).into());
+    let rule_rows = status
+        .rules
+        .iter()
+        .map(firewall_rule_row)
+        .collect::<Vec<_>>();
+    app.set_firewall_rule_rows(ModelRc::new(VecModel::from(rule_rows)));
+    let mut groups = std::collections::BTreeMap::<String, (i32, i32)>::new();
+    for rule in &status.rules {
+        let entry = groups.entry(rule.group.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        if rule.enabled {
+            entry.1 += 1;
+        }
+    }
+    let group_rows = groups
+        .into_iter()
+        .map(|(name, (total, enabled_count))| FirewallRuleGroupRow {
+            name: name.into(),
+            total,
+            enabled_count,
+        })
+        .collect::<Vec<_>>();
+    app.set_firewall_rule_group_rows(ModelRc::new(VecModel::from(group_rows)));
+    let confirm = app.get_firewall_group_delete_confirm().to_string();
+    if !confirm.is_empty() && !status.rules.iter().any(|rule| rule.group == confirm) {
+        app.set_firewall_group_delete_confirm("".into());
+    }
     let rows = status
         .inbound_services
         .iter()
@@ -643,6 +894,222 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
         }
     });
 
+    app.on_firewall_clear_rule_form({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                clear_firewall_rule_form(&app);
+            }
+        }
+    });
+
+    app.on_firewall_edit_rule({
+        let weak = app.as_weak();
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let Some(rule) = cached.rules.iter().find(|rule| rule.id == id.as_str()) else {
+                return;
+            };
+            app.set_firewall_rule_edit_id(rule.id.clone().into());
+            app.set_firewall_rule_action_index(match rule.action {
+                snm_core::RuleAction::Allow => 0,
+                snm_core::RuleAction::Reject => 2,
+                _ => 1,
+            });
+            app.set_firewall_rule_direction_index(match rule.direction {
+                snm_core::RuleDirection::Inbound => 1,
+                snm_core::RuleDirection::Both => 2,
+                _ => 0,
+            });
+            app.set_firewall_rule_protocol_index(match rule.protocol.as_deref() {
+                Some("tcp") => 1,
+                Some("udp") => 2,
+                Some("icmp") | Some("icmpv6") | Some("icmp6") => 3,
+                _ => 0,
+            });
+            app.set_firewall_rule_destination(rule.remote_host.clone().unwrap_or_default().into());
+            app.set_firewall_rule_ports(editable_firewall_ports_text(rule).into());
+            app.set_firewall_rule_interface(rule.interface.clone().unwrap_or_default().into());
+            app.set_firewall_rule_group(rule.group.clone().into());
+            app.set_firewall_rule_note(rule.note.clone().into());
+            app.set_firewall_rule_priority_high(rule.priority == snm_core::RulePriority::High);
+        }
+    });
+
+    app.on_firewall_save_rule({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            let edit_id = app.get_firewall_rule_edit_id().to_string();
+            let existing_index = (!edit_id.is_empty())
+                .then(|| cached.rules.iter().position(|rule| rule.id == edit_id))
+                .flatten();
+            let existing = existing_index.map(|index| cached.rules[index].clone());
+            let existing_ids = cached
+                .rules
+                .iter()
+                .map(|rule| rule.id.clone())
+                .collect::<HashSet<_>>();
+            let rule = match firewall_rule_from_form(&app, existing.as_ref(), &existing_ids) {
+                Ok(rule) => rule,
+                Err(e) => {
+                    app.set_firewall_error_text(e.into());
+                    return;
+                }
+            };
+            let broad_inbound_block = matches!(rule.action, snm_core::RuleAction::Block | snm_core::RuleAction::Reject)
+                && matches!(rule.direction, snm_core::RuleDirection::Inbound | snm_core::RuleDirection::Both)
+                && rule.remote_host.is_none();
+            if broad_inbound_block
+                && cached.enabled
+                && !app.get_firewall_risk_acknowledged()
+                && remote_session_ports_detected().into_iter().any(|port| {
+                    !cached
+                        .inbound_services
+                        .iter()
+                        .any(|service| inbound_service_covers_port(service, port))
+                })
+            {
+                app.set_firewall_error_text(
+                    "Active SSH/remote-desktop session detected. Allow its inbound service or tick the remote-access acknowledgement before adding a broad inbound block.".into(),
+                );
+                return;
+            }
+            let mut rules = cached.rules.clone();
+            let success = if let Some(index) = existing_index {
+                rules[index] = rule;
+                "Firewall rule updated".to_string()
+            } else {
+                rules.push(rule);
+                "Firewall rule added".to_string()
+            };
+            replace_firewall_rules_async(tx.clone(), rules, success);
+        }
+    });
+
+    app.on_firewall_rule_toggled({
+        let tx = firewall_tx.clone();
+        move |id, enabled| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut rules = cached.rules.clone();
+            let Some(rule) = rules.iter_mut().find(|rule| rule.id == id.as_str()) else {
+                return;
+            };
+            rule.enabled = enabled;
+            replace_firewall_rules_async(
+                tx.clone(),
+                rules,
+                format!(
+                    "Firewall rule {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+            );
+        }
+    });
+
+    app.on_firewall_remove_rule({
+        let tx = firewall_tx.clone();
+        move |id| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let rules = cached
+                .rules
+                .into_iter()
+                .filter(|rule| rule.id != id.as_str())
+                .collect::<Vec<_>>();
+            replace_firewall_rules_async(tx.clone(), rules, "Firewall rule deleted".into());
+        }
+    });
+
+    app.on_firewall_group_set_enabled({
+        let tx = firewall_tx.clone();
+        move |name, enabled| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut rules = cached.rules.clone();
+            let mut changed = 0usize;
+            for rule in rules.iter_mut().filter(|rule| rule.group == name.as_str()) {
+                rule.enabled = enabled;
+                changed += 1;
+            }
+            if changed == 0 {
+                return;
+            }
+            replace_firewall_rules_async(
+                tx.clone(),
+                rules,
+                format!(
+                    "{} {changed} firewall rule(s) in group {name}",
+                    if enabled { "Enabled" } else { "Disabled" }
+                ),
+            );
+        }
+    });
+
+    app.on_firewall_delete_group({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move |name| {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_firewall_group_delete_confirm().as_str() != name.as_str() {
+                app.set_firewall_group_delete_confirm(name.clone());
+                return;
+            }
+            app.set_firewall_group_delete_confirm("".into());
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let before = cached.rules.len();
+            let rules = cached
+                .rules
+                .into_iter()
+                .filter(|rule| rule.group != name.as_str())
+                .collect::<Vec<_>>();
+            let removed = before - rules.len();
+            replace_firewall_rules_async(
+                tx.clone(),
+                rules,
+                format!("Deleted firewall rule group {name} ({removed} rule(s))"),
+            );
+        }
+    });
+
     app.on_firewall_copy_ruleset({
         let tx = firewall_tx.clone();
         let weak = app.as_weak();
@@ -703,5 +1170,24 @@ mod tests {
             snm_core::InboundSource::Cidr { .. }
         ));
         assert!(service.id.starts_with("custom-"));
+    }
+    #[test]
+    fn firewall_rule_destinations_and_optional_ports_are_validated() {
+        assert_eq!(firewall_rule_destination("any").unwrap(), None);
+        assert_eq!(
+            firewall_rule_destination("192.0.2.10").unwrap(),
+            Some("192.0.2.10".to_string())
+        );
+        assert!(firewall_rule_destination("192.0.2.0/24").is_ok());
+        assert!(firewall_rule_destination("192.0.2.0/33").is_err());
+        assert!(firewall_rule_destination("example.com").is_err());
+        assert!(parse_optional_firewall_port_ranges("").unwrap().is_empty());
+        assert_eq!(
+            parse_optional_firewall_port_ranges("443,8000-8010")
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
     }
 }
