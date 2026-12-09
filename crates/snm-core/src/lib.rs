@@ -49,6 +49,66 @@ pub struct DaemonStatus {
     pub pid: u32,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AdblockStats {
+    pub queries_total: u64,
+    pub blocked_total: u64,
+    pub forwarded_total: u64,
+    pub upstream_errors_total: u64,
+    pub dropped_overload_total: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdblockQueryLogEntry {
+    pub time_unix_ms: u64,
+    pub name: String,
+    pub query_type: String,
+    pub result: String,
+    pub matched_pattern: Option<String>,
+    pub list_id: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdblockListInfo {
+    pub list_id: u32,
+    pub name: String,
+    pub license: String,
+    pub url: Option<String>,
+    pub domain_rules: u32,
+    pub network_rules: u32,
+    pub unsupported_lines: u32,
+    pub updated_unix_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AdblockStatus {
+    pub enabled: bool,
+    pub resolver_running: bool,
+    pub listen_port: u16,
+    pub bound_addresses: Vec<String>,
+    pub upstreams: Vec<String>,
+    pub blocked_answer: String,
+    pub query_log_mode: String,
+    pub domain_rule_count: usize,
+    pub network_rule_count: usize,
+    pub unsupported_lines: u32,
+    pub lists: Vec<AdblockListInfo>,
+    pub stats: AdblockStats,
+    pub recent_queries: Vec<AdblockQueryLogEntry>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DomainTestResult {
+    pub input: String,
+    pub normalized_domain: Option<String>,
+    pub decision: String,
+    pub matched_pattern: Option<String>,
+    pub list_id: Option<u32>,
+    pub line: Option<u32>,
+    pub origin: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DisableReport {
     pub dns_removed: bool,

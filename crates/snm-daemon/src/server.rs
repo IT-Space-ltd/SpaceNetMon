@@ -288,6 +288,51 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
         IpcCommand::Status => status(&state)
             .map(|s| IpcResult::Status(Box::new(s)))
             .unwrap_or_else(|e| error_result("state_error", e)),
+        IpcCommand::AdblockStatus => match state.lock() {
+            Ok(guard) => IpcResult::AdblockStatus(Box::new(guard.adblock.status())),
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetAdblockEnabled { enabled } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_enabled(enabled, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_state_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::TestDomain { domain } => match state.lock() {
+            Ok(guard) => IpcResult::DomainTest(Box::new(guard.adblock.test_domain(domain))),
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::ReplaceAdblockList {
+            list_id,
+            name,
+            license,
+            url,
+            content,
+        } => match state.lock() {
+            Ok(mut guard) => match guard
+                .adblock
+                .replace_list(list_id, name, license, url, content, actor)
+            {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_list_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::RemoveAdblockList { list_id } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.remove_list(list_id, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_list_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetPersonalAdblockList { allow, content } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_personal_list(allow, content, actor) {
+                Ok(()) => IpcResult::Ack,
+                Err(e) => error_result("adblock_list_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetProtectionEnabled { enabled } => match state.lock() {
             Ok(mut guard) => {
                 let mut next_config = guard.config.clone();
@@ -378,6 +423,9 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
     };
 
     if let Ok(mut guard) = state.lock() {
+        if let Err(e) = guard.adblock.recovery_disable() {
+            warnings.push(format!("could not disable adblock resolver: {e}"));
+        }
         let mut next_config = guard.config.clone();
         next_config.protection_enabled = false;
         let detail = if dns_removed && firewall_removed {

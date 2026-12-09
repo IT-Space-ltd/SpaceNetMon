@@ -1,0 +1,832 @@
+use hickory_proto::op::{Message, MessageType, ResponseCode};
+use hickory_proto::rr::rdata::{A, AAAA};
+use hickory_proto::rr::{RData, Record, RecordType};
+use serde::{Deserialize, Serialize};
+use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const DEFAULT_BLOCKED_TTL: u32 = 30;
+pub const MAX_UDP_PACKET: usize = 4096;
+pub const MAX_TCP_MESSAGE: usize = 16 * 1024;
+pub const MAX_QUERY_LOG: usize = 500;
+const MAX_IN_FLIGHT: usize = 64;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum BlockedAnswer {
+    ZeroAddress,
+    Nxdomain,
+}
+
+impl Default for BlockedAnswer {
+    fn default() -> Self {
+        Self::ZeroAddress
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum QueryLogMode {
+    Full,
+    BlockedOnly,
+    Off,
+}
+
+impl Default for QueryLogMode {
+    fn default() -> Self {
+        Self::BlockedOnly
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DnsResolverConfig {
+    pub listen_port: u16,
+    pub upstreams: Vec<SocketAddr>,
+    pub blocked_answer: BlockedAnswer,
+    pub query_log_mode: QueryLogMode,
+    pub upstream_timeout_ms: u32,
+}
+
+impl Default for DnsResolverConfig {
+    fn default() -> Self {
+        Self {
+            listen_port: 53,
+            upstreams: vec![
+                SocketAddr::from((Ipv4Addr::new(9, 9, 9, 9), 53)),
+                SocketAddr::from((Ipv4Addr::new(1, 1, 1, 1), 53)),
+            ],
+            blocked_answer: BlockedAnswer::ZeroAddress,
+            query_log_mode: QueryLogMode::BlockedOnly,
+            upstream_timeout_ms: 2500,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueryLogEntry {
+    pub time_unix_ms: u64,
+    pub name: String,
+    pub query_type: String,
+    pub result: String,
+    pub matched_pattern: Option<String>,
+    pub list_id: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DnsStatistics {
+    pub queries_total: u64,
+    pub blocked_total: u64,
+    pub forwarded_total: u64,
+    pub upstream_errors_total: u64,
+    pub dropped_overload_total: u64,
+    pub recent_queries: VecDeque<QueryLogEntry>,
+}
+
+impl DnsStatistics {
+    fn record_query(
+        &mut self,
+        mode: QueryLogMode,
+        name: &str,
+        query_type: RecordType,
+        result: &str,
+        matched: Option<DomainMatch<'_>>,
+    ) {
+        self.queries_total += 1;
+        match result {
+            "blocked" => self.blocked_total += 1,
+            "forwarded" => self.forwarded_total += 1,
+            _ => {}
+        }
+        let should_log = match mode {
+            QueryLogMode::Full => true,
+            QueryLogMode::BlockedOnly => result == "blocked",
+            QueryLogMode::Off => false,
+        };
+        if should_log {
+            if self.recent_queries.len() >= MAX_QUERY_LOG {
+                self.recent_queries.pop_front();
+            }
+            self.recent_queries.push_back(QueryLogEntry {
+                time_unix_ms: now_unix_ms(),
+                name: name.to_string(),
+                query_type: query_type.to_string(),
+                result: result.to_string(),
+                matched_pattern: matched.map(|m| m.pattern.to_string()),
+                list_id: matched.map(|m| m.list_id),
+            });
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Clone)]
+pub struct FilterRuntime {
+    index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
+    stats: Arc<Mutex<DnsStatistics>>,
+}
+
+impl Default for FilterRuntime {
+    fn default() -> Self {
+        Self::new(CompiledDomainIndex::default())
+    }
+}
+
+impl FilterRuntime {
+    pub fn new(index: CompiledDomainIndex) -> Self {
+        Self {
+            index: Arc::new(RwLock::new(Arc::new(index))),
+            stats: Arc::new(Mutex::new(DnsStatistics::default())),
+        }
+    }
+
+    /// Atomically swaps the complete rule index. Readers never see a partially
+    /// loaded list and the resolver keeps serving during an update.
+    pub fn replace_index(&self, index: CompiledDomainIndex) {
+        if let Ok(mut guard) = self.index.write() {
+            *guard = Arc::new(index);
+        }
+    }
+
+    pub fn index(&self) -> Arc<CompiledDomainIndex> {
+        self.index
+            .read()
+            .map(|guard| Arc::clone(&guard))
+            .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
+    }
+
+    pub fn stats(&self) -> DnsStatistics {
+        self.stats
+            .lock()
+            .map(|stats| stats.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn reset_stats(&self) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.reset();
+        }
+    }
+
+    fn record_query(
+        &self,
+        mode: QueryLogMode,
+        name: &str,
+        query_type: RecordType,
+        result: &str,
+        matched: Option<DomainMatch<'_>>,
+    ) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.record_query(mode, name, query_type, result, matched);
+        }
+    }
+
+    fn record_upstream_error(&self) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.upstream_errors_total += 1;
+        }
+    }
+
+    fn record_overload_drop(&self) {
+        if let Ok(mut stats) = self.stats.lock() {
+            stats.dropped_overload_total += 1;
+        }
+    }
+}
+
+pub struct ResolverHandle {
+    shutdown: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+    pub bound_addresses: Vec<SocketAddr>,
+}
+
+impl ResolverHandle {
+    pub fn shutdown(self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        for thread in self.threads {
+            let _ = thread.join();
+        }
+    }
+}
+
+pub fn start_resolver(
+    config: DnsResolverConfig,
+    runtime: FilterRuntime,
+) -> Result<ResolverHandle, String> {
+    validate_upstream_config(&config)?;
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let mut threads = Vec::new();
+    let mut bound = Vec::new();
+
+    let v4_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.listen_port));
+    match UdpSocket::bind(v4_addr) {
+        Ok(socket) => {
+            bound.push(v4_addr);
+            threads.push(spawn_udp_worker(
+                socket,
+                config.clone(),
+                runtime.clone(),
+                Arc::clone(&shutdown),
+                Arc::clone(&in_flight),
+            )?);
+        }
+        Err(e) => return Err(format!("cannot bind UDP {v4_addr}: {e}")),
+    }
+
+    let v6_addr = SocketAddr::from((Ipv6Addr::LOCALHOST, config.listen_port));
+    match UdpSocket::bind(v6_addr) {
+        Ok(socket) => {
+            bound.push(v6_addr);
+            threads.push(spawn_udp_worker(
+                socket,
+                config.clone(),
+                runtime.clone(),
+                Arc::clone(&shutdown),
+                Arc::clone(&in_flight),
+            )?);
+        }
+        Err(e) => {
+            // IPv6 loopback is absent on some systems. IPv4 filtering remains
+            // functional, but report the partial binding in the returned list.
+            eprintln!("snm-dns: UDP IPv6 loopback unavailable: {e}");
+        }
+    }
+
+    for addr in bound.clone() {
+        match TcpListener::bind(addr) {
+            Ok(listener) => {
+                threads.push(spawn_tcp_worker(
+                    listener,
+                    config.clone(),
+                    runtime.clone(),
+                    Arc::clone(&shutdown),
+                    Arc::clone(&in_flight),
+                )?);
+            }
+            Err(e) => {
+                shutdown.store(true, Ordering::SeqCst);
+                return Err(format!("cannot bind TCP {addr}: {e}"));
+            }
+        }
+    }
+
+    Ok(ResolverHandle {
+        shutdown,
+        threads,
+        bound_addresses: bound,
+    })
+}
+
+fn validate_upstream_config(config: &DnsResolverConfig) -> Result<(), String> {
+    if config.upstreams.is_empty() {
+        return Err("at least one upstream DNS server is required".into());
+    }
+    for upstream in &config.upstreams {
+        if upstream.ip().is_loopback() && upstream.port() == config.listen_port {
+            return Err(format!(
+                "upstream {upstream} would recursively point at this resolver"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn spawn_udp_worker(
+    socket: UdpSocket,
+    config: DnsResolverConfig,
+    runtime: FilterRuntime,
+    shutdown: Arc<AtomicBool>,
+    in_flight: Arc<AtomicUsize>,
+) -> Result<JoinHandle<()>, String> {
+    socket
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .map_err(|e| format!("cannot configure UDP socket timeout: {e}"))?;
+    Ok(thread::spawn(move || {
+        let mut packet = [0u8; MAX_UDP_PACKET];
+        while !shutdown.load(Ordering::SeqCst) {
+            match socket.recv_from(&mut packet) {
+                Ok((len, peer)) => {
+                    let bytes = packet[..len].to_vec();
+                    let task_socket = socket.try_clone().ok();
+                    let task_config = config.clone();
+                    if !spawn_query_task(&in_flight, &runtime, move |runtime| {
+                        process_udp_query(bytes, peer, task_socket, runtime, task_config)
+                    }) {
+                        runtime.record_overload_drop();
+                    }
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(e) => eprintln!("snm-dns: UDP receive failed: {e}"),
+            }
+        }
+    }))
+}
+
+fn spawn_query_task<F>(in_flight: &Arc<AtomicUsize>, runtime: &FilterRuntime, work: F) -> bool
+where
+    F: FnOnce(FilterRuntime) + Send + 'static,
+{
+    let current = in_flight.fetch_add(1, Ordering::SeqCst);
+    if current >= MAX_IN_FLIGHT {
+        in_flight.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    let counter = Arc::clone(in_flight);
+    let runtime = runtime.clone();
+    thread::spawn(move || {
+        work(runtime);
+        counter.fetch_sub(1, Ordering::SeqCst);
+    });
+    true
+}
+
+fn process_udp_query(
+    packet: Vec<u8>,
+    peer: SocketAddr,
+    socket: Option<UdpSocket>,
+    runtime: FilterRuntime,
+    config: DnsResolverConfig,
+) {
+    let Some(socket) = socket else { return };
+    if let Some(response) = process_query_packet(&packet, &runtime, &config) {
+        let _ = socket.send_to(&response, peer);
+    }
+}
+
+fn spawn_tcp_worker(
+    listener: TcpListener,
+    config: DnsResolverConfig,
+    runtime: FilterRuntime,
+    shutdown: Arc<AtomicBool>,
+    in_flight: Arc<AtomicUsize>,
+) -> Result<JoinHandle<()>, String> {
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot configure TCP listener: {e}"))?;
+    Ok(thread::spawn(move || {
+        while !shutdown.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let task_config = config.clone();
+                    if !spawn_query_task(&in_flight, &runtime, move |runtime| {
+                        handle_tcp_client(stream, runtime, task_config);
+                    }) {
+                        runtime.record_overload_drop();
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => eprintln!("snm-dns: TCP accept failed: {e}"),
+            }
+        }
+    }))
+}
+
+fn handle_tcp_client(mut stream: TcpStream, runtime: FilterRuntime, config: DnsResolverConfig) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    loop {
+        let mut len_buf = [0u8; 2];
+        if stream.read_exact(&mut len_buf).is_err() {
+            return;
+        }
+        let len = u16::from_be_bytes(len_buf) as usize;
+        if len == 0 || len > MAX_TCP_MESSAGE {
+            return;
+        }
+        let mut packet = vec![0u8; len];
+        if stream.read_exact(&mut packet).is_err() {
+            return;
+        }
+        let Some(response) = process_query_packet(&packet, &runtime, &config) else {
+            return;
+        };
+        if response.len() > u16::MAX as usize {
+            return;
+        }
+        let len = (response.len() as u16).to_be_bytes();
+        if stream.write_all(&len).is_err() || stream.write_all(&response).is_err() {
+            return;
+        }
+    }
+}
+
+/// Copy a hickory Name into a fixed-size lower-case ASCII buffer. This is the
+/// hot-path normalization step: it performs no heap allocation per DNS query.
+fn normalized_name_into<'a>(
+    name: &hickory_proto::rr::Name,
+    buf: &'a mut [u8; 254],
+) -> Option<&'a str> {
+    let mut pos = 0usize;
+    for label in name.iter() {
+        if label.len() > 63 || pos + label.len() + 1 > buf.len() {
+            return None;
+        }
+        if pos != 0 {
+            buf[pos] = b'.';
+            pos += 1;
+        }
+        for byte in label {
+            if !byte.is_ascii() {
+                return None;
+            }
+            buf[pos] = byte.to_ascii_lowercase();
+            pos += 1;
+        }
+    }
+    if pos == 0 {
+        return Some("");
+    }
+    std::str::from_utf8(&buf[..pos]).ok()
+}
+
+fn process_query_packet(
+    packet: &[u8],
+    runtime: &FilterRuntime,
+    config: &DnsResolverConfig,
+) -> Option<Vec<u8>> {
+    let request = match Message::from_vec(packet) {
+        Ok(message) => message,
+        Err(_) => return None,
+    };
+    let Some(query) = request.queries().first() else {
+        return Some(error_response(&request, ResponseCode::FormErr)?);
+    };
+
+    let mut name_buf = [0u8; 254];
+    let Some(name) = normalized_name_into(query.name(), &mut name_buf) else {
+        return Some(error_response(&request, ResponseCode::FormErr)?);
+    };
+    if name.is_empty() {
+        return forward_packet(packet, &request, runtime, config);
+    }
+
+    let index = runtime.index();
+    let decision = index.decide_normalized(name);
+    let matched = match decision {
+        DomainDecision::Allow(m) => Some(m),
+        DomainDecision::Block(m) => Some(m),
+        DomainDecision::Forward => None,
+    };
+
+    match decision {
+        DomainDecision::Block(_) => {
+            runtime.record_query(
+                config.query_log_mode,
+                name,
+                query.query_type(),
+                "blocked",
+                matched,
+            );
+            blocked_response(&request, query.clone(), config)
+                .and_then(|message| message.to_vec().ok())
+        }
+        DomainDecision::Allow(_) | DomainDecision::Forward => {
+            runtime.record_query(
+                config.query_log_mode,
+                name,
+                query.query_type(),
+                "forwarded",
+                matched,
+            );
+            forward_packet(packet, &request, runtime, config)
+        }
+    }
+}
+
+fn error_response(request: &Message, code: ResponseCode) -> Option<Vec<u8>> {
+    let mut response = Message::new();
+    response
+        .set_id(request.id())
+        .set_message_type(MessageType::Response)
+        .set_op_code(request.op_code())
+        .set_recursion_desired(request.recursion_desired())
+        .set_recursion_available(true)
+        .set_response_code(code);
+    response.add_queries(request.queries().iter().cloned());
+    response.to_vec().ok()
+}
+
+fn blocked_response(
+    request: &Message,
+    query: hickory_proto::op::Query,
+    config: &DnsResolverConfig,
+) -> Option<Message> {
+    let mut response = Message::new();
+    response
+        .set_id(request.id())
+        .set_message_type(MessageType::Response)
+        .set_op_code(request.op_code())
+        .set_recursion_desired(request.recursion_desired())
+        .set_recursion_available(true)
+        .add_query(query.clone());
+    match config.blocked_answer {
+        BlockedAnswer::Nxdomain => {
+            response.set_response_code(ResponseCode::NXDomain);
+        }
+        BlockedAnswer::ZeroAddress => {
+            response.set_response_code(ResponseCode::NoError);
+            let name = query.name().clone();
+            match query.query_type() {
+                RecordType::A => {
+                    response.add_answer(Record::from_rdata(
+                        name,
+                        DEFAULT_BLOCKED_TTL,
+                        RData::A(A::new(0, 0, 0, 0)),
+                    ));
+                }
+                RecordType::AAAA => {
+                    response.add_answer(Record::from_rdata(
+                        name,
+                        DEFAULT_BLOCKED_TTL,
+                        RData::AAAA(AAAA::new(0, 0, 0, 0, 0, 0, 0, 0)),
+                    ));
+                }
+                // Non-address records cannot sensibly point at a zero address;
+                // an empty NOERROR response is the least surprising denial.
+                _ => {}
+            }
+        }
+    }
+    Some(response)
+}
+
+fn forward_packet(
+    packet: &[u8],
+    request: &Message,
+    runtime: &FilterRuntime,
+    config: &DnsResolverConfig,
+) -> Option<Vec<u8>> {
+    match forward_udp_upstream(
+        packet,
+        &config.upstreams,
+        Duration::from_millis(config.upstream_timeout_ms as u64),
+    ) {
+        Ok(response_packet) => {
+            if let Some(blocked) =
+                cname_filtered_response(&response_packet, request, runtime, config)
+            {
+                return blocked.to_vec().ok();
+            }
+            Some(response_packet)
+        }
+        Err(e) => {
+            runtime.record_upstream_error();
+            eprintln!("snm-dns: upstream forwarding failed: {e}");
+            error_response(request, ResponseCode::ServFail)
+        }
+    }
+}
+
+fn forward_udp_upstream(
+    packet: &[u8],
+    upstreams: &[SocketAddr],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let mut errors = Vec::new();
+    for upstream in upstreams {
+        let bind_ip = if upstream.is_ipv4() {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        } else {
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED)
+        };
+        let result = (|| -> std::io::Result<Vec<u8>> {
+            let socket = UdpSocket::bind(SocketAddr::from((bind_ip, 0)))?;
+            socket.set_read_timeout(Some(timeout))?;
+            socket.set_write_timeout(Some(timeout))?;
+            socket.send_to(packet, upstream)?;
+            let mut buf = vec![0u8; MAX_UDP_PACKET.max(65535)];
+            let (len, _) = socket.recv_from(&mut buf)?;
+            buf.truncate(len);
+            Ok(buf)
+        })();
+        match result {
+            Ok(response) => return Ok(response),
+            Err(e) => errors.push(format!("{upstream}: {e}")),
+        }
+    }
+    Err(errors.join("; "))
+}
+
+fn cname_filtered_response(
+    response_packet: &[u8],
+    request: &Message,
+    runtime: &FilterRuntime,
+    config: &DnsResolverConfig,
+) -> Option<Message> {
+    let response = Message::from_vec(response_packet).ok()?;
+    let query = request.queries().first()?.clone();
+    let index = runtime.index();
+    let mut cname_blocked = false;
+    for record in response.answers() {
+        let target = match record.data() {
+            RData::CNAME(cname) => Some(&cname.0),
+            RData::ANAME(aname) => Some(&aname.0),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let mut buf = [0u8; 254];
+            if let Some(name) = normalized_name_into(target, &mut buf) {
+                if index.decide_normalized(name).is_blocked() {
+                    cname_blocked = true;
+                    break;
+                }
+            }
+        }
+    }
+    if cname_blocked {
+        blocked_response(request, query, config)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use snm_core::filter::{
+        DomainFilterRule, DomainPatternKind, FilterRuleAction, FilterRuleOrigin,
+    };
+
+    fn runtime_with_bad_test() -> FilterRuntime {
+        let rules = vec![DomainFilterRule {
+            name: "bad.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::Subscription,
+            list_id: 1,
+            line: 1,
+        }];
+        FilterRuntime::new(CompiledDomainIndex::compile(&rules))
+    }
+
+    #[test]
+    fn blocked_a_query_gets_zero_address_response() {
+        let mut request = Message::new();
+        request.set_id(42).set_recursion_desired(true);
+        let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
+        request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
+        let packet = request.to_vec().unwrap();
+        let response = process_query_packet(
+            &packet,
+            &runtime_with_bad_test(),
+            &DnsResolverConfig::default(),
+        )
+        .unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.id(), 42);
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert_eq!(response.answers().len(), 1);
+        assert!(
+            matches!(response.answers()[0].data(), RData::A(ip) if ip.0 == Ipv4Addr::UNSPECIFIED)
+        );
+    }
+
+    #[test]
+    fn nxdomain_mode_is_selectable() {
+        let mut request = Message::new();
+        request.set_id(7);
+        let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
+        request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
+        let mut config = DnsResolverConfig::default();
+        config.blocked_answer = BlockedAnswer::Nxdomain;
+        let response = process_query_packet(
+            &request.to_vec().unwrap(),
+            &runtime_with_bad_test(),
+            &config,
+        )
+        .unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NXDomain);
+    }
+
+    #[test]
+    fn fixed_buffer_normalization_lowercases_without_allocation() {
+        let name = hickory_proto::rr::Name::from_ascii("WWW.Example.TEST.").unwrap();
+        let mut buf = [0u8; 254];
+        assert_eq!(
+            normalized_name_into(&name, &mut buf),
+            Some("www.example.test")
+        );
+    }
+
+    #[test]
+    fn query_log_respects_blocked_only_mode() {
+        let runtime = runtime_with_bad_test();
+        let mut request = Message::new();
+        let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
+        request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
+        let packet = request.to_vec().unwrap();
+        let _ = process_query_packet(&packet, &runtime, &DnsResolverConfig::default());
+        let stats = runtime.stats();
+        assert_eq!(stats.blocked_total, 1);
+        assert_eq!(stats.recent_queries.len(), 1);
+    }
+    fn unused_udp_port() -> u16 {
+        UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn query_packet(id: u16, name: &str, ty: RecordType) -> Vec<u8> {
+        let mut request = Message::new();
+        request.set_id(id).set_recursion_desired(true);
+        let name = hickory_proto::rr::Name::from_ascii(name).unwrap();
+        request.add_query(hickory_proto::op::Query::query(name, ty));
+        request.to_vec().unwrap()
+    }
+
+    #[test]
+    fn udp_resolver_serves_blocked_query_on_loopback() {
+        let port = unused_udp_port();
+        let runtime = runtime_with_bad_test();
+        let mut config = DnsResolverConfig::default();
+        config.listen_port = port;
+        let handle = start_resolver(config, runtime).unwrap();
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client
+            .send_to(
+                &query_packet(99, "bad.test.", RecordType::A),
+                (Ipv4Addr::LOCALHOST, port),
+            )
+            .unwrap();
+        let mut buf = [0u8; 2048];
+        let (len, _) = client.recv_from(&mut buf).unwrap();
+        let response = Message::from_vec(&buf[..len]).unwrap();
+        assert_eq!(response.id(), 99);
+        assert_eq!(response.answers().len(), 1);
+        handle.shutdown();
+    }
+
+    #[test]
+    fn cname_target_is_checked_in_upstream_response() {
+        let upstream = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let (len, peer) = upstream.recv_from(&mut buf).unwrap();
+            let request = Message::from_vec(&buf[..len]).unwrap();
+            let query = request.queries()[0].clone();
+            let mut response = Message::new();
+            response
+                .set_id(request.id())
+                .set_message_type(MessageType::Response)
+                .set_response_code(ResponseCode::NoError)
+                .add_query(query.clone());
+            response.add_answer(Record::from_rdata(
+                query.name().clone(),
+                30,
+                RData::CNAME(hickory_proto::rr::rdata::CNAME(
+                    hickory_proto::rr::Name::from_ascii("bad.test.").unwrap(),
+                )),
+            ));
+            upstream.send_to(&response.to_vec().unwrap(), peer).unwrap();
+        });
+
+        let port = unused_udp_port();
+        let runtime = runtime_with_bad_test();
+        let mut config = DnsResolverConfig::default();
+        config.listen_port = port;
+        config.upstreams = vec![upstream_addr];
+        let handle = start_resolver(config, runtime).unwrap();
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        client
+            .send_to(
+                &query_packet(100, "allowed.test.", RecordType::A),
+                (Ipv4Addr::LOCALHOST, port),
+            )
+            .unwrap();
+        let mut buf = [0u8; 2048];
+        let (len, _) = client.recv_from(&mut buf).unwrap();
+        let response = Message::from_vec(&buf[..len]).unwrap();
+        assert_eq!(response.id(), 100);
+        assert_eq!(response.answers().len(), 1);
+        assert!(matches!(response.answers()[0].data(), RData::A(_)));
+        handle.shutdown();
+    }
+}

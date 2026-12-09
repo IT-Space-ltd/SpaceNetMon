@@ -6,4 +6,6 @@ license = "MIT"
 description = "DNS filtering primitives for Space Net Monitor"
 
 [dependencies]
+snm-core = { path = "../snm-core" }
 serde = { version = "1.0.229", features = ["derive"] }
+hickory-proto = { version = "=0.25.2", default-features = false, features = ["std"] }

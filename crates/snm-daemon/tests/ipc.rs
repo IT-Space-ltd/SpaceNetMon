@@ -165,3 +165,79 @@ fn disable_all_flag_is_available_without_a_running_daemon() {
     assert!(state_dir.join("policy.redb").exists());
     let _ = std::fs::remove_dir_all(&state_dir);
 }
+
+#[test]
+fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceAdblockList {
+            list_id: 42,
+            name: "Test list".into(),
+            license: "MIT".into(),
+            url: None,
+            content: "bad.example\n@@||allowed.bad.example^\n192.0.2.1\n".into(),
+        },
+    )
+    .expect("replace adblock list");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "www.bad.example".into(),
+        },
+    )
+    .expect("test blocked domain");
+    let IpcResult::DomainTest(result) = result else {
+        panic!("unexpected domain test response: {result:?}")
+    };
+    assert_eq!(result.decision, "blocked");
+    assert_eq!(result.matched_pattern.as_deref(), Some("bad.example"));
+
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "allowed.bad.example".into(),
+        },
+    )
+    .expect("test exception domain");
+    let IpcResult::DomainTest(result) = result else {
+        panic!("unexpected domain test response: {result:?}")
+    };
+    assert_eq!(result.decision, "allowed");
+
+    let ack = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetPersonalAdblockList {
+            allow: true,
+            content: "bad.example\n".into(),
+        },
+    )
+    .expect("set personal allowlist");
+    assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "www.bad.example".into(),
+        },
+    )
+    .expect("test personal precedence");
+    let IpcResult::DomainTest(result) = result else {
+        panic!("unexpected domain test response: {result:?}")
+    };
+    assert_eq!(result.decision, "allowed");
+    assert_eq!(result.origin.as_deref(), Some("Personal"));
+
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::AdblockStatus)
+        .expect("adblock status");
+    let IpcResult::AdblockStatus(status) = status else {
+        panic!("unexpected adblock status response: {status:?}")
+    };
+    assert!(!status.enabled);
+    assert_eq!(status.lists.len(), 1);
+    assert_eq!(status.lists[0].domain_rules, 2);
+    assert_eq!(status.network_rule_count, 1);
+}

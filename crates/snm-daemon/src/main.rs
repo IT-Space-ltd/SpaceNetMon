@@ -1,3 +1,4 @@
+mod adblock;
 mod server;
 mod service;
 mod state;
@@ -38,6 +39,44 @@ fn main() -> ExitCode {
         "hello" => print_json_command(IpcCommand::Hello {
             client: "spacenetmond-cli".into(),
         }),
+        "adblock-status" => print_json_command(IpcCommand::AdblockStatus),
+        "adblock" => match args.get(1).map(String::as_str) {
+            Some("on") => print_json_command(IpcCommand::SetAdblockEnabled { enabled: true }),
+            Some("off") => print_json_command(IpcCommand::SetAdblockEnabled { enabled: false }),
+            _ => {
+                usage();
+                return ExitCode::from(2);
+            }
+        },
+        "adblock-test" => match args.get(1) {
+            Some(domain) => print_json_command(IpcCommand::TestDomain {
+                domain: domain.clone(),
+            }),
+            None => {
+                usage();
+                return ExitCode::from(2);
+            }
+        },
+        "import-adblock-list" => {
+            if args.len() != 6 {
+                usage();
+                return ExitCode::from(2);
+            }
+            let Ok(list_id) = args[1].parse::<u32>() else {
+                usage();
+                return ExitCode::from(2);
+            };
+            match std::fs::read_to_string(&args[5]) {
+                Ok(content) => print_json_command(IpcCommand::ReplaceAdblockList {
+                    list_id,
+                    name: args[2].clone(),
+                    license: args[3].clone(),
+                    url: (!args[4].is_empty() && args[4] != "-").then(|| args[4].clone()),
+                    content,
+                }),
+                Err(e) => Err(format!("cannot read {}: {e}", args[5])),
+            }
+        }
         "set-protection" => match args.get(1).map(String::as_str) {
             Some("on") => print_json_command(IpcCommand::SetProtectionEnabled { enabled: true }),
             Some("off") => print_json_command(IpcCommand::SetProtectionEnabled { enabled: false }),

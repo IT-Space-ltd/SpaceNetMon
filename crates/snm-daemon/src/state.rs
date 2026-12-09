@@ -11,12 +11,14 @@ const AUTHORIZED_UNIX_UIDS: TableDefinition<u32, u8> = TableDefinition::new("aut
 const AUTHORIZED_WINDOWS_SIDS: TableDefinition<&str, u8> =
     TableDefinition::new("authorized_windows_sids");
 const AUDIT: TableDefinition<u64, &str> = TableDefinition::new("audit");
+const ADBLOCK_LISTS: TableDefinition<u32, &str> = TableDefinition::new("adblock_lists");
+const ADBLOCK_LIST_META: TableDefinition<u32, &str> = TableDefinition::new("adblock_list_meta");
 static DB_OPERATION_LOCK: Mutex<()> = Mutex::new(());
 
-#[derive(Clone, Debug)]
 pub struct DaemonState {
     pub config: DaemonConfig,
     pub started_unix_ms: u64,
+    pub adblock: crate::adblock::AdblockManager,
 }
 
 impl DaemonState {
@@ -28,6 +30,7 @@ impl DaemonState {
         Self {
             config,
             started_unix_ms: now_unix_ms(),
+            adblock: crate::adblock::AdblockManager::load(),
         }
     }
 }
@@ -244,6 +247,134 @@ fn write_config_locked(
     }
     txn.commit()
         .map_err(|e| io_db_error("cannot commit daemon policy database", e))
+}
+
+pub fn read_setting(key: &str) -> io::Result<Option<String>> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    if !config_path().exists() {
+        return Ok(None);
+    }
+    let db = open_database()?;
+    let txn = db
+        .begin_read()
+        .map_err(|e| io_db_error("cannot read daemon policy database", e))?;
+    let settings = match txn.open_table(SETTINGS) {
+        Ok(table) => table,
+        Err(_) => return Ok(None),
+    };
+    settings
+        .get(key)
+        .map(|value| value.map(|v| v.value().to_string()))
+        .map_err(|e| io_db_error("cannot read daemon setting", e))
+}
+
+pub fn write_setting(key: &str, value: &str) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write daemon policy database", e))?;
+    {
+        let mut settings = txn
+            .open_table(SETTINGS)
+            .map_err(|e| io_db_error("cannot open settings table", e))?;
+        settings
+            .insert(key, value)
+            .map_err(|e| io_db_error("cannot write daemon setting", e))?;
+    }
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit daemon setting", e))
+}
+
+pub fn replace_adblock_list(list_id: u32, metadata_json: &str, content: &str) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write adblock list", e))?;
+    {
+        let mut lists = txn
+            .open_table(ADBLOCK_LISTS)
+            .map_err(|e| io_db_error("cannot open adblock list table", e))?;
+        lists
+            .insert(list_id, content)
+            .map_err(|e| io_db_error("cannot write adblock list content", e))?;
+        let mut meta = txn
+            .open_table(ADBLOCK_LIST_META)
+            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+        meta.insert(list_id, metadata_json)
+            .map_err(|e| io_db_error("cannot write adblock metadata", e))?;
+    }
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit adblock list", e))
+}
+
+pub fn remove_adblock_list(list_id: u32) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write adblock list", e))?;
+    {
+        let mut lists = txn
+            .open_table(ADBLOCK_LISTS)
+            .map_err(|e| io_db_error("cannot open adblock list table", e))?;
+        lists
+            .remove(list_id)
+            .map_err(|e| io_db_error("cannot remove adblock list content", e))?;
+        let mut meta = txn
+            .open_table(ADBLOCK_LIST_META)
+            .map_err(|e| io_db_error("cannot open adblock metadata table", e))?;
+        meta.remove(list_id)
+            .map_err(|e| io_db_error("cannot remove adblock metadata", e))?;
+    }
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit adblock list removal", e))
+}
+
+pub fn adblock_lists() -> io::Result<Vec<(u32, String, String)>> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    if !config_path().exists() {
+        return Ok(Vec::new());
+    }
+    let db = open_database()?;
+    let txn = db
+        .begin_read()
+        .map_err(|e| io_db_error("cannot read adblock lists", e))?;
+    let lists = match txn.open_table(ADBLOCK_LISTS) {
+        Ok(table) => table,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let meta = match txn.open_table(ADBLOCK_LIST_META) {
+        Ok(table) => table,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut out = Vec::new();
+    let rows = lists
+        .iter()
+        .map_err(|e| io_db_error("cannot scan adblock lists", e))?;
+    for row in rows.flatten() {
+        let id = row.0.value();
+        let content = row.1.value().to_string();
+        let metadata = meta
+            .get(id)
+            .ok()
+            .flatten()
+            .map(|value| value.value().to_string())
+            .unwrap_or_else(|| "{}".into());
+        out.push((id, metadata, content));
+    }
+    Ok(out)
 }
 
 #[cfg(unix)]

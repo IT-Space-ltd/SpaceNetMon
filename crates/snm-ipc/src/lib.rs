@@ -1,18 +1,45 @@
 use interprocess::local_socket::{GenericFilePath, GenericNamespaced, Name, prelude::*};
 use serde::{Deserialize, Serialize};
-use snm_core::{DaemonStatus, DisableReport, IPC_PROTOCOL_VERSION};
+use snm_core::{
+    AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, IPC_PROTOCOL_VERSION,
+};
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-pub const MAX_FRAME_BYTES: u32 = 1024 * 1024;
+pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;
 pub const SOCKET_BASENAME: &str = "spacenetmon-daemon";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum IpcCommand {
-    Hello { client: String },
+    Hello {
+        client: String,
+    },
     Status,
-    SetProtectionEnabled { enabled: bool },
+    SetProtectionEnabled {
+        enabled: bool,
+    },
+    AdblockStatus,
+    SetAdblockEnabled {
+        enabled: bool,
+    },
+    TestDomain {
+        domain: String,
+    },
+    ReplaceAdblockList {
+        list_id: u32,
+        name: String,
+        license: String,
+        url: Option<String>,
+        content: String,
+    },
+    RemoveAdblockList {
+        list_id: u32,
+    },
+    SetPersonalAdblockList {
+        allow: bool,
+        content: String,
+    },
     DisableAll,
     Shutdown,
 }
@@ -32,6 +59,8 @@ pub enum IpcResult {
         protocol_version: u16,
     },
     Status(Box<DaemonStatus>),
+    AdblockStatus(Box<AdblockStatus>),
+    DomainTest(Box<DomainTestResult>),
     Ack,
     DisableReport(Box<DisableReport>),
     Error {
