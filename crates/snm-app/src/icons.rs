@@ -25,8 +25,16 @@ impl IconCache {
             .and_then(|stem| stem.to_str())
             .map(canonical_name)
             .unwrap_or_default();
-        let base = if canonical_app.is_empty() { canonical_exe } else { canonical_app };
-        let key = if base.is_empty() { format!("{app}|{exe}") } else { base };
+        let base = if canonical_app.is_empty() {
+            canonical_exe
+        } else {
+            canonical_app
+        };
+        let key = if base.is_empty() {
+            format!("{app}|{exe}")
+        } else {
+            base
+        };
         if let Some(icon) = self.icons.get(&key) {
             return icon.clone();
         }
@@ -82,10 +90,13 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
         }
     }
     for candidate in &candidates {
-        if let Some(icon) = desktop_entries().iter().find_map(|entry| entry.icon_for_candidate(candidate))
-            && let Some(image) = load_named_icon(&icon) {
-                return Some(image);
-            }
+        if let Some(icon) = desktop_entries()
+            .iter()
+            .find_map(|entry| entry.icon_for_candidate(candidate))
+            && let Some(image) = load_named_icon(&icon)
+        {
+            return Some(image);
+        }
     }
     for candidate in &candidates {
         if let Some(image) = load_named_icon(candidate) {
@@ -96,12 +107,24 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
 }
 
 fn normalize_name(value: &str) -> String {
-    value.trim().trim_end_matches(".desktop").trim_end_matches(".exe").to_lowercase()
+    value
+        .trim()
+        .trim_end_matches(".desktop")
+        .trim_end_matches(".exe")
+        .to_lowercase()
 }
 
 fn canonical_name(value: &str) -> String {
     let mut name = normalize_name(value);
-    for suffix in ["-desktop", "-appimage", "-bin", "-client", "-app", "-gtk", "-qt"] {
+    for suffix in [
+        "-desktop",
+        "-appimage",
+        "-bin",
+        "-client",
+        "-app",
+        "-gtk",
+        "-qt",
+    ] {
         if let Some(stripped) = name.strip_suffix(suffix) {
             name = stripped.to_string();
             break;
@@ -138,13 +161,14 @@ fn name_aliases(value: &str) -> Vec<String> {
         }
     }
     if base.contains('.')
-        && let Some(tail) = base.rsplit('.').next() {
-            for alias in [tail.to_string(), tail.replace('_', "-")] {
-                if !alias.is_empty() && !aliases.contains(&alias) {
-                    aliases.push(alias);
-                }
+        && let Some(tail) = base.rsplit('.').next()
+    {
+        for alias in [tail.to_string(), tail.replace('_', "-")] {
+            if !alias.is_empty() && !aliases.contains(&alias) {
+                aliases.push(alias);
             }
         }
+    }
     aliases
 }
 
@@ -160,10 +184,14 @@ impl DesktopEntry {
     fn icon_for_candidate(&self, candidate: &str) -> Option<String> {
         let candidate_aliases = name_aliases(candidate);
         let desktop_aliases = name_aliases(&self.desktop_stem);
-        if candidate_aliases.iter().any(|alias| desktop_aliases.contains(alias))
+        if candidate_aliases
+            .iter()
+            .any(|alias| desktop_aliases.contains(alias))
             || self.exec_names.iter().any(|name| {
                 let exec_aliases = name_aliases(name);
-                candidate_aliases.iter().any(|alias| exec_aliases.contains(alias))
+                candidate_aliases
+                    .iter()
+                    .any(|alias| exec_aliases.contains(alias))
             })
         {
             return Some(self.icon.clone());
@@ -187,7 +215,9 @@ fn desktop_entries() -> &'static [DesktopEntry] {
         }
         let mut entries = Vec::new();
         for dir in dirs {
-            let Ok(read_dir) = std::fs::read_dir(dir) else { continue };
+            let Ok(read_dir) = std::fs::read_dir(dir) else {
+                continue;
+            };
             for file in read_dir.flatten() {
                 let path = file.path();
                 if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
@@ -227,7 +257,11 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         }
     }
     Some(DesktopEntry {
-        desktop_stem: normalize_name(path.file_stem().and_then(|s| s.to_str()).unwrap_or_default()),
+        desktop_stem: normalize_name(
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default(),
+        ),
         exec_names,
         icon: icon?,
     })
@@ -245,7 +279,10 @@ fn load_named_icon(name: &str) -> Option<Image> {
             .into_iter()
             .find_map(|alias| icon_index().get(&alias).cloned())?
     };
-    if matches!(path.extension().and_then(|s| s.to_str()), Some("png" | "svg" | "jpg" | "jpeg")) {
+    if matches!(
+        path.extension().and_then(|s| s.to_str()),
+        Some("png" | "svg" | "jpg" | "jpeg")
+    ) {
         return Image::load_from_path(&path).ok();
     }
     None
@@ -278,22 +315,27 @@ fn scan_icons(dir: &Path, depth: usize, index: &mut HashMap<String, PathBuf>) {
     if depth > 4 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
             scan_icons(&path, depth + 1, index);
-        } else if matches!(path.extension().and_then(|s| s.to_str()), Some("png" | "svg"))
-            && let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                let key = normalize_name(stem);
-                let replace = index
-                    .get(&key)
-                    .map(|existing| icon_score(&path) > icon_score(existing))
-                    .unwrap_or(true);
-                if replace {
-                    index.insert(key, path);
-                }
+        } else if matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("png" | "svg")
+        ) && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            let key = normalize_name(stem);
+            let replace = index
+                .get(&key)
+                .map(|existing| icon_score(&path) > icon_score(existing))
+                .unwrap_or(true);
+            if replace {
+                index.insert(key, path);
             }
+        }
     }
 }
 
@@ -301,11 +343,21 @@ fn scan_icons(dir: &Path, depth: usize, index: &mut HashMap<String, PathBuf>) {
 fn icon_score(path: &Path) -> i32 {
     let text = path.to_string_lossy();
     let mut score = 0;
-    if text.contains("hicolor") { score += 8; }
-    if text.contains("48x48") { score += 5; }
-    if text.contains("32x32") { score += 4; }
-    if text.contains("scalable") { score += 3; }
-    if text.ends_with(".png") { score += 2; }
+    if text.contains("hicolor") {
+        score += 8;
+    }
+    if text.contains("48x48") {
+        score += 5;
+    }
+    if text.contains("32x32") {
+        score += 4;
+    }
+    if text.contains("scalable") {
+        score += 3;
+    }
+    if text.ends_with(".png") {
+        score += 2;
+    }
     score
 }
 
@@ -323,7 +375,13 @@ fn bundled_icon(app: &str, exe: &str) -> Option<Image> {
         return None;
     }
     for ancestor in Path::new(exe).ancestors().take(7) {
-        let Some(dirname) = ancestor.file_name().and_then(|name| name.to_str()).map(|name| name.to_lowercase()) else { continue };
+        let Some(dirname) = ancestor
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_lowercase())
+        else {
+            continue;
+        };
         let interesting = dirname.contains(&canonical)
             || dirname.contains("venv")
             || dirname.contains(".venv")
@@ -336,67 +394,121 @@ fn bundled_icon(app: &str, exe: &str) -> Option<Image> {
         let mut best: Option<(i32, PathBuf)> = None;
         scan_bundled_icons(ancestor, &canonical, 0, &mut best);
         if let Some((_, path)) = best
-            && let Ok(image) = Image::load_from_path(&path) {
-                return Some(image);
-            }
+            && let Ok(image) = Image::load_from_path(&path)
+        {
+            return Some(image);
+        }
     }
     None
 }
 
 #[cfg(target_os = "linux")]
-fn scan_bundled_icons(dir: &Path, canonical: &str, depth: usize, best: &mut Option<(i32, PathBuf)>) {
+fn scan_bundled_icons(
+    dir: &Path,
+    canonical: &str,
+    depth: usize,
+    best: &mut Option<(i32, PathBuf)>,
+) {
     if depth > 6 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
             scan_bundled_icons(&path, canonical, depth + 1, best);
             continue;
         }
-        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("png" | "svg")) {
+        if !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("png" | "svg")
+        ) {
             continue;
         }
-        let lower = path.to_string_lossy().to_lowercase().replace(['-', '_'], "");
-        let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_lowercase();
+        let lower = path
+            .to_string_lossy()
+            .to_lowercase()
+            .replace(['-', '_'], "");
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
         let stem_key = stem.replace(['-', '_'], "");
         let stem_matches = stem_key.contains(canonical);
-        let nearby_component_matches = path
-            .ancestors()
-            .skip(1)
-            .take(2)
-            .any(|component| component
+        let nearby_component_matches = path.ancestors().skip(1).take(2).any(|component| {
+            component
                 .file_name()
                 .and_then(|name| name.to_str())
-                .map(|name| name.to_lowercase().replace(['-', '_'], "").contains(canonical))
-                .unwrap_or(false));
+                .map(|name| {
+                    name.to_lowercase()
+                        .replace(['-', '_'], "")
+                        .contains(canonical)
+                })
+                .unwrap_or(false)
+        });
         // Installation roots often contain the application name in every path
         // (for example /usr/share/devin-desktop). Treating the whole path as a
         // match let unrelated extension artwork such as the PHP logo win. A
         // valid bundled icon must therefore match in its own filename or in a
         // nearby package/component directory.
-        if !(stem_matches || nearby_component_matches) || !(stem.contains("icon") || stem.contains("logo") || lower.contains("static") || stem_matches) {
+        if !(stem_matches || nearby_component_matches)
+            || !(stem.contains("icon")
+                || stem.contains("logo")
+                || lower.contains("static")
+                || stem_matches)
+        {
             continue;
         }
         let mut score = 0;
-        if stem_key == canonical { score += 30; }
-        else if stem_key.starts_with(canonical) { score += 18; }
-        else if stem_matches { score += 10; }
-        if nearby_component_matches { score += 8; }
-        if stem == "icon" || stem == "logo" { score += 10; }
-        if lower.contains("static") { score += 4; }
-        if lower.contains("www") { score += 3; }
-        if path.extension().and_then(|ext| ext.to_str()) == Some("png") { score += 2; }
-        if ["welcome", "onboarding", "preview", "coach", "drinking", "sentry", "language", "php"].iter().any(|word| stem.contains(word)) {
+        if stem_key == canonical {
+            score += 30;
+        } else if stem_key.starts_with(canonical) {
+            score += 18;
+        } else if stem_matches {
+            score += 10;
+        }
+        if nearby_component_matches {
+            score += 8;
+        }
+        if stem == "icon" || stem == "logo" {
+            score += 10;
+        }
+        if lower.contains("static") {
+            score += 4;
+        }
+        if lower.contains("www") {
+            score += 3;
+        }
+        if path.extension().and_then(|ext| ext.to_str()) == Some("png") {
+            score += 2;
+        }
+        if [
+            "welcome",
+            "onboarding",
+            "preview",
+            "coach",
+            "drinking",
+            "sentry",
+            "language",
+            "php",
+        ]
+        .iter()
+        .any(|word| stem.contains(word))
+        {
             score -= 20;
         }
-        if best.as_ref().map(|(existing, _)| score > *existing).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(existing, _)| score > *existing)
+            .unwrap_or(true)
+        {
             *best = Some((score, path));
         }
     }
 }
-
 
 pub fn is_system_service_name(app: &str) -> bool {
     app == "system" || app.ends_with("(system service)") || app.ends_with("(system endpoint)")
@@ -411,7 +523,12 @@ fn system_pc_icon() -> Image {
     let screen = (64, 130, 246);
     let stand = (110, 128, 150);
     let put = |pixels: &mut [Rgba8Pixel], x: usize, y: usize, c: (u8, u8, u8), a: u8| {
-        pixels[y * size + x] = Rgba8Pixel { r: c.0, g: c.1, b: c.2, a };
+        pixels[y * size + x] = Rgba8Pixel {
+            r: c.0,
+            g: c.1,
+            b: c.2,
+            a,
+        };
     };
     for y in 0..size {
         for x in 0..size {
@@ -446,7 +563,9 @@ fn fallback_icon(app: &str) -> Image {
     let size = 32usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
     let pixels = buffer.make_mut_slice();
-    let hash = app.bytes().fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
+    let hash = app
+        .bytes()
+        .fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
     let base = [
         (76, 141, 255),
         (43, 193, 163),
@@ -460,7 +579,12 @@ fn fallback_icon(app: &str) -> Image {
             let dy = y as f32 - 15.5;
             let dist = (dx * dx + dy * dy).sqrt();
             let alpha = if dist <= 14.5 { 230 } else { 0 };
-            pixels[y as usize * size + x as usize] = Rgba8Pixel { r: base.0, g: base.1, b: base.2, a: alpha };
+            pixels[y as usize * size + x as usize] = Rgba8Pixel {
+                r: base.0,
+                g: base.1,
+                b: base.2,
+                a: alpha,
+            };
         }
     }
     Image::from_rgba8(buffer)
@@ -473,14 +597,43 @@ mod tests {
     #[test]
     fn inspect_icon_resolution() {
         eprintln!("index size {}", icon_index().len());
-        eprintln!("gnome-software path {:?}", icon_index().get("gnome-software"));
-        eprintln!("gnome-calendar path {:?}", icon_index().get("gnome-calendar"));
-        eprintln!("org.gnome.software path {:?}", icon_index().get("org.gnome.software"));
+        eprintln!(
+            "gnome-software path {:?}",
+            icon_index().get("gnome-software")
+        );
+        eprintln!(
+            "gnome-calendar path {:?}",
+            icon_index().get("gnome-calendar")
+        );
+        eprintln!(
+            "org.gnome.software path {:?}",
+            icon_index().get("org.gnome.software")
+        );
         eprintln!("desktop entries {}", desktop_entries().len());
-        eprintln!("gnome-software load {:?}", load_named_icon("gnome-software").map(|i| i.size()));
-        eprintln!("linux icon {:?}", linux_icon("gnome-software", "/usr/bin/gnome-software").map(|i| i.size()));
-        eprintln!("buildbot icon {:?}", linux_icon("buildbot-worker", "/tmp/to28-verify/final-payload/buildbot-venv/bin/buildbot-worker").map(|i| i.size()));
-        eprintln!("devin icon {:?}", linux_icon("devin", "/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin").map(|i| i.size()));
+        eprintln!(
+            "gnome-software load {:?}",
+            load_named_icon("gnome-software").map(|i| i.size())
+        );
+        eprintln!(
+            "linux icon {:?}",
+            linux_icon("gnome-software", "/usr/bin/gnome-software").map(|i| i.size())
+        );
+        eprintln!(
+            "buildbot icon {:?}",
+            linux_icon(
+                "buildbot-worker",
+                "/tmp/to28-verify/final-payload/buildbot-venv/bin/buildbot-worker"
+            )
+            .map(|i| i.size())
+        );
+        eprintln!(
+            "devin icon {:?}",
+            linux_icon(
+                "devin",
+                "/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin"
+            )
+            .map(|i| i.size())
+        );
     }
 
     #[test]

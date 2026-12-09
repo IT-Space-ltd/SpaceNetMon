@@ -21,27 +21,41 @@ pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
                 continue;
             }
             if let Some((kind, value)) = classify_indicator(&candidate)
-                && !output.iter().any(|existing| existing == &(kind.clone(), value.clone())) {
-                    output.push((kind, value));
-                }
+                && !output
+                    .iter()
+                    .any(|existing| existing == &(kind.clone(), value.clone()))
+            {
+                output.push((kind, value));
+            }
         }
     }
     output
 }
 
-
 fn normalize_indicator_candidate(value: &str) -> String {
-    let mut value = value.trim().trim_end_matches('.').trim_start_matches("*.").to_string();
-    if let Some(rest) = value.strip_prefix("http://").or_else(|| value.strip_prefix("https://")) {
+    let mut value = value
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches("*.")
+        .to_string();
+    if let Some(rest) = value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"))
+    {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
         let without_user = authority.rsplit('@').next().unwrap_or_default();
         value = without_user.to_string();
     }
     if let Some((host, _port)) = value.rsplit_once(':')
-        && !host.contains(':') && host.parse::<std::net::IpAddr>().is_err() && host.contains('.') {
-            value = host.to_string();
-        }
-    value.trim_matches(|c| c == '"' || c == '\'' || c == '%').to_lowercase()
+        && !host.contains(':')
+        && host.parse::<std::net::IpAddr>().is_err()
+        && host.contains('.')
+    {
+        value = host.to_string();
+    }
+    value
+        .trim_matches(|c| c == '"' || c == '\'' || c == '%')
+        .to_lowercase()
 }
 
 fn classify_indicator(value: &str) -> Option<(String, String)> {
@@ -53,7 +67,14 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
         return Some(("ip".into(), ip.to_string()));
     }
     if let Some((host, port)) = parse_ip_port(&lower) {
-        return Some(("ipport".into(), if host.is_ipv6() { format!("[{host}]:{port}") } else { format!("{host}:{port}") }));
+        return Some((
+            "ipport".into(),
+            if host.is_ipv6() {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            },
+        ));
     }
     let valid_domain = lower
         .chars()
@@ -68,22 +89,34 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
 fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
     if let Some(rest) = value.strip_prefix('[') {
         let (host, port) = rest.split_once("]:")?;
-        return host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)));
+        return host
+            .parse::<IpAddr>()
+            .ok()
+            .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)));
     }
     let (host, port) = value.rsplit_once(':')?;
     if host.contains(':') {
         return None;
     }
-    host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
+    host.parse::<IpAddr>()
+        .ok()
+        .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
 }
 
-pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry]) -> Option<&'a BlacklistEntry> {
+pub fn blacklist_match_entry<'a>(
+    conn: &Connection,
+    entries: &'a [BlacklistEntry],
+) -> Option<&'a BlacklistEntry> {
     let host = normalize_domain(&conn.remote_host);
     let ip = conn.remote_ip.parse::<IpAddr>().ok();
     for entry in entries.iter().filter(|entry| entry.enabled) {
         let matched = match entry.kind.as_str() {
             "domain" => {
-                let indicator = entry.value.trim().trim_end_matches('.').trim_start_matches("*.");
+                let indicator = entry
+                    .value
+                    .trim()
+                    .trim_end_matches('.')
+                    .trim_start_matches("*.");
                 !host.is_empty()
                     && (host == indicator
                         || (host.len() > indicator.len()
@@ -118,11 +151,16 @@ pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry
 }
 
 pub fn blacklist_match(conn: &Connection, entries: &[BlacklistEntry]) -> Option<String> {
-    blacklist_match_entry(conn, entries).map(|entry| format!("{} {} ({})", entry.kind, entry.value, entry.source))
+    blacklist_match_entry(conn, entries)
+        .map(|entry| format!("{} {} ({})", entry.kind, entry.value, entry.source))
 }
 
 fn normalize_domain(value: &str) -> String {
-    value.trim().trim_end_matches('.').trim_start_matches("*.").to_lowercase()
+    value
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches("*.")
+        .to_lowercase()
 }
 
 #[cfg(test)]
@@ -131,7 +169,9 @@ mod tests {
 
     #[test]
     fn parses_common_blocklist_forms() {
-        let parsed = parse_indicators("# comment\n0.0.0.0 ads.example\n1.2.3.4\n192.0.2.0/24\n[2001:db8::1]:443\nexample.org\n");
+        let parsed = parse_indicators(
+            "# comment\n0.0.0.0 ads.example\n1.2.3.4\n192.0.2.0/24\n[2001:db8::1]:443\nexample.org\n",
+        );
         assert!(parsed.contains(&("domain".into(), "ads.example".into())));
         assert!(parsed.contains(&("ip".into(), "1.2.3.4".into())));
         assert!(parsed.contains(&("cidr".into(), "192.0.2.0/24".into())));

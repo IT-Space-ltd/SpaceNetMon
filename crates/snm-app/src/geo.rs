@@ -1,6 +1,6 @@
 use crate::db::db_path;
 use flate2::read::GzDecoder;
-use maxminddb::{geoip2, Reader};
+use maxminddb::{Reader, geoip2};
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -21,8 +21,18 @@ impl GeoResolver {
     pub fn load_default() -> Self {
         let dir = geo_dir();
         Self {
-            country: open_first(&dir, &["dbip-country-lite.mmdb", "GeoLite2-Country.mmdb", "country.mmdb"]),
-            asn: open_first(&dir, &["dbip-asn-lite.mmdb", "GeoLite2-ASN.mmdb", "asn.mmdb"]),
+            country: open_first(
+                &dir,
+                &[
+                    "dbip-country-lite.mmdb",
+                    "GeoLite2-Country.mmdb",
+                    "country.mmdb",
+                ],
+            ),
+            asn: open_first(
+                &dir,
+                &["dbip-asn-lite.mmdb", "GeoLite2-ASN.mmdb", "asn.mmdb"],
+            ),
         }
     }
 
@@ -39,33 +49,44 @@ impl GeoResolver {
     }
 
     pub fn lookup(&self, ip: &str) -> GeoInfo {
-        let Ok(ip) = ip.parse::<IpAddr>() else { return GeoInfo::default() };
+        let Ok(ip) = ip.parse::<IpAddr>() else {
+            return GeoInfo::default();
+        };
         let mut info = GeoInfo::default();
         if let Some(reader) = &self.country
             && let Ok(result) = reader.lookup(ip)
-                && let Ok(Some(record)) = result.decode::<geoip2::Country>() {
-                    info.country_code = record.country.iso_code.unwrap_or_default().to_string();
-                    info.country_name = record.country.names.english.unwrap_or_default().to_string();
-                }
+            && let Ok(Some(record)) = result.decode::<geoip2::Country>()
+        {
+            info.country_code = record.country.iso_code.unwrap_or_default().to_string();
+            info.country_name = record.country.names.english.unwrap_or_default().to_string();
+        }
         if let Some(reader) = &self.asn
             && let Ok(result) = reader.lookup(ip)
-                && let Ok(Some(record)) = result.decode::<geoip2::Asn>() {
-                    let number = record.autonomous_system_number.map(|value| format!("AS{value} ")).unwrap_or_default();
-                    let org = record.autonomous_system_organization.unwrap_or_default();
-                    info.asn_org = format!("{number}{org}");
-                }
+            && let Ok(Some(record)) = result.decode::<geoip2::Asn>()
+        {
+            let number = record
+                .autonomous_system_number
+                .map(|value| format!("AS{value} "))
+                .unwrap_or_default();
+            let org = record.autonomous_system_organization.unwrap_or_default();
+            info.asn_org = format!("{number}{org}");
+        }
         info
     }
 }
 
 fn open_first(dir: &std::path::Path, names: &[&str]) -> Option<Reader<Vec<u8>>> {
-    names.iter()
+    names
+        .iter()
         .map(|name| dir.join(name))
         .find_map(|path| Reader::open_readfile(path).ok())
 }
 
 pub fn geo_dir() -> PathBuf {
-    db_path().parent().map(|path| path.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+    db_path()
+        .parent()
+        .map(|path| path.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn download_dbip_databases() -> Result<String, String> {
@@ -73,13 +94,17 @@ pub fn download_dbip_databases() -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let country = download_one("country", &dir.join("dbip-country-lite.mmdb"))?;
     let asn = download_one("asn", &dir.join("dbip-asn-lite.mmdb"))?;
-    Ok(format!("Downloaded DB-IP Lite country ({country:.1} MB) and ASN ({asn:.1} MB) databases"))
+    Ok(format!(
+        "Downloaded DB-IP Lite country ({country:.1} MB) and ASN ({asn:.1} MB) databases"
+    ))
 }
 
 fn download_one(kind: &str, destination: &PathBuf) -> Result<f64, String> {
     let mut last_error = String::new();
     for (year, month) in current_and_previous_month() {
-        let url = format!("https://download.db-ip.com/free/dbip-{kind}-lite-{year:04}-{month:02}.mmdb.gz");
+        let url = format!(
+            "https://download.db-ip.com/free/dbip-{kind}-lite-{year:04}-{month:02}.mmdb.gz"
+        );
         match download_gzip(&url, destination) {
             Ok(bytes) => return Ok(bytes as f64 / 1_048_576.0),
             Err(err) => last_error = format!("{url}: {err}"),
@@ -114,7 +139,9 @@ fn download_gzip(url: &str, destination: &PathBuf) -> Result<usize, String> {
         .read_to_end(&mut compressed)
         .map_err(|err| err.to_string())?;
     let mut plain = Vec::new();
-    GzDecoder::new(&compressed[..]).read_to_end(&mut plain).map_err(|err| err.to_string())?;
+    GzDecoder::new(&compressed[..])
+        .read_to_end(&mut plain)
+        .map_err(|err| err.to_string())?;
     if plain.len() < 100_000 {
         return Err("downloaded database is unexpectedly small".into());
     }
@@ -123,7 +150,11 @@ fn download_gzip(url: &str, destination: &PathBuf) -> Result<usize, String> {
 }
 
 pub fn import_mmdb(path: &std::path::Path) -> Result<String, String> {
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_lowercase();
     let target = if name.contains("asn") {
         "dbip-asn-lite.mmdb"
     } else if name.contains("country") {

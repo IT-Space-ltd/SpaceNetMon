@@ -47,7 +47,9 @@ pub fn start_mdns_discovery() -> SharedMdnsInventory {
 }
 
 fn mdns_worker(inventory: SharedMdnsInventory) {
-    let Ok(daemon) = ServiceDaemon::new() else { return };
+    let Ok(daemon) = ServiceDaemon::new() else {
+        return;
+    };
     let mut receivers = Vec::new();
     for service_type in SERVICE_TYPES {
         if let Ok(receiver) = daemon.browse(service_type) {
@@ -69,7 +71,11 @@ fn mdns_worker(inventory: SharedMdnsInventory) {
             }
         }
         prune_inventory(&inventory);
-        std::thread::sleep(if received { Duration::from_millis(80) } else { Duration::from_millis(500) });
+        std::thread::sleep(if received {
+            Duration::from_millis(80)
+        } else {
+            Duration::from_millis(500)
+        });
     }
 }
 
@@ -77,8 +83,15 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
     let name = friendly_service_name(info);
     let service = short_service_type(info.get_type());
     let now = now_unix();
-    let mut guard = inventory.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for address in info.get_addresses().iter().copied().filter(|address| is_lan_address(*address)) {
+    let mut guard = inventory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for address in info
+        .get_addresses()
+        .iter()
+        .copied()
+        .filter(|address| is_lan_address(*address))
+    {
         let entry = guard.entry(address.to_string()).or_default();
         if !name.is_empty() {
             entry.name = name.clone();
@@ -147,8 +160,13 @@ fn prune_inventory(inventory: &SharedMdnsInventory) {
 
 pub fn merge_lan_devices(devices: &mut Vec<LanDeviceInfo>, inventory: &SharedMdnsInventory) {
     prune_inventory(inventory);
-    let guard = inventory.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut seen = devices.iter().map(|device| device.ip.clone()).collect::<BTreeSet<_>>();
+    let guard = inventory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut seen = devices
+        .iter()
+        .map(|device| device.ip.clone())
+        .collect::<BTreeSet<_>>();
     for device in devices.iter_mut() {
         if let Some(mdns) = guard.get(&device.ip) {
             device.hostname = mdns_label(mdns);
@@ -168,8 +186,13 @@ pub fn merge_lan_devices(devices: &mut Vec<LanDeviceInfo>, inventory: &SharedMdn
     devices.sort_by(|left, right| left.ip.cmp(&right.ip));
 }
 
-pub fn apply_mdns_connection_names(rows: &mut HashMap<String, Connection>, inventory: &SharedMdnsInventory) {
-    let guard = inventory.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+pub fn apply_mdns_connection_names(
+    rows: &mut HashMap<String, Connection>,
+    inventory: &SharedMdnsInventory,
+) {
+    let guard = inventory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.is_empty() {
         return;
     }
@@ -177,18 +200,28 @@ pub fn apply_mdns_connection_names(rows: &mut HashMap<String, Connection>, inven
         if !conn.is_local {
             continue;
         }
-        if conn.remote_host != "-" && !conn.remote_host.is_empty() && conn.remote_host != conn.remote_ip {
+        if conn.remote_host != "-"
+            && !conn.remote_host.is_empty()
+            && conn.remote_host != conn.remote_ip
+        {
             continue;
         }
         if let Some(device) = guard.get(&conn.remote_ip)
-            && !device.name.is_empty() {
-                conn.remote_host = device.name.clone();
-            }
+            && !device.name.is_empty()
+        {
+            conn.remote_host = device.name.clone();
+        }
     }
 }
 
 fn mdns_label(device: &MdnsDevice) -> String {
-    let services = device.services.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+    let services = device
+        .services
+        .iter()
+        .take(4)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
     if device.name.is_empty() {
         services
     } else if services.is_empty() {

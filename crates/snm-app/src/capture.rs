@@ -93,7 +93,10 @@ impl PcapLibrary {
         } else {
             "Install the libpcap runtime package."
         };
-        Err(format!("packet capture library not found ({}). {hint}", errors.join("; ")))
+        Err(format!(
+            "packet capture library not found ({}). {hint}",
+            errors.join("; ")
+        ))
     }
 
     unsafe fn from_library(lib: Library) -> Result<Self, String> {
@@ -137,7 +140,8 @@ struct PcapHandle<'a> {
 
 impl<'a> PcapHandle<'a> {
     fn open(lib: &'a PcapLibrary, device: &str) -> Result<Self, String> {
-        let name = CString::new(device).map_err(|_| format!("invalid capture device name {device}"))?;
+        let name =
+            CString::new(device).map_err(|_| format!("invalid capture device name {device}"))?;
         let mut errbuf = [0 as c_char; 256];
         let ptr = unsafe { (lib.open_live)(name.as_ptr(), 2048, 0, 100, errbuf.as_mut_ptr()) };
         if ptr.is_null() {
@@ -148,7 +152,12 @@ impl<'a> PcapHandle<'a> {
             let _ = (lib.setnonblock)(ptr, 1, nonblock_err.as_mut_ptr());
         }
         let datalink = unsafe { (lib.datalink)(ptr) };
-        Ok(Self { lib, ptr, datalink, device: device.to_string() })
+        Ok(Self {
+            lib,
+            ptr,
+            datalink,
+            device: device.to_string(),
+        })
     }
 
     fn next_packet(&self) -> Result<Option<Vec<u8>>, String> {
@@ -164,14 +173,20 @@ impl<'a> PcapHandle<'a> {
                 if caplen == 0 || caplen > 16 * 1024 * 1024 {
                     return Ok(None);
                 }
-                Ok(Some(unsafe { std::slice::from_raw_parts(data, caplen) }.to_vec()))
+                Ok(Some(
+                    unsafe { std::slice::from_raw_parts(data, caplen) }.to_vec(),
+                ))
             }
             0 => Ok(None),
             -2 => Ok(None),
             _ => {
                 let message = unsafe {
                     let ptr = (self.lib.geterr)(self.ptr);
-                    if ptr.is_null() { "unknown capture error".into() } else { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
+                    if ptr.is_null() {
+                        "unknown capture error".into()
+                    } else {
+                        CStr::from_ptr(ptr).to_string_lossy().into_owned()
+                    }
                 };
                 Err(format!("{}: {message}", self.device))
             }
@@ -258,7 +273,9 @@ pub fn new_shared_state() -> SharedCaptureState {
 }
 
 fn lock_state(state: &SharedCaptureState) -> std::sync::MutexGuard<'_, CaptureState> {
-    state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn set_status(state: &SharedCaptureState, status: impl Into<String>) {
@@ -277,19 +294,31 @@ pub fn update_socket_map(state: &SharedCaptureState, rows: &HashMap<String, Conn
         if conn.local_port == 0 {
             continue;
         }
-        let identity = SocketIdentity { key: conn.key.clone(), app: conn.app.clone() };
+        let identity = SocketIdentity {
+            key: conn.key.clone(),
+            app: conn.app.clone(),
+        };
         let local_entry = local.entry((proto, conn.local_port)).or_default();
         if !local_entry.iter().any(|item| item.key == identity.key) {
             local_entry.push(identity.clone());
         }
-        let (Ok(local_ip), Ok(remote_ip)) = (conn.local_ip.parse::<IpAddr>(), conn.remote_ip.parse::<IpAddr>()) else {
+        let (Ok(local_ip), Ok(remote_ip)) = (
+            conn.local_ip.parse::<IpAddr>(),
+            conn.remote_ip.parse::<IpAddr>(),
+        ) else {
             continue;
         };
         if conn.remote_port == 0 || local_ip.is_unspecified() {
             continue;
         }
         exact.insert(
-            FlowKey { proto, local_ip, local_port: conn.local_port, remote_ip, remote_port: conn.remote_port },
+            FlowKey {
+                proto,
+                local_ip,
+                local_port: conn.local_port,
+                remote_ip,
+                remote_port: conn.remote_port,
+            },
             identity,
         );
     }
@@ -307,9 +336,15 @@ pub fn start_capture_worker(control: Arc<crate::ControlState>, state: SharedCapt
 
 fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
     loop {
-        if !control.capture_enabled.load(std::sync::atomic::Ordering::Relaxed) {
+        if !control
+            .capture_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
             lock_state(&state).privileged_prompt_blocked = false;
-            set_status(&state, "Capture disabled in Settings — socket-table monitoring remains active");
+            set_status(
+                &state,
+                "Capture disabled in Settings — socket-table monitoring remains active",
+            );
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
@@ -324,16 +359,29 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         if lock_state(&state).library_version.is_empty() {
             lock_state(&state).library_version = library.version();
         }
-        let selection = control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let selection = control
+            .interface
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         if selection == "<none>" {
-            set_status(&state, "Capture disabled because no interfaces are selected");
+            set_status(
+                &state,
+                "Capture disabled because no interfaces are selected",
+            );
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
 
         let devices = select_devices(&library, &selection);
         if devices.is_empty() {
-            set_status(&state, format!("Capture waiting — no capture device matches '{}'", selection.replace('\n', ", ")));
+            set_status(
+                &state,
+                format!(
+                    "Capture waiting — no capture device matches '{}'",
+                    selection.replace('\n', ", ")
+                ),
+            );
             std::thread::sleep(Duration::from_secs(3));
             continue;
         }
@@ -349,11 +397,21 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         if handles.is_empty() {
             let detail = errors.into_iter().take(2).collect::<Vec<_>>().join("; ");
             if is_permission_error(&detail) && !lock_state(&state).privileged_prompt_blocked {
-                match run_privileged_capture(Arc::clone(&control), Arc::clone(&state), &selection, &devices) {
+                match run_privileged_capture(
+                    Arc::clone(&control),
+                    Arc::clone(&state),
+                    &selection,
+                    &devices,
+                ) {
                     Ok(()) => continue,
                     Err(error) => {
                         lock_state(&state).privileged_prompt_blocked = true;
-                        set_status(&state, format!("Capture permission not granted — {error}. Turn capture off and on to try again."));
+                        set_status(
+                            &state,
+                            format!(
+                                "Capture permission not granted — {error}. Turn capture off and on to try again."
+                            ),
+                        );
                         std::thread::sleep(Duration::from_secs(2));
                         continue;
                     }
@@ -364,7 +422,10 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             } else {
                 "The operating system did not allow packet capture."
             };
-            set_status(&state, format!("Capture permission unavailable — {detail}. {guidance}"));
+            set_status(
+                &state,
+                format!("Capture permission unavailable — {detail}. {guidance}"),
+            );
             std::thread::sleep(Duration::from_secs(5));
             continue;
         }
@@ -375,8 +436,15 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             guard.status = format!("Capture active on {}", guard.devices.join(", "));
         }
 
-        while control.capture_enabled.load(std::sync::atomic::Ordering::Relaxed)
-            && control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() == selection
+        while control
+            .capture_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && control
+                .interface
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+                == selection
         {
             let mut reopen = false;
             for handle in &handles {
@@ -408,7 +476,6 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
     }
 }
 
-
 fn is_permission_error(detail: &str) -> bool {
     let lower = detail.to_lowercase();
     lower.contains("permission")
@@ -430,17 +497,31 @@ fn encode_helper_devices(devices: &[String]) -> String {
 }
 
 fn decode_helper_devices(encoded: &str) -> Result<Vec<String>, String> {
-    if !encoded.len().is_multiple_of(2) || !encoded.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()) {
+    if !encoded.len().is_multiple_of(2)
+        || !encoded
+            .as_bytes()
+            .iter()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
         return Err("invalid privileged-helper device encoding".into());
     }
     let mut bytes = Vec::with_capacity(encoded.len() / 2);
     for pair in encoded.as_bytes().chunks(2) {
-        let high = (pair[0] as char).to_digit(16).ok_or_else(|| "invalid helper encoding".to_string())?;
-        let low = (pair[1] as char).to_digit(16).ok_or_else(|| "invalid helper encoding".to_string())?;
+        let high = (pair[0] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper encoding".to_string())?;
+        let low = (pair[1] as char)
+            .to_digit(16)
+            .ok_or_else(|| "invalid helper encoding".to_string())?;
         bytes.push(((high << 4) | low) as u8);
     }
     let text = String::from_utf8(bytes).map_err(|_| "invalid helper device text".to_string())?;
-    let devices = text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let devices = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
     if devices.is_empty() {
         Err("no capture devices supplied to privileged helper".into())
     } else {
@@ -472,12 +553,19 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
         }
     }
     if handles.is_empty() {
-        return Err(format!("privileged capture helper could not open {}: {}", devices.join(", "), errors.join("; ")));
+        return Err(format!(
+            "privileged capture helper could not open {}: {}",
+            devices.join(", "),
+            errors.join("; ")
+        ));
     }
-    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port))
-        .map_err(|error| format!("privileged capture helper could not connect to the monitor: {error}"))?;
+    let mut stream = TcpStream::connect((IpAddr::from([127, 0, 0, 1]), port)).map_err(|error| {
+        format!("privileged capture helper could not connect to the monitor: {error}")
+    })?;
     stream.set_nodelay(true).ok();
-    let mut last_heartbeat = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or_else(Instant::now);
+    let mut last_heartbeat = Instant::now()
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or_else(Instant::now);
     loop {
         for handle in &handles {
             for _ in 0..64 {
@@ -486,9 +574,14 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
                         // The privileged helper relays packets over loopback. Exclude that
                         // relay connection itself so capturing "all interfaces" cannot
                         // recursively amplify its own traffic.
-                        let is_relay_packet = parse_packet(&packet, handle.datalink)
-                            .is_some_and(|parsed| parsed.proto == 6 && (parsed.sport == port || parsed.dport == port));
-                        if !is_relay_packet && write_helper_frame(&mut stream, handle.datalink as u32, &packet).is_err() {
+                        let is_relay_packet =
+                            parse_packet(&packet, handle.datalink).is_some_and(|parsed| {
+                                parsed.proto == 6 && (parsed.sport == port || parsed.dport == port)
+                            });
+                        if !is_relay_packet
+                            && write_helper_frame(&mut stream, handle.datalink as u32, &packet)
+                                .is_err()
+                        {
                             return Ok(());
                         }
                     }
@@ -518,7 +611,8 @@ fn powershell_quote(value: &str) -> String {
 }
 
 fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Child>, String> {
-    let exe = std::env::current_exe().map_err(|error| format!("could not locate the running executable: {error}"))?;
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("could not locate the running executable: {error}"))?;
     let exe_text = exe.to_string_lossy().to_string();
 
     #[cfg(target_os = "linux")]
@@ -532,7 +626,11 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|error| format!("could not start the operating-system permission prompt with pkexec: {error}"))?;
+            .map_err(|error| {
+                format!(
+                    "could not start the operating-system permission prompt with pkexec: {error}"
+                )
+            })?;
         return Ok(Some(child));
     }
 
@@ -551,15 +649,29 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| format!("could not start the Windows UAC prompt: {error}"))?;
-        let status = child.wait().map_err(|error| format!("could not finish the Windows UAC request: {error}"))?;
-        return if status.success() { Ok(None) } else { Err("the Windows UAC prompt was cancelled or could not start the helper".into()) };
+        let status = child
+            .wait()
+            .map_err(|error| format!("could not finish the Windows UAC request: {error}"))?;
+        return if status.success() {
+            Ok(None)
+        } else {
+            Err("the Windows UAC prompt was cancelled or could not start the helper".into())
+        };
     }
 
     #[cfg(target_os = "macos")]
     {
-        let shell_command = format!("{} --capture-helper {} {}", shell_quote(&exe_text), port, encoded_devices);
+        let shell_command = format!(
+            "{} --capture-helper {} {}",
+            shell_quote(&exe_text),
+            port,
+            encoded_devices
+        );
         let escaped = shell_command.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("do shell script \"{}\" with administrator privileges", escaped);
+        let script = format!(
+            "do shell script \"{}\" with administrator privileges",
+            escaped
+        );
         let child = Command::new("osascript")
             .arg("-e")
             .arg(script)
@@ -575,7 +687,11 @@ fn spawn_privileged_helper(port: u16, encoded_devices: &str) -> Result<Option<Ch
     Err("in-app capture elevation is not implemented for this operating system".into())
 }
 
-fn privileged_helper_reader(mut stream: TcpStream, state: SharedCaptureState, finished: Arc<AtomicBool>) {
+fn privileged_helper_reader(
+    mut stream: TcpStream,
+    state: SharedCaptureState,
+    finished: Arc<AtomicBool>,
+) {
     loop {
         let mut header = [0u8; 8];
         if stream.read_exact(&mut header).is_err() {
@@ -598,14 +714,27 @@ fn privileged_helper_reader(mut stream: TcpStream, state: SharedCaptureState, fi
     finished.store(true, Ordering::Relaxed);
 }
 
-fn run_privileged_capture(control: Arc<crate::ControlState>, state: SharedCaptureState, selection: &str, devices: &[String]) -> Result<(), String> {
+fn run_privileged_capture(
+    control: Arc<crate::ControlState>,
+    state: SharedCaptureState,
+    selection: &str,
+    devices: &[String],
+) -> Result<(), String> {
     let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0))
         .map_err(|error| format!("could not open the local privileged-helper channel: {error}"))?;
-    let port = listener.local_addr().map_err(|error| error.to_string())?.port();
-    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
     let encoded = encode_helper_devices(devices);
     let mut child = spawn_privileged_helper(port, &encoded)?;
-    set_status(&state, "Waiting for the operating-system capture-permission prompt…");
+    set_status(
+        &state,
+        "Waiting for the operating-system capture-permission prompt…",
+    );
 
     let started = Instant::now();
     let stream = loop {
@@ -647,10 +776,21 @@ fn run_privileged_capture(control: Arc<crate::ControlState>, state: SharedCaptur
             move || privileged_helper_reader(stream, state, finished)
         })
         .map_err(|error| format!("could not start privileged-capture reader: {error}"))?;
-    set_status(&state, format!("Capture active through the operating-system privileged helper on {}", devices.join(", ")));
+    set_status(
+        &state,
+        format!(
+            "Capture active through the operating-system privileged helper on {}",
+            devices.join(", ")
+        ),
+    );
 
     while control.capture_enabled.load(Ordering::Relaxed)
-        && control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() == selection
+        && control
+            .interface
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            == selection
         && !finished.load(Ordering::Relaxed)
     {
         if let Some(child_process) = child.as_mut()
@@ -672,7 +812,12 @@ fn run_privileged_capture(control: Arc<crate::ControlState>, state: SharedCaptur
         std::thread::sleep(Duration::from_millis(30));
     }
     if !control.capture_enabled.load(Ordering::Relaxed)
-        || control.interface.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() != selection
+        || control
+            .interface
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+            != selection
     {
         Ok(())
     } else {
@@ -713,7 +858,11 @@ fn select_devices(library: &PcapLibrary, selection: &str) -> Vec<String> {
         if let Some(device) = available.iter().find(|device| {
             device.name.eq_ignore_ascii_case(want)
                 || device.description.eq_ignore_ascii_case(want)
-                || (!want.is_empty() && device.description.to_lowercase().contains(&want.to_lowercase()))
+                || (!want.is_empty()
+                    && device
+                        .description
+                        .to_lowercase()
+                        .contains(&want.to_lowercase()))
         }) {
             if !selected.contains(&device.name) {
                 selected.push(device.name.clone());
@@ -743,10 +892,24 @@ fn enumerate_devices(library: &PcapLibrary) -> Vec<CaptureDevice> {
     while !current.is_null() {
         unsafe {
             let item = &*current;
-            let name = if item.name.is_null() { String::new() } else { CStr::from_ptr(item.name).to_string_lossy().into_owned() };
-            let description = if item.description.is_null() { String::new() } else { CStr::from_ptr(item.description).to_string_lossy().into_owned() };
+            let name = if item.name.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(item.name).to_string_lossy().into_owned()
+            };
+            let description = if item.description.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(item.description)
+                    .to_string_lossy()
+                    .into_owned()
+            };
             if !name.is_empty() {
-                devices.push(CaptureDevice { name, description, loopback: item.flags & PCAP_IF_LOOPBACK != 0 });
+                devices.push(CaptureDevice {
+                    name,
+                    description,
+                    loopback: item.flags & PCAP_IF_LOOPBACK != 0,
+                });
             }
             current = item.next;
         }
@@ -775,9 +938,18 @@ fn process_packets(state: &SharedCaptureState, packets: &[(Vec<u8>, c_int)]) {
 }
 
 fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_int) {
-    let Some(parsed) = parse_packet(packet, datalink) else { return };
-    let payload_end = parsed.payload_offset.saturating_add(parsed.payload_len).min(packet.len());
-    let payload = if parsed.payload_offset < payload_end { &packet[parsed.payload_offset..payload_end] } else { &[] };
+    let Some(parsed) = parse_packet(packet, datalink) else {
+        return;
+    };
+    let payload_end = parsed
+        .payload_offset
+        .saturating_add(parsed.payload_len)
+        .min(packet.len());
+    let payload = if parsed.payload_offset < payload_end {
+        &packet[parsed.payload_offset..payload_end]
+    } else {
+        &[]
+    };
     let now = now_unix();
     let dns_answers = if parsed.proto == 17 && payload.len() >= 12 && payload.len() <= 1500 {
         parse_dns_answers(payload, false)
@@ -792,14 +964,21 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
         guard.matched_packets = guard.matched_packets.saturating_add(1);
         if !incoming && parsed.proto == 6 {
             if let Some(sni) = parse_tls_client_hello_sni(payload) {
-                guard.conn_metadata.entry(identity.key.clone()).or_default().tls_sni = sni;
+                guard
+                    .conn_metadata
+                    .entry(identity.key.clone())
+                    .or_default()
+                    .tls_sni = sni;
             }
             if let Some(observed) = parse_http_request_metadata(payload) {
                 if matches!(parsed.dport, 443 | 853 | 8443) {
                     push_anomaly(
                         guard,
                         format!("http-on-tls-port:{}:{}", identity.key, parsed.dport),
-                        format!("{} sent plaintext HTTP to TLS-associated port {} ({}:{})", identity.app, parsed.dport, parsed.dst, parsed.dport),
+                        format!(
+                            "{} sent plaintext HTTP to TLS-associated port {} ({}:{})",
+                            identity.app, parsed.dport, parsed.dst, parsed.dport
+                        ),
                     );
                 }
                 let metadata = guard.conn_metadata.entry(identity.key.clone()).or_default();
@@ -809,11 +988,16 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                 if !observed.user_agent.is_empty() {
                     metadata.user_agent = observed.user_agent;
                 }
-            } else if looks_like_tls_client_hello(payload) && matches!(parsed.dport, 80 | 8000 | 8080 | 8081) {
+            } else if looks_like_tls_client_hello(payload)
+                && matches!(parsed.dport, 80 | 8000 | 8080 | 8081)
+            {
                 push_anomaly(
                     guard,
                     format!("tls-on-http-port:{}:{}", identity.key, parsed.dport),
-                    format!("{} sent TLS to HTTP-associated port {} ({}:{})", identity.app, parsed.dport, parsed.dst, parsed.dport),
+                    format!(
+                        "{} sent TLS to HTTP-associated port {} ({}:{})",
+                        identity.app, parsed.dport, parsed.dst, parsed.dport
+                    ),
                 );
             }
         }
@@ -834,7 +1018,12 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
             }
         }
         let minute = now / 60;
-        let minute_entry = guard.conn_minute_activity.entry(identity.key).or_default().entry(minute).or_default();
+        let minute_entry = guard
+            .conn_minute_activity
+            .entry(identity.key)
+            .or_default()
+            .entry(minute)
+            .or_default();
         if incoming {
             minute_entry.rx = minute_entry.rx.saturating_add(parsed.ip_len as u64);
         } else {
@@ -851,14 +1040,28 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
     let dns_answer_count = dns_answers.len();
     for (name, ip, ttl) in dns_answers {
         let ttl = ttl.clamp(30, 86_400) as u64;
-        guard.passive_dns.insert(ip, PassiveDnsEntry { name, expires_at: now.saturating_add(ttl) });
+        guard.passive_dns.insert(
+            ip,
+            PassiveDnsEntry {
+                name,
+                expires_at: now.saturating_add(ttl),
+            },
+        );
         guard.dns_answers = guard.dns_answers.saturating_add(1);
     }
     if dns_answer_count > 0 && parsed.sport != 53 && parsed.dport != 53 {
         push_anomaly(
             guard,
-            format!("dns-nonstandard-port:{}:{}:{}", parsed.src, parsed.dst, parsed.sport.min(parsed.dport)),
-            format!("DNS wire-format response observed on non-standard port {} ↔ {}:{}", parsed.src, parsed.dst, parsed.dport),
+            format!(
+                "dns-nonstandard-port:{}:{}:{}",
+                parsed.src,
+                parsed.dst,
+                parsed.sport.min(parsed.dport)
+            ),
+            format!(
+                "DNS wire-format response observed on non-standard port {} ↔ {}:{}",
+                parsed.src, parsed.dst, parsed.dport
+            ),
         );
     }
     if guard.passive_dns.len() > 4096 {
@@ -890,7 +1093,10 @@ fn match_socket(state: &CaptureState, packet: &ParsedPacket) -> Option<(SocketId
 
     let source_candidates = state.sockets_local.get(&(packet.proto, packet.sport));
     let dest_candidates = state.sockets_local.get(&(packet.proto, packet.dport));
-    match (single_candidate(source_candidates), single_candidate(dest_candidates)) {
+    match (
+        single_candidate(source_candidates),
+        single_candidate(dest_candidates),
+    ) {
         (Some(local), None) => Some((local, false)),
         (None, Some(local)) => Some((local, true)),
         _ => None,
@@ -931,7 +1137,11 @@ fn network_offset(data: &[u8], datalink: c_int) -> Option<usize> {
                 ether_type = u16::from_be_bytes([*data.get(offset + 2)?, *data.get(offset + 3)?]);
                 offset += 4;
             }
-            if matches!(ether_type, 0x0800 | 0x86dd) { Some(offset) } else { None }
+            if matches!(ether_type, 0x0800 | 0x86dd) {
+                Some(offset)
+            } else {
+                None
+            }
         }
         DLT_LINUX_SLL => {
             if data.len() < 16 {
@@ -977,10 +1187,28 @@ fn parse_ipv4(data: &[u8], offset: usize) -> Option<ParsedPacket> {
     if !matches!(proto, 6 | 17) {
         return None;
     }
-    let src = IpAddr::from([*data.get(offset + 12)?, *data.get(offset + 13)?, *data.get(offset + 14)?, *data.get(offset + 15)?]);
-    let dst = IpAddr::from([*data.get(offset + 16)?, *data.get(offset + 17)?, *data.get(offset + 18)?, *data.get(offset + 19)?]);
+    let src = IpAddr::from([
+        *data.get(offset + 12)?,
+        *data.get(offset + 13)?,
+        *data.get(offset + 14)?,
+        *data.get(offset + 15)?,
+    ]);
+    let dst = IpAddr::from([
+        *data.get(offset + 16)?,
+        *data.get(offset + 17)?,
+        *data.get(offset + 18)?,
+        *data.get(offset + 19)?,
+    ]);
     let transport = offset + ihl;
-    parse_transport(data, transport, proto, src, dst, total_len, offset + total_len as usize)
+    parse_transport(
+        data,
+        transport,
+        proto,
+        src,
+        dst,
+        total_len,
+        offset + total_len as usize,
+    )
 }
 
 fn parse_ipv6(data: &[u8], offset: usize) -> Option<ParsedPacket> {
@@ -1008,7 +1236,8 @@ fn parse_ipv6(data: &[u8], offset: usize) -> Option<ParsedPacket> {
                 if data.len() < transport + 8 || transport + 8 > end {
                     return None;
                 }
-                let fragment = u16::from_be_bytes([*data.get(transport + 2)?, *data.get(transport + 3)?]);
+                let fragment =
+                    u16::from_be_bytes([*data.get(transport + 2)?, *data.get(transport + 3)?]);
                 if fragment & 0xfff8 != 0 {
                     return None;
                 }
@@ -1044,7 +1273,15 @@ fn parse_ipv6(data: &[u8], offset: usize) -> Option<ParsedPacket> {
     )
 }
 
-fn parse_transport(data: &[u8], transport: usize, proto: u8, src: IpAddr, dst: IpAddr, ip_len: u32, ip_end: usize) -> Option<ParsedPacket> {
+fn parse_transport(
+    data: &[u8],
+    transport: usize,
+    proto: u8,
+    src: IpAddr,
+    dst: IpAddr,
+    ip_len: u32,
+    ip_end: usize,
+) -> Option<ParsedPacket> {
     if data.len() < transport + 4 || transport + 4 > ip_end {
         return None;
     }
@@ -1063,7 +1300,16 @@ fn parse_transport(data: &[u8], transport: usize, proto: u8, src: IpAddr, dst: I
     }
     let payload_offset = transport.checked_add(header_len)?;
     let payload_len = ip_end.saturating_sub(payload_offset);
-    Some(ParsedPacket { proto, src, dst, sport, dport, ip_len, payload_offset, payload_len })
+    Some(ParsedPacket {
+        proto,
+        src,
+        dst,
+        sport,
+        dport,
+        ip_len,
+        payload_offset,
+        payload_len,
+    })
 }
 
 fn parse_dns_answers(payload: &[u8], tcp: bool) -> Vec<(String, IpAddr, u32)> {
@@ -1085,7 +1331,9 @@ fn parse_dns_answers(payload: &[u8], tcp: bool) -> Vec<(String, IpAddr, u32)> {
     let answers = u16::from_be_bytes([data[6], data[7]]) as usize;
     let mut pos = 12usize;
     for _ in 0..questions.min(64) {
-        let Some((_, end)) = read_dns_name(data, pos) else { return Vec::new() };
+        let Some((_, end)) = read_dns_name(data, pos) else {
+            return Vec::new();
+        };
         pos = end.saturating_add(4);
         if pos > data.len() {
             return Vec::new();
@@ -1094,7 +1342,9 @@ fn parse_dns_answers(payload: &[u8], tcp: bool) -> Vec<(String, IpAddr, u32)> {
 
     let mut results = Vec::new();
     for _ in 0..answers.min(128) {
-        let Some((owner, end)) = read_dns_name(data, pos) else { break };
+        let Some((owner, end)) = read_dns_name(data, pos) else {
+            break;
+        };
         pos = end;
         if pos + 10 > data.len() {
             break;
@@ -1186,9 +1436,12 @@ fn parse_tls_client_hello_sni(payload: &[u8]) -> Option<String> {
     if payload.len() < 5 + record_len || record_len < 4 {
         return None;
     }
-    let handshake_len = ((payload[6] as usize) << 16) | ((payload[7] as usize) << 8) | payload[8] as usize;
+    let handshake_len =
+        ((payload[6] as usize) << 16) | ((payload[7] as usize) << 8) | payload[8] as usize;
     let body_start = 9usize;
-    let body_end = (body_start + handshake_len).min(5 + record_len).min(payload.len());
+    let body_end = (body_start + handshake_len)
+        .min(5 + record_len)
+        .min(payload.len());
     let data = payload.get(body_start..body_end)?;
     let mut pos = 34usize; // client version + random
     let session_len = *data.get(pos)? as usize;
@@ -1222,10 +1475,15 @@ fn parse_tls_client_hello_sni(payload: &[u8]) -> Option<String> {
                     break;
                 }
                 if name_type == 0 {
-                    let name = std::str::from_utf8(&data[cursor..cursor + name_len]).ok()?.trim_end_matches('.').to_lowercase();
+                    let name = std::str::from_utf8(&data[cursor..cursor + name_len])
+                        .ok()?
+                        .trim_end_matches('.')
+                        .to_lowercase();
                     if !name.is_empty()
                         && name.len() <= 253
-                        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+                        && name.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+                        })
                     {
                         return Some(name);
                     }
@@ -1263,7 +1521,9 @@ pub fn drain_anomalies(state: &SharedCaptureState) -> Vec<String> {
 }
 
 fn parse_http_request_metadata(payload: &[u8]) -> Option<FlowMetadata> {
-    const METHODS: &[&str] = &["GET ", "POST ", "PUT ", "DELETE ", "HEAD ", "OPTIONS ", "PATCH ", "CONNECT "];
+    const METHODS: &[&str] = &[
+        "GET ", "POST ", "PUT ", "DELETE ", "HEAD ", "OPTIONS ", "PATCH ", "CONNECT ",
+    ];
     let text = std::str::from_utf8(payload).ok()?;
     if !METHODS.iter().any(|method| text.starts_with(method)) {
         return None;
@@ -1291,8 +1551,14 @@ pub fn apply_capture_hostnames(rows: &mut HashMap<String, Connection>, state: &S
         return;
     }
     for conn in rows.values_mut() {
-        let Some(metadata) = guard.conn_metadata.get(&conn.key) else { continue };
-        let observed = if !metadata.tls_sni.is_empty() { &metadata.tls_sni } else { &metadata.http_host };
+        let Some(metadata) = guard.conn_metadata.get(&conn.key) else {
+            continue;
+        };
+        let observed = if !metadata.tls_sni.is_empty() {
+            &metadata.tls_sni
+        } else {
+            &metadata.http_host
+        };
         if !observed.is_empty() {
             conn.remote_host = observed.clone();
         }
@@ -1306,11 +1572,14 @@ pub fn apply_passive_dns_names(rows: &mut HashMap<String, Connection>, state: &S
         return;
     }
     for conn in rows.values_mut() {
-        let Ok(ip) = conn.remote_ip.parse::<IpAddr>() else { continue };
+        let Ok(ip) = conn.remote_ip.parse::<IpAddr>() else {
+            continue;
+        };
         if let Some(entry) = guard.passive_dns.get(&ip)
-            && entry.expires_at > now {
-                conn.remote_host = entry.name.clone();
-            }
+            && entry.expires_at > now
+        {
+            conn.remote_host = entry.name.clone();
+        }
     }
 }
 
@@ -1347,7 +1616,9 @@ mod tests {
     fn parses_compressed_dns_answer() {
         let mut dns = Vec::new();
         dns.extend_from_slice(&[0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
-        dns.extend_from_slice(&[7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0]);
+        dns.extend_from_slice(&[
+            7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0,
+        ]);
         dns.extend_from_slice(&[0, 1, 0, 1]);
         dns.extend_from_slice(&[0xc0, 0x0c]);
         dns.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
@@ -1359,11 +1630,13 @@ mod tests {
 
     #[test]
     fn parses_http_host_and_user_agent() {
-        let metadata = parse_http_request_metadata(b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: SpaceNetTest/1.0\r\n\r\n").expect("metadata");
+        let metadata = parse_http_request_metadata(
+            b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: SpaceNetTest/1.0\r\n\r\n",
+        )
+        .expect("metadata");
         assert_eq!(metadata.http_host, "example.com");
         assert_eq!(metadata.user_agent, "SpaceNetTest/1.0");
     }
-
 
     #[test]
     fn parses_tls_client_hello_sni() {
@@ -1393,28 +1666,48 @@ mod tests {
         let mut hello = vec![0x16, 0x03, 0x01];
         hello.extend_from_slice(&(record_len as u16).to_be_bytes());
         hello.push(0x01);
-        hello.extend_from_slice(&[(handshake_len >> 16) as u8, (handshake_len >> 8) as u8, handshake_len as u8]);
+        hello.extend_from_slice(&[
+            (handshake_len >> 16) as u8,
+            (handshake_len >> 8) as u8,
+            handshake_len as u8,
+        ]);
         hello.extend_from_slice(&body);
-        assert_eq!(parse_tls_client_hello_sni(&hello).as_deref(), Some("example.com"));
+        assert_eq!(
+            parse_tls_client_hello_sni(&hello).as_deref(),
+            Some("example.com")
+        );
     }
 
     #[test]
     fn detects_tls_client_hello_prefix() {
-        assert!(looks_like_tls_client_hello(&[0x16, 0x03, 0x01, 0x01, 0x00, 0x01]));
+        assert!(looks_like_tls_client_hello(&[
+            0x16, 0x03, 0x01, 0x01, 0x00, 0x01
+        ]));
         assert!(!looks_like_tls_client_hello(b"GET / HTTP/1.1"));
     }
 
     #[test]
     fn helper_device_encoding_round_trips() {
-        let devices = vec!["any".to_string(), "Intel Wi-Fi".to_string(), "lo".to_string()];
+        let devices = vec![
+            "any".to_string(),
+            "Intel Wi-Fi".to_string(),
+            "lo".to_string(),
+        ];
         let encoded = encode_helper_devices(&devices);
-        assert!(encoded.as_bytes().iter().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(
+            encoded
+                .as_bytes()
+                .iter()
+                .all(|byte| byte.is_ascii_hexdigit())
+        );
         assert_eq!(decode_helper_devices(&encoded).expect("decodes"), devices);
     }
 
     #[test]
     fn capture_permission_errors_are_detected() {
-        assert!(is_permission_error("any: You don't have permission to capture on that device"));
+        assert!(is_permission_error(
+            "any: You don't have permission to capture on that device"
+        ));
         assert!(is_permission_error("Operation not permitted"));
         assert!(!is_permission_error("libpcap library not found"));
     }

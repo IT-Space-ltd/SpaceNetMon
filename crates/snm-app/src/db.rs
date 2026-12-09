@@ -1,5 +1,8 @@
-use crate::models::{BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic, StoredTrafficSample};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::models::{
+    BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic,
+    StoredTrafficSample,
+};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,7 +93,10 @@ pub struct Db {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 impl Db {
@@ -104,9 +110,17 @@ impl Db {
         conn.pragma_update(None, "cache_size", -512)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        let _ = conn.execute("ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0", []);
-        Ok(Self { conn: Mutex::new(conn) })
+        let _ = conn.execute(
+            "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0",
+            [],
+        );
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -115,7 +129,11 @@ impl Db {
 
     pub fn get_setting(&self, key: &str, default: &str) -> String {
         self.lock()
-            .query_row("SELECT value FROM settings WHERE key=?1", params![key], |r| r.get(0))
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                params![key],
+                |r| r.get(0),
+            )
             .optional()
             .ok()
             .flatten()
@@ -123,12 +141,19 @@ impl Db {
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {
-        let _ = self.lock().execute("INSERT OR REPLACE INTO settings VALUES (?1,?2)", params![key, value]);
+        let _ = self.lock().execute(
+            "INSERT OR REPLACE INTO settings VALUES (?1,?2)",
+            params![key, value],
+        );
     }
 
     pub fn dns_get_record(&self, ip: &str) -> Option<(String, i64)> {
         self.lock()
-            .query_row("SELECT host, ts FROM dns_cache WHERE ip=?1", params![ip], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .query_row(
+                "SELECT host, ts FROM dns_cache WHERE ip=?1",
+                params![ip],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
             .optional()
             .ok()
             .flatten()
@@ -177,9 +202,10 @@ impl Db {
             for line in include_str!("../assets/services.tsv").lines() {
                 let parts: Vec<&str> = line.split('\t').collect();
                 if parts.len() >= 5
-                    && let Ok(port) = parts[0].parse::<u16>() {
-                        let _ = stmt.execute(params![port, parts[1], parts[2], parts[3], parts[4]]);
-                    }
+                    && let Ok(port) = parts[0].parse::<u16>()
+                {
+                    let _ = stmt.execute(params![port, parts[1], parts[2], parts[3], parts[4]]);
+                }
             }
             for row in crate::services::MALWARE_PORTS {
                 let _ = stmt.execute(params![row.0, row.1, row.2, row.3, row.4]);
@@ -190,10 +216,11 @@ impl Db {
 
     pub fn favorites(&self) -> Vec<Favorite> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id,kind,value,note FROM favorites ORDER BY kind,value") {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
+        let mut stmt =
+            match conn.prepare("SELECT id,kind,value,note FROM favorites ORDER BY kind,value") {
+                Ok(s) => s,
+                Err(_) => return Vec::new(),
+            };
         stmt.query_map([], |r| {
             Ok(Favorite {
                 id: r.get(0)?,
@@ -217,9 +244,10 @@ impl Db {
     }
 
     pub fn delete_favorite(&self, id: i64) {
-        let _ = self.lock().execute("DELETE FROM favorites WHERE id=?1", params![id]);
+        let _ = self
+            .lock()
+            .execute("DELETE FROM favorites WHERE id=?1", params![id]);
     }
-
 
     pub fn blacklists(&self) -> Vec<BlacklistEntry> {
         let conn = self.lock();
@@ -258,11 +286,16 @@ impl Db {
     }
 
     pub fn delete_blacklist(&self, id: i64) {
-        let _ = self.lock().execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+        let _ = self
+            .lock()
+            .execute("DELETE FROM blacklists WHERE id=?1", params![id]);
     }
 
     pub fn set_blacklist_enabled(&self, id: i64, enabled: bool) {
-        let _ = self.lock().execute("UPDATE blacklists SET enabled=?2 WHERE id=?1", params![id, if enabled { 1 } else { 0 }]);
+        let _ = self.lock().execute(
+            "UPDATE blacklists SET enabled=?2 WHERE id=?1",
+            params![id, if enabled { 1 } else { 0 }],
+        );
     }
 
     pub fn record_blacklist_use(&self, id: i64) {
@@ -274,7 +307,9 @@ impl Db {
 
     pub fn blacklist_url_sources(&self) -> Vec<String> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT DISTINCT source FROM blacklists WHERE source LIKE 'http%' ORDER BY source") {
+        let mut stmt = match conn.prepare(
+            "SELECT DISTINCT source FROM blacklists WHERE source LIKE 'http%' ORDER BY source",
+        ) {
             Ok(stmt) => stmt,
             Err(_) => return Vec::new(),
         };
@@ -286,7 +321,10 @@ impl Db {
     pub fn replace_blacklist_source(&self, entries: &[(String, String)], source: &str) -> usize {
         let mut conn = self.lock();
         let Ok(tx) = conn.transaction() else { return 0 };
-        let wanted = entries.iter().cloned().collect::<std::collections::HashSet<_>>();
+        let wanted = entries
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
         for (kind, value) in entries {
             let _ = tx.execute(
                 "INSERT INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)
@@ -297,7 +335,13 @@ impl Db {
         let existing = tx
             .prepare("SELECT id,kind,value FROM blacklists WHERE source=?1")
             .and_then(|mut stmt| {
-                let rows = stmt.query_map(params![source], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?;
+                let rows = stmt.query_map(params![source], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?;
                 Ok(rows.flatten().collect::<Vec<_>>())
             })
             .unwrap_or_default();
@@ -312,7 +356,10 @@ impl Db {
 
     pub fn record_traffic_sample(&self, ts: i64, rx: f64, tx: f64, retention_secs: i64) {
         let conn = self.lock();
-        let _ = conn.execute("INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)", params![ts, rx, tx]);
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)",
+            params![ts, rx, tx],
+        );
         let hour = (ts / 3600) * 3600;
         let _ = conn.execute(
             "INSERT INTO traffic_hourly (hour,rx_bytes,tx_bytes,samples,peak_rx,peak_tx) VALUES (?1,?2,?3,1,?4,?5)
@@ -327,17 +374,25 @@ impl Db {
         let cutoff = ts.saturating_sub(retention_secs);
         let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
         let hourly_cutoff = ts.saturating_sub(400 * 24 * 60 * 60);
-        let _ = conn.execute("DELETE FROM traffic_hourly WHERE hour < ?1", params![hourly_cutoff]);
+        let _ = conn.execute(
+            "DELETE FROM traffic_hourly WHERE hour < ?1",
+            params![hourly_cutoff],
+        );
     }
 
     pub fn traffic_samples_since(&self, cutoff: i64) -> Vec<StoredTrafficSample> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT ts,rx,tx FROM traffic_samples WHERE ts >= ?1 ORDER BY ts") {
-            Ok(stmt) => stmt,
-            Err(_) => return Vec::new(),
-        };
+        let mut stmt =
+            match conn.prepare("SELECT ts,rx,tx FROM traffic_samples WHERE ts >= ?1 ORDER BY ts") {
+                Ok(stmt) => stmt,
+                Err(_) => return Vec::new(),
+            };
         stmt.query_map(params![cutoff], |row| {
-            Ok(StoredTrafficSample { ts: row.get(0)?, rx: row.get(1)?, tx: row.get(2)? })
+            Ok(StoredTrafficSample {
+                ts: row.get(0)?,
+                rx: row.get(1)?,
+                tx: row.get(2)?,
+            })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
@@ -373,7 +428,12 @@ impl Db {
         .unwrap_or((0, 0.0, 0.0, 0))
     }
 
-    pub fn record_connection_activity(&self, connections: &[crate::models::Connection], ts: i64, retention_secs: i64) {
+    pub fn record_connection_activity(
+        &self,
+        connections: &[crate::models::Connection],
+        ts: i64,
+        retention_secs: i64,
+    ) {
         let mut conn = self.lock();
         let Ok(tx) = conn.transaction() else { return };
         for item in connections {
@@ -401,7 +461,10 @@ impl Db {
             );
         }
         let cutoff = ts.saturating_sub(retention_secs);
-        let _ = tx.execute("DELETE FROM connection_activity WHERE last_seen < ?1", params![cutoff]);
+        let _ = tx.execute(
+            "DELETE FROM connection_activity WHERE last_seen < ?1",
+            params![cutoff],
+        );
         let _ = tx.commit();
     }
 
@@ -428,7 +491,11 @@ impl Db {
                 service: row.get::<_, String>(14)?,
                 service_category: row.get::<_, String>(15)?,
             };
-            Ok(StoredConnectionActivity { first_seen: row.get(1)?, last_seen: row.get(2)?, conn })
+            Ok(StoredConnectionActivity {
+                first_seen: row.get(1)?,
+                last_seen: row.get(2)?,
+                conn,
+            })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
@@ -436,8 +503,16 @@ impl Db {
 
     pub fn history_counts(&self) -> (usize, usize) {
         let conn = self.lock();
-        let traffic = conn.query_row("SELECT COUNT(*) FROM traffic_samples", [], |row| row.get::<_, i64>(0)).unwrap_or(0) as usize;
-        let connections = conn.query_row("SELECT COUNT(*) FROM connection_activity", [], |row| row.get::<_, i64>(0)).unwrap_or(0) as usize;
+        let traffic = conn
+            .query_row("SELECT COUNT(*) FROM traffic_samples", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as usize;
+        let connections = conn
+            .query_row("SELECT COUNT(*) FROM connection_activity", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0) as usize;
         (traffic, connections)
     }
 
@@ -445,7 +520,10 @@ impl Db {
         let cutoff = now().saturating_sub(retention_secs);
         let conn = self.lock();
         let _ = conn.execute("DELETE FROM traffic_samples WHERE ts < ?1", params![cutoff]);
-        let _ = conn.execute("DELETE FROM connection_activity WHERE last_seen < ?1", params![cutoff]);
+        let _ = conn.execute(
+            "DELETE FROM connection_activity WHERE last_seen < ?1",
+            params![cutoff],
+        );
         let event_cutoff = now().saturating_sub(30 * 24 * 60 * 60);
         let _ = conn.execute("DELETE FROM events WHERE ts < ?1", params![event_cutoff]);
         let _ = conn.execute(
@@ -473,14 +551,22 @@ impl Db {
     }
 
     pub fn import_history(&self, text: &str) -> Result<String, String> {
-        let export: HistoryExport = serde_json::from_str(text).map_err(|err| format!("Not a valid Space Net Monitor history export: {err}"))?;
+        let export: HistoryExport = serde_json::from_str(text)
+            .map_err(|err| format!("Not a valid Space Net Monitor history export: {err}"))?;
         if export.version != 1 {
-            return Err(format!("Unsupported history export version {}", export.version));
+            return Err(format!(
+                "Unsupported history export version {}",
+                export.version
+            ));
         }
         let mut conn = self.lock();
         let tx = conn.transaction().map_err(|err| err.to_string())?;
         for sample in &export.traffic {
-            tx.execute("INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)", params![sample.ts, sample.rx, sample.tx]).map_err(|err| err.to_string())?;
+            tx.execute(
+                "INSERT OR REPLACE INTO traffic_samples (ts,rx,tx) VALUES (?1,?2,?3)",
+                params![sample.ts, sample.rx, sample.tx],
+            )
+            .map_err(|err| err.to_string())?;
         }
         for item in &export.connections {
             tx.execute(
@@ -506,7 +592,11 @@ impl Db {
             ).map_err(|err| err.to_string())?;
         }
         tx.commit().map_err(|err| err.to_string())?;
-        Ok(format!("Imported {} traffic samples and {} connection records", export.traffic.len(), export.connections.len()))
+        Ok(format!(
+            "Imported {} traffic samples and {} connection records",
+            export.traffic.len(),
+            export.connections.len()
+        ))
     }
 
     pub fn record_flow_records(&self, records: &[crate::flow::FlowRecord]) {
@@ -570,14 +660,23 @@ impl Db {
         conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(bytes),0), COALESCE(SUM(packets),0) FROM flow_records",
             [],
-            |row| Ok((row.get::<_, i64>(0)? as usize, row.get::<_, i64>(1)? as u64, row.get::<_, i64>(2)? as u64)),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)? as usize,
+                    row.get::<_, i64>(1)? as u64,
+                    row.get::<_, i64>(2)? as u64,
+                ))
+            },
         )
         .unwrap_or((0, 0, 0))
     }
 
     pub fn log_event(&self, kind: &str, text: &str) {
         let conn = self.lock();
-        let _ = conn.execute("INSERT INTO events (kind,text) VALUES (?1,?2)", params![kind, text]);
+        let _ = conn.execute(
+            "INSERT INTO events (kind,text) VALUES (?1,?2)",
+            params![kind, text],
+        );
         let _ = conn.execute(
             "DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id DESC LIMIT -1 OFFSET 2000)",
             [],
@@ -586,12 +685,17 @@ impl Db {
 
     pub fn events(&self, limit: usize) -> Vec<Event> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT ts,kind,text FROM events ORDER BY id DESC LIMIT ?1") {
-            Ok(s) => s,
-            Err(_) => return Vec::new(),
-        };
+        let mut stmt =
+            match conn.prepare("SELECT ts,kind,text FROM events ORDER BY id DESC LIMIT ?1") {
+                Ok(s) => s,
+                Err(_) => return Vec::new(),
+            };
         stmt.query_map(params![limit as i64], |r| {
-            Ok(Event { ts: r.get(0)?, kind: r.get(1)?, text: r.get(2)? })
+            Ok(Event {
+                ts: r.get(0)?,
+                kind: r.get(1)?,
+                text: r.get(2)?,
+            })
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()

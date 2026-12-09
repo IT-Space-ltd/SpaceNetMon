@@ -24,8 +24,13 @@ impl TrayAnchor {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrayCommand {
-    TogglePanel { activation_token: Option<String>, position: Option<TrayAnchor> },
-    ShowMenu { position: TrayAnchor },
+    TogglePanel {
+        activation_token: Option<String>,
+        position: Option<TrayAnchor>,
+    },
+    ShowMenu {
+        position: TrayAnchor,
+    },
     HideMenu,
     HidePanel,
     Quit,
@@ -53,8 +58,8 @@ impl TrayBackendPreference {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::{
-        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference, TrayCommand, fmt_rate,
-        make_tray_icon_rgba,
+        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference,
+        TrayCommand, fmt_rate, make_tray_icon_rgba,
     };
     use crate::tray_x11::LegacyTray;
     use ksni::blocking::TrayMethods;
@@ -176,10 +181,14 @@ mod platform {
                     }
                     Err(error) => {
                         if preference == TrayBackendPreference::Legacy {
-                            eprintln!("legacy XEmbed tray unavailable: {error}; continuing without a tray icon");
+                            eprintln!(
+                                "legacy XEmbed tray unavailable: {error}; continuing without a tray icon"
+                            );
                             None
                         } else {
-                            eprintln!("legacy XEmbed tray unavailable: {error}; using StatusNotifier backend");
+                            eprintln!(
+                                "legacy XEmbed tray unavailable: {error}; using StatusNotifier backend"
+                            );
                             spawn_modern(command_tx).map(LinuxBackend::Modern)
                         }
                     }
@@ -235,7 +244,9 @@ mod platform {
                 Some(handle)
             }
             Err(error) => {
-                eprintln!("StatusNotifier tray unavailable: {error}; continuing without a tray icon");
+                eprintln!(
+                    "StatusNotifier tray unavailable: {error}; continuing without a tray icon"
+                );
                 None
             }
         }
@@ -267,7 +278,8 @@ mod platform {
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use super::{
-        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, fmt_rate, make_tray_icon_rgba,
+        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, fmt_rate,
+        make_tray_icon_rgba,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -320,7 +332,9 @@ mod platform {
                         timer_slot.borrow_mut().replace(tray);
                     }
                     Err(error) => {
-                        eprintln!("native tray unavailable: {error}; continuing without a tray icon");
+                        eprintln!(
+                            "native tray unavailable: {error}; continuing without a tray icon"
+                        );
                     }
                 }
             });
@@ -357,12 +371,15 @@ mod platform {
     fn screen_bounds_containing(x: f64, y: f64) -> Option<(f32, f32, f32, f32)> {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::Graphics::Gdi::{
-            GetMonitorInfoW, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromPoint,
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
         };
 
         unsafe {
             let monitor = MonitorFromPoint(
-                POINT { x: x.round() as i32, y: y.round() as i32 },
+                POINT {
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                },
                 MONITOR_DEFAULTTONEAREST,
             );
             if monitor.is_null() {
@@ -424,7 +441,11 @@ mod platform {
         1.0
     }
 
-    fn native_icon(rgba: Vec<u8>, width: u32, height: u32) -> Result<tray_icon::Icon, tray_icon::BadIcon> {
+    fn native_icon(
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<tray_icon::Icon, tray_icon::BadIcon> {
         tray_icon::Icon::from_rgba_with_scale(rgba, width, height, tray_icon_scale_factor())
     }
 

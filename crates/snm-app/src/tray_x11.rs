@@ -5,11 +5,11 @@ use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask, ImageFormat,
-    PropMode, Window, WindowClass,
-};
 use x11rb::protocol::xinput::{self, ConnectionExt as XInputConnectionExt};
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ClientMessageEvent, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
+    ImageFormat, PropMode, Window, WindowClass,
+};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -42,14 +42,24 @@ pub struct LegacyTray {
     _thread: JoinHandle<()>,
 }
 
-
 pub fn legacy_host_available() -> bool {
-    let Ok((conn, screen_num)) = x11rb::connect(None) else { return false };
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
     let selection = format!("_NET_SYSTEM_TRAY_S{screen_num}");
-    let Ok(selection) = conn.intern_atom(false, selection.as_bytes()) else { return false };
-    let Ok(selection) = selection.reply() else { return false };
-    let Ok(owner) = conn.get_selection_owner(selection.atom) else { return false };
-    owner.reply().map(|reply| reply.owner != x11rb::NONE).unwrap_or(false)
+    let Ok(selection) = conn.intern_atom(false, selection.as_bytes()) else {
+        return false;
+    };
+    let Ok(selection) = selection.reply() else {
+        return false;
+    };
+    let Ok(owner) = conn.get_selection_owner(selection.atom) else {
+        return false;
+    };
+    owner
+        .reply()
+        .map(|reply| reply.owner != x11rb::NONE)
+        .unwrap_or(false)
 }
 
 impl LegacyTray {
@@ -91,8 +101,14 @@ impl LegacyTray {
             &window_values,
         )?
         .check()?;
-        conn.change_property8(PropMode::REPLACE, icon, AtomEnum::WM_NAME, AtomEnum::STRING, b"Space Net Monitor")?
-            .check()?;
+        conn.change_property8(
+            PropMode::REPLACE,
+            icon,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            b"Space Net Monitor",
+        )?
+        .check()?;
         conn.change_property8(
             PropMode::REPLACE,
             icon,
@@ -103,17 +119,35 @@ impl LegacyTray {
         .check()?;
         let cardinal = intern_atom(&conn, "CARDINAL")?;
         let pid_atom = intern_atom(&conn, "_NET_WM_PID")?;
-        conn.change_property32(PropMode::REPLACE, icon, pid_atom, cardinal, &[std::process::id()])?
-            .check()?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            icon,
+            pid_atom,
+            cardinal,
+            &[std::process::id()],
+        )?
+        .check()?;
         // XEmbed version 0, XEMBED_MAPPED (1): the tray embedder owns mapping.
-        conn.change_property32(PropMode::REPLACE, icon, atoms.xembed_info, atoms.xembed_info, &[0, 1])?
-            .check()?;
+        conn.change_property32(
+            PropMode::REPLACE,
+            icon,
+            atoms.xembed_info,
+            atoms.xembed_info,
+            &[0, 1],
+        )?
+        .check()?;
 
         let gc = conn.generate_id()?;
         conn.create_gc(gc, icon, &CreateGCAux::new())?.check()?;
         // SYSTEM_TRAY_REQUEST_DOCK is opcode 0; data[2] is the client window.
-        let dock = ClientMessageEvent::new(32, owner, atoms.tray_opcode, [x11rb::CURRENT_TIME, 0, icon, 0, 0]);
-        conn.send_event(false, owner, EventMask::NO_EVENT, dock)?.check()?;
+        let dock = ClientMessageEvent::new(
+            32,
+            owner,
+            atoms.tray_opcode,
+            [x11rb::CURRENT_TIME, 0, icon, 0, 0],
+        );
+        conn.send_event(false, owner, EventMask::NO_EVENT, dock)?
+            .check()?;
         conn.flush()?;
 
         let (frame_tx, frame_rx) = unbounded();
@@ -121,28 +155,40 @@ impl LegacyTray {
         let thread = std::thread::Builder::new()
             .name("spacenetmon-xembed-tray".into())
             .spawn(move || {
-                if let Err(error) = event_loop(
-                    thread_conn,
-                    screen,
-                    icon,
-                    gc,
-                    atoms,
-                    frame_rx,
-                    command_tx,
-                ) {
+                if let Err(error) =
+                    event_loop(thread_conn, screen, icon, gc, atoms, frame_rx, command_tx)
+                {
                     eprintln!("legacy tray event loop stopped: {error}");
                 }
             })?;
 
-        Ok(Self { frame_tx, conn, icon, wake_atom: atoms.wake, _thread: thread })
+        Ok(Self {
+            frame_tx,
+            conn,
+            icon,
+            wake_atom: atoms.wake,
+            _thread: thread,
+        })
     }
 
     pub fn update_icon(&self, rgba: Vec<u8>, width: u32, height: u32) {
-        if self.frame_tx.send(LegacyIconFrame { rgba, width, height }).is_err() {
+        if self
+            .frame_tx
+            .send(LegacyIconFrame {
+                rgba,
+                width,
+                height,
+            })
+            .is_err()
+        {
             return;
         }
         let wake = ClientMessageEvent::new(32, self.icon, self.wake_atom, [0, 0, 0, 0, 0]);
-        if self.conn.send_event(false, self.icon, EventMask::NO_EVENT, wake).is_ok() {
+        if self
+            .conn
+            .send_event(false, self.icon, EventMask::NO_EVENT, wake)
+            .is_ok()
+        {
             let _ = self.conn.flush();
         }
     }
@@ -167,7 +213,12 @@ fn event_loop(
     let mut menu_open: Option<(i16, i16, u16, u16, std::time::Instant)> = None;
     let mut panel_rect: Option<(i16, i16, u16, u16, std::time::Instant)> = None;
     let mut icon_center: Option<(i16, i16)> = None;
-    if conn.xinput_xi_query_version(2, 0).ok().and_then(|cookie| cookie.reply().ok()).is_some() {
+    if conn
+        .xinput_xi_query_version(2, 0)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .is_some()
+    {
         let mask = xinput::EventMask {
             deviceid: 1, // XIAllMasterDevices
             mask: vec![xinput::XIEventMask::RAW_BUTTON_PRESS | xinput::XIEventMask::RAW_KEY_PRESS],
@@ -181,16 +232,40 @@ fn event_loop(
             Event::ConfigureNotify(event) if event.window == icon => {
                 icon_width = event.width.max(1);
                 icon_height = event.height.max(1);
-                draw_icon(&conn, &screen, icon, gc, icon_width, icon_height, frame.as_ref());
+                draw_icon(
+                    &conn,
+                    &screen,
+                    icon,
+                    gc,
+                    icon_width,
+                    icon_height,
+                    frame.as_ref(),
+                );
             }
             Event::Expose(event) if event.window == icon && event.count == 0 => {
-                draw_icon(&conn, &screen, icon, gc, icon_width, icon_height, frame.as_ref());
+                draw_icon(
+                    &conn,
+                    &screen,
+                    icon,
+                    gc,
+                    icon_width,
+                    icon_height,
+                    frame.as_ref(),
+                );
             }
             Event::ClientMessage(event) if event.window == icon && event.type_ == atoms.wake => {
                 while let Ok(next) = frame_rx.try_recv() {
                     frame = Some(next);
                 }
-                draw_icon(&conn, &screen, icon, gc, icon_width, icon_height, frame.as_ref());
+                draw_icon(
+                    &conn,
+                    &screen,
+                    icon,
+                    gc,
+                    icon_width,
+                    icon_height,
+                    frame.as_ref(),
+                );
             }
             Event::DestroyNotify(event) if event.window == icon => return Ok(()),
             Event::ButtonPress(event) if event.event == icon => {
@@ -253,12 +328,16 @@ fn event_loop(
     }
 }
 
-fn panel_rectangle(anchor: TrayAnchor, screen: &x11rb::protocol::xproto::Screen) -> (i16, i16, u16, u16) {
+fn panel_rectangle(
+    anchor: TrayAnchor,
+    screen: &x11rb::protocol::xproto::Screen,
+) -> (i16, i16, u16, u16) {
     let width = 430u16;
     let height = 640u16;
     let margin = 6i16;
     let icon_half = 8i16;
-    let x = (anchor.x as i16 - width as i16 / 2).clamp(0, screen.width_in_pixels as i16 - width as i16);
+    let x =
+        (anchor.x as i16 - width as i16 / 2).clamp(0, screen.width_in_pixels as i16 - width as i16);
     let lower_half = anchor.y >= screen.height_in_pixels as f32 / 2.0;
     let y = if lower_half {
         anchor.y as i16 - icon_half - height as i16 - margin
@@ -268,12 +347,16 @@ fn panel_rectangle(anchor: TrayAnchor, screen: &x11rb::protocol::xproto::Screen)
     (x, y, width, height)
 }
 
-fn menu_rectangle(anchor: TrayAnchor, screen: &x11rb::protocol::xproto::Screen) -> (i16, i16, u16, u16) {
+fn menu_rectangle(
+    anchor: TrayAnchor,
+    screen: &x11rb::protocol::xproto::Screen,
+) -> (i16, i16, u16, u16) {
     let width = 224u16;
     let height = 56u16;
     let margin = 4i16;
     let icon_half = 8i16;
-    let x = (anchor.x as i16 - width as i16 / 2).clamp(0, screen.width_in_pixels as i16 - width as i16);
+    let x =
+        (anchor.x as i16 - width as i16 / 2).clamp(0, screen.width_in_pixels as i16 - width as i16);
     let lower_half = anchor.y >= screen.height_in_pixels as f32 / 2.0;
     let y = if lower_half {
         anchor.y as i16 - icon_half - height as i16 - margin
@@ -283,19 +366,34 @@ fn menu_rectangle(anchor: TrayAnchor, screen: &x11rb::protocol::xproto::Screen) 
     (x, y, width, height)
 }
 
-fn icon_anchor(conn: &RustConnection, screen: &x11rb::protocol::xproto::Screen, icon: Window) -> TrayAnchor {
-    let geometry = conn.get_geometry(icon).ok().and_then(|cookie| cookie.reply().ok());
+fn icon_anchor(
+    conn: &RustConnection,
+    screen: &x11rb::protocol::xproto::Screen,
+    icon: Window,
+) -> TrayAnchor {
+    let geometry = conn
+        .get_geometry(icon)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok());
     let translated = conn
         .translate_coordinates(icon, screen.root, 0, 0)
         .ok()
         .and_then(|cookie| cookie.reply().ok());
-    let (mut x, mut y) = (screen.width_in_pixels as f32 / 2.0, screen.height_in_pixels as f32 / 2.0);
+    let (mut x, mut y) = (
+        screen.width_in_pixels as f32 / 2.0,
+        screen.height_in_pixels as f32 / 2.0,
+    );
     if let (Some(geometry), Some(translated)) = (geometry, translated) {
         x = translated.dst_x as f32 + geometry.width as f32 / 2.0;
         y = translated.dst_y as f32 + geometry.height as f32 / 2.0;
     }
     let mut anchor = TrayAnchor::new(x, y);
-    anchor.screen = Some((0.0, 0.0, screen.width_in_pixels as f32, screen.height_in_pixels as f32));
+    anchor.screen = Some((
+        0.0,
+        0.0,
+        screen.width_in_pixels as f32,
+        screen.height_in_pixels as f32,
+    ));
     anchor
 }
 
@@ -332,14 +430,21 @@ fn draw_icon(
     }
 }
 
-fn rgba_to_scaled_bgrx(frame: &LegacyIconFrame, width: u32, height: u32, background: (u8, u8, u8)) -> Vec<u8> {
+fn rgba_to_scaled_bgrx(
+    frame: &LegacyIconFrame,
+    width: u32,
+    height: u32,
+    background: (u8, u8, u8),
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height {
         let source_y = ((u64::from(y) * u64::from(frame.height)) / u64::from(height.max(1))) as u32;
         for x in 0..width {
-            let source_x = ((u64::from(x) * u64::from(frame.width)) / u64::from(width.max(1))) as u32;
+            let source_x =
+                ((u64::from(x) * u64::from(frame.width)) / u64::from(width.max(1))) as u32;
             let offset = ((source_y.min(frame.height.saturating_sub(1)) * frame.width
-                + source_x.min(frame.width.saturating_sub(1))) * 4) as usize;
+                + source_x.min(frame.width.saturating_sub(1)))
+                * 4) as usize;
             let r = frame.rgba.get(offset).copied().unwrap_or(0);
             let g = frame.rgba.get(offset + 1).copied().unwrap_or(0);
             let b = frame.rgba.get(offset + 2).copied().unwrap_or(0);
@@ -362,8 +467,15 @@ mod tests {
 
     #[test]
     fn transparent_pixels_are_composited_to_tray_background() {
-        let frame = LegacyIconFrame { rgba: vec![0, 0, 0, 0], width: 1, height: 1 };
-        assert_eq!(rgba_to_scaled_bgrx(&frame, 1, 1, (23, 26, 33)), vec![33, 26, 23, 0]);
+        let frame = LegacyIconFrame {
+            rgba: vec![0, 0, 0, 0],
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(
+            rgba_to_scaled_bgrx(&frame, 1, 1, (23, 26, 33)),
+            vec![33, 26, 23, 0]
+        );
     }
 
     #[test]
@@ -373,6 +485,9 @@ mod tests {
             width: 2,
             height: 2,
         };
-        assert_eq!(&rgba_to_scaled_bgrx(&frame, 1, 1, (0, 0, 0))[..4], &[50, 100, 200, 0]);
+        assert_eq!(
+            &rgba_to_scaled_bgrx(&frame, 1, 1, (0, 0, 0))[..4],
+            &[50, 100, 200, 0]
+        );
     }
 }

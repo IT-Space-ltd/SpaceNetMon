@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -6,9 +6,11 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-const IANA_SOURCE_URL: &str = "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv";
+const IANA_SOURCE_URL: &str =
+    "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv";
 const MSDOC_SERVER_URL: &str = "https://learn.microsoft.com/windows-server/security/windows-services/security-guidelines-for-disabling-system-services-in-windows-server";
-const MSDOC_IOT_URL: &str = "https://learn.microsoft.com/windows/iot/iot-enterprise/optimize/services";
+const MSDOC_IOT_URL: &str =
+    "https://learn.microsoft.com/windows/iot/iot-enterprise/optimize/services";
 const V2FLY_URL: &str = "https://github.com/v2fly/domain-list-community";
 const WIKIPEDIA_URL: &str = "https://en.wikipedia.org/wiki/List_of_Microsoft_Windows_components";
 
@@ -35,7 +37,10 @@ struct EntrySpec {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().and_then(Path::parent).unwrap_or(manifest_dir);
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(manifest_dir);
     let sources = workspace_root.join("catalog-sources");
     let main_output = manifest_dir.join("assets").join("catalog.sqlite");
     let ccbysa_output = manifest_dir.join("assets").join("catalog-ccbysa.sqlite");
@@ -55,11 +60,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
-        report.push(format!("SRC-MSDOCS Windows service entries: {msdocs_count}"));
+        report.push(format!(
+            "SRC-MSDOCS Windows service entries: {msdocs_count}"
+        ));
         let win_local_count = import_windows_local(&tx, &sources)?;
-        report.push(format!("SRC-WIN-LOCAL collected Windows service entries: {win_local_count}"));
+        report.push(format!(
+            "SRC-WIN-LOCAL collected Windows service entries: {win_local_count}"
+        ));
         let mac_local_count = import_macos_local(&tx, &sources)?;
-        report.push(format!("SRC-MAC-LOCAL collected launchd entries: {mac_local_count}"));
+        report.push(format!(
+            "SRC-MAC-LOCAL collected launchd entries: {mac_local_count}"
+        ));
         let v2fly_count = import_v2fly(&tx, &sources)?;
         report.push(format!("SRC-V2FLY cloud entries: {v2fly_count}"));
         add_known_relations(&tx)?;
@@ -78,7 +89,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         tx.commit()?;
         count
     };
-    report.push(format!("SRC-WIKI CC BY-SA Windows service entries: {wiki_count}"));
+    report.push(format!(
+        "SRC-WIKI CC BY-SA Windows service entries: {wiki_count}"
+    ));
 
     write_license_notices(manifest_dir, &sources)?;
     println!("catalog written to {}", main_output.display());
@@ -136,11 +149,18 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-fn insert_entry(conn: &Connection, entry: &EntrySpec, identifiers: &[(&str, &str, &str, &str)]) -> rusqlite::Result<()> {
+fn insert_entry(
+    conn: &Connection,
+    entry: &EntrySpec,
+    identifiers: &[(&str, &str, &str, &str)],
+) -> rusqlite::Result<()> {
     if entry.source_id.is_empty() || entry.licence.is_empty() || entry.source_url.is_empty() {
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
-            Some(format!("catalog row {} lacks source or licence metadata", entry.name)),
+            Some(format!(
+                "catalog row {} lacks source or licence metadata",
+                entry.name
+            )),
         ));
     }
     conn.execute(
@@ -163,7 +183,15 @@ fn insert_entry(conn: &Connection, entry: &EntrySpec, identifiers: &[(&str, &str
     Ok(())
 }
 
-fn entry_template(kind: &str, platform: &str, name: &str, source_id: &str, source_url: &str, licence: &str, attribution: &str) -> EntrySpec {
+fn entry_template(
+    kind: &str,
+    platform: &str,
+    name: &str,
+    source_id: &str,
+    source_url: &str,
+    licence: &str,
+    attribution: &str,
+) -> EntrySpec {
     EntrySpec {
         kind: kind.into(),
         platform: platform.into(),
@@ -186,17 +214,29 @@ struct CoreIdentifierSpec {
     platform: String,
 }
 
-fn parse_core_entries(text: &str, source_version: &str) -> Result<(Vec<EntrySpec>, HashSet<String>), Box<dyn Error>> {
+fn parse_core_entries(
+    text: &str,
+    source_version: &str,
+) -> Result<(Vec<EntrySpec>, HashSet<String>), Box<dyn Error>> {
     let mut entries = Vec::new();
     let mut names = HashSet::new();
-    for (line_index, line) in text.lines().enumerate().skip(1).filter(|(_, line)| !line.trim().is_empty()) {
+    for (line_index, line) in text
+        .lines()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
         let line_number = line_index + 1;
         if line.contains('\r') {
             return Err(format!("core-entries.tsv line {line_number}: use LF line endings").into());
         }
         let c = line.split('\t').collect::<Vec<_>>();
         if c.len() != 12 {
-            return Err(format!("core-entries.tsv line {line_number}: expected 12 columns, found {}", c.len()).into());
+            return Err(format!(
+                "core-entries.tsv line {line_number}: expected 12 columns, found {}",
+                c.len()
+            )
+            .into());
         }
         for (index, label) in [
             (0, "kind"),
@@ -217,9 +257,20 @@ fn parse_core_entries(text: &str, source_version: &str) -> Result<(Vec<EntrySpec
         }
         let normalized_name = normalize(c[2]);
         if !names.insert(normalized_name.clone()) {
-            return Err(format!("core-entries.tsv line {line_number}: duplicate entry name {normalized_name}").into());
+            return Err(format!(
+                "core-entries.tsv line {line_number}: duplicate entry name {normalized_name}"
+            )
+            .into());
         }
-        let mut entry = entry_template(c[0], c[1], c[2], c[9], "catalog-sources/core-entries.tsv", c[10], c[11]);
+        let mut entry = entry_template(
+            c[0],
+            c[1],
+            c[2],
+            c[9],
+            "catalog-sources/core-entries.tsv",
+            c[10],
+            c[11],
+        );
         entry.source_version = source_version.into();
         entry.display_name = c[3].into();
         entry.summary = c[4].into();
@@ -232,30 +283,63 @@ fn parse_core_entries(text: &str, source_version: &str) -> Result<(Vec<EntrySpec
     Ok((entries, names))
 }
 
-fn parse_core_identifiers(text: &str, entry_names: &HashSet<String>) -> Result<Vec<CoreIdentifierSpec>, Box<dyn Error>> {
+fn parse_core_identifiers(
+    text: &str,
+    entry_names: &HashSet<String>,
+) -> Result<Vec<CoreIdentifierSpec>, Box<dyn Error>> {
     let mut identifiers = Vec::new();
     let mut owners: HashMap<(String, String), String> = HashMap::new();
-    for (line_index, line) in text.lines().enumerate().skip(1).filter(|(_, line)| !line.trim().is_empty()) {
+    for (line_index, line) in text
+        .lines()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
         let line_number = line_index + 1;
         if line.contains('\r') {
-            return Err(format!("core-identifiers.tsv line {line_number}: use LF line endings").into());
+            return Err(
+                format!("core-identifiers.tsv line {line_number}: use LF line endings").into(),
+            );
         }
         let c = line.split('\t').collect::<Vec<_>>();
         if c.len() != 5 {
-            return Err(format!("core-identifiers.tsv line {line_number}: expected 5 columns, found {}", c.len()).into());
+            return Err(format!(
+                "core-identifiers.tsv line {line_number}: expected 5 columns, found {}",
+                c.len()
+            )
+            .into());
         }
         let entry_name = normalize(c[0]);
         if !entry_names.contains(&entry_name) {
             return Err(format!("core-identifiers.tsv line {line_number}: identifier references missing entry {entry_name}").into());
         }
         let id_type = c[1].trim();
-        if !matches!(id_type, "exe_name" | "exe_path" | "bundle_id" | "systemd_unit" | "win_service" | "launchd_label" | "domain" | "domain_suffix" | "signing_identity") {
-            return Err(format!("core-identifiers.tsv line {line_number}: unsupported identifier type {id_type}").into());
+        if !matches!(
+            id_type,
+            "exe_name"
+                | "exe_path"
+                | "bundle_id"
+                | "systemd_unit"
+                | "win_service"
+                | "launchd_label"
+                | "domain"
+                | "domain_suffix"
+                | "signing_identity"
+        ) {
+            return Err(format!(
+                "core-identifiers.tsv line {line_number}: unsupported identifier type {id_type}"
+            )
+            .into());
         }
         if c[2].trim().is_empty() {
-            return Err(format!("core-identifiers.tsv line {line_number}: empty identifier value").into());
+            return Err(
+                format!("core-identifiers.tsv line {line_number}: empty identifier value").into(),
+            );
         }
-        if c[4].trim() == "windows" && id_type == "exe_name" && !c[2].trim().to_lowercase().ends_with(".exe") {
+        if c[4].trim() == "windows"
+            && id_type == "exe_name"
+            && !c[2].trim().to_lowercase().ends_with(".exe")
+        {
             return Err(format!("core-identifiers.tsv line {line_number}: Windows executable identifiers must use the .exe form").into());
         }
         let normalized_value = normalize_identifier(id_type, c[2]);
@@ -276,10 +360,13 @@ fn parse_core_identifiers(text: &str, entry_names: &HashSet<String>) -> Result<V
     Ok(identifiers)
 }
 
-fn load_core_catalog(sources: &Path) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>), Box<dyn Error>> {
+fn load_core_catalog(
+    sources: &Path,
+) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>), Box<dyn Error>> {
     let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
     let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
-    let (entries, names) = parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
+    let (entries, names) =
+        parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
     let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
     Ok((entries, identifiers))
 }
@@ -294,7 +381,10 @@ fn import_core_entries(conn: &Connection, sources: &Path) -> Result<usize, Box<d
     }
     for identifier in identifiers {
         let entry_id = *entry_ids.get(&identifier.entry_name).ok_or_else(|| {
-            format!("internal catalog error: missing inserted entry {}", identifier.entry_name)
+            format!(
+                "internal catalog error: missing inserted entry {}",
+                identifier.entry_name
+            )
         })?;
         conn.execute(
             "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,?2,?3,NULLIF(?4,''),?5)",
@@ -316,18 +406,36 @@ fn import_iana(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error
         if service.is_empty() || !matches!(protocol.as_str(), "tcp" | "udp" | "sctp" | "dccp") {
             continue;
         }
-        let Ok(port) = port_text.parse::<u16>() else { continue };
+        let Ok(port) = port_text.parse::<u16>() else {
+            continue;
+        };
         let description = clean_text(record.get(3).unwrap_or_default());
-        let summary = if description.is_empty() { format!("Registered {protocol} port {port}") } else { description.chars().take(200).collect::<String>() };
+        let summary = if description.is_empty() {
+            format!("Registered {protocol} port {port}")
+        } else {
+            description.chars().take(200).collect::<String>()
+        };
         let name = format!("{service}/{protocol}/{port}");
-        let mut entry = entry_template("port_service", "any", &name, "SRC-IANA", IANA_SOURCE_URL, "CC0 / public domain", "IANA Service Name and Port Number Registry");
+        let mut entry = entry_template(
+            "port_service",
+            "any",
+            &name,
+            "SRC-IANA",
+            IANA_SOURCE_URL,
+            "CC0 / public domain",
+            "IANA Service Name and Port Number Registry",
+        );
         entry.source_version = recorded_retrieval_date("service-names-port-numbers.csv");
         entry.display_name = service.into();
         entry.summary = summary;
         entry.description = description;
         entry.category = "networking".into();
         entry.homepage_url = IANA_SOURCE_URL.into();
-        insert_entry(conn, &entry, &[("port", &port.to_string(), &protocol, "any")])?;
+        insert_entry(
+            conn,
+            &entry,
+            &[("port", &port.to_string(), &protocol, "any")],
+        )?;
         count += 1;
     }
     Ok(count)
@@ -335,8 +443,15 @@ fn import_iana(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error
 
 fn import_microsoft_docs(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
     let mut count = 0;
-    count += import_microsoft_server_doc(conn, &fs::read_to_string(sources.join("microsoft-windows-server-services.md")).unwrap_or_default())?;
-    count += import_microsoft_iot_doc(conn, &fs::read_to_string(sources.join("microsoft-windows-iot-services.md")).unwrap_or_default())?;
+    count += import_microsoft_server_doc(
+        conn,
+        &fs::read_to_string(sources.join("microsoft-windows-server-services.md"))
+            .unwrap_or_default(),
+    )?;
+    count += import_microsoft_iot_doc(
+        conn,
+        &fs::read_to_string(sources.join("microsoft-windows-iot-services.md")).unwrap_or_default(),
+    )?;
     Ok(count)
 }
 
@@ -344,25 +459,59 @@ fn import_microsoft_server_doc(conn: &Connection, text: &str) -> rusqlite::Resul
     let mut count = 0;
     let mut heading = String::new();
     let mut fields: HashMap<String, String> = HashMap::new();
-    let flush = |conn: &Connection, heading: &str, fields: &mut HashMap<String, String>| -> rusqlite::Result<bool> {
-        let service = fields.get("service name").cloned().unwrap_or_else(|| extract_parenthetical(heading));
+    let flush = |conn: &Connection,
+                 heading: &str,
+                 fields: &mut HashMap<String, String>|
+     -> rusqlite::Result<bool> {
+        let service = fields
+            .get("service name")
+            .cloned()
+            .unwrap_or_else(|| extract_parenthetical(heading));
         if service.is_empty() {
             fields.clear();
             return Ok(false);
         }
         let display = clean_markdown(&heading.replace(&format!("({service})"), ""));
-        let description = clean_markdown(fields.get("description").map(String::as_str).unwrap_or_default());
-        let mut entry = entry_template("os_service", "windows", &service, "SRC-MSDOCS", MSDOC_SERVER_URL, "CC BY 4.0", "Microsoft Learn / Microsoft");
+        let description = clean_markdown(
+            fields
+                .get("description")
+                .map(String::as_str)
+                .unwrap_or_default(),
+        );
+        let mut entry = entry_template(
+            "os_service",
+            "windows",
+            &service,
+            "SRC-MSDOCS",
+            MSDOC_SERVER_URL,
+            "CC BY 4.0",
+            "Microsoft Learn / Microsoft",
+        );
         entry.source_version = recorded_retrieval_date("microsoft-windows-server-services.md");
-        entry.display_name = if display.is_empty() { service.clone() } else { display };
+        entry.display_name = if display.is_empty() {
+            service.clone()
+        } else {
+            display
+        };
         entry.summary = description.chars().take(200).collect();
         entry.description = description;
         entry.publisher = "Microsoft".into();
         entry.category = "operating-system".into();
         entry.homepage_url = MSDOC_SERVER_URL.into();
-        entry.os_versions = "Windows Server 2016+; guidance also reflected in later Server releases".into();
-        entry.default_startup = clean_markdown(fields.get("startup type").map(String::as_str).unwrap_or_default());
-        entry.recommendation = clean_markdown(fields.get("recommendation").map(String::as_str).unwrap_or_default());
+        entry.os_versions =
+            "Windows Server 2016+; guidance also reflected in later Server releases".into();
+        entry.default_startup = clean_markdown(
+            fields
+                .get("startup type")
+                .map(String::as_str)
+                .unwrap_or_default(),
+        );
+        entry.recommendation = clean_markdown(
+            fields
+                .get("recommendation")
+                .map(String::as_str)
+                .unwrap_or_default(),
+        );
         insert_entry(conn, &entry, &[("win_service", &service, "", "windows")])?;
         fields.clear();
         Ok(true)
@@ -405,9 +554,21 @@ fn import_microsoft_iot_doc(conn: &Connection, text: &str) -> rusqlite::Result<u
         let startup = clean_markdown(parts[2]);
         let recommendation = clean_recommendation(parts[3]);
         let description = clean_markdown(parts[4]);
-        let mut entry = entry_template("os_service", "windows", &service, "SRC-MSDOCS", MSDOC_IOT_URL, "CC BY 4.0", "Microsoft Learn / Microsoft");
+        let mut entry = entry_template(
+            "os_service",
+            "windows",
+            &service,
+            "SRC-MSDOCS",
+            MSDOC_IOT_URL,
+            "CC BY 4.0",
+            "Microsoft Learn / Microsoft",
+        );
         entry.source_version = recorded_retrieval_date("microsoft-windows-iot-services.md");
-        entry.display_name = if display.is_empty() { service.clone() } else { display };
+        entry.display_name = if display.is_empty() {
+            service.clone()
+        } else {
+            display
+        };
         entry.summary = description.chars().take(200).collect();
         entry.description = description;
         entry.publisher = "Microsoft".into();
@@ -428,20 +589,46 @@ fn import_windows_local(conn: &Connection, sources: &Path) -> rusqlite::Result<u
         return Ok(0);
     }
     let text = fs::read_to_string(path).unwrap_or_default();
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { return Ok(0) };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Ok(0);
+    };
     let rows = json.as_array().cloned().unwrap_or_default();
     let mut seen = HashSet::new();
     let mut count = 0;
     for row in rows {
-        let service = row.get("service_name").and_then(|value| value.as_str()).unwrap_or_default().trim();
+        let service = row
+            .get("service_name")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .trim();
         if service.is_empty() || !seen.insert(service.to_lowercase()) {
             continue;
         }
-        let display = row.get("display_name").and_then(|value| value.as_str()).unwrap_or(service);
-        let build = row.get("os_build").and_then(|value| value.as_str()).unwrap_or("unknown");
-        let version = row.get("os_version").and_then(|value| value.as_str()).unwrap_or("Windows");
-        let startup = row.get("startup_type").and_then(|value| value.as_str()).unwrap_or_default();
-        let mut entry = entry_template("os_service", "windows", service, "SRC-WIN-LOCAL", "local:collect-windows-services.ps1", "Project-collected identifiers", "Collected by the project from a clean Windows installation; descriptions are intentionally read live rather than redistributed");
+        let display = row
+            .get("display_name")
+            .and_then(|value| value.as_str())
+            .unwrap_or(service);
+        let build = row
+            .get("os_build")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown");
+        let version = row
+            .get("os_version")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Windows");
+        let startup = row
+            .get("startup_type")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let mut entry = entry_template(
+            "os_service",
+            "windows",
+            service,
+            "SRC-WIN-LOCAL",
+            "local:collect-windows-services.ps1",
+            "Project-collected identifiers",
+            "Collected by the project from a clean Windows installation; descriptions are intentionally read live rather than redistributed",
+        );
         entry.display_name = display.into();
         entry.publisher = "Microsoft".into();
         entry.category = "operating-system".into();
@@ -463,21 +650,47 @@ fn import_macos_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usi
     let mut seen = HashSet::new();
     let mut count = 0;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        let label = row.get("label").and_then(|value| value.as_str()).unwrap_or_default().trim();
+        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let label = row
+            .get("label")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .trim();
         if label.is_empty() || !seen.insert(label.to_lowercase()) {
             continue;
         }
-        let program = row.get("program").and_then(|value| value.as_str()).unwrap_or_default();
-        let build = row.get("os_build").and_then(|value| value.as_str()).unwrap_or("unknown");
-        let version = row.get("os_version").and_then(|value| value.as_str()).unwrap_or("macOS");
-        let mut entry = entry_template("os_service", "macos", label, "SRC-MAC-LOCAL", "local:collect-macos-services.sh", "Project-collected identifiers", "Collected by the project from a clean macOS installation; Apple description text is not redistributed");
+        let program = row
+            .get("program")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default();
+        let build = row
+            .get("os_build")
+            .and_then(|value| value.as_str())
+            .unwrap_or("unknown");
+        let version = row
+            .get("os_version")
+            .and_then(|value| value.as_str())
+            .unwrap_or("macOS");
+        let mut entry = entry_template(
+            "os_service",
+            "macos",
+            label,
+            "SRC-MAC-LOCAL",
+            "local:collect-macos-services.sh",
+            "Project-collected identifiers",
+            "Collected by the project from a clean macOS installation; Apple description text is not redistributed",
+        );
         entry.display_name = label.rsplit('.').next().unwrap_or(label).into();
         entry.publisher = "Apple".into();
         entry.category = "operating-system".into();
         entry.os_versions = format!("macOS {version} build {build}");
         entry.source_version = format!("macOS build {build}");
-        let exe_name = Path::new(program).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let exe_name = Path::new(program)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
         let mut identifiers = vec![("launchd_label", label, "", "macos")];
         if !exe_name.is_empty() {
             identifiers.push(("exe_name", exe_name, "", "macos"));
@@ -498,7 +711,10 @@ fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Erro
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         let name = entry.name().to_string();
-        if !name.starts_with("domain-list-community-master/data/") || name.ends_with('/') || name.rsplit('/').count() != 0 && false {
+        if !name.starts_with("domain-list-community-master/data/")
+            || name.ends_with('/')
+            || name.rsplit('/').count() != 0 && false
+        {
             continue;
         }
         if name.matches('/').count() != 2 {
@@ -519,23 +735,56 @@ fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Erro
             continue;
         }
         let display = humanize_name(&key);
-        let mut entry = entry_template("cloud_app", "any", &key, "SRC-V2FLY", V2FLY_URL, "MIT", "v2fly domain-list-community contributors");
+        let mut entry = entry_template(
+            "cloud_app",
+            "any",
+            &key,
+            "SRC-V2FLY",
+            V2FLY_URL,
+            "MIT",
+            "v2fly domain-list-community contributors",
+        );
         entry.source_version = recorded_retrieval_date("v2fly-domain-list-community-master.zip");
         entry.display_name = display.clone();
-        entry.summary = format!("Domains associated with {display} in the v2fly domain-list-community dataset.");
+        entry.summary = format!(
+            "Domains associated with {display} in the v2fly domain-list-community dataset."
+        );
         entry.description = entry.summary.clone();
         entry.publisher = display.clone();
-        entry.category = if key.starts_with("category-") { "category" } else { "cloud-service" }.into();
+        entry.category = if key.starts_with("category-") {
+            "category"
+        } else {
+            "cloud-service"
+        }
+        .into();
         entry.homepage_url = format!("{V2FLY_URL}/blob/master/data/{key}");
-        let identifiers = domains.into_iter().take(500).map(|(domain, exact)| (if exact { "domain" } else { "domain_suffix" }, domain, "", "any")).collect::<Vec<_>>();
-        let identifier_refs = identifiers.iter().map(|(a,b,c,d)| (*a, b.as_str(), *c, *d)).collect::<Vec<_>>();
+        let identifiers = domains
+            .into_iter()
+            .take(500)
+            .map(|(domain, exact)| {
+                (
+                    if exact { "domain" } else { "domain_suffix" },
+                    domain,
+                    "",
+                    "any",
+                )
+            })
+            .collect::<Vec<_>>();
+        let identifier_refs = identifiers
+            .iter()
+            .map(|(a, b, c, d)| (*a, b.as_str(), *c, *d))
+            .collect::<Vec<_>>();
         insert_entry(conn, &entry, &identifier_refs)?;
         count += 1;
     }
     Ok(count)
 }
 
-fn resolve_v2fly_domains(key: &str, files: &HashMap<String, String>, visiting: &mut HashSet<String>) -> Vec<(String, bool)> {
+fn resolve_v2fly_domains(
+    key: &str,
+    files: &HashMap<String, String>,
+    visiting: &mut HashSet<String>,
+) -> Vec<(String, bool)> {
     if !visiting.insert(key.to_string()) {
         return Vec::new();
     }
@@ -555,7 +804,14 @@ fn resolve_v2fly_domains(key: &str, files: &HashMap<String, String>, visiting: &
                 continue;
             }
             let exact = line.starts_with("full:");
-            let value = line.strip_prefix("full:").unwrap_or(line).split_whitespace().next().unwrap_or_default().trim_end_matches('.').to_lowercase();
+            let value = line
+                .strip_prefix("full:")
+                .unwrap_or(line)
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('.')
+                .to_lowercase();
             if is_plausible_domain(&value) {
                 output.push((value, exact));
             }
@@ -568,9 +824,15 @@ fn resolve_v2fly_domains(key: &str, files: &HashMap<String, String>, visiting: &
 }
 
 fn import_wikipedia_services(conn: &Connection, sources: &Path) -> rusqlite::Result<usize> {
-    let html = fs::read_to_string(sources.join("wikipedia-windows-components.html")).unwrap_or_default();
-    let Some(start) = html.find("<h2 id=\"Services\">") else { return Ok(0) };
-    let end = html[start + 1..].find("<h2").map(|index| start + 1 + index).unwrap_or(html.len());
+    let html =
+        fs::read_to_string(sources.join("wikipedia-windows-components.html")).unwrap_or_default();
+    let Some(start) = html.find("<h2 id=\"Services\">") else {
+        return Ok(0);
+    };
+    let end = html[start + 1..]
+        .find("<h2")
+        .map(|index| start + 1 + index)
+        .unwrap_or(html.len());
     let section = &html[start..end];
     let mut count = 0;
     for row in html_rows(section) {
@@ -585,7 +847,15 @@ fn import_wikipedia_services(conn: &Connection, sources: &Path) -> rusqlite::Res
         if display.is_empty() || service.is_empty() || service.len() > 80 || service.contains(' ') {
             continue;
         }
-        let mut entry = entry_template("os_service", "windows", &service, "SRC-WIKI", WIKIPEDIA_URL, "CC BY-SA 4.0", "Wikipedia contributors, List of Microsoft Windows components");
+        let mut entry = entry_template(
+            "os_service",
+            "windows",
+            &service,
+            "SRC-WIKI",
+            WIKIPEDIA_URL,
+            "CC BY-SA 4.0",
+            "Wikipedia contributors, List of Microsoft Windows components",
+        );
         entry.source_version = recorded_retrieval_date("wikipedia-windows-components.html");
         entry.display_name = display;
         entry.summary = description.chars().take(200).collect();
@@ -619,7 +889,9 @@ fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
     if missing != 0 {
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
-            Some(format!("{missing} catalog rows lack source or licence metadata")),
+            Some(format!(
+                "{missing} catalog rows lack source or licence metadata"
+            )),
         ));
     }
     Ok(())
@@ -629,11 +901,17 @@ fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
     let checksum = catalog_content_checksum(conn)?;
     for (key, value) in [
         ("schema_version", "1".to_string()),
-        ("catalog_version", chrono::Utc::now().format("%Y-%m-%d").to_string()),
+        (
+            "catalog_version",
+            chrono::Utc::now().format("%Y-%m-%d").to_string(),
+        ),
         ("build_date", chrono::Utc::now().to_rfc3339()),
         ("sha256", checksum),
     ] {
-        conn.execute("INSERT OR REPLACE INTO meta (key,value) VALUES (?1,?2)", params![key, value])?;
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key,value) VALUES (?1,?2)",
+            params![key, value],
+        )?;
     }
     Ok(())
 }
@@ -648,7 +926,10 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
         let mut stmt = conn.prepare(sql)?;
         let column_count = stmt.column_count();
         let rows = stmt.query_map([], |row| {
-            Ok((0..column_count).map(|index| row.get::<_, String>(index).unwrap_or_default()).collect::<Vec<_>>().join("|"))
+            Ok((0..column_count)
+                .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("|"))
         })?;
         for row in rows {
             hasher.update(row?.as_bytes());
@@ -664,7 +945,9 @@ fn normalize(value: &str) -> String {
 
 fn normalize_identifier(kind: &str, value: &str) -> String {
     match kind {
-        "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => value.trim().trim_end_matches('.').to_lowercase(),
+        "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => {
+            value.trim().trim_end_matches('.').to_lowercase()
+        }
         "exe_path" if cfg!(windows) => value.trim().to_lowercase(),
         _ => value.trim().to_string(),
     }
@@ -682,15 +965,29 @@ fn clean_recommendation(value: &str) -> String {
 }
 
 fn clean_markdown(value: &str) -> String {
-    let mut text = value.replace("</br>", " ").replace("<br>", " ").replace("&nbsp;", " ");
+    let mut text = value
+        .replace("</br>", " ")
+        .replace("<br>", " ")
+        .replace("&nbsp;", " ");
     while let Some(start) = text.find('[') {
-        let Some(mid) = text[start..].find("](").map(|i| start + i) else { break };
-        let Some(end) = text[mid + 2..].find(')').map(|i| mid + 2 + i) else { break };
+        let Some(mid) = text[start..].find("](").map(|i| start + i) else {
+            break;
+        };
+        let Some(end) = text[mid + 2..].find(')').map(|i| mid + 2 + i) else {
+            break;
+        };
         let label = text[start + 1..mid].to_string();
         text.replace_range(start..=end, &label);
     }
     for token in ["**", "`", "&quot;", "&#39;"] {
-        text = text.replace(token, if token.starts_with('&') { if token == "&quot;" { "\"" } else { "'" } } else { "" });
+        text = text.replace(
+            token,
+            if token.starts_with('&') {
+                if token == "&quot;" { "\"" } else { "'" }
+            } else {
+                ""
+            },
+        );
     }
     text = text.replace("&amp;", "&");
     clean_text(&strip_html_tags(&text))
@@ -711,11 +1008,13 @@ fn strip_html_tags(value: &str) -> String {
 }
 
 fn clean_html_text(value: &str) -> String {
-    clean_text(&strip_html_tags(value)
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\""))
+    clean_text(
+        &strip_html_tags(value)
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\""),
+    )
 }
 
 fn html_rows(section: &str) -> Vec<String> {
@@ -747,10 +1046,14 @@ fn html_cells(row: &str) -> Vec<String> {
             (None, None) => break,
         };
         let after_open = &rest[start..];
-        let Some(open_end) = after_open.find('>') else { break };
+        let Some(open_end) = after_open.find('>') else {
+            break;
+        };
         let close = if is_th { "</th>" } else { "</td>" };
         let content_start = &after_open[open_end + 1..];
-        let Some(close_index) = content_start.find(close) else { break };
+        let Some(close_index) = content_start.find(close) else {
+            break;
+        };
         cells.push(content_start[..close_index].to_string());
         rest = &content_start[close_index + close.len()..];
     }
@@ -758,16 +1061,29 @@ fn html_cells(row: &str) -> Vec<String> {
 }
 
 fn extract_parenthetical(value: &str) -> String {
-    value.rfind('(')
-        .and_then(|start| value[start + 1..].find(')').map(|len| value[start + 1..start + 1 + len].trim().to_string()))
+    value
+        .rfind('(')
+        .and_then(|start| {
+            value[start + 1..]
+                .find(')')
+                .map(|len| value[start + 1..start + 1 + len].trim().to_string())
+        })
         .unwrap_or_default()
 }
 
 fn humanize_name(value: &str) -> String {
-    value.split(['-', '_']).filter(|part| !part.is_empty()).map(|part| {
-        let mut chars = part.chars();
-        chars.next().map(|first| first.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
-    }).collect::<Vec<_>>().join(" ")
+    value
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn is_plausible_domain(value: &str) -> bool {
@@ -776,7 +1092,9 @@ fn is_plausible_domain(value: &str) -> bool {
         && value.contains('.')
         && !value.contains('_')
         && !value.contains(' ')
-        && value.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.')
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.')
 }
 
 fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Error>> {
@@ -792,7 +1110,10 @@ fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Erro
         let mut archive = zip::ZipArchive::new(file)?;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
-            if entry.name().eq_ignore_ascii_case("domain-list-community-master/LICENSE") {
+            if entry
+                .name()
+                .eq_ignore_ascii_case("domain-list-community-master/LICENSE")
+            {
                 let mut text = String::new();
                 entry.read_to_string(&mut text)?;
                 fs::write(output.join("v2fly-domain-list-community-MIT.txt"), text)?;
@@ -819,17 +1140,25 @@ Source: https://www.iana.org/assignments/service-names-port-numbers/service-name
 }
 
 fn quality_report(conn: &Connection) -> rusqlite::Result<Vec<String>> {
-    let missing_descriptions: i64 = conn.query_row("SELECT COUNT(*) FROM entry WHERE COALESCE(description,'')='' AND kind != 'port_service'", [], |row| row.get(0))?;
-    let identifiers: i64 = conn.query_row("SELECT COUNT(*) FROM identifier", [], |row| row.get(0))?;
+    let missing_descriptions: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM entry WHERE COALESCE(description,'')='' AND kind != 'port_service'",
+        [],
+        |row| row.get(0),
+    )?;
+    let identifiers: i64 =
+        conn.query_row("SELECT COUNT(*) FROM identifier", [], |row| row.get(0))?;
     let entries: i64 = conn.query_row("SELECT COUNT(*) FROM entry", [], |row| row.get(0))?;
     Ok(vec![
         format!("build report: {entries} entries, {identifiers} identifiers"),
-        format!("build report: {missing_descriptions} non-port entries without bundled descriptions"),
+        format!(
+            "build report: {missing_descriptions} non-port entries without bundled descriptions"
+        ),
     ])
 }
 
 fn recorded_retrieval_date(file: &str) -> String {
-    if let Ok(text) = fs::read_to_string(Path::new("catalog-sources").join("source-retrieval.tsv")) {
+    if let Ok(text) = fs::read_to_string(Path::new("catalog-sources").join("source-retrieval.tsv"))
+    {
         for line in text.lines().skip(1) {
             let mut parts = line.split('\t');
             if parts.next() == Some(file)
@@ -854,7 +1183,15 @@ mod tests {
     fn missing_license_is_rejected() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
-        let mut entry = entry_template("process", "any", "test", "SRC-TEST", "local:test", "", "test");
+        let mut entry = entry_template(
+            "process",
+            "any",
+            "test",
+            "SRC-TEST",
+            "local:test",
+            "",
+            "test",
+        );
         entry.summary = "test".into();
         assert!(insert_entry(&conn, &entry, &[("exe_name", "test", "", "any")]).is_err());
     }
@@ -869,13 +1206,19 @@ mod tests {
 
     #[test]
     fn core_entry_column_count_is_enforced() {
-        let error = parse_core_entries("kind\nprocess\twindows\n", "test").unwrap_err().to_string();
+        let error = parse_core_entries("kind\nprocess\twindows\n", "test")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("expected 12 columns"));
     }
 
     #[test]
     fn duplicate_core_entry_names_are_rejected() {
-        let text = format!("{}{}", valid_entries_text(), valid_entries_text().lines().nth(1).unwrap());
+        let text = format!(
+            "{}{}",
+            valid_entries_text(),
+            valid_entries_text().lines().nth(1).unwrap()
+        );
         let error = parse_core_entries(&text, "test").unwrap_err().to_string();
         assert!(error.contains("duplicate entry name"));
     }
@@ -890,8 +1233,13 @@ mod tests {
     #[test]
     fn duplicate_project_identifier_is_rejected() {
         let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
-        let text = format!("{}test-app\texe_name\ttestapp.exe\t\twindows\n", valid_identifiers_text());
-        let error = parse_core_identifiers(&text, &names).unwrap_err().to_string();
+        let text = format!(
+            "{}test-app\texe_name\ttestapp.exe\t\twindows\n",
+            valid_identifiers_text()
+        );
+        let error = parse_core_identifiers(&text, &names)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("is used by both"));
     }
 

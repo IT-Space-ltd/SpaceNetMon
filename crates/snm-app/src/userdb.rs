@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -115,19 +115,37 @@ impl UserDb {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
         for (column, definition) in [
-            ("source_id", "ALTER TABLE user_entry ADD COLUMN source_id TEXT NOT NULL DEFAULT 'user'"),
-            ("source_url", "ALTER TABLE user_entry ADD COLUMN source_url TEXT NOT NULL DEFAULT 'local:user'"),
-            ("source_version", "ALTER TABLE user_entry ADD COLUMN source_version TEXT NOT NULL DEFAULT ''"),
-            ("licence", "ALTER TABLE user_entry ADD COLUMN licence TEXT NOT NULL DEFAULT 'user data'"),
-            ("attribution", "ALTER TABLE user_entry ADD COLUMN attribution TEXT NOT NULL DEFAULT 'User-provided information'"),
+            (
+                "source_id",
+                "ALTER TABLE user_entry ADD COLUMN source_id TEXT NOT NULL DEFAULT 'user'",
+            ),
+            (
+                "source_url",
+                "ALTER TABLE user_entry ADD COLUMN source_url TEXT NOT NULL DEFAULT 'local:user'",
+            ),
+            (
+                "source_version",
+                "ALTER TABLE user_entry ADD COLUMN source_version TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "licence",
+                "ALTER TABLE user_entry ADD COLUMN licence TEXT NOT NULL DEFAULT 'user data'",
+            ),
+            (
+                "attribution",
+                "ALTER TABLE user_entry ADD COLUMN attribution TEXT NOT NULL DEFAULT 'User-provided information'",
+            ),
         ] {
-            let exists = conn.prepare("SELECT 1 FROM pragma_table_info('user_entry') WHERE name=?1")?
+            let exists = conn
+                .prepare("SELECT 1 FROM pragma_table_info('user_entry') WHERE name=?1")?
                 .exists([column])?;
             if !exists {
                 conn.execute(definition, [])?;
             }
         }
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -136,7 +154,11 @@ impl UserDb {
 
     pub fn note(&self, item_key: &str) -> String {
         self.lock()
-            .query_row("SELECT note FROM user_note WHERE item_key=?1", [item_key], |row| row.get(0))
+            .query_row(
+                "SELECT note FROM user_note WHERE item_key=?1",
+                [item_key],
+                |row| row.get(0),
+            )
             .optional()
             .ok()
             .flatten()
@@ -148,23 +170,32 @@ impl UserDb {
         if note.trim().is_empty() {
             let _ = conn.execute("DELETE FROM user_note WHERE item_key=?1", [item_key]);
         } else {
-            let _ = conn.execute("INSERT OR REPLACE INTO user_note (item_key,note,updated_at) VALUES (?1,?2,?3)", params![item_key, note.trim(), now()]);
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO user_note (item_key,note,updated_at) VALUES (?1,?2,?3)",
+                params![item_key, note.trim(), now()],
+            );
         }
     }
 
     pub fn overrides(&self, item_key: &str) -> HashMap<String, String> {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT field,value FROM user_override WHERE item_key=?1") {
+        let mut stmt = match conn.prepare("SELECT field,value FROM user_override WHERE item_key=?1")
+        {
             Ok(stmt) => stmt,
             Err(_) => return HashMap::new(),
         };
-        stmt.query_map([item_key], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map(|rows| rows.flatten().collect())
-            .unwrap_or_default()
+        stmt.query_map([item_key], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
     }
 
     pub fn set_override(&self, item_key: &str, field: &str, value: &str) {
-        if !matches!(field, "display_name" | "category" | "summary" | "description") {
+        if !matches!(
+            field,
+            "display_name" | "category" | "summary" | "description"
+        ) {
             return;
         }
         let _ = self.lock().execute(
@@ -174,11 +205,16 @@ impl UserDb {
     }
 
     pub fn reset_override(&self, item_key: &str, field: &str) {
-        let _ = self.lock().execute("DELETE FROM user_override WHERE item_key=?1 AND field=?2", params![item_key, field]);
+        let _ = self.lock().execute(
+            "DELETE FROM user_override WHERE item_key=?1 AND field=?2",
+            params![item_key, field],
+        );
     }
 
     pub fn reset_overrides(&self, item_key: &str) {
-        let _ = self.lock().execute("DELETE FROM user_override WHERE item_key=?1", [item_key]);
+        let _ = self
+            .lock()
+            .execute("DELETE FROM user_override WHERE item_key=?1", [item_key]);
     }
 
     pub fn upsert_entry(&self, entry: &UserEntry, identifiers: &[UserIdentifier]) {
@@ -192,7 +228,10 @@ impl UserDb {
                 entry.default_startup, entry.recommendation, now()
             ],
         );
-        let _ = conn.execute("DELETE FROM user_identifier WHERE item_key=?1", [&entry.item_key]);
+        let _ = conn.execute(
+            "DELETE FROM user_identifier WHERE item_key=?1",
+            [&entry.item_key],
+        );
         for identifier in identifiers {
             let _ = conn.execute(
                 "INSERT OR REPLACE INTO user_identifier (item_key,id_type,value,protocol,platform) VALUES (?1,?2,?3,?4,?5)",
@@ -221,7 +260,11 @@ impl UserDb {
 
     pub fn local_cache(&self, item_key: &str) -> Option<(String, String)> {
         self.lock()
-            .query_row("SELECT systemd_description,man_summary FROM local_cache WHERE item_key=?1", [item_key], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(
+                "SELECT systemd_description,man_summary FROM local_cache WHERE item_key=?1",
+                [item_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .optional()
             .ok()
             .flatten()
@@ -240,7 +283,12 @@ impl UserDb {
             count += 1;
         }
         for entry in &data.entries {
-            let identifiers = data.identifiers.iter().filter(|identifier| identifier.item_key == entry.item_key).cloned().collect::<Vec<_>>();
+            let identifiers = data
+                .identifiers
+                .iter()
+                .filter(|identifier| identifier.item_key == entry.item_key)
+                .cloned()
+                .collect::<Vec<_>>();
             self.upsert_entry(entry, &identifiers);
             count += 1;
         }
@@ -253,28 +301,66 @@ impl UserDb {
 
     fn export_data(&self) -> UserDataExport {
         let conn = self.lock();
-        let notes = conn.prepare("SELECT item_key,note,updated_at FROM user_note ORDER BY item_key").and_then(|mut stmt| {
-            stmt.query_map([], |row| Ok(UserNote { item_key: row.get(0)?, note: row.get(1)?, updated_at: row.get(2)? })).map(|rows| rows.flatten().collect::<Vec<_>>())
-        }).unwrap_or_default();
-        let overrides = conn.prepare("SELECT item_key,field,value,updated_at FROM user_override ORDER BY item_key,field").and_then(|mut stmt| {
-            stmt.query_map([], |row| Ok(UserOverride { item_key: row.get(0)?, field: row.get(1)?, value: row.get(2)?, updated_at: row.get(3)? })).map(|rows| rows.flatten().collect::<Vec<_>>())
-        }).unwrap_or_default();
+        let notes = conn
+            .prepare("SELECT item_key,note,updated_at FROM user_note ORDER BY item_key")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| {
+                    Ok(UserNote {
+                        item_key: row.get(0)?,
+                        note: row.get(1)?,
+                        updated_at: row.get(2)?,
+                    })
+                })
+                .map(|rows| rows.flatten().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        let overrides = conn
+            .prepare(
+                "SELECT item_key,field,value,updated_at FROM user_override ORDER BY item_key,field",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| {
+                    Ok(UserOverride {
+                        item_key: row.get(0)?,
+                        field: row.get(1)?,
+                        value: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                })
+                .map(|rows| rows.flatten().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
         let entries = conn.prepare("SELECT item_key,kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation FROM user_entry ORDER BY item_key").and_then(|mut stmt| {
             stmt.query_map([], |row| Ok(user_entry_from_row(row, 0))).map(|rows| rows.flatten().collect::<Vec<_>>())
         }).unwrap_or_default();
         let identifiers = conn.prepare("SELECT item_key,id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM user_identifier ORDER BY item_key").and_then(|mut stmt| {
             stmt.query_map([], |row| Ok(UserIdentifier { item_key: row.get(0)?, id_type: row.get(1)?, value: row.get(2)?, protocol: row.get(3)?, platform: row.get(4)? })).map(|rows| rows.flatten().collect::<Vec<_>>())
         }).unwrap_or_default();
-        UserDataExport { notes, overrides, entries, identifiers }
+        UserDataExport {
+            notes,
+            overrides,
+            entries,
+            identifiers,
+        }
     }
 }
 
 fn user_entry_from_row(row: &rusqlite::Row<'_>, offset: usize) -> UserEntry {
     let get = |index: usize| row.get::<_, String>(index + offset).unwrap_or_default();
     UserEntry {
-        item_key: get(0), kind: get(1), platform: get(2), name: get(3), display_name: get(4), summary: get(5),
-        description: get(6), publisher: get(7), category: get(8), homepage_url: get(9), os_versions: get(10),
-        default_startup: get(11), recommendation: get(12),
+        item_key: get(0),
+        kind: get(1),
+        platform: get(2),
+        name: get(3),
+        display_name: get(4),
+        summary: get(5),
+        description: get(6),
+        publisher: get(7),
+        category: get(8),
+        homepage_url: get(9),
+        os_versions: get(10),
+        default_startup: get(11),
+        recommendation: get(12),
     }
 }
 
@@ -284,14 +370,19 @@ fn normalize(value: &str) -> String {
 
 fn normalize_identifier(kind: &str, value: &str) -> String {
     match kind {
-        "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => value.trim().trim_end_matches('.').to_lowercase(),
+        "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => {
+            value.trim().trim_end_matches('.').to_lowercase()
+        }
         "exe_path" if cfg!(windows) => value.trim().to_lowercase(),
         _ => value.trim().to_string(),
     }
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 pub fn user_db_path() -> PathBuf {
@@ -310,16 +401,39 @@ mod tests {
 
     #[test]
     fn overrides_and_entries_round_trip() {
-        let dir = std::env::temp_dir().join(format!("spacenetmon-userdb-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("spacenetmon-userdb-test-{}", std::process::id()));
         unsafe { std::env::set_var("SPACENETMON_DATA_DIR", &dir) };
         let db = UserDb::open().expect("open user db");
         db.set_note("exe:test", "hello");
         db.set_override("exe:test", "summary", "custom");
         assert_eq!(db.note("exe:test"), "hello");
-        assert_eq!(db.overrides("exe:test").get("summary").map(String::as_str), Some("custom"));
-        let entry = UserEntry { item_key: "exe:test".into(), kind: "process".into(), platform: "any".into(), name: "test".into(), summary: "mine".into(), ..Default::default() };
-        db.upsert_entry(&entry, &[UserIdentifier { item_key: "exe:test".into(), id_type: "exe_name".into(), value: "test".into(), ..Default::default() }]);
-        assert_eq!(db.lookup_identifier("exe_name", "test").map(|entry| entry.summary), Some("mine".into()));
+        assert_eq!(
+            db.overrides("exe:test").get("summary").map(String::as_str),
+            Some("custom")
+        );
+        let entry = UserEntry {
+            item_key: "exe:test".into(),
+            kind: "process".into(),
+            platform: "any".into(),
+            name: "test".into(),
+            summary: "mine".into(),
+            ..Default::default()
+        };
+        db.upsert_entry(
+            &entry,
+            &[UserIdentifier {
+                item_key: "exe:test".into(),
+                id_type: "exe_name".into(),
+                value: "test".into(),
+                ..Default::default()
+            }],
+        );
+        assert_eq!(
+            db.lookup_identifier("exe_name", "test")
+                .map(|entry| entry.summary),
+            Some("mine".into())
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

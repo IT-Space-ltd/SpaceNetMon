@@ -31,7 +31,6 @@ impl Connection {
     }
 }
 
-
 #[derive(Clone, Debug, Default)]
 pub struct NetworkInterfaceInfo {
     pub name: String,
@@ -42,7 +41,6 @@ pub struct NetworkInterfaceInfo {
     pub rx_rate: f64,
     pub tx_rate: f64,
 }
-
 
 #[derive(Clone, Debug, Default)]
 pub struct LanDeviceInfo {
@@ -61,7 +59,6 @@ pub struct Snapshot {
     pub interfaces: Vec<NetworkInterfaceInfo>,
     pub lan_devices: Vec<LanDeviceInfo>,
 }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StoredTrafficSample {

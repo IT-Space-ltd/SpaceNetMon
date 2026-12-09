@@ -9,7 +9,10 @@ pub struct Notifier {
 
 impl Default for Notifier {
     fn default() -> Self {
-        Self { last: Mutex::new(HashMap::new()), cooldown: Duration::from_secs(300) }
+        Self {
+            last: Mutex::new(HashMap::new()),
+            cooldown: Duration::from_secs(300),
+        }
     }
 }
 

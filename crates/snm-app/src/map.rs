@@ -15,7 +15,10 @@ pub fn country_centroid(code: &str) -> Option<(f64, f64)> {
                 if parts.len() < 4 {
                     return None;
                 }
-                Some((parts[0].to_string(), (parts[2].parse().ok()?, parts[3].parse().ok()?)))
+                Some((
+                    parts[0].to_string(),
+                    (parts[2].parse().ok()?, parts[3].parse().ok()?),
+                ))
             })
             .collect()
     });

@@ -46,11 +46,24 @@ impl Catalog {
             (true, false, true) => "primary catalog checksum failed; using CC BY-SA catalog".into(),
             (true, false, false) => "catalog checksum failed".into(),
         };
-        Self { conn, ccbysa_conn, status }
+        Self {
+            conn,
+            ccbysa_conn,
+            status,
+        }
     }
 
-    fn lookup_both(&self, id_type: &str, value: &str, protocol: &str, confidence: &str) -> Option<CatalogMatch> {
-        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+    fn lookup_both(
+        &self,
+        id_type: &str,
+        value: &str,
+        protocol: &str,
+        confidence: &str,
+    ) -> Option<CatalogMatch> {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(found) = lookup_identifier(conn, id_type, value, protocol, confidence) {
                 return Some(found);
             }
@@ -59,8 +72,12 @@ impl Catalog {
     }
 
     pub fn sources(&self) -> Vec<(String, String, String, String, usize)> {
-        let mut merged: std::collections::BTreeMap<(String, String, String, String), usize> = Default::default();
-        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+        let mut merged: std::collections::BTreeMap<(String, String, String, String), usize> =
+            Default::default();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT source_id, licence, attribution, source_url, COUNT(*) FROM entry GROUP BY source_id, licence, attribution, source_url ORDER BY source_id",
             )
@@ -71,7 +88,10 @@ impl Catalog {
                 }
             }
         }
-        merged.into_iter().map(|((a,b,c,d), count)| (a,b,c,d,count)).collect()
+        merged
+            .into_iter()
+            .map(|((a, b, c, d), count)| (a, b, c, d, count))
+            .collect()
     }
 
     pub fn lookup_service_identifier(&self, id_type: &str, value: &str) -> Option<CatalogMatch> {
@@ -79,13 +99,25 @@ impl Catalog {
     }
 
     pub fn lookup_exe_path(&self, path: &str) -> Option<CatalogMatch> {
-        let normalized = if cfg!(windows) { path.to_lowercase() } else { path.to_string() };
+        let normalized = if cfg!(windows) {
+            path.to_lowercase()
+        } else {
+            path.to_string()
+        };
         self.lookup_both("exe_path", &normalized, "", "exact")
     }
 
     pub fn lookup_process(&self, app: &str, exe: &str) -> Option<CatalogMatch> {
-        let exe_name = Path::new(exe).file_stem().and_then(|name| name.to_str()).unwrap_or(app).to_lowercase();
-        let exe_file = Path::new(exe).file_name().and_then(|name| name.to_str()).unwrap_or_default().to_lowercase();
+        let exe_name = Path::new(exe)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or(app)
+            .to_lowercase();
+        let exe_file = Path::new(exe)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
         for value in [app.to_lowercase(), exe_name, exe_file] {
             if value.is_empty() {
                 continue;
@@ -99,7 +131,10 @@ impl Catalog {
 
     pub fn lookup_service_identifier_all(&self, id_type: &str, value: &str) -> Vec<CatalogMatch> {
         let mut output = Vec::new();
-        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             output.extend(lookup_identifier_all(conn, id_type, &value.to_lowercase()));
         }
         output
@@ -107,20 +142,23 @@ impl Catalog {
 
     pub fn related_names(&self, entry_name: &str, relation: &str) -> Vec<String> {
         let mut output = Vec::new();
-        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT DISTINCT e2.display_name,e2.name FROM related r
                  JOIN entry e ON e.id=r.entry_id JOIN entry e2 ON e2.id=r.related_entry_id
                  WHERE e.name=?1 AND r.relation=?2",
-            )
-                && let Ok(rows) = stmt.query_map(rusqlite::params![entry_name, relation], |row| {
-                    let display = row.get::<_, String>(0).unwrap_or_default();
-                    let name = row.get::<_, String>(1).unwrap_or_default();
-                    Ok(if display.is_empty() { name } else { display })
-                })
-            {
+            ) && let Ok(rows) = stmt.query_map(rusqlite::params![entry_name, relation], |row| {
+                let display = row.get::<_, String>(0).unwrap_or_default();
+                let name = row.get::<_, String>(1).unwrap_or_default();
+                Ok(if display.is_empty() { name } else { display })
+            }) {
                 for value in rows.flatten() {
-                    if !value.is_empty() && !output.contains(&value) { output.push(value); }
+                    if !value.is_empty() && !output.contains(&value) {
+                        output.push(value);
+                    }
                 }
             }
         }
@@ -128,7 +166,9 @@ impl Catalog {
     }
 
     pub fn domains_for_entry(&self, entry_name: &str) -> Vec<String> {
-        let Some(conn) = self.conn.as_ref() else { return Vec::new() };
+        let Some(conn) = self.conn.as_ref() else {
+            return Vec::new();
+        };
         let mut stmt = match conn.prepare(
             "SELECT DISTINCT i.value FROM identifier i JOIN entry e ON e.id=i.entry_id
              WHERE e.name=?1 AND i.id_type IN ('domain','domain_suffix') ORDER BY length(i.value), i.value",
@@ -147,7 +187,10 @@ impl Catalog {
             return None;
         }
         let mut exact_host_matches = Vec::new();
-        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()].into_iter().flatten() {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
             exact_host_matches.extend(lookup_identifier_all(conn, "domain", &domain));
             exact_host_matches.extend(lookup_identifier_all(conn, "domain_suffix", &domain));
         }
@@ -155,7 +198,10 @@ impl Catalog {
             exact_host_matches.sort_by_key(|found| catalog_source_rank(&found.source_id));
             return exact_host_matches.into_iter().next();
         }
-        let labels = domain.split('.').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        let labels = domain
+            .split('.')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
         for start in 1..labels.len() {
             let candidate = labels[start..].join(".");
             if let Some(found) = self.lookup_both("domain_suffix", &candidate, "", "exact") {
@@ -166,11 +212,22 @@ impl Catalog {
     }
 
     pub fn lookup_port(&self, port: u16, protocol: &str) -> Option<CatalogMatch> {
-        self.lookup_both("port", &port.to_string(), &protocol.to_lowercase(), "port_only")
+        self.lookup_both(
+            "port",
+            &port.to_string(),
+            &protocol.to_lowercase(),
+            "port_only",
+        )
     }
 }
 
-fn lookup_identifier(conn: &Connection, id_type: &str, value: &str, protocol: &str, confidence: &str) -> Option<CatalogMatch> {
+fn lookup_identifier(
+    conn: &Connection,
+    id_type: &str,
+    value: &str,
+    protocol: &str,
+    confidence: &str,
+) -> Option<CatalogMatch> {
     if protocol.is_empty() {
         let mut stmt = conn.prepare(
             "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence
@@ -186,7 +243,9 @@ fn lookup_identifier(conn: &Connection, id_type: &str, value: &str, protocol: &s
              FROM identifier i JOIN entry e ON e.id=i.entry_id
              WHERE i.id_type=?1 AND i.value=?2 AND i.protocol=?3 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
         ).ok()?;
-        let mut rows = stmt.query(rusqlite::params![id_type, value, protocol]).ok()?;
+        let mut rows = stmt
+            .query(rusqlite::params![id_type, value, protocol])
+            .ok()?;
         let row = rows.next().ok()??;
         Some(catalog_match(row, confidence))
     }
@@ -201,9 +260,11 @@ fn lookup_identifier_all(conn: &Connection, id_type: &str, value: &str) -> Vec<C
         Ok(stmt) => stmt,
         Err(_) => return Vec::new(),
     };
-    stmt.query_map(rusqlite::params![id_type, value], |row| Ok(catalog_match(row, "exact")))
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
+    stmt.query_map(rusqlite::params![id_type, value], |row| {
+        Ok(catalog_match(row, "exact"))
+    })
+    .map(|rows| rows.flatten().collect())
+    .unwrap_or_default()
 }
 
 fn catalog_source_rank(source_id: &str) -> usize {
@@ -263,11 +324,17 @@ fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
 }
 
 fn checksum_valid(conn: &Connection) -> bool {
-    let expected = conn.query_row("SELECT value FROM meta WHERE key='sha256'", [], |row| row.get::<_, String>(0)).unwrap_or_default();
+    let expected = conn
+        .query_row("SELECT value FROM meta WHERE key='sha256'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap_or_default();
     if expected.is_empty() {
         return false;
     }
-    catalog_content_checksum(conn).map(|actual| actual == expected).unwrap_or(false)
+    catalog_content_checksum(conn)
+        .map(|actual| actual == expected)
+        .unwrap_or(false)
 }
 
 fn catalog_content_checksum(conn: &Connection) -> Option<String> {
@@ -279,9 +346,14 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
     ] {
         let mut stmt = conn.prepare(sql).ok()?;
         let column_count = stmt.column_count();
-        let rows = stmt.query_map([], |row| {
-            Ok((0..column_count).map(|index| row.get::<_, String>(index).unwrap_or_default()).collect::<Vec<_>>().join("|"))
-        }).ok()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((0..column_count)
+                    .map(|index| row.get::<_, String>(index).unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    .join("|"))
+            })
+            .ok()?;
         for row in rows.flatten() {
             hasher.update(row.as_bytes());
             hasher.update(b"\n");
@@ -291,8 +363,18 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
 }
 
 fn open_valid_catalog(path: &Path) -> Option<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
-    let schema = conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |row| row.get::<_, String>(0)).unwrap_or_default();
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let schema = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap_or_default();
     if schema != "1" || !checksum_valid(&conn) {
         return None;
     }
@@ -313,7 +395,11 @@ fn catalog_path(file_name: &str) -> Option<PathBuf> {
         candidates.push(imported_catalog_path());
     }
     candidates.push(PathBuf::from("assets").join(file_name));
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(file_name));
+    candidates.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(file_name),
+    );
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
@@ -325,12 +411,25 @@ fn catalog_path(file_name: &str) -> Option<PathBuf> {
 }
 
 pub fn imported_catalog_path() -> PathBuf {
-    crate::userdb::user_db_path().parent().unwrap_or_else(|| Path::new(".")).join("imported-catalog.sqlite")
+    crate::userdb::user_db_path()
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("imported-catalog.sqlite")
 }
 
 pub fn validate_catalog_file(path: &Path) -> Result<(), String> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|err| err.to_string())?;
-    let schema = conn.query_row("SELECT value FROM meta WHERE key='schema_version'", [], |row| row.get::<_, String>(0)).map_err(|err| err.to_string())?;
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|err| err.to_string())?;
+    let schema = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|err| err.to_string())?;
     if schema != "1" {
         return Err(format!("unsupported catalog schema version {schema}"));
     }
@@ -365,7 +464,11 @@ mod tests {
         assert!(catalog.lookup_domain("www.netflix.com").is_some());
         let dnscache_matches = catalog.lookup_service_identifier_all("win_service", "dnscache");
         assert!(dnscache_matches.len() > 1);
-        assert!(dnscache_matches.iter().any(|item| item.source_label.contains("Wikipedia")));
+        assert!(
+            dnscache_matches
+                .iter()
+                .any(|item| item.source_label.contains("Wikipedia"))
+        );
         assert!(!catalog.related_names("dnscache", "hosted_by").is_empty());
     }
 
@@ -376,22 +479,30 @@ mod tests {
             return;
         }
 
-        let defender = catalog.lookup_process("msmpeng", "MsMpEng.exe").expect("Defender process");
+        let defender = catalog
+            .lookup_process("msmpeng", "MsMpEng.exe")
+            .expect("Defender process");
         assert_eq!(defender.name, "msmpeng");
         assert_eq!(defender.confidence, "probable");
         assert_eq!(defender.source_id, "SRC-PROJECT");
 
-        let safari = catalog.lookup_service_identifier("bundle_id", "com.apple.Safari").expect("Safari bundle");
+        let safari = catalog
+            .lookup_service_identifier("bundle_id", "com.apple.Safari")
+            .expect("Safari bundle");
         assert_eq!(safari.name, "safari");
         assert_eq!(safari.confidence, "exact");
         assert_eq!(safari.source_id, "SRC-PROJECT");
 
-        let chrony = catalog.lookup_service_identifier("systemd_unit", "chrony.service").expect("chrony unit");
+        let chrony = catalog
+            .lookup_service_identifier("systemd_unit", "chrony.service")
+            .expect("chrony unit");
         assert_eq!(chrony.name, "chronyd");
         assert_eq!(chrony.confidence, "exact");
         assert_eq!(chrony.source_id, "SRC-PROJECT");
 
-        let ubuntu = catalog.lookup_domain("archive.ubuntu.com").expect("Ubuntu archive");
+        let ubuntu = catalog
+            .lookup_domain("archive.ubuntu.com")
+            .expect("Ubuntu archive");
         assert_eq!(ubuntu.name, "ubuntu-package-updates");
         assert_eq!(ubuntu.confidence, "exact");
         assert_eq!(ubuntu.source_id, "SRC-PROJECT");
@@ -405,7 +516,9 @@ mod tests {
         }
 
         for host in ["ocsp.apple.com", "test.ocsp.apple.com"] {
-            let found = catalog.lookup_domain(host).expect("Apple certificate check");
+            let found = catalog
+                .lookup_domain(host)
+                .expect("Apple certificate check");
             assert_eq!(found.name, "apple-certificate-checks");
             assert_eq!(found.source_id, "SRC-PROJECT");
         }
@@ -418,7 +531,11 @@ mod tests {
 
     #[test]
     fn missing_catalog_degrades_to_no_matches() {
-        let catalog = Catalog { conn: None, ccbysa_conn: None, status: "catalog not installed".into() };
+        let catalog = Catalog {
+            conn: None,
+            ccbysa_conn: None,
+            status: "catalog not installed".into(),
+        };
         assert!(catalog.lookup_process("msmpeng", "MsMpEng.exe").is_none());
         assert!(catalog.lookup_domain("archive.ubuntu.com").is_none());
         assert!(catalog.lookup_port(443, "tcp").is_none());
@@ -442,12 +559,18 @@ mod tests {
         }
         timings.sort();
         let p95 = timings[(timings.len() as f64 * 0.95) as usize - 1];
-        assert!(p95 < std::time::Duration::from_millis(5), "catalog p95 lookup was {p95:?}");
+        assert!(
+            p95 < std::time::Duration::from_millis(5),
+            "catalog p95 lookup was {p95:?}"
+        );
     }
 
     #[test]
     fn checksum_corruption_is_detected() {
-        let path = std::env::temp_dir().join(format!("spacenetmon-catalog-test-{}.sqlite", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "spacenetmon-catalog-test-{}.sqlite",
+            std::process::id()
+        ));
         let conn = Connection::open(&path).expect("create test catalog");
         conn.execute_batch(
             "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -457,10 +580,13 @@ mod tests {
              INSERT INTO entry VALUES (1,'process','any','test','Test','summary','description','publisher','category','','','','','SRC-TEST','local:test','test','CC0','test');"
         ).expect("schema");
         let checksum = catalog_content_checksum(&conn).expect("checksum");
-        conn.execute("INSERT INTO meta VALUES ('sha256', ?1)", [checksum]).unwrap();
-        conn.execute("INSERT INTO meta VALUES ('schema_version', '1')", []).unwrap();
+        conn.execute("INSERT INTO meta VALUES ('sha256', ?1)", [checksum])
+            .unwrap();
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '1')", [])
+            .unwrap();
         assert!(validate_catalog_file(&path).is_ok());
-        conn.execute("UPDATE entry SET summary='corrupted' WHERE id=1", []).unwrap();
+        conn.execute("UPDATE entry SET summary='corrupted' WHERE id=1", [])
+            .unwrap();
         assert!(validate_catalog_file(&path).is_err());
         drop(conn);
         let _ = std::fs::remove_file(path);

@@ -1,14 +1,13 @@
 use crate::db::Db;
 use crate::models::{Connection, LanDeviceInfo, NetworkInterfaceInfo, Snapshot};
 use crossbeam_channel::{Sender, unbounded};
-use netstat2::{get_sockets_info, AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
+use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use sysinfo::{Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-
 
 #[derive(Clone)]
 struct DnsMemoryEntry {
@@ -34,7 +33,10 @@ fn reverse_lookup_validated(ip: &IpAddr) -> Option<String> {
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return None;
     }
-    let reverse = dns_lookup::lookup_addr(ip).ok()?.trim_end_matches('.').to_lowercase();
+    let reverse = dns_lookup::lookup_addr(ip)
+        .ok()?
+        .trim_end_matches('.')
+        .to_lowercase();
     if reverse.is_empty() || reverse == ip.to_string() {
         return None;
     }
@@ -43,7 +45,6 @@ fn reverse_lookup_validated(ip: &IpAddr) -> Option<String> {
         .unwrap_or(false);
     confirmed.then_some(reverse)
 }
-
 
 #[derive(Clone, Debug, Default)]
 pub struct ProcessNormalizationConfig {
@@ -76,7 +77,8 @@ fn parse_alias_rules(text: &str) -> Vec<(String, String)> {
             let (pattern, replacement) = rule.split_once('=')?;
             let pattern = pattern.trim().trim_end_matches(".exe").to_lowercase();
             let replacement = replacement.trim();
-            (!pattern.is_empty() && !replacement.is_empty()).then(|| (pattern, replacement.to_string()))
+            (!pattern.is_empty() && !replacement.is_empty())
+                .then(|| (pattern, replacement.to_string()))
         })
         .collect()
 }
@@ -108,9 +110,12 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
         remainder = &remainder[found + part.len()..];
     }
     if let Some(last) = parts.last()
-        && !last.is_empty() && !pattern.ends_with('*') && !value.ends_with(last) {
-            return false;
-        }
+        && !last.is_empty()
+        && !pattern.ends_with('*')
+        && !value.ends_with(last)
+    {
+        return false;
+    }
     true
 }
 
@@ -124,7 +129,10 @@ fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalization
     let exe_path = exe.to_lowercase();
     let current = name.to_lowercase();
     for (pattern, replacement) in &config.aliases {
-        if wildcard_match(pattern, &current) || wildcard_match(pattern, &exe_stem) || wildcard_match(pattern, &exe_path) {
+        if wildcard_match(pattern, &current)
+            || wildcard_match(pattern, &exe_stem)
+            || wildcard_match(pattern, &exe_path)
+        {
             *name = replacement.clone();
             return;
         }
@@ -145,7 +153,6 @@ pub struct Collector {
     process_config: ProcessNormalizationConfig,
     last_process_config_refresh: Instant,
 }
-
 
 pub fn interface_is_selected(selection: &str, name: &str) -> bool {
     if selection == "<none>" {
@@ -170,7 +177,8 @@ impl Collector {
                 }
             });
         }
-        let mut networks = Networks::new().unwrap_or_else(|_| Networks::new_with_refreshed_list().unwrap());
+        let mut networks =
+            Networks::new().unwrap_or_else(|_| Networks::new_with_refreshed_list().unwrap());
         networks.refresh(true);
         let process_config = ProcessNormalizationConfig::load(&db);
         Self {
@@ -182,8 +190,12 @@ impl Collector {
             networks,
             lan_devices: Vec::new(),
             last_network_refresh: Instant::now(),
-            last_process_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
-            last_lan_refresh: Instant::now().checked_sub(Duration::from_secs(3600)).unwrap_or_else(Instant::now),
+            last_process_refresh: Instant::now()
+                .checked_sub(Duration::from_secs(3600))
+                .unwrap_or_else(Instant::now),
+            last_lan_refresh: Instant::now()
+                .checked_sub(Duration::from_secs(3600))
+                .unwrap_or_else(Instant::now),
             process_config,
             last_process_config_refresh: Instant::now(),
         }
@@ -191,22 +203,38 @@ impl Collector {
 
     fn host(&mut self, ip: IpAddr) -> String {
         if let Some(hit) = self.dns_memory.get(&ip) {
-            let ttl = if hit.positive { Duration::from_secs(24 * 60 * 60) } else { Duration::from_secs(10 * 60) };
+            let ttl = if hit.positive {
+                Duration::from_secs(24 * 60 * 60)
+            } else {
+                Duration::from_secs(10 * 60)
+            };
             if hit.at.elapsed() < ttl {
-                return if hit.positive { hit.host.clone() } else { ip.to_string() };
+                return if hit.positive {
+                    hit.host.clone()
+                } else {
+                    ip.to_string()
+                };
             }
         }
         let ip_string = ip.to_string();
         let now_ts = now_unix();
         if let Some((cached_host, ts)) = self.db.dns_get_record(&ip_string)
-            && dns_entry_fresh(&cached_host, ts, now_ts) {
-                let positive = !cached_host.is_empty();
-                if self.dns_memory.len() > 2000 {
-                    self.dns_memory.clear();
-                }
-                self.dns_memory.insert(ip, DnsMemoryEntry { host: cached_host.clone(), positive, at: Instant::now() });
-                return if positive { cached_host } else { ip_string };
+            && dns_entry_fresh(&cached_host, ts, now_ts)
+        {
+            let positive = !cached_host.is_empty();
+            if self.dns_memory.len() > 2000 {
+                self.dns_memory.clear();
             }
+            self.dns_memory.insert(
+                ip,
+                DnsMemoryEntry {
+                    host: cached_host.clone(),
+                    positive,
+                    at: Instant::now(),
+                },
+            );
+            return if positive { cached_host } else { ip_string };
+        }
         if self.dns_pending.insert(ip) {
             let _ = self.dns_tx.send(ip);
         }
@@ -215,9 +243,17 @@ impl Collector {
 
     fn process_attribution(&self, process: &sysinfo::Process) -> (String, String) {
         let raw_name = process.name().to_string_lossy().into_owned();
-        let exe = process.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
-        let cmd = process.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let (base_name, normalized_exe) = normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
+        let exe = process
+            .exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let cmd = process
+            .cmd()
+            .iter()
+            .map(|part| part.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let (base_name, normalized_exe) =
+            normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
         if !is_helper_process_configured(&base_name, &self.process_config) {
             return (base_name, normalized_exe);
         }
@@ -238,9 +274,17 @@ impl Collector {
             }
             let parent = self.system.process(pid)?;
             let raw_name = parent.name().to_string_lossy().into_owned();
-            let exe = parent.exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
-            let cmd = parent.cmd().iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
-            let (parent_name, _) = normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
+            let exe = parent
+                .exe()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cmd = parent
+                .cmd()
+                .iter()
+                .map(|part| part.to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            let (parent_name, _) =
+                normalize_process_fields_configured(&raw_name, &exe, &cmd, &self.process_config);
             if is_app_manager(&parent_name) {
                 return None;
             }
@@ -259,8 +303,11 @@ impl Collector {
             self.last_process_config_refresh = Instant::now();
         }
         let mut rows = HashMap::new();
-        let sockets = get_sockets_info(AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6, ProtocolFlags::TCP | ProtocolFlags::UDP)
-            .unwrap_or_default();
+        let sockets = get_sockets_info(
+            AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+            ProtocolFlags::TCP | ProtocolFlags::UDP,
+        )
+        .unwrap_or_default();
         let mut pids: Vec<Pid> = sockets
             .iter()
             .flat_map(|s| s.associated_pids.iter().copied())
@@ -272,40 +319,50 @@ impl Collector {
             .with_exe(UpdateKind::OnlyIfNotSet)
             .with_cmd(UpdateKind::OnlyIfNotSet);
         if self.last_process_refresh.elapsed() >= Duration::from_secs(15) {
-            self.system.refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
+            self.system
+                .refresh_processes_specifics(ProcessesToUpdate::All, true, process_kind);
             self.last_process_refresh = Instant::now();
         } else {
             // Between full refreshes, update only processes that actually own
             // sockets instead of rescanning all of /proc every cycle.
-            self.system.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, process_kind);
+            self.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&pids),
+                true,
+                process_kind,
+            );
         }
 
         for socket in sockets {
             let pid = socket.associated_pids.first().copied().unwrap_or(0);
-            let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) = match socket.protocol_socket_info {
-                ProtocolSocketInfo::Tcp(tcp) => {
-                    let unspecified = tcp.remote_addr.is_unspecified();
-                    let remote_ip = if unspecified { String::new() } else { tcp.remote_addr.to_string() };
-                    (
-                        "TCP".to_string(),
-                        tcp.local_addr.to_string(),
-                        tcp.local_port,
-                        remote_ip,
-                        if unspecified { 0 } else { tcp.remote_port },
-                        tcp.state.to_string(),
-                        tcp.state == TcpState::Listen,
-                    )
-                }
-                ProtocolSocketInfo::Udp(udp) => (
-                    "UDP".to_string(),
-                    udp.local_addr.to_string(),
-                    udp.local_port,
-                    String::new(),
-                    0,
-                    "UDP".to_string(),
-                    false,
-                ),
-            };
+            let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) =
+                match socket.protocol_socket_info {
+                    ProtocolSocketInfo::Tcp(tcp) => {
+                        let unspecified = tcp.remote_addr.is_unspecified();
+                        let remote_ip = if unspecified {
+                            String::new()
+                        } else {
+                            tcp.remote_addr.to_string()
+                        };
+                        (
+                            "TCP".to_string(),
+                            tcp.local_addr.to_string(),
+                            tcp.local_port,
+                            remote_ip,
+                            if unspecified { 0 } else { tcp.remote_port },
+                            tcp.state.to_string(),
+                            tcp.state == TcpState::Listen,
+                        )
+                    }
+                    ProtocolSocketInfo::Udp(udp) => (
+                        "UDP".to_string(),
+                        udp.local_addr.to_string(),
+                        udp.local_port,
+                        String::new(),
+                        0,
+                        "UDP".to_string(),
+                        false,
+                    ),
+                };
             if remote_ip.is_empty() && !(listen && show_listen) {
                 continue;
             }
@@ -319,10 +376,23 @@ impl Collector {
                 continue;
             }
 
-            let process = if pid != 0 { self.system.process(Pid::from(pid as usize)) } else { None };
+            let process = if pid != 0 {
+                self.system.process(Pid::from(pid as usize))
+            } else {
+                None
+            };
             let (app, exe) = process
                 .map(|process| self.process_attribution(process))
-                .unwrap_or_else(|| (if pid == 0 { "system".into() } else { format!("pid {pid}") }, String::new()));
+                .unwrap_or_else(|| {
+                    (
+                        if pid == 0 {
+                            "system".into()
+                        } else {
+                            format!("pid {pid}")
+                        },
+                        String::new(),
+                    )
+                });
             let remote_host = if remote_ip.is_empty() {
                 "-".into()
             } else if let Ok(ip) = remote_ip.parse::<IpAddr>() {
@@ -332,15 +402,29 @@ impl Collector {
             };
             let proto_key = proto.to_lowercase();
             let local_service = self.db.service(local_port, &proto_key);
-            let remote_service = if remote_port != 0 { self.db.service(remote_port, &proto_key) } else { None };
-            let use_local_service = remote_port == 0 || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
-            let (service, service_category) = if use_local_service {
-                local_service.clone().or(remote_service.clone()).unwrap_or_default()
+            let remote_service = if remote_port != 0 {
+                self.db.service(remote_port, &proto_key)
             } else {
-                remote_service.clone().or(local_service.clone()).unwrap_or_default()
+                None
+            };
+            let use_local_service = remote_port == 0
+                || (local_service.is_some() && local_port <= 1024 && remote_port >= 1024);
+            let (service, service_category) = if use_local_service {
+                local_service
+                    .clone()
+                    .or(remote_service.clone())
+                    .unwrap_or_default()
+            } else {
+                remote_service
+                    .clone()
+                    .or(local_service.clone())
+                    .unwrap_or_default()
             };
             let app = inferred_system_service_name(&app, &service, use_local_service);
-            let is_local = remote_ip.parse::<IpAddr>().map(is_private_or_local).unwrap_or(false);
+            let is_local = remote_ip
+                .parse::<IpAddr>()
+                .map(is_private_or_local)
+                .unwrap_or(false);
             let key = format!("{pid}|{proto}|{local_port}|{remote_ip}|{remote_port}");
             rows.insert(
                 key.clone(),
@@ -378,7 +462,12 @@ impl Collector {
         let interfaces = (&self.networks)
             .into_iter()
             .map(|(name, network)| {
-                let addresses = network.ip_networks().iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ");
+                let addresses = network
+                    .ip_networks()
+                    .iter()
+                    .map(|ip| ip.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let speed = network
                     .transmit_link_speed()
                     .map(format_link_speed)
@@ -398,7 +487,13 @@ impl Collector {
             self.lan_devices = read_lan_devices();
             self.last_lan_refresh = Instant::now();
         }
-        Snapshot { rows, rx_rate: rx as f64 / elapsed, tx_rate: tx as f64 / elapsed, interfaces, lan_devices: self.lan_devices.clone() }
+        Snapshot {
+            rows,
+            rx_rate: rx as f64 / elapsed,
+            tx_rate: tx as f64 / elapsed,
+            interfaces,
+            lan_devices: self.lan_devices.clone(),
+        }
     }
 }
 
@@ -426,7 +521,10 @@ fn normalize_process_fields(raw_name: &str, exe: &str, cmd: &[String]) -> (Strin
         script_name
     } else if let Some(bundle) = bundle_name {
         bundle
-    } else if !exe_stem.is_empty() && (raw_name.len() >= 15 || exe_stem.len() > raw_name.len()) && exe_stem.starts_with(raw_name.trim_end_matches(".exe")) {
+    } else if !exe_stem.is_empty()
+        && (raw_name.len() >= 15 || exe_stem.len() > raw_name.len())
+        && exe_stem.starts_with(raw_name.trim_end_matches(".exe"))
+    {
         exe_stem.clone()
     } else if !raw_name.is_empty() {
         raw_name.trim_end_matches(".exe").to_string()
@@ -440,13 +538,20 @@ fn normalize_process_fields(raw_name: &str, exe: &str, cmd: &[String]) -> (Strin
     (name, normalized_exe)
 }
 
-fn normalize_process_fields_configured(raw_name: &str, exe: &str, cmd: &[String], config: &ProcessNormalizationConfig) -> (String, String) {
+fn normalize_process_fields_configured(
+    raw_name: &str,
+    exe: &str,
+    cmd: &[String],
+    config: &ProcessNormalizationConfig,
+) -> (String, String) {
     let runtime_path = runtime_script_path_configured(cmd, config);
     let mut normalized_cmd;
     let effective_cmd = if runtime_path.is_some() {
         normalized_cmd = cmd.to_vec();
         if normalized_cmd.len() > 1 {
-            normalized_cmd[1] = runtime_path.clone().unwrap_or_else(|| normalized_cmd[1].clone());
+            normalized_cmd[1] = runtime_path
+                .clone()
+                .unwrap_or_else(|| normalized_cmd[1].clone());
         }
         normalized_cmd.as_slice()
     } else {
@@ -463,7 +568,10 @@ fn normalize_process_fields_configured(raw_name: &str, exe: &str, cmd: &[String]
     (name, normalized_exe)
 }
 
-fn runtime_script_path_configured(cmd: &[String], config: &ProcessNormalizationConfig) -> Option<String> {
+fn runtime_script_path_configured(
+    cmd: &[String],
+    config: &ProcessNormalizationConfig,
+) -> Option<String> {
     if cmd.len() < 2 {
         return None;
     }
@@ -478,12 +586,20 @@ fn runtime_script_path_configured(cmd: &[String], config: &ProcessNormalizationC
     let args = &cmd[1..];
     for (index, arg) in args.iter().enumerate() {
         if arg == "-m" {
-            return args.get(index + 1).map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
+            return args
+                .get(index + 1)
+                .map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
         }
         if matches!(arg.as_str(), "-c" | "-e" | "--eval") || arg.starts_with('-') {
             continue;
         }
-        if arg.contains('/') || arg.contains('\\') || matches!(Path::new(arg).extension().and_then(|ext| ext.to_str()), Some("py" | "js" | "rb" | "pl" | "php")) {
+        if arg.contains('/')
+            || arg.contains('\\')
+            || matches!(
+                Path::new(arg).extension().and_then(|ext| ext.to_str()),
+                Some("py" | "js" | "rb" | "pl" | "php")
+            )
+        {
             return Some(arg.clone());
         }
         if index == 0 {
@@ -494,7 +610,10 @@ fn runtime_script_path_configured(cmd: &[String], config: &ProcessNormalizationC
 }
 
 fn is_helper_process_configured(name: &str, config: &ProcessNormalizationConfig) -> bool {
-    is_helper_process(name) || config.helper_processes.contains(&name.trim_end_matches(".exe").to_lowercase())
+    is_helper_process(name)
+        || config
+            .helper_processes
+            .contains(&name.trim_end_matches(".exe").to_lowercase())
 }
 
 fn macos_bundle_name(exe: &str) -> Option<String> {
@@ -532,12 +651,20 @@ fn runtime_script_path(cmd: &[String]) -> Option<String> {
     let args = &cmd[1..];
     for (index, arg) in args.iter().enumerate() {
         if arg == "-m" {
-            return args.get(index + 1).map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
+            return args
+                .get(index + 1)
+                .map(|module| module.rsplit('.').next().unwrap_or(module).to_string());
         }
         if matches!(arg.as_str(), "-c" | "-e" | "--eval") || arg.starts_with('-') {
             continue;
         }
-        if arg.contains('/') || arg.contains('\\') || matches!(Path::new(arg).extension().and_then(|ext| ext.to_str()), Some("py" | "js" | "rb" | "pl" | "php")) {
+        if arg.contains('/')
+            || arg.contains('\\')
+            || matches!(
+                Path::new(arg).extension().and_then(|ext| ext.to_str()),
+                Some("py" | "js" | "rb" | "pl" | "php")
+            )
+        {
             return Some(arg.clone());
         }
         if index == 0 {
@@ -552,7 +679,22 @@ fn is_runtime_process(name: &str) -> bool {
     lower == "python"
         || lower.starts_with("python3")
         || lower.starts_with("python2")
-        || matches!(lower.as_str(), "node" | "nodejs" | "java" | "javaw" | "ruby" | "perl" | "php" | "pwsh" | "powershell" | "bash" | "sh" | "zsh" | "lua")
+        || matches!(
+            lower.as_str(),
+            "node"
+                | "nodejs"
+                | "java"
+                | "javaw"
+                | "ruby"
+                | "perl"
+                | "php"
+                | "pwsh"
+                | "powershell"
+                | "bash"
+                | "sh"
+                | "zsh"
+                | "lua"
+        )
 }
 
 fn is_helper_process(name: &str) -> bool {
@@ -563,13 +705,26 @@ fn is_helper_process(name: &str) -> bool {
 }
 
 fn is_shell_process(name: &str) -> bool {
-    matches!(name.to_lowercase().as_str(), "sh" | "bash" | "zsh" | "fish" | "dash" | "cmd" | "powershell" | "pwsh" | "login")
+    matches!(
+        name.to_lowercase().as_str(),
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "cmd" | "powershell" | "pwsh" | "login"
+    )
 }
 
 fn is_app_manager(name: &str) -> bool {
     matches!(
         name.to_lowercase().as_str(),
-        "systemd" | "init" | "launchd" | "services" | "services.exe" | "svchost" | "svchost.exe" | "smss" | "smss.exe" | "wininit" | "wininit.exe"
+        "systemd"
+            | "init"
+            | "launchd"
+            | "services"
+            | "services.exe"
+            | "svchost"
+            | "svchost.exe"
+            | "smss"
+            | "smss.exe"
+            | "wininit"
+            | "wininit.exe"
     )
 }
 
@@ -579,12 +734,22 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
         let started = Instant::now();
         let paused = control.paused.load(std::sync::atomic::Ordering::Relaxed);
         if !paused {
-            let show_listen = control.show_listen.load(std::sync::atomic::Ordering::Relaxed);
-            let selected_interface = control.interface.lock().map(|interface| interface.clone()).unwrap_or_default();
+            let show_listen = control
+                .show_listen
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let selected_interface = control
+                .interface
+                .lock()
+                .map(|interface| interface.clone())
+                .unwrap_or_default();
             let snapshot = collector.snapshot(show_listen, &selected_interface);
             let _ = tx.send(snapshot);
         }
-        let interval = Duration::from_millis(control.interval_ms.load(std::sync::atomic::Ordering::Relaxed));
+        let interval = Duration::from_millis(
+            control
+                .interval_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         let spent = started.elapsed();
         if spent < interval {
             std::thread::sleep(interval - spent);
@@ -592,24 +757,31 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
     }
 }
 
-
 pub fn read_lan_devices() -> Vec<LanDeviceInfo> {
     #[cfg(target_os = "linux")]
     {
         if let Ok(text) = std::fs::read_to_string("/proc/net/arp") {
-            return text.lines().skip(1).filter_map(|line| {
-                let parts = line.split_whitespace().collect::<Vec<_>>();
-                if parts.len() < 6 || parts[3] == "00:00:00:00:00:00" {
-                    return None;
-                }
-                Some(LanDeviceInfo {
-                    ip: parts[0].to_string(),
-                    mac: parts[3].to_string(),
-                    interface: parts[5].to_string(),
-                    state: if parts[2].eq_ignore_ascii_case("0x2") { "complete".into() } else { parts[2].into() },
-                    hostname: String::new(),
+            return text
+                .lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let parts = line.split_whitespace().collect::<Vec<_>>();
+                    if parts.len() < 6 || parts[3] == "00:00:00:00:00:00" {
+                        return None;
+                    }
+                    Some(LanDeviceInfo {
+                        ip: parts[0].to_string(),
+                        mac: parts[3].to_string(),
+                        interface: parts[5].to_string(),
+                        state: if parts[2].eq_ignore_ascii_case("0x2") {
+                            "complete".into()
+                        } else {
+                            parts[2].into()
+                        },
+                        hostname: String::new(),
+                    })
                 })
-            }).collect();
+                .collect();
         }
     }
 
@@ -637,21 +809,40 @@ fn parse_arp_line(line: &str) -> Option<LanDeviceInfo> {
     }
     if parts.len() >= 5 && line.contains('(') && line.contains(" at ") {
         let ip = line.split('(').nth(1)?.split(')').next()?.to_string();
-        let mac = line.split(" at ").nth(1)?.split_whitespace().next()?.to_string();
-        let interface = line.split(" on ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap_or("").to_string();
+        let mac = line
+            .split(" at ")
+            .nth(1)?
+            .split_whitespace()
+            .next()?
+            .to_string();
+        let interface = line
+            .split(" on ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap_or("")
+            .to_string();
         let hostname = parts[0].trim_end_matches('.').to_string();
-        return Some(LanDeviceInfo { ip, mac, interface, state: "complete".into(), hostname });
+        return Some(LanDeviceInfo {
+            ip,
+            mac,
+            interface,
+            state: "complete".into(),
+            hostname,
+        });
     }
     None
 }
 
 pub fn is_private_or_local(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        IpAddr::V4(v4) => {
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00
+        }
     }
 }
-
 
 fn format_link_speed(bits_per_sec: u64) -> String {
     if bits_per_sec >= 1_000_000_000 {
@@ -678,7 +869,6 @@ pub fn fmt_rate(bytes_per_sec: f64) -> String {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{interface_is_selected, normalize_process_fields};
@@ -694,9 +884,18 @@ mod tests {
 
     #[test]
     fn system_service_inference_splits_named_services() {
-        assert_eq!(super::inferred_system_service_name("system", "ssh", true), "ssh (system service)");
-        assert_eq!(super::inferred_system_service_name("firefox", "ssh", true), "firefox");
-        assert_eq!(super::inferred_system_service_name("system", "ssh", false), "ssh (system endpoint)");
+        assert_eq!(
+            super::inferred_system_service_name("system", "ssh", true),
+            "ssh (system service)"
+        );
+        assert_eq!(
+            super::inferred_system_service_name("firefox", "ssh", true),
+            "firefox"
+        );
+        assert_eq!(
+            super::inferred_system_service_name("system", "ssh", false),
+            "ssh (system endpoint)"
+        );
     }
 
     #[test]
@@ -706,14 +905,22 @@ mod tests {
             "/tmp/payload/buildbot-venv/bin/buildbot-worker".to_string(),
             "start".to_string(),
         ];
-        let (name, exe) = normalize_process_fields("python3.12", "/tmp/payload/3rdparty/python-runtime/python/bin/python3.12", &cmd);
+        let (name, exe) = normalize_process_fields(
+            "python3.12",
+            "/tmp/payload/3rdparty/python-runtime/python/bin/python3.12",
+            &cmd,
+        );
         assert_eq!(name, "buildbot-worker");
         assert_eq!(exe, "/tmp/payload/buildbot-venv/bin/buildbot-worker");
     }
 
     #[test]
     fn normalize_macos_bundle_process() {
-        let (name, _) = normalize_process_fields("firefox", "/Applications/Firefox.app/Contents/MacOS/firefox", &[]);
+        let (name, _) = normalize_process_fields(
+            "firefox",
+            "/Applications/Firefox.app/Contents/MacOS/firefox",
+            &[],
+        );
         assert_eq!(name, "Firefox");
     }
 
@@ -723,7 +930,12 @@ mod tests {
             aliases: vec![("devin*".into(), "Devin".into())],
             ..Default::default()
         };
-        let (name, _) = super::normalize_process_fields_configured("devin-desktop", "/opt/devin/devin-desktop", &[], &config);
+        let (name, _) = super::normalize_process_fields_configured(
+            "devin-desktop",
+            "/opt/devin/devin-desktop",
+            &[],
+            &config,
+        );
         assert_eq!(name, "Devin");
     }
 
@@ -733,8 +945,16 @@ mod tests {
             runtime_processes: ["worker-runtime".to_string()].into_iter().collect(),
             ..Default::default()
         };
-        let cmd = vec!["/opt/worker-runtime".to_string(), "/opt/jobs/nightly.py".to_string()];
-        let (name, exe) = super::normalize_process_fields_configured("worker-runtime", "/opt/worker-runtime", &cmd, &config);
+        let cmd = vec![
+            "/opt/worker-runtime".to_string(),
+            "/opt/jobs/nightly.py".to_string(),
+        ];
+        let (name, exe) = super::normalize_process_fields_configured(
+            "worker-runtime",
+            "/opt/worker-runtime",
+            &cmd,
+            &config,
+        );
         assert_eq!(name, "nightly");
         assert_eq!(exe, "/opt/jobs/nightly.py");
     }
