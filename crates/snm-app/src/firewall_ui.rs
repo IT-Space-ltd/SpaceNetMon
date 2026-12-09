@@ -217,29 +217,50 @@ fn custom_firewall_service(
     })
 }
 
+fn inbound_service_covers_port(service: &snm_core::InboundService, port: u16) -> bool {
+    service.enabled
+        && matches!(service.protocol.as_str(), "tcp" | "tcp_udp")
+        && service
+            .ports
+            .iter()
+            .any(|range| port >= range.start && port <= range.end)
+}
+
 #[cfg(target_os = "linux")]
-fn ssh_session_detected() -> bool {
+fn remote_session_ports_detected() -> Vec<u16> {
+    const WATCHED_PORTS: [(&str, u16); 5] = [
+        ("0016", 22),   // SSH
+        ("0D3D", 3389), // RDP
+        ("170C", 5900), // VNC
+        ("170D", 5901),
+        ("170E", 5902),
+    ];
+    let mut found = Vec::new();
     for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
         };
-        if content.lines().skip(1).any(|line| {
+        for line in content.lines().skip(1) {
             let fields = line.split_whitespace().collect::<Vec<_>>();
-            fields.len() > 3
-                && fields[1]
-                    .rsplit_once(':')
-                    .is_some_and(|(_, port)| port == "0016")
-                && fields[3] == "01"
-        }) {
-            return true;
+            if fields.len() <= 3 || fields[3] != "01" {
+                continue;
+            }
+            let Some((_, hex_port)) = fields[1].rsplit_once(':') else {
+                continue;
+            };
+            for (hex, port) in WATCHED_PORTS {
+                if hex_port.eq_ignore_ascii_case(hex) && !found.contains(&port) {
+                    found.push(port);
+                }
+            }
         }
     }
-    false
+    found
 }
 
 #[cfg(not(target_os = "linux"))]
-fn ssh_session_detected() -> bool {
-    false
+fn remote_session_ports_detected() -> Vec<u16> {
+    Vec::new()
 }
 
 fn firewall_ssh_cutoff_risk(
@@ -248,11 +269,12 @@ fn firewall_ssh_cutoff_risk(
     services: &[snm_core::InboundService],
 ) -> bool {
     matches!(input_policy, "drop" | "reject")
-        && !services
-            .iter()
-            .any(|service| service.id == "ssh" && service.enabled)
-        && ssh_session_detected()
         && status.enabled
+        && remote_session_ports_detected().into_iter().any(|port| {
+            !services
+                .iter()
+                .any(|service| inbound_service_covers_port(service, port))
+        })
 }
 
 fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
@@ -371,7 +393,7 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                     && !app.get_firewall_risk_acknowledged()
                 {
                     app.set_firewall_error_text(
-                        "Active SSH session detected. Enable the SSH service or tick the remote-access acknowledgement before blocking inbound traffic.".into(),
+                        "Active SSH/remote-desktop session detected. Allow its inbound service or tick the remote-access acknowledgement before blocking inbound traffic.".into(),
                     );
                     app.set_status_text("Firewall change blocked to prevent SSH lockout".into());
                     return;
@@ -427,7 +449,7 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                 && !app.get_firewall_risk_acknowledged()
             {
                 app.set_firewall_error_text(
-                    "Active SSH session detected. Keep the SSH service enabled or tick the remote-access acknowledgement before disabling it.".into(),
+                    "Active SSH/remote-desktop session detected. Keep its inbound service enabled or tick the remote-access acknowledgement before disabling it.".into(),
                 );
                 app.set_status_text("Firewall change blocked to prevent SSH lockout".into());
                 return;
