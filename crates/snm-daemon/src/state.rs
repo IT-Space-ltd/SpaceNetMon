@@ -19,6 +19,7 @@ pub struct DaemonState {
     pub config: DaemonConfig,
     pub started_unix_ms: u64,
     pub adblock: crate::adblock::AdblockManager,
+    pub firewall: crate::firewall::FirewallManager,
 }
 
 impl DaemonState {
@@ -31,6 +32,7 @@ impl DaemonState {
             config,
             started_unix_ms: now_unix_ms(),
             adblock: crate::adblock::AdblockManager::load(),
+            firewall: crate::firewall::FirewallManager::load(),
         }
     }
 }

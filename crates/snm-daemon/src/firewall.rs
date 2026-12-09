@@ -1,0 +1,339 @@
+use crate::state::{self, Actor};
+use snm_core::{
+    FirewallDaemonStatus, FirewallInputPolicy, FirewallRule, RuleAction, RuleDirection,
+};
+use snm_fw::FirewallBackend;
+
+const CONFIG_KEY: &str = "firewall_config_v1";
+const PENDING_KEY: &str = "firewall_pending_apply_v1";
+const SAFE_APPLY_MS: u64 = 30_000;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct FirewallConfigState {
+    enabled: bool,
+    #[serde(default)]
+    input_policy: FirewallInputPolicy,
+    #[serde(default)]
+    rules: Vec<FirewallRule>,
+}
+
+impl Default for FirewallConfigState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            input_policy: FirewallInputPolicy::AllowAll,
+            rules: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct PendingApply {
+    previous: FirewallConfigState,
+    rollback_unix_ms: u64,
+}
+
+pub struct FirewallManager {
+    config: FirewallConfigState,
+    pending: Option<PendingApply>,
+    active: bool,
+    last_error: String,
+}
+
+impl FirewallManager {
+    pub fn load() -> Self {
+        let config = state::read_setting(CONFIG_KEY)
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let pending = state::read_setting(PENDING_KEY)
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok());
+        let mut manager = Self {
+            config,
+            pending,
+            active: false,
+            last_error: String::new(),
+        };
+        if manager.config.enabled {
+            if let Err(e) = manager.apply_current() {
+                manager.last_error = e;
+            }
+        }
+        manager.tick();
+        manager
+    }
+
+    fn validate(config: &FirewallConfigState) -> Result<(), String> {
+        let mut ids = std::collections::HashSet::new();
+        for rule in &config.rules {
+            if rule.id.trim().is_empty() || rule.id.len() > 96 || !ids.insert(rule.id.clone()) {
+                return Err(format!(
+                    "invalid or duplicate firewall rule id {:?}",
+                    rule.id
+                ));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        snm_fw::linux::render_nftables_script_with_policy(
+            snm_fw::LINUX_NFT_TABLE,
+            &config.rules,
+            config.input_policy,
+        )?;
+        #[cfg(not(target_os = "linux"))]
+        return Err("firewall enforcement is not implemented on this platform yet".into());
+        Ok(())
+    }
+
+    fn apply_current(&mut self) -> Result<(), String> {
+        Self::validate(&self.config)?;
+        #[cfg(target_os = "linux")]
+        {
+            let script = snm_fw::linux::render_nftables_script_with_policy(
+                snm_fw::LINUX_NFT_TABLE,
+                &self.config.rules,
+                self.config.input_policy,
+            )?;
+            let result = snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
+            return match result {
+                Ok(()) => {
+                    self.active = true;
+                    self.last_error.clear();
+                    Ok(())
+                }
+                Err(e) => {
+                    self.active = false;
+                    self.last_error = e.clone();
+                    Err(e)
+                }
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.active = false;
+            self.last_error = "firewall enforcement is not implemented on this platform yet".into();
+            Err(self.last_error.clone())
+        }
+    }
+
+    fn persist(&self) -> Result<(), String> {
+        let serialized = serde_json::to_string(&self.config).map_err(|e| e.to_string())?;
+        state::write_setting(CONFIG_KEY, &serialized)
+            .map_err(|e| format!("could not persist firewall configuration: {e}"))?;
+        match &self.pending {
+            Some(pending) => {
+                let serialized = serde_json::to_string(pending).map_err(|e| e.to_string())?;
+                state::write_setting(PENDING_KEY, &serialized)
+                    .map_err(|e| format!("could not persist firewall rollback state: {e}"))?;
+            }
+            None => clear_pending_key()?,
+        }
+        Ok(())
+    }
+
+    fn requires_safe_apply(config: &FirewallConfigState) -> bool {
+        config.input_policy != FirewallInputPolicy::AllowAll
+            || config.rules.iter().any(|rule| {
+                rule.enabled
+                    && matches!(rule.action, RuleAction::Block)
+                    && matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both)
+            })
+    }
+
+    fn replace_config(
+        &mut self,
+        mut next: FirewallConfigState,
+        actor: Actor,
+        action: &str,
+    ) -> Result<(), String> {
+        Self::validate(&next)?;
+        let previous = self.config.clone();
+        let was_enabled = previous.enabled;
+        next.enabled = was_enabled;
+        self.config = next;
+        if was_enabled {
+            if let Err(e) = self.apply_current() {
+                self.config = previous;
+                return Err(e);
+            }
+            if Self::requires_safe_apply(&self.config) {
+                let rollback_target = self
+                    .pending
+                    .as_ref()
+                    .map(|pending| pending.previous.clone())
+                    .unwrap_or(previous);
+                self.pending = Some(PendingApply {
+                    previous: rollback_target,
+                    rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+                });
+            } else {
+                self.pending = None;
+            }
+        }
+        self.persist()?;
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            action,
+            if self.pending.is_some() {
+                "pending_confirmation"
+            } else {
+                "applied"
+            },
+        )
+        .map_err(|e| format!("could not audit firewall change: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_rules(&mut self, rules: Vec<FirewallRule>, actor: Actor) -> Result<(), String> {
+        let mut next = self.config.clone();
+        next.rules = rules;
+        self.replace_config(next, actor, "replace_firewall_rules")
+    }
+
+    pub fn set_input_policy(
+        &mut self,
+        policy: FirewallInputPolicy,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut next = self.config.clone();
+        next.input_policy = policy;
+        self.replace_config(next, actor, "set_firewall_input_policy")
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool, actor: Actor) -> Result<(), String> {
+        let previous = self.config.clone();
+        self.config.enabled = enabled;
+        if enabled {
+            if let Err(e) = self.apply_current() {
+                self.config = previous;
+                return Err(e);
+            }
+            if Self::requires_safe_apply(&self.config) {
+                let rollback_target = self
+                    .pending
+                    .as_ref()
+                    .map(|pending| pending.previous.clone())
+                    .unwrap_or(previous);
+                self.pending = Some(PendingApply {
+                    previous: rollback_target,
+                    rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+                });
+            } else {
+                self.pending = None;
+            }
+        } else {
+            if let Err(e) = clear_owned_table() {
+                self.config = previous;
+                return Err(e);
+            }
+            self.active = false;
+            self.pending = None;
+        }
+        self.persist()?;
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_firewall_enabled",
+            if enabled { "enabled" } else { "disabled" },
+        )
+        .map_err(|e| format!("could not audit firewall state: {e}"))?;
+        Ok(())
+    }
+
+    pub fn confirm_apply(&mut self, actor: Actor) -> Result<(), String> {
+        if self.pending.is_none() {
+            return Err("no firewall safe-apply confirmation is pending".into());
+        }
+        self.pending = None;
+        self.persist()?;
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "confirm_firewall_apply",
+            "confirmed",
+        )
+        .map_err(|e| format!("could not audit firewall confirmation: {e}"))?;
+        Ok(())
+    }
+
+    pub fn tick(&mut self) {
+        let expired = self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.rollback_unix_ms <= state::now_unix_ms());
+        if !expired {
+            return;
+        }
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        self.config = pending.previous;
+        if self.config.enabled {
+            if let Err(e) = self.apply_current() {
+                self.last_error = format!("firewall rollback applied with error: {e}");
+            }
+        } else {
+            self.active = false;
+            if let Err(e) = clear_owned_table() {
+                self.last_error = format!("firewall rollback cleanup failed: {e}");
+            }
+        }
+        if let Err(e) = self.persist() {
+            self.last_error = format!("firewall rollback persistence failed: {e}");
+        }
+        let _ = state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            state::local_cli_actor(),
+            "firewall_safe_apply_rollback",
+            "automatic_timeout",
+        );
+    }
+
+    pub fn recovery_disable(&mut self) -> Result<(), String> {
+        self.config.enabled = false;
+        self.pending = None;
+        self.active = false;
+        self.persist().map_err(|e| e.to_string())
+    }
+
+    pub fn status(&self) -> FirewallDaemonStatus {
+        let remaining = self
+            .pending
+            .as_ref()
+            .map(|pending| {
+                pending
+                    .rollback_unix_ms
+                    .saturating_sub(state::now_unix_ms())
+                    / 1000
+            })
+            .unwrap_or(0);
+        FirewallDaemonStatus {
+            enabled: self.config.enabled,
+            active: self.active,
+            backend: if cfg!(target_os = "linux") {
+                "linux-nftables".into()
+            } else {
+                "unsupported".into()
+            },
+            input_policy: self.config.input_policy.as_str().into(),
+            rule_count: self.config.rules.len(),
+            pending_confirmation: self.pending.is_some(),
+            pending_seconds_remaining: remaining,
+            last_error: self.last_error.clone(),
+        }
+    }
+}
+
+fn clear_pending_key() -> Result<(), String> {
+    state::write_setting(PENDING_KEY, "").map_err(|e| e.to_string())
+}
+
+fn clear_owned_table() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
+    #[cfg(not(target_os = "linux"))]
+    Ok(())
+}

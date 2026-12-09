@@ -255,6 +255,50 @@ pub struct DomainTestResult {
     pub origin: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum FirewallInputPolicy {
+    AllowAll,
+    Drop,
+    Reject,
+}
+
+impl Default for FirewallInputPolicy {
+    fn default() -> Self {
+        Self::AllowAll
+    }
+}
+
+impl FirewallInputPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AllowAll => "allow_all",
+            Self::Drop => "drop",
+            Self::Reject => "reject",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "allow_all" | "allow" => Ok(Self::AllowAll),
+            "drop" | "block" => Ok(Self::Drop),
+            "reject" => Ok(Self::Reject),
+            _ => Err(format!("unsupported input policy {value:?}")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FirewallDaemonStatus {
+    pub enabled: bool,
+    pub active: bool,
+    pub backend: String,
+    pub input_policy: String,
+    pub rule_count: usize,
+    pub pending_confirmation: bool,
+    pub pending_seconds_remaining: u64,
+    pub last_error: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DisableReport {
     pub dns_removed: bool,

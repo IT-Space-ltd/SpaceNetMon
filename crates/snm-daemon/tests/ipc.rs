@@ -92,7 +92,12 @@ fn daemon_serves_versioned_typed_ipc_and_rejects_wrong_version() {
     let IpcResult::DisableReport(report) = report else {
         panic!("unexpected disable response: {report:?}");
     };
-    assert!(report.kernel_objects_removed);
+    if !report.kernel_objects_removed {
+        assert!(
+            !report.warnings.is_empty(),
+            "failed cleanup must surface an explicit warning"
+        );
+    }
     let policy_db = daemon.state_dir.join("policy.redb");
     assert!(policy_db.exists());
     let db = redb::Database::open(policy_db).expect("open policy database");
@@ -380,6 +385,69 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     let disabled_test = snm_ipc::request_with_namespace(namespace, IpcCommand::TestEncryptedDns)
         .expect("encrypted dns test response");
     assert!(matches!(disabled_test, IpcResult::Error { .. }));
+
+    let firewall_status = snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+        .expect("firewall status");
+    let IpcResult::FirewallStatus(firewall_status) = firewall_status else {
+        panic!("unexpected firewall status response: {firewall_status:?}")
+    };
+    assert!(!firewall_status.enabled);
+    assert_eq!(firewall_status.input_policy, "allow_all");
+
+    let valid_rule = snm_core::FirewallRule {
+        id: "block-test-range".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        program: None,
+        remote_host: Some("192.0.2.0/24".into()),
+        remote_port: Some(443),
+        protocol: Some("tcp".into()),
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![valid_rule],
+        },
+    )
+    .expect("replace firewall rules");
+    let IpcResult::FirewallStatus(firewall_status) = response else {
+        panic!("unexpected replace rules response: {response:?}")
+    };
+    assert_eq!(firewall_status.rule_count, 1);
+    assert!(!firewall_status.active);
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallInputPolicy {
+            policy: "reject".into(),
+        },
+    )
+    .expect("set firewall input policy");
+    let IpcResult::FirewallStatus(firewall_status) = response else {
+        panic!("unexpected input policy response: {response:?}")
+    };
+    assert_eq!(firewall_status.input_policy, "reject");
+
+    let mut invalid_rule = snm_core::FirewallRule {
+        id: "bad-hostname".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        program: None,
+        remote_host: Some("example.com".into()),
+        remote_port: None,
+        protocol: None,
+    };
+    invalid_rule.remote_port = Some(443);
+    let invalid = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![invalid_rule],
+        },
+    )
+    .expect("invalid firewall rule response");
+    assert!(matches!(invalid, IpcResult::Error { .. }));
 
     let ack =
         snm_ipc::request_with_namespace(namespace, IpcCommand::RemoveAdblockList { list_id: 42 })

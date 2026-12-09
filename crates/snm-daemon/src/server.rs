@@ -33,6 +33,7 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                 }
                 if let Ok(mut guard) = state.lock() {
                     guard.adblock.ensure_system_dns();
+                    guard.firewall.tick();
                 }
             }
         });
@@ -407,6 +408,41 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::FirewallStatus => match state.lock() {
+            Ok(guard) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallEnabled { enabled } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_enabled(enabled, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::ReplaceFirewallRules { rules } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_rules(rules, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallInputPolicy { policy } => match state.lock() {
+            Ok(mut guard) => match snm_core::FirewallInputPolicy::parse(&policy)
+                .map_err(|e| e.to_string())
+                .and_then(|policy| guard.firewall.set_input_policy(policy, actor))
+            {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::ConfirmFirewallApply => match state.lock() {
+            Ok(mut guard) => match guard.firewall.confirm_apply(actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetAdblockPaused {
             paused_until_unix_ms,
         } => match state.lock() {
@@ -518,6 +554,9 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
     if let Ok(mut guard) = state.lock() {
         if let Err(e) = guard.adblock.recovery_disable() {
             warnings.push(format!("could not disable adblock resolver: {e}"));
+        }
+        if let Err(e) = guard.firewall.recovery_disable() {
+            warnings.push(format!("could not disable firewall policy: {e}"));
         }
         let mut next_config = guard.config.clone();
         next_config.protection_enabled = false;

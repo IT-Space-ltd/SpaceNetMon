@@ -1,4 +1,5 @@
 mod adblock;
+mod firewall;
 mod server;
 mod service;
 mod state;
@@ -156,12 +157,26 @@ fn disable_all_command() -> Result<(), String> {
             warnings.push(format!(
                 "daemon is not reachable; performed offline cleanup only: {connect_error}"
             ));
-            if let Err(e) = snm_dns::remove_owned_dns_configuration() {
-                warnings.push(format!("DNS cleanup failed: {e}"));
-            }
-            if let Err(e) = snm_fw::remove_owned_kernel_objects() {
-                warnings.push(format!("firewall cleanup failed: {e}"));
-            }
+            let dns_removed = match snm_dns::remove_owned_dns_configuration() {
+                Ok(mut cleanup_warnings) => {
+                    warnings.append(&mut cleanup_warnings);
+                    true
+                }
+                Err(e) => {
+                    warnings.push(format!("DNS cleanup failed: {e}"));
+                    false
+                }
+            };
+            let firewall_removed = match snm_fw::remove_owned_kernel_objects() {
+                Ok(mut cleanup_warnings) => {
+                    warnings.append(&mut cleanup_warnings);
+                    true
+                }
+                Err(e) => {
+                    warnings.push(format!("firewall cleanup failed: {e}"));
+                    false
+                }
+            };
             let mut cfg = state::read_config().unwrap_or_default();
             cfg.protection_enabled = false;
             if let Err(e) = state::write_config_with_audit(
@@ -175,9 +190,9 @@ fn disable_all_command() -> Result<(), String> {
                 ));
             }
             let report = snm_core::DisableReport {
-                dns_removed: true,
-                firewall_removed: true,
-                kernel_objects_removed: true,
+                dns_removed,
+                firewall_removed,
+                kernel_objects_removed: dns_removed && firewall_removed,
                 warnings,
             };
             println!(
