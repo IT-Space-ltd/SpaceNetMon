@@ -1,6 +1,7 @@
 use crate::state::{self, Actor};
 use snm_core::{
-    FirewallDaemonStatus, FirewallInputPolicy, FirewallRule, RuleAction, RuleDirection,
+    FirewallDaemonStatus, FirewallInputPolicy, FirewallRule, InboundService, RuleAction,
+    RuleDirection,
 };
 use snm_fw::FirewallBackend;
 
@@ -15,6 +16,8 @@ struct FirewallConfigState {
     input_policy: FirewallInputPolicy,
     #[serde(default)]
     rules: Vec<FirewallRule>,
+    #[serde(default = "snm_core::inbound_service_presets")]
+    services: Vec<InboundService>,
 }
 
 impl Default for FirewallConfigState {
@@ -23,6 +26,7 @@ impl Default for FirewallConfigState {
             enabled: false,
             input_policy: FirewallInputPolicy::AllowAll,
             rules: Vec::new(),
+            services: snm_core::inbound_service_presets(),
         }
     }
 }
@@ -76,11 +80,21 @@ impl FirewallManager {
                 ));
             }
         }
+        let mut service_ids = std::collections::HashSet::new();
+        for service in &config.services {
+            if service.id.trim().is_empty() || !service_ids.insert(service.id.clone()) {
+                return Err(format!(
+                    "invalid or duplicate inbound service id {:?}",
+                    service.id
+                ));
+            }
+        }
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_with_policy(
+        snm_fw::linux::render_nftables_script_full(
             snm_fw::LINUX_NFT_TABLE,
             &config.rules,
             config.input_policy,
+            &config.services,
         )?;
         #[cfg(not(target_os = "linux"))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -91,10 +105,11 @@ impl FirewallManager {
         Self::validate(&self.config)?;
         #[cfg(target_os = "linux")]
         {
-            let script = snm_fw::linux::render_nftables_script_with_policy(
+            let script = snm_fw::linux::render_nftables_script_full(
                 snm_fw::LINUX_NFT_TABLE,
                 &self.config.rules,
                 self.config.input_policy,
+                &self.config.services,
             )?;
             let result = snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
             return match result {
@@ -201,6 +216,16 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.input_policy = policy;
         self.replace_config(next, actor, "set_firewall_input_policy")
+    }
+
+    pub fn set_inbound_services(
+        &mut self,
+        services: Vec<InboundService>,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut next = self.config.clone();
+        next.services = services;
+        self.replace_config(next, actor, "replace_firewall_inbound_services")
     }
 
     pub fn set_enabled(&mut self, enabled: bool, actor: Actor) -> Result<(), String> {
@@ -320,6 +345,13 @@ impl FirewallManager {
             },
             input_policy: self.config.input_policy.as_str().into(),
             rule_count: self.config.rules.len(),
+            inbound_service_count: self
+                .config
+                .services
+                .iter()
+                .filter(|service| service.enabled)
+                .count(),
+            inbound_services: self.config.services.clone(),
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),

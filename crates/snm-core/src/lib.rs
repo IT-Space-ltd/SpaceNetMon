@@ -287,6 +287,82 @@ impl FirewallInputPolicy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PortRange {
+    pub start: u16,
+    pub end: u16,
+}
+
+impl PortRange {
+    pub fn single(port: u16) -> Self {
+        Self {
+            start: port,
+            end: port,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InboundSource {
+    Anyone,
+    Lan,
+    Cidr { cidr: String },
+}
+
+impl Default for InboundSource {
+    fn default() -> Self {
+        Self::Lan
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InboundService {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub ports: Vec<PortRange>,
+    /// tcp, udp, tcp_udp, or icmp.
+    pub protocol: String,
+    #[serde(default)]
+    pub source: InboundSource,
+    #[serde(default)]
+    pub interface: Option<String>,
+}
+
+pub fn inbound_service_presets() -> Vec<InboundService> {
+    let service =
+        |id: &str, name: &str, ports: Vec<PortRange>, protocol: &str, interface: Option<String>| {
+            InboundService {
+                id: id.into(),
+                name: name.into(),
+                enabled: false,
+                ports,
+                protocol: protocol.into(),
+                source: InboundSource::Lan,
+                interface,
+            }
+        };
+    vec![
+        service("ssh", "SSH", vec![PortRange::single(22)], "tcp", None),
+        service("http", "HTTP", vec![PortRange::single(80)], "tcp", None),
+        service("https", "HTTPS", vec![PortRange::single(443)], "tcp", None),
+        service("mdns", "mDNS", vec![PortRange::single(5353)], "udp", None),
+        service("smb", "SMB", vec![PortRange::single(445)], "tcp", None),
+        service(
+            "kde-connect",
+            "KDE Connect",
+            vec![PortRange {
+                start: 1714,
+                end: 1764,
+            }],
+            "tcp_udp",
+            None,
+        ),
+        service("ping", "ICMP ping", Vec::new(), "icmp", None),
+    ]
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FirewallDaemonStatus {
     pub enabled: bool,
@@ -294,6 +370,9 @@ pub struct FirewallDaemonStatus {
     pub backend: String,
     pub input_policy: String,
     pub rule_count: usize,
+    pub inbound_service_count: usize,
+    #[serde(default)]
+    pub inbound_services: Vec<InboundService>,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,

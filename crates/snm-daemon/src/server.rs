@@ -436,6 +436,13 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::ReplaceFirewallInboundServices { services } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_inbound_services(services, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::ConfirmFirewallApply => match state.lock() {
             Ok(mut guard) => match guard.firewall.confirm_apply(actor) {
                 Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),

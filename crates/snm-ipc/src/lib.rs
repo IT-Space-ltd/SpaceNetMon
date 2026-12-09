@@ -2,7 +2,7 @@ use interprocess::local_socket::{GenericFilePath, GenericNamespaced, Name, prelu
 use serde::{Deserialize, Serialize};
 use snm_core::{
     AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, EncryptedDnsConfig,
-    FirewallDaemonStatus, FirewallRule, IPC_PROTOCOL_VERSION,
+    FirewallDaemonStatus, FirewallRule, IPC_PROTOCOL_VERSION, InboundService,
 };
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -63,6 +63,9 @@ pub enum IpcCommand {
     },
     SetFirewallInputPolicy {
         policy: String,
+    },
+    ReplaceFirewallInboundServices {
+        services: Vec<InboundService>,
     },
     ConfirmFirewallApply,
     SetAdblockPaused {

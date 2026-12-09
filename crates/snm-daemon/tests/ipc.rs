@@ -428,6 +428,37 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         panic!("unexpected input policy response: {response:?}")
     };
     assert_eq!(firewall_status.input_policy, "reject");
+    assert_eq!(firewall_status.inbound_services.len(), 7);
+    assert_eq!(firewall_status.inbound_service_count, 0);
+
+    let mut services = firewall_status.inbound_services.clone();
+    services
+        .iter_mut()
+        .find(|service| service.id == "ssh")
+        .expect("ssh preset")
+        .enabled = true;
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallInboundServices {
+            services: services.clone(),
+        },
+    )
+    .expect("replace inbound services");
+    let IpcResult::FirewallStatus(firewall_status) = response else {
+        panic!("unexpected inbound services response: {response:?}")
+    };
+    assert_eq!(firewall_status.inbound_service_count, 1);
+
+    let mut duplicate_services = services;
+    duplicate_services.push(duplicate_services[0].clone());
+    let invalid = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallInboundServices {
+            services: duplicate_services,
+        },
+    )
+    .expect("duplicate inbound services response");
+    assert!(matches!(invalid, IpcResult::Error { .. }));
 
     let mut invalid_rule = snm_core::FirewallRule {
         id: "bad-hostname".into(),

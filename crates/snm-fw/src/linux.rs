@@ -1,5 +1,7 @@
 use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
-use snm_core::{FirewallInputPolicy, FirewallRule, RuleAction, RuleDirection};
+use snm_core::{
+    FirewallInputPolicy, FirewallRule, InboundService, InboundSource, RuleAction, RuleDirection,
+};
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::process::Command;
@@ -31,6 +33,28 @@ fn nft_identifier(value: &str) -> Result<&str, String> {
     Ok(value)
 }
 
+fn parse_ip_or_cidr(host: &str) -> Result<(String, &'static str), String> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok((ip.to_string(), if ip.is_ipv4() { "ip" } else { "ip6" }));
+    }
+    if let Some((prefix, len)) = host.split_once('/') {
+        let ip = prefix
+            .parse::<IpAddr>()
+            .map_err(|_| format!("unsupported address or CIDR {host:?}"))?;
+        let bits = len
+            .parse::<u8>()
+            .map_err(|_| format!("invalid CIDR length in {host:?}"))?;
+        if (ip.is_ipv4() && bits > 32) || (ip.is_ipv6() && bits > 128) {
+            return Err(format!("invalid CIDR length in {host:?}"));
+        }
+        return Ok((
+            format!("{ip}/{bits}"),
+            if ip.is_ipv4() { "ip" } else { "ip6" },
+        ));
+    }
+    Err(format!("unsupported address or CIDR {host:?}"))
+}
+
 fn destination_clause(rule: &FirewallRule) -> Result<String, String> {
     let Some(host) = rule.remote_host.as_deref().map(str::trim) else {
         return Ok(String::new());
@@ -38,27 +62,9 @@ fn destination_clause(rule: &FirewallRule) -> Result<String, String> {
     if host.eq_ignore_ascii_case("any") || host.is_empty() {
         return Ok(String::new());
     }
-    let (addr, family) = if let Ok(ip) = host.parse::<IpAddr>() {
-        (ip.to_string(), if ip.is_ipv4() { "ip" } else { "ip6" })
-    } else if let Some((prefix, len)) = host.split_once('/') {
-        let ip = prefix
-            .parse::<IpAddr>()
-            .map_err(|_| format!("unsupported destination {host:?}; use an IP or CIDR"))?;
-        let bits = len
-            .parse::<u8>()
-            .map_err(|_| format!("invalid CIDR length in {host:?}"))?;
-        if (ip.is_ipv4() && bits > 32) || (ip.is_ipv6() && bits > 128) {
-            return Err(format!("invalid CIDR length in {host:?}"));
-        }
-        (
-            format!("{ip}/{bits}"),
-            if ip.is_ipv4() { "ip" } else { "ip6" },
-        )
-    } else {
-        return Err(format!(
-            "destination hostnames are correlated through DNS in a later phase: {host:?}"
-        ));
-    };
+    let (addr, family) = parse_ip_or_cidr(host).map_err(|_| {
+        format!("destination hostnames are correlated through DNS in a later phase: {host:?}")
+    })?;
     Ok(format!(" {family} daddr {addr}"))
 }
 
@@ -120,6 +126,134 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
     )))
 }
 
+fn validate_interface(interface: &str) -> Result<(), String> {
+    if interface.is_empty()
+        || interface.len() > 32
+        || !interface
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(format!(
+            "unsafe or unsupported interface name {interface:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn service_match(service: &InboundService, protocol: &str) -> Result<String, String> {
+    let mut out = String::new();
+    if let Some(interface) = service.interface.as_deref() {
+        validate_interface(interface)?;
+        let _ = write!(out, "iifname \"{interface}\" ");
+    }
+    if protocol == "icmp" {
+        out.push_str("meta l4proto icmp");
+        return Ok(out);
+    }
+    if service.ports.is_empty() {
+        return Err(format!(
+            "inbound service {:?} needs at least one port",
+            service.id
+        ));
+    }
+    let ports = service
+        .ports
+        .iter()
+        .map(|range| {
+            if range.start == 0 || range.start > range.end {
+                Err(format!(
+                    "invalid port range {}-{} in service {:?}",
+                    range.start, range.end, service.id
+                ))
+            } else if range.start == range.end {
+                Ok(range.start.to_string())
+            } else {
+                Ok(format!("{}-{}", range.start, range.end))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let port_match = if ports.len() == 1 {
+        ports[0].clone()
+    } else {
+        format!("{{ {} }}", ports.join(", "))
+    };
+    let _ = write!(out, "{protocol} dport {port_match}");
+    Ok(out)
+}
+
+fn inbound_service_lines(service: &InboundService) -> Result<Vec<String>, String> {
+    if !service.enabled {
+        return Ok(Vec::new());
+    }
+    if service.id.trim().is_empty() || service.id.len() > 96 || service.name.trim().is_empty() {
+        return Err(format!(
+            "invalid inbound service id or name {:?}",
+            service.id
+        ));
+    }
+    let protocols: Vec<&str> = match service.protocol.as_str() {
+        "tcp" => vec!["tcp"],
+        "udp" => vec!["udp"],
+        "tcp_udp" => vec!["tcp", "udp"],
+        "icmp" => vec!["icmp"],
+        other => return Err(format!("unsupported inbound service protocol {other:?}")),
+    };
+    let interface = if let Some(interface) = service.interface.as_deref() {
+        validate_interface(interface)?;
+        format!("iifname \"{interface}\" ")
+    } else {
+        String::new()
+    };
+    const LAN4: &str = "ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } ";
+    const LAN6: &str = "ip6 saddr { fc00::/7, fe80::/10 } ";
+    let mut lines = Vec::new();
+    for protocol in protocols {
+        if protocol == "icmp" {
+            match &service.source {
+                InboundSource::Anyone => {
+                    lines.push(format!("    {interface}meta l4proto icmp counter accept\n"));
+                    lines.push(format!(
+                        "    {interface}meta l4proto ipv6-icmp counter accept\n"
+                    ));
+                }
+                InboundSource::Lan => {
+                    lines.push(format!(
+                        "    {LAN4}{interface}meta l4proto icmp counter accept\n"
+                    ));
+                    lines.push(format!(
+                        "    {LAN6}{interface}meta l4proto ipv6-icmp counter accept\n"
+                    ));
+                }
+                InboundSource::Cidr { cidr } => {
+                    let (addr, family) = parse_ip_or_cidr(cidr.trim())?;
+                    let icmp = if family == "ip" { "icmp" } else { "ipv6-icmp" };
+                    lines.push(format!(
+                        "    {family} saddr {addr} {interface}meta l4proto {icmp} counter accept\n"
+                    ));
+                }
+            }
+            continue;
+        }
+        let service_match = service_match(service, protocol)?;
+        match &service.source {
+            InboundSource::Anyone => {
+                lines.push(format!("    {service_match} counter accept\n"));
+            }
+            InboundSource::Lan => {
+                lines.push(format!("    {LAN4}{service_match} counter accept\n"));
+                lines.push(format!("    {LAN6}{service_match} counter accept\n"));
+            }
+            InboundSource::Cidr { cidr } => {
+                let (addr, family) = parse_ip_or_cidr(cidr.trim())?;
+                lines.push(format!(
+                    "    {family} saddr {addr} {service_match} counter accept\n"
+                ));
+            }
+        }
+    }
+    Ok(lines)
+}
+
 pub fn render_nftables_script(table: &str, rules: &[FirewallRule]) -> Result<String, String> {
     render_nftables_script_with_policy(table, rules, FirewallInputPolicy::AllowAll)
 }
@@ -128,6 +262,15 @@ pub fn render_nftables_script_with_policy(
     table: &str,
     rules: &[FirewallRule],
     input_policy: FirewallInputPolicy,
+) -> Result<String, String> {
+    render_nftables_script_full(table, rules, input_policy, &[])
+}
+
+pub fn render_nftables_script_full(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
 ) -> Result<String, String> {
     let table_name = nft_identifier(table)?;
     let input_chain_policy = match input_policy {
@@ -146,6 +289,11 @@ pub fn render_nftables_script_with_policy(
     );
     for rule in rules {
         if let Some(line) = rule_line(rule, "input")? {
+            out.push_str(&line);
+        }
+    }
+    for service in inbound_services {
+        for line in inbound_service_lines(service)? {
             out.push_str(&line);
         }
     }
@@ -268,6 +416,57 @@ mod tests {
                 .unwrap();
         assert!(reject_script.contains("hook input priority filter; policy accept;"));
         assert!(reject_script.contains("counter reject"));
+    }
+
+    #[test]
+    fn inbound_service_presets_render_lan_ipv4_ipv6_and_port_ranges() {
+        let mut services = snm_core::inbound_service_presets();
+        for service in &mut services {
+            if matches!(service.id.as_str(), "ssh" | "kde-connect" | "ping") {
+                service.enabled = true;
+            }
+        }
+        let script =
+            render_nftables_script_full(LINUX_NFT_TABLE, &[], FirewallInputPolicy::Drop, &services)
+                .unwrap();
+        assert!(script.contains("tcp dport 22 counter accept"));
+        assert!(script.contains("tcp dport 1714-1764 counter accept"));
+        assert!(script.contains("udp dport 1714-1764 counter accept"));
+        assert!(script.contains("meta l4proto icmp counter accept"));
+        assert!(script.contains("meta l4proto ipv6-icmp counter accept"));
+        assert!(script.contains("10.0.0.0/8"));
+        assert!(script.contains("fc00::/7"));
+    }
+
+    #[test]
+    fn invalid_inbound_services_are_rejected() {
+        let mut service = snm_core::inbound_service_presets()
+            .into_iter()
+            .find(|service| service.id == "ssh")
+            .unwrap();
+        service.enabled = true;
+        service.ports[0] = snm_core::PortRange { start: 90, end: 22 };
+        assert!(
+            render_nftables_script_full(
+                LINUX_NFT_TABLE,
+                &[],
+                FirewallInputPolicy::Drop,
+                &[service.clone()],
+            )
+            .is_err()
+        );
+        let mut service = service;
+        service.ports[0] = snm_core::PortRange::single(22);
+        service.interface = Some("bad\"name".into());
+        assert!(
+            render_nftables_script_full(
+                LINUX_NFT_TABLE,
+                &[],
+                FirewallInputPolicy::Drop,
+                &[service],
+            )
+            .is_err()
+        );
     }
 
     #[test]
