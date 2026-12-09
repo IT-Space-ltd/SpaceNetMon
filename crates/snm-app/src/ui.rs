@@ -1,6 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+    import { FirewallTab, FirewallServiceRow } from "firewall_tab.slint";
 
     export struct ConnRow {
         key: string,
@@ -923,6 +924,23 @@ slint::slint! {
         in-out property <string> adblock_encrypted_timeout_text: "1800";
         in-out property <bool> adblock_encrypted_fallback: false;
         in-out property <string> adblock_encrypted_status_text: "Encrypted DNS off";
+        in-out property <string> firewall_status_text: "Daemon not connected";
+        in-out property <string> firewall_backend_text: "unknown";
+        in-out property <string> firewall_error_text: "";
+        in-out property <bool> firewall_enabled: false;
+        in-out property <bool> firewall_active: false;
+        in-out property <int> firewall_input_policy_index: 0;
+        in-out property <bool> firewall_pending_confirmation: false;
+        in-out property <string> firewall_pending_text: "";
+        in-out property <[FirewallServiceRow]> firewall_service_rows: [];
+        in-out property <bool> firewall_risk_acknowledged: false;
+        in-out property <string> firewall_custom_name: "";
+        in-out property <string> firewall_custom_ports: "";
+        in-out property <int> firewall_custom_protocol_index: 0;
+        in-out property <int> firewall_custom_source_index: 0;
+        in-out property <string> firewall_custom_cidr: "";
+        in-out property <string> firewall_custom_interface: "";
+        in-out property <bool> firewall_custom_anyone_confirmed: false;
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
@@ -1064,6 +1082,13 @@ slint::slint! {
         callback adblock_query_filter_edited(string);
         callback adblock_copy_selected();
         callback adblock_add_selected_rule(bool);
+        callback firewall_refresh();
+        callback firewall_enabled_toggled(bool);
+        callback firewall_input_policy_selected(int);
+        callback firewall_service_toggled(string, bool);
+        callback firewall_confirm_apply();
+        callback firewall_add_custom_service();
+        callback firewall_remove_service(string);
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -2744,35 +2769,33 @@ slint::slint! {
                         }
                     }
 
-                    if root.current_tab == 7: VerticalLayout {
+                    if root.current_tab == 7: FirewallTab {
                         vertical-stretch: 1;
                         horizontal-stretch: 1;
-                        padding: 10px;
-                        spacing: 9px;
-                        Panel {
-                            vertical-stretch: 1;
-                            VerticalLayout {
-                                padding: 18px;
-                                spacing: 8px;
-                                Rectangle { vertical-stretch: 1; }
-                                Text { horizontal-alignment: center; text: "Firewall enforcement is not enabled in this phase"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
-                                Text {
-                                    horizontal-alignment: center;
-                                    text: "Phase 1 installed the daemon, typed IPC, recovery path, and firewall backend boundary. nftables, Windows Filtering Platform, pf rules, inbound policy, and connection prompts are implemented in Phases 4–7.";
-                                    color: Palette.foreground.transparentize(0.3);
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                }
-                                Text {
-                                    horizontal-alignment: center;
-                                    text: "No firewall object has been created and no system firewall rule has been changed.";
-                                    color: #35c46f;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                }
-                                Rectangle { vertical-stretch: 1; }
-                            }
-                        }
+                        status_text: root.firewall_status_text;
+                        backend_text: root.firewall_backend_text;
+                        error_text: root.firewall_error_text;
+                        enabled: root.firewall_enabled;
+                        active: root.firewall_active;
+                        input_policy_index: root.firewall_input_policy_index;
+                        pending_confirmation: root.firewall_pending_confirmation;
+                        pending_text: root.firewall_pending_text;
+                        service_rows: root.firewall_service_rows;
+                        risk_acknowledged <=> root.firewall_risk_acknowledged;
+                        custom_name <=> root.firewall_custom_name;
+                        custom_ports <=> root.firewall_custom_ports;
+                        custom_protocol_index <=> root.firewall_custom_protocol_index;
+                        custom_source_index <=> root.firewall_custom_source_index;
+                        custom_cidr <=> root.firewall_custom_cidr;
+                        custom_interface <=> root.firewall_custom_interface;
+                        custom_anyone_confirmed <=> root.firewall_custom_anyone_confirmed;
+                        enabled_toggled(enabled) => { root.firewall_enabled_toggled(enabled); }
+                        input_policy_selected(index) => { root.firewall_input_policy_selected(index); }
+                        service_toggled(id, enabled) => { root.firewall_service_toggled(id, enabled); }
+                        confirm_apply() => { root.firewall_confirm_apply(); }
+                        add_custom_service() => { root.firewall_add_custom_service(); }
+                        remove_service(id) => { root.firewall_remove_service(id); }
+                        refresh() => { root.firewall_refresh(); }
                     }
 
                     if root.current_tab == 8:                     VerticalLayout {

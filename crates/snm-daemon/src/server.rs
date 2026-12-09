@@ -23,8 +23,9 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
         let state = Arc::clone(&state);
         let shutdown = shutdown.clone();
         thread::spawn(move || {
+            let mut dns_maintenance_ticks = 0_u32;
             loop {
-                thread::sleep(Duration::from_secs(30));
+                thread::sleep(Duration::from_secs(1));
                 if shutdown
                     .as_ref()
                     .is_some_and(|flag| flag.load(Ordering::SeqCst))
@@ -32,7 +33,11 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                     break;
                 }
                 if let Ok(mut guard) = state.lock() {
-                    guard.adblock.ensure_system_dns();
+                    dns_maintenance_ticks += 1;
+                    if dns_maintenance_ticks >= 30 {
+                        dns_maintenance_ticks = 0;
+                        guard.adblock.ensure_system_dns();
+                    }
                     guard.firewall.tick();
                 }
             }

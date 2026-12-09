@@ -4,6 +4,8 @@ mod catalog;
 mod chart;
 mod collector;
 mod db;
+mod firewall_client;
+mod firewall_ui;
 mod flags;
 mod flow;
 mod geo;
@@ -26,6 +28,7 @@ use chart::{History, push_history, render_chart};
 use collector::{collector_loop, fmt_rate};
 use crossbeam_channel::unbounded;
 use db::Db;
+use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
 use icons::IconCache;
 use models::{BlacklistEntry, Connection, Favorite, Snapshot};
@@ -1689,6 +1692,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (security_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
     let (adblock_tx, adblock_rx) = unbounded::<AdblockUiMessage>();
     start_adblock_status_worker(adblock_tx.clone());
+    let (firewall_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
+    firewall_ui::start_status_worker(firewall_tx.clone());
     let (geo_tx, geo_rx) = unbounded::<Result<String, String>>();
     std::thread::spawn({
         let db = Arc::clone(&db);
@@ -3530,6 +3535,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    firewall_ui::wire(&app, firewall_tx.clone());
+
     app.on_adblock_install_confirmed({
         let tx = adblock_tx.clone();
         let weak = app.as_weak();
@@ -4313,6 +4320,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.log_event("security", &message);
                 }
                 render(&app, &mut state, &db, &tray, &panel);
+            }
+            let mut firewall_messages = Vec::new();
+            while let Ok(message) = firewall_rx.try_recv() {
+                firewall_messages.push(message);
+            }
+            for message in firewall_messages {
+                match message {
+                    FirewallUiMessage::Status(Ok(status)) => {
+                        firewall_ui::apply_status(&app, &status);
+                    }
+                    FirewallUiMessage::Status(Err(e)) => {
+                        app.set_firewall_status_text("Daemon unavailable".into());
+                        app.set_firewall_backend_text("unknown".into());
+                        app.set_firewall_error_text(e.into());
+                        app.set_firewall_active(false);
+                        app.set_firewall_enabled(false);
+                        app.set_firewall_pending_confirmation(false);
+                    }
+                    FirewallUiMessage::Notice(message) => {
+                        db.log_event("firewall", &message);
+                        app.set_status_text(message.into());
+                    }
+                    FirewallUiMessage::CustomServiceAdded => {
+                        app.set_firewall_custom_name("".into());
+                        app.set_firewall_custom_ports("".into());
+                        app.set_firewall_custom_cidr("".into());
+                        app.set_firewall_custom_interface("".into());
+                        app.set_firewall_custom_anyone_confirmed(false);
+                    }
+                }
             }
             let mut adblock_messages = Vec::new();
             while let Ok(message) = adblock_rx.try_recv() {

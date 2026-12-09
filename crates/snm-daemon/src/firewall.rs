@@ -37,15 +37,54 @@ struct PendingApply {
     rollback_unix_ms: u64,
 }
 
+trait FirewallExecutor: Send {
+    fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String>;
+    fn clear(&mut self) -> Result<(), String>;
+}
+
+struct PlatformFirewallExecutor;
+
+impl FirewallExecutor for PlatformFirewallExecutor {
+    fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            let script = snm_fw::linux::render_nftables_script_full(
+                snm_fw::LINUX_NFT_TABLE,
+                &config.rules,
+                config.input_policy,
+                &config.services,
+            )?;
+            return snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = config;
+            Err("firewall enforcement is not implemented on this platform yet".into())
+        }
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
+        #[cfg(not(target_os = "linux"))]
+        Ok(())
+    }
+}
+
 pub struct FirewallManager {
     config: FirewallConfigState,
     pending: Option<PendingApply>,
     active: bool,
     last_error: String,
+    executor: Box<dyn FirewallExecutor>,
 }
 
 impl FirewallManager {
     pub fn load() -> Self {
+        Self::load_with_executor(Box::new(PlatformFirewallExecutor))
+    }
+
+    fn load_with_executor(executor: Box<dyn FirewallExecutor>) -> Self {
         let config = state::read_setting(CONFIG_KEY)
             .ok()
             .flatten()
@@ -60,6 +99,7 @@ impl FirewallManager {
             pending,
             active: false,
             last_error: String::new(),
+            executor,
         };
         if manager.config.enabled {
             if let Err(e) = manager.apply_current() {
@@ -103,34 +143,18 @@ impl FirewallManager {
 
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
-        #[cfg(target_os = "linux")]
-        {
-            let script = snm_fw::linux::render_nftables_script_full(
-                snm_fw::LINUX_NFT_TABLE,
-                &self.config.rules,
-                self.config.input_policy,
-                &self.config.services,
-            )?;
-            let result = snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
-            return match result {
-                Ok(()) => {
-                    self.active = true;
-                    self.last_error.clear();
-                    Ok(())
-                }
-                Err(e) => {
-                    self.active = false;
-                    self.last_error = e.clone();
-                    Err(e)
-                }
-            };
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.active = false;
-            self.last_error = "firewall enforcement is not implemented on this platform yet".into();
-            Err(self.last_error.clone())
-        }
+        return match self.executor.apply(&self.config) {
+            Ok(()) => {
+                self.active = true;
+                self.last_error.clear();
+                Ok(())
+            }
+            Err(e) => {
+                self.active = false;
+                self.last_error = e.clone();
+                Err(e)
+            }
+        };
     }
 
     fn persist(&self) -> Result<(), String> {
@@ -250,7 +274,7 @@ impl FirewallManager {
                 self.pending = None;
             }
         } else {
-            if let Err(e) = clear_owned_table() {
+            if let Err(e) = self.executor.clear() {
                 self.config = previous;
                 return Err(e);
             }
@@ -302,7 +326,7 @@ impl FirewallManager {
             }
         } else {
             self.active = false;
-            if let Err(e) = clear_owned_table() {
+            if let Err(e) = self.executor.clear() {
                 self.last_error = format!("firewall rollback cleanup failed: {e}");
             }
         }
@@ -363,9 +387,71 @@ fn clear_pending_key() -> Result<(), String> {
     state::write_setting(PENDING_KEY, "").map_err(|e| e.to_string())
 }
 
-fn clear_owned_table() -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
-    #[cfg(not(target_os = "linux"))]
-    Ok(())
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct FakeExecutor {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FirewallExecutor for FakeExecutor {
+        fn apply(&mut self, _config: &FirewallConfigState) -> Result<(), String> {
+            self.calls.lock().unwrap().push("apply".into());
+            Ok(())
+        }
+
+        fn clear(&mut self) -> Result<(), String> {
+            self.calls.lock().unwrap().push("clear".into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn safe_apply_rolls_back_expired_changes_and_confirm_keeps_them() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-manager-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor(Box::new(FakeExecutor {
+            calls: Arc::clone(&calls),
+        }));
+        let actor = state::local_cli_actor();
+
+        manager
+            .set_input_policy(FirewallInputPolicy::Drop, actor.clone())
+            .unwrap();
+        assert!(!manager.status().pending_confirmation);
+        manager.set_enabled(true, actor.clone()).unwrap();
+        let status = manager.status();
+        assert!(status.enabled);
+        assert!(status.active);
+        assert!(status.pending_confirmation);
+        assert!(status.pending_seconds_remaining <= 30);
+
+        manager
+            .pending
+            .as_mut()
+            .expect("pending rollback")
+            .rollback_unix_ms = state::now_unix_ms() - 1;
+        manager.tick();
+        let status = manager.status();
+        assert!(!status.enabled);
+        assert!(!status.active);
+        assert!(!status.pending_confirmation);
+        assert_eq!(calls.lock().unwrap().as_slice(), &["apply", "clear"]);
+
+        manager.set_enabled(true, actor.clone()).unwrap();
+        assert!(manager.status().pending_confirmation);
+        manager.confirm_apply(actor).unwrap();
+        assert!(!manager.status().pending_confirmation);
+        assert!(manager.status().enabled);
+        assert!(manager.status().active);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
