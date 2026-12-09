@@ -7458,7 +7458,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
             ],
         ),
-        7 => (
+        9 => (
             "Settings help",
             "General, network, threat-intelligence, and data preferences",
             vec![
@@ -7513,6 +7513,106 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
             ],
         ),
         6 => (
+            "Adblock help",
+            "Local DNS filtering, encrypted DNS, and query inspection",
+            vec![
+                detail_section("How filtering works"),
+                detail_row(
+                    "Local resolver",
+                    "The privileged spacenetmond service compiles enabled lists and answers DNS locally. Filtering decisions stay on this machine; list downloads contain only blocklist data, never your query log.",
+                ),
+                detail_row(
+                    "Test domain",
+                    "Use the test field to check whether a domain is blocked, allowed by a personal exception, or passed through. The result names the matching list or pattern when known.",
+                ),
+                detail_row(
+                    "Pause",
+                    "Pausing is temporary and visible. Personal allow entries take precedence over block entries; exact matches win before broader parent-domain matches.",
+                ),
+                detail_section("Lists"),
+                detail_row(
+                    "Bundled defaults",
+                    "StevenBlack unified hosts and Phishing.Database ship as small compressed starter snapshots for offline first use, then refresh from upstream. Their licence texts are in assets/adblock-lists/NOTICES.md.",
+                ),
+                detail_row(
+                    "Community catalog",
+                    "Suggested lists are grouped by purpose and are downloaded directly from their upstream only after you choose Add. Review the licence/terms shown in each row.",
+                ),
+                detail_row(
+                    "Personal lists",
+                    "The personal block and allow lists accept one domain or wildcard-style suffix per line. Import replaces only that personal list; it does not remove URL-installed lists.",
+                ),
+                detail_section("Encrypted DNS"),
+                detail_row(
+                    "Providers",
+                    "Cloudflare and Quad9 presets use verified DNS-over-TLS or DNS-over-HTTPS. The chosen provider can see the lookups sent to it; custom primary and secondary resolvers are supported.",
+                ),
+                detail_row(
+                    "Fallback",
+                    "There is no silent plaintext fallback. Plain fallback is a separate explicit setting; local/corporate exceptions can use the network resolver without counting as fallback.",
+                ),
+                detail_row(
+                    "Captive portal",
+                    "The captive-portal action temporarily uses network DNS for five minutes so a sign-in page can load, then encrypted operation resumes.",
+                ),
+                detail_section("Limits"),
+                detail_row(
+                    "DNS-only filtering",
+                    "DNS blocking cannot remove advertisements served from the same domain as wanted content. Applications using their own encrypted DNS can bypass it until DNS-bypass protection is implemented in the firewall phases.",
+                ),
+            ],
+        ),
+        7 => (
+            "Firewall help",
+            "Inbound policy, service exposure, safe apply, and generated nftables rules",
+            vec![
+                detail_section("Current state"),
+                detail_row(
+                    "Daemon required",
+                    "Firewall changes are applied by the privileged spacenetmond service. Install it from the protection-service prompt; the GUI itself does not modify kernel firewall state.",
+                ),
+                detail_row(
+                    "Backend",
+                    "Linux uses only the project-owned nftables table inet spacenetmon. SpaceNetMon never runs flush ruleset and does not edit other tables. A block in ufw, firewalld, Docker, or another table can still make traffic fail.",
+                ),
+                detail_row(
+                    "Ruleset view",
+                    "The read-only System ruleset section shows exactly what would be installed and can be copied for audit. Counters in the live kernel may differ from the generated template.",
+                ),
+                detail_section("Inbound control"),
+                detail_row(
+                    "Input policy",
+                    "Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, and required IPv6 ICMP remain allowed.",
+                ),
+                detail_row(
+                    "Service presets",
+                    "SSH, HTTP, HTTPS, mDNS, SMB, KDE Connect, and ping are LAN-scoped by default and cover IPv4 plus IPv6. Enable only services you intentionally expose.",
+                ),
+                detail_row(
+                    "Listening endpoints",
+                    "TCP rows are exact listeners. UDP rows are open local endpoints because UDP has no kernel LISTEN state. Allow inbound creates a LAN-scoped service rule.",
+                ),
+                detail_row(
+                    "Custom services",
+                    "Enter comma-separated ports or ranges, choose TCP/UDP, and keep the default LAN source unless exposure is intentional. Anyone exposure requires its explicit confirmation box.",
+                ),
+                detail_section("Safe apply"),
+                detail_row(
+                    "Thirty-second rollback",
+                    "Restrictive changes are first applied with a daemon-owned rollback timer. Use Confirm apply while the countdown is visible; otherwise the previous configuration returns even if the GUI closes.",
+                ),
+                detail_row(
+                    "Remote access",
+                    "The app looks for active SSH, RDP, and VNC sessions before restrictive inbound changes. Tick the acknowledgement only after confirming an alternative management path.",
+                ),
+                detail_section("Not finished yet"),
+                detail_row(
+                    "Phase boundary",
+                    "Per-application rules, hostname correlation, outbound prompt holding, blocked-flow explanations, rule groups, and catalog-aware prompts belong to the next firewall phases. Unsupported rule forms are rejected rather than silently misapplied.",
+                ),
+            ],
+        ),
+        8 => (
             "Events help",
             "Persistent audit and alert log",
             vec![

@@ -50,51 +50,82 @@ export component FirewallTab inherits Rectangle {
         padding: 10px;
         spacing: 9px;
         Rectangle {
-            height: 112px;
+            height: (root.error_text.is-empty && !root.pending_confirmation) ? 108px : 140px;
             border-radius: 8px;
             background: Palette.alternate-background;
             VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
+                padding: 11px;
+                spacing: 5px;
                 HorizontalLayout {
+                    height: 42px;
                     spacing: 12px;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 3px;
-                        Text { text: "Firewall enforcement"; color: Palette.foreground; font-size: 18px; font-weight: 700; }
-                        Text { text: root.status_text; color: root.active ? #35c46f : Palette.foreground.transparentize(0.28); font-size: 12px; }
-                        Text { text: "Backend: " + root.backend_text; color: Palette.foreground.transparentize(0.38); font-size: 11px; }
+                        spacing: 2px;
+                        Text { height: 22px; text: "Firewall enforcement"; color: Palette.foreground; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                        Text { height: 17px; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? #35c46f : Palette.foreground.transparentize(0.28); font-size: 11.5px; vertical-alignment: center; }
                     }
-                    CheckBox {
-                        text: root.enabled ? "Enabled" : "Disabled";
-                        checked: root.enabled;
-                        toggled => { root.enabled_toggled(self.checked); }
+                    Rectangle {
+                        width: 112px;
+                        height: 32px;
+                        CheckBox {
+                            x: 0px;
+                            y: 3px;
+                            height: 26px;
+                            text: root.enabled ? "Enabled" : "Disabled";
+                            checked: root.enabled;
+                            toggled => { root.enabled_toggled(self.checked); }
+                        }
                     }
-                    Button { text: "Refresh"; clicked => { root.refresh(); } }
+                    Button {
+                        width: 76px;
+                        height: 30px;
+                        text: "Refresh";
+                        clicked => { root.refresh(); }
+                    }
                 }
                 HorizontalLayout {
+                    height: 31px;
                     spacing: 8px;
-                    Text { text: "Inbound policy"; color: Palette.foreground; vertical-alignment: center; font-size: 12px; }
+                    Text { width: 92px; text: "Inbound policy"; color: Palette.foreground; vertical-alignment: center; font-size: 12px; }
                     ComboBox {
                         width: 150px;
+                        height: 29px;
                         model: ["Allow all", "Block (drop)", "Reject"];
                         current-index: root.input_policy_index;
                         selected(_) => { root.input_policy_selected(self.current-index); }
                     }
-                    CheckBox {
-                        text: "I understand remote-access risk";
-                        checked <=> root.risk_acknowledged;
+                    Rectangle {
+                        width: 232px;
+                        height: 29px;
+                        CheckBox {
+                            x: 0px;
+                            y: 2px;
+                            height: 25px;
+                            text: "I understand remote-access risk";
+                            checked <=> root.risk_acknowledged;
+                        }
                     }
                     if root.pending_confirmation: Button {
+                        height: 29px;
                         text: "Confirm apply (" + root.pending_text + ")";
                         clicked => { root.confirm_apply(); }
                     }
                 }
-                if !root.error_text.is-empty: Text { text: root.error_text; color: #e06c75; font-size: 11.5px; wrap: word-wrap; }
-                if root.pending_confirmation: Text {
+                if !root.error_text.is-empty: Text {
+                    height: 24px;
+                    text: root.error_text;
+                    color: #e06c75;
+                    font-size: 11.5px;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if root.error_text.is-empty && root.pending_confirmation: Text {
+                    height: 24px;
                     text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";
                     color: #e5c07b;
                     font-size: 11.5px;
+                    vertical-alignment: center;
                     wrap: word-wrap;
                 }
             }
