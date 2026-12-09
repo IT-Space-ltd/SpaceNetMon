@@ -5344,6 +5344,7 @@ name = "snm-fw"
 version = "0.1.0"
 dependencies = [
  "snm-core",
+ "tempfile",
 ]
 
 [[package]]
