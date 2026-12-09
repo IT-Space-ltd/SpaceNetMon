@@ -165,6 +165,16 @@ slint::slint! {
         enabled: bool,
     }
 
+    export struct SuggestedAdblockRow {
+        feed-index: int,
+        name: string,
+        url: string,
+        category: string,
+        license: string,
+        description: string,
+        installed: bool,
+    }
+
     component RowText inherits Text {
         font-size: 14px;
         color: Palette.foreground;
@@ -875,6 +885,7 @@ slint::slint! {
         in-out property <[SecurityHistoryRow]> security_history_rows: [];
         in-out property <[AdblockQueryRow]> adblock_query_rows: [];
         in-out property <[AdblockListRow]> adblock_list_rows: [];
+        in-out property <[SuggestedAdblockRow]> suggested_adblock_rows: [];
         in-out property <bool> adblock_enabled: false;
         in-out property <bool> adblock_running: false;
         in-out property <bool> adblock_paused: false;
@@ -1022,6 +1033,7 @@ slint::slint! {
         callback adblock_update_all();
         callback adblock_import_url();
         callback adblock_import_file();
+        callback adblock_add_suggested(int);
         callback adblock_remove_list(int);
         callback adblock_update_list(int);
         callback adblock_list_toggled(int, bool);
@@ -2479,18 +2491,26 @@ slint::slint! {
                                     }
                                     Rectangle { vertical-stretch: 1; }
                                 }
-                                ComboBox {
-                                    width: 112px;
-                                    model: ["Pause…", "5 minutes", "30 minutes", "Until restart"];
-                                    current-index <=> root.adblock_pause_index;
-                                    selected(_) => { root.adblock_pause_selected(self.current-index); }
-                                }
-                                if root.adblock_paused: ToolbarButton { text: "Resume"; clicked => { root.adblock_pause_selected(99); } }
-                                ToolbarButton { text: "Refresh"; clicked => { root.adblock_refresh(); } }
-                                ToolbarSwitch {
-                                    text: root.adblock_enabled ? "Enabled" : "Disabled";
-                                    checked: root.adblock_enabled;
-                                    toggled(value) => { root.adblock_toggled(value); }
+                                VerticalLayout {
+                                    spacing: 0px;
+                                    Rectangle { vertical-stretch: 1; }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        ComboBox {
+                                            width: 112px;
+                                            model: ["Pause…", "5 minutes", "30 minutes", "Until restart"];
+                                            current-index <=> root.adblock_pause_index;
+                                            selected(_) => { root.adblock_pause_selected(self.current-index); }
+                                        }
+                                        if root.adblock_paused: ToolbarButton { text: "Resume"; clicked => { root.adblock_pause_selected(99); } }
+                                        ToolbarButton { text: "Refresh"; clicked => { root.adblock_refresh(); } }
+                                        ToolbarSwitch {
+                                            text: root.adblock_enabled ? "Enabled" : "Disabled";
+                                            checked: root.adblock_enabled;
+                                            toggled(value) => { root.adblock_toggled(value); }
+                                        }
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
                                 }
                             }
                         }
@@ -2557,13 +2577,22 @@ slint::slint! {
                                 padding-right: 12px;
                                 spacing: 8px;
                                 Text { text: "Test a domain"; width: 95px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                LineEdit {
+                                VerticalLayout {
                                     horizontal-stretch: 1;
-                                    height: 34px;
-                                    placeholder-text: "example.com";
-                                    text <=> root.adblock_test_text;
+                                    Rectangle { vertical-stretch: 1; }
+                                    LineEdit {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        placeholder-text: "example.com";
+                                        text <=> root.adblock_test_text;
+                                    }
+                                    Rectangle { vertical-stretch: 1; }
                                 }
-                                ToolbarButton { text: "Test"; clicked => { root.adblock_test_requested(); } }
+                                VerticalLayout {
+                                    Rectangle { vertical-stretch: 1; }
+                                    ToolbarButton { text: "Test"; clicked => { root.adblock_test_requested(); } }
+                                    Rectangle { vertical-stretch: 1; }
+                                }
                                 Text {
                                     width: 310px;
                                     text: root.adblock_test_result;
@@ -2652,10 +2681,15 @@ slint::slint! {
                                             RowText { text: row.query-type; width: 58px; font-size: 12px; }
                                             RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : #35c46f; }
                                             SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: Palette.foreground.transparentize(0.2); }
-                                            ToolbarButton {
-                                                text: "…";
-                                                width: 44px;
-                                                clicked => { root.adblock_selected_domain = row.name; }
+                                            Rectangle {
+                                                width: 58px;
+                                                ToolbarButton {
+                                                    text: "…";
+                                                    width: 44px;
+                                                    height: 24px;
+                                                    y: 2px;
+                                                    clicked => { root.adblock_selected_domain = row.name; }
+                                                }
                                             }
                                         }
                                     }
@@ -3096,7 +3130,7 @@ slint::slint! {
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "Redistributable starter feeds are bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
+                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
                                                         color: Palette.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3182,14 +3216,14 @@ slint::slint! {
                                                     spacing: 7px;
                                                     Text { text: "Recommended permissively licensed lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) are downloaded directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
+                                                        text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
                                                         color: Palette.foreground.transparentize(0.2);
                                                         font-size: 12px;
                                                         wrap: word-wrap;
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        ToolbarButton { text: "Download defaults"; clicked => { root.adblock_download_defaults(); } }
+                                                        ToolbarButton { text: "Refresh defaults"; clicked => { root.adblock_download_defaults(); } }
                                                         ToolbarButton { text: "Update all"; clicked => { root.adblock_update_all(); } }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
@@ -3205,6 +3239,67 @@ slint::slint! {
                                                         color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.4) : #f2555a;
                                                         font-size: 11.5px;
                                                         overflow: elide;
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 216px;
+                                                VerticalLayout {
+                                                    padding: 8px;
+                                                    spacing: 4px;
+                                                    Text { text: "Arktos-curated community lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text {
+                                                        height: 18px;
+                                                        text: "Curated from the Arktos Desktop preset catalog. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
+                                                        color: Palette.foreground.transparentize(0.26);
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Rectangle {
+                                                        height: 28px;
+                                                        background: Palette.alternate-background;
+                                                        border-radius: 6px;
+                                                        HorizontalLayout {
+                                                            padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                            HeaderText { text: "List"; width: 210px; }
+                                                            HeaderText { text: "Category"; width: 118px; }
+                                                            HeaderText { text: "License"; width: 112px; }
+                                                            HeaderText { text: "Description"; horizontal-stretch: 1; }
+                                                            HeaderText { text: ""; width: 82px; }
+                                                        }
+                                                    }
+                                                    ListView {
+                                                        vertical-stretch: 1;
+                                                        for row in root.suggested_adblock_rows: Rectangle {
+                                                            height: 31px;
+                                                            HorizontalLayout {
+                                                                padding-left: 10px; padding-right: 10px; spacing: 7px;
+                                                                RowText { text: row.name; width: 210px; font-size: 11.5px; }
+                                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: Palette.foreground.transparentize(0.2); }
+                                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? #ffb020 : Palette.foreground.transparentize(0.18); }
+                                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: Palette.foreground.transparentize(0.28); }
+                                                                Rectangle {
+                                                                    width: 82px;
+                                                                    if !row.installed: ToolbarButton {
+                                                                        height: 26px;
+                                                                        y: 2px;
+                                                                        text: "Add";
+                                                                        clicked => { root.adblock_add_suggested(row.feed-index); }
+                                                                    }
+                                                                    if row.installed: Text {
+                                                                        width: parent.width;
+                                                                        height: 26px;
+                                                                        y: 2px;
+                                                                        text: "Installed";
+                                                                        color: Palette.foreground.transparentize(0.45);
+                                                                        font-size: 10.5px;
+                                                                        horizontal-alignment: center;
+                                                                        vertical-alignment: center;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -3294,11 +3389,14 @@ slint::slint! {
                                                                         toggled(value) => { root.adblock_list_toggled(row.list-id, value); }
                                                                     }
                                                                 }
-                                                                HorizontalLayout {
+                                                                Rectangle {
                                                                     width: 132px;
-                                                                    spacing: 5px;
-                                                                    ToolbarButton { text: "Update"; height: 28px; clicked => { root.adblock_update_list(row.list-id); } }
-                                                                    ToolbarButton { text: "Remove"; height: 28px; clicked => { root.adblock_remove_list(row.list-id); } }
+                                                                    HorizontalLayout {
+                                                                        y: 3px;
+                                                                        spacing: 5px;
+                                                                        ToolbarButton { text: "Update"; height: 28px; clicked => { root.adblock_update_list(row.list-id); } }
+                                                                        ToolbarButton { text: "Remove"; height: 28px; clicked => { root.adblock_remove_list(row.list-id); } }
+                                                                    }
                                                                 }
                                                             }
                                                         }

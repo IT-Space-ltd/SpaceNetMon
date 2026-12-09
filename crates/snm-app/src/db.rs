@@ -270,32 +270,67 @@ impl Db {
         .unwrap_or_default()
     }
 
+    fn bump_blacklist_revision_tx(conn: &rusqlite::Connection) {
+        let current = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key='blacklist_revision'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('blacklist_revision', ?1)",
+            params![(current + 1).to_string()],
+        );
+    }
+
+    pub fn blacklist_revision(&self) -> u64 {
+        self.get_setting("blacklist_revision", "0")
+            .parse()
+            .unwrap_or(0)
+    }
+
+    pub fn touch_blacklist_revision(&self) {
+        let conn = self.lock();
+        Self::bump_blacklist_revision_tx(&conn);
+    }
+
     pub fn add_blacklist_entries(&self, entries: &[(String, String)], source: &str) -> usize {
         let mut conn = self.lock();
         let Ok(tx) = conn.transaction() else { return 0 };
         let mut added = 0usize;
+        let mut stmt = match tx.prepare(
+            "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return 0,
+        };
         for (kind, value) in entries {
-            let changed = tx.execute(
-                "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)",
-                params![kind, value, source],
-            ).unwrap_or(0);
+            let changed = stmt.execute(params![kind, value, source]).unwrap_or(0);
             added += changed;
         }
+        drop(stmt);
         let _ = tx.commit();
         added
     }
 
     pub fn delete_blacklist(&self, id: i64) {
-        let _ = self
-            .lock()
-            .execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+        let conn = self.lock();
+        let _ = conn.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
+        Self::bump_blacklist_revision_tx(&conn);
     }
 
     pub fn set_blacklist_enabled(&self, id: i64, enabled: bool) {
-        let _ = self.lock().execute(
+        let conn = self.lock();
+        let _ = conn.execute(
             "UPDATE blacklists SET enabled=?2 WHERE id=?1",
             params![id, if enabled { 1 } else { 0 }],
         );
+        Self::bump_blacklist_revision_tx(&conn);
     }
 
     pub fn record_blacklist_use(&self, id: i64) {
@@ -325,12 +360,13 @@ impl Db {
             .iter()
             .cloned()
             .collect::<std::collections::HashSet<_>>();
-        for (kind, value) in entries {
-            let _ = tx.execute(
-                "INSERT INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)
-                 ON CONFLICT(kind,value,source) DO UPDATE SET enabled=1",
-                params![kind, value, source],
-            );
+        if let Ok(mut stmt) = tx.prepare(
+            "INSERT INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)
+             ON CONFLICT(kind,value,source) DO UPDATE SET enabled=1",
+        ) {
+            for (kind, value) in entries {
+                let _ = stmt.execute(params![kind, value, source]);
+            }
         }
         let existing = tx
             .prepare("SELECT id,kind,value FROM blacklists WHERE source=?1")
@@ -350,6 +386,7 @@ impl Db {
                 let _ = tx.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
             }
         }
+        Self::bump_blacklist_revision_tx(&tx);
         let _ = tx.commit();
         wanted.len()
     }

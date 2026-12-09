@@ -28,9 +28,9 @@ use crossbeam_channel::unbounded;
 use db::Db;
 use geo::GeoResolver;
 use icons::IconCache;
-use models::{Connection, Favorite, Snapshot};
+use models::{BlacklistEntry, Connection, Favorite, Snapshot};
 use notifier::Notifier;
-use security::{blacklist_match, blacklist_match_entry, parse_indicators};
+use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -42,11 +42,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
     DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow,
-    SecurityHistoryRow, SecurityMatchRow, SimpleRow, TrayMenu, TrayPanel,
+    SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
 
 struct RecommendedFeed {
@@ -55,69 +56,34 @@ struct RecommendedFeed {
     bundled: Option<&'static [u8]>,
 }
 
-const DEFAULT_FEED_SEED_VERSION: &str = "1";
-const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[
-    RecommendedFeed {
-        name: "Feodo Tracker botnet C2 IPs",
-        url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/feodo-ipblocklist.txt.gz"
-        )),
-    },
-    RecommendedFeed {
-        name: "Spamhaus DROP criminal netblocks IPv4",
-        url: "https://www.spamhaus.org/drop/drop.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/spamhaus-drop-v4.txt.gz"
-        )),
-    },
-    RecommendedFeed {
-        name: "Spamhaus DROP criminal netblocks IPv6",
-        url: "https://www.spamhaus.org/drop/dropv6.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/spamhaus-drop-v6.txt.gz"
-        )),
-    },
-    RecommendedFeed {
-        name: "IPsum consensus malicious IPs",
-        url: "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/4.txt",
-        bundled: Some(include_bytes!("../assets/threat-feeds/ipsum-level4.txt.gz")),
-    },
-    RecommendedFeed {
-        name: "Phishunt phishing domains",
-        url: "https://phishunt.io/feed.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/phishunt-feed.txt.gz"
-        )),
-    },
-    RecommendedFeed {
-        name: "TweetFeed community malicious domains",
-        url: "https://api.tweetfeed.live/v1/blocklist/domains.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/tweetfeed-domains.txt.gz"
-        )),
-    },
-    RecommendedFeed {
-        name: "TweetFeed community malicious IPs",
-        url: "https://api.tweetfeed.live/v1/blocklist/ips.txt",
-        bundled: Some(include_bytes!(
-            "../assets/threat-feeds/tweetfeed-ips.txt.gz"
-        )),
-    },
-    // OpenPhish is intentionally refresh-only: its community-feed terms do not
-    // permit redistributing an embedded copy inside the application.
-    RecommendedFeed {
-        name: "OpenPhish phishing domains",
-        url: "https://openphish.com/feed.txt",
-        bundled: None,
-    },
-];
+const DEFAULT_FEED_SEED_VERSION: &str = "2";
+static PHISHING_DATABASE_SNAPSHOT: &[u8] =
+    include_bytes!("../assets/adblock-lists/phishing-database-active-domains.txt.gz");
+
+// Requirements-table default: the only automatic Security-tab feed is the
+// permissively licensed Phishing.Database domain list. Botnet/IP reputation
+// feeds remain manual user choices until permissively licensed terms are
+// established.
+const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[RecommendedFeed {
+    name: "Phishing.Database active domains",
+    url: "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+    bundled: Some(PHISHING_DATABASE_SNAPSHOT),
+}];
 
 struct AdblockDefaultFeed {
     list_id: u32,
     name: &'static str,
     license: &'static str,
     url: &'static str,
+    bundled: Option<&'static [u8]>,
+}
+
+struct SuggestedAdblockFeed {
+    name: &'static str,
+    category: &'static str,
+    license: &'static str,
+    url: &'static str,
+    description: &'static str,
 }
 
 const ADBLOCK_DEFAULT_FEEDS: &[AdblockDefaultFeed] = &[
@@ -126,12 +92,467 @@ const ADBLOCK_DEFAULT_FEEDS: &[AdblockDefaultFeed] = &[
         name: "StevenBlack unified hosts",
         license: "MIT",
         url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+        bundled: Some(include_bytes!(
+            "../assets/adblock-lists/stevenblack-hosts.txt.gz"
+        )),
     },
     AdblockDefaultFeed {
         list_id: 2,
         name: "Phishing.Database active domains",
         license: "MIT",
         url: "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+        bundled: Some(PHISHING_DATABASE_SNAPSHOT),
+    },
+];
+
+const SUGGESTED_ADBLOCK_FEEDS: &[SuggestedAdblockFeed] = &[
+    SuggestedAdblockFeed {
+        name: "HaGeZi Threat Intelligence Feeds mini",
+        category: "Security",
+        license: "GPL-3.0",
+        url: "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",
+        description: "Malware, phishing, scam, cryptojacking, and C2 domain coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "OISD big",
+        category: "Multipurpose",
+        license: "GPL-3.0",
+        url: "https://big.oisd.nl/",
+        description: "General-purpose advertising, tracker, and malware domain coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList",
+        category: "Core & Privacy",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist.to/easylist/easylist.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyPrivacy",
+        category: "Core & Privacy",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist.to/easylist/easyprivacy.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Base",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Tracking Protection",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard URL Tracking Protection",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/17.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "Block Outsider Intrusion into LAN",
+        category: "Core & Privacy",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/lan-block.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Privacy",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Unbreak",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Quick fixes",
+        category: "Core & Privacy",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+        description: "Core advertising, tracking, anti-rebinding, or site-repair network rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Annoyances",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/annoyances.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Annoyances",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/14.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Social Media",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/4.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "Anti-Facebook",
+        category: "Annoyances",
+        license: "upstream terms",
+        url: "https://secure.fanboy.co.nz/fanboy-antifacebook.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "Dandelion Sprout's Annoyances List",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/AnnoyancesList",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "Actually Legitimate URL Shortener",
+        category: "Annoyances",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Annoyances",
+        category: "Annoyances",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist.to/easylist/fanboy-annoyance.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Cookie Notices",
+        category: "Annoyances",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Social",
+        category: "Annoyances",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist.to/easylist/fanboy-social.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Cookie Notices",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/annoyances-cookies.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Other Annoyances",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Link shorteners",
+        category: "Annoyances",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/ubo-link-shorteners.txt",
+        description: "Cookie notices, overlays, social widgets, link junk, and other annoyance rules.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Badware risks",
+        category: "Security",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+        description: "Malware, phishing, or otherwise hostile network destinations.",
+    },
+    SuggestedAdblockFeed {
+        name: "Online Malicious URL Blocklist",
+        category: "Security",
+        license: "upstream terms",
+        url: "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt",
+        description: "Malware, phishing, or otherwise hostile network destinations.",
+    },
+    SuggestedAdblockFeed {
+        name: "Phishing URL Blocklist",
+        category: "Security",
+        license: "upstream terms",
+        url: "https://malware-filter.gitlab.io/malware-filter/phishing-filter.txt",
+        description: "Malware, phishing, or otherwise hostile network destinations.",
+    },
+    SuggestedAdblockFeed {
+        name: "uBlock filters – Resource abuse",
+        category: "Resource Abuse & Mining",
+        license: "GPL-3.0",
+        url: "https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt",
+        description: "Crypto-mining and resource-abuse network destinations.",
+    },
+    SuggestedAdblockFeed {
+        name: "NoCoin",
+        category: "Resource Abuse & Mining",
+        license: "MIT",
+        url: "https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/nocoin.txt",
+        description: "Crypto-mining and resource-abuse network destinations.",
+    },
+    SuggestedAdblockFeed {
+        name: "Dan Pollock's hosts file",
+        category: "Multipurpose",
+        license: "upstream terms",
+        url: "https://someonewhocares.org/hosts/zero/hosts",
+        description: "General-purpose advertising, tracker, and malware domain coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "MVPS HOSTS",
+        category: "Multipurpose",
+        license: "upstream terms",
+        url: "https://winhelp2002.mvps.org/hosts.txt",
+        description: "General-purpose advertising, tracker, and malware domain coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Peter Lowe's Ad and tracking server list",
+        category: "Multipurpose",
+        license: "upstream terms",
+        url: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext",
+        description: "General-purpose advertising, tracker, and malware domain coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Germany",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist.to/easylistgermany/easylistgermany.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Liste FR",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/easylist/listefr/master/liste_fr.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "RU AdList",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/easylist/ruadlist/master/advblock.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard German",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/6.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard French",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/16.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Czech and Slovak",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Lithuania",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "hufilter",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://hufilter.github.io/hufilter/hufilter.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Spanish",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist-downloads.adblockplus.org/easylistspanish.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Spanish/Portuguese",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/9.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Italy",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist-downloads.adblockplus.org/easylistitaly.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Liste AR",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://easylist-downloads.adblockplus.org/Liste_AR.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList China",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://easylist-downloads.adblockplus.org/easylistchina.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "IndianList",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://easylist-downloads.adblockplus.org/indianlist.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyDutch",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/EasyDutch-uBO/easydutch/main/EasyDutch.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Hebrew",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Official Polish Filters",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Adblock Bulgarian",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/RealEnder/adblockbg/master/adblockbg.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "ABPVN",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Chinese",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/224.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "KO Classic",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://filters.adtidy.org/extension/ublock/filters/227.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Japanese",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/7.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "AdGuard Turkish",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://filters.adtidy.org/extension/ublock/filters/13.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Greek Adblock Filter",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/kargig/greek-adblockplus-filter/master/void-gr-filters.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Estonian List",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://adblock.ee/list.php",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Latvian List",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Nordic Filters",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Icelandic ABP List",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://adblock.gardar.net/is.abp.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Frellwit's Swedish Filter",
+        category: "Regional",
+        license: "GPL-3.0",
+        url: "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "Finnish List",
+        category: "Regional",
+        license: "upstream terms",
+        url: "https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/master/Finland_adb.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "EasyList Thailand",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt",
+        description: "Regional-language website coverage.",
+    },
+    SuggestedAdblockFeed {
+        name: "ABPindo",
+        category: "Regional",
+        license: "GPL-3.0/CC-BY-SA",
+        url: "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt",
+        description: "Regional-language website coverage.",
     },
 ];
 
@@ -201,10 +622,46 @@ fn download_text_capped(url: &str, db: &Db) -> Result<Option<String>, String> {
     Ok(Some(body))
 }
 
+fn seed_missing_bundled_adblock_lists(status: &snm_core::AdblockStatus) -> Result<usize, String> {
+    let mut inserted = 0usize;
+    for feed in ADBLOCK_DEFAULT_FEEDS {
+        if status.lists.iter().any(|list| list.list_id == feed.list_id) {
+            continue;
+        }
+        let Some(compressed) = feed.bundled else {
+            continue;
+        };
+        let content = decode_embedded_feed(compressed)
+            .map_err(|e| format!("embedded {} snapshot is invalid: {e}", feed.name))?;
+        adblock_client::replace_list(
+            feed.list_id,
+            feed.name,
+            feed.license,
+            Some(feed.url.into()),
+            content,
+        )?;
+        inserted += 1;
+    }
+    Ok(inserted)
+}
+
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
     std::thread::spawn(move || {
         loop {
-            let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            let mut status = adblock_client::status();
+            // The two permissively licensed defaults ship compressed with the
+            // application so first-run filtering works offline. Install them
+            // exactly once; later refresh jobs replace them from upstream.
+            if !ADBLOCK_SEED_ATTEMPTED.swap(true, Ordering::SeqCst) {
+                if let Ok(existing) = &status {
+                    if let Ok(inserted) = seed_missing_bundled_adblock_lists(existing) {
+                        if inserted > 0 {
+                            status = adblock_client::status();
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(AdblockUiMessage::Status(status));
             std::thread::sleep(Duration::from_secs(5));
         }
     });
@@ -460,6 +917,26 @@ fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_
         .collect::<Vec<_>>();
     app.set_adblock_list_rows(ModelRc::new(VecModel::from(lists)));
 
+    let installed_urls = status
+        .lists
+        .iter()
+        .filter_map(|list| list.url.as_deref())
+        .collect::<HashSet<_>>();
+    let suggested = SUGGESTED_ADBLOCK_FEEDS
+        .iter()
+        .enumerate()
+        .map(|(index, feed)| SuggestedAdblockRow {
+            feed_index: index as i32,
+            name: feed.name.into(),
+            url: feed.url.into(),
+            category: feed.category.into(),
+            license: feed.license.into(),
+            description: feed.description.into(),
+            installed: installed_urls.contains(feed.url),
+        })
+        .collect::<Vec<_>>();
+    app.set_suggested_adblock_rows(ModelRc::new(VecModel::from(suggested)));
+
     let filter = app.get_adblock_query_filter().trim().to_lowercase();
     let queries = status
         .recent_queries
@@ -536,6 +1013,10 @@ struct AppState {
     force_render: bool,
     last_country_click: Option<(usize, std::time::Instant)>,
     security_match_keys: Vec<String>,
+    blacklist_revision: u64,
+    blacklists: Rc<Vec<BlacklistEntry>>,
+    blacklist_matcher: Rc<BlacklistMatcher>,
+    blacklist_feed_stats: Rc<Vec<(String, usize, usize, i64, i64)>>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -591,6 +1072,10 @@ impl AppState {
             force_render: false,
             last_country_click: None,
             security_match_keys: Vec::new(),
+            blacklist_revision: u64::MAX,
+            blacklists: Rc::new(Vec::new()),
+            blacklist_matcher: Rc::new(BlacklistMatcher::default()),
+            blacklist_feed_stats: Rc::new(Vec::new()),
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
@@ -627,6 +1112,46 @@ impl AppState {
             capture_state,
             flow_state,
         }
+    }
+
+    fn blacklist_data(
+        &mut self,
+        db: &Db,
+    ) -> (
+        Rc<Vec<BlacklistEntry>>,
+        Rc<BlacklistMatcher>,
+        Rc<Vec<(String, usize, usize, i64, i64)>>,
+    ) {
+        if db.blacklist_revision() != self.blacklist_revision {
+            let entries = db.blacklists();
+            let matcher = BlacklistMatcher::compile(&entries);
+            let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
+            for entry in &entries {
+                let stat = feed_stats.entry(entry.source.clone()).or_default();
+                stat.0 += 1;
+                if entry.enabled {
+                    stat.1 += 1;
+                }
+                stat.2 += entry.usage_count;
+                stat.3 = stat.3.max(entry.last_used);
+            }
+            self.blacklist_feed_stats = Rc::new(
+                feed_stats
+                    .into_iter()
+                    .map(|(source, (total, enabled, matches, last_used))| {
+                        (source, total, enabled, matches, last_used)
+                    })
+                    .collect(),
+            );
+            self.blacklists = Rc::new(entries);
+            self.blacklist_matcher = Rc::new(matcher);
+            self.blacklist_revision = db.blacklist_revision();
+        }
+        (
+            Rc::clone(&self.blacklists),
+            Rc::clone(&self.blacklist_matcher),
+            Rc::clone(&self.blacklist_feed_stats),
+        )
     }
 }
 
@@ -729,9 +1254,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_history_index(history_index);
     app.set_sort_index(sort_index);
     app.set_chart_image(render_chart(&History::new(), dark));
-    if app.get_blacklist_url_text().trim().is_empty() {
-        app.set_blacklist_url_text("https://openphish.com/feed.txt".into());
-    }
     app.set_home_location_text(db.get_setting("home_location", "").into());
     app.set_process_aliases_text(db.get_setting("process_alias_rules", "").into());
     app.set_runtime_processes_text(db.get_setting("runtime_processes", "").into());
@@ -2767,6 +3289,36 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_adblock_add_suggested({
+        let tx = adblock_tx.clone();
+        let db = Arc::clone(&db);
+        move |index| {
+            let Some(feed) = SUGGESTED_ADBLOCK_FEEDS.get(index.max(0) as usize) else {
+                return;
+            };
+            let tx = tx.clone();
+            let db = Arc::clone(&db);
+            std::thread::spawn(move || {
+                let message = match download_text_capped(feed.url, &db).and_then(|content| {
+                    let content = content
+                        .ok_or_else(|| "list is unchanged since the cached copy".to_string())?;
+                    adblock_client::replace_list(
+                        stable_adblock_list_id(feed.url),
+                        feed.name,
+                        feed.license,
+                        Some(feed.url.into()),
+                        content,
+                    )
+                }) {
+                    Ok(()) => format!("Added adblock list {}", feed.name),
+                    Err(e) => format!("Could not add {}: {e}", feed.name),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
     app.on_adblock_import_file({
         let tx = adblock_tx.clone();
         move || {
@@ -3035,6 +3587,30 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    // Seed the large bundled phishing database off the UI thread. The DB
+    // writer works in small committed chunks so normal rendering can interleave.
+    if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
+        let seed_db = Arc::clone(&db);
+        let seed_tx = security_tx.clone();
+        std::thread::spawn(move || {
+            let (feed_count, indicator_count) = seed_bundled_default_feeds(&seed_db);
+            seed_db.set_setting("seeded_default_feeds", "1");
+            seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
+            seed_db.log_event(
+                "security",
+                &format!(
+                    "Seeded {indicator_count} bundled threat indicators from {feed_count} feeds"
+                ),
+            );
+            seed_db.set_setting("last_blacklist_update", &now_unix().to_string());
+            let sources = RECOMMENDED_BLOCKLISTS
+                .iter()
+                .map(|feed| feed.url.to_string())
+                .collect::<Vec<_>>();
+            start_blacklist_updates(sources, &seed_tx);
+        });
+    }
+
     let mut adblock_personal_loaded = false;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
@@ -3046,27 +3622,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            // Seed redistributable snapshots synchronously once so protection
-            // exists even offline, then refresh every default feed from its
-            // upstream URL. Manual URL/file entries use distinct source names
-            // and are not touched by these replacements.
-            if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
-                let (feed_count, indicator_count) = seed_bundled_default_feeds(&db);
-                db.set_setting("seeded_default_feeds", "1");
-                db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
-                db.log_event(
-                    "security",
-                    &format!(
-                        "Seeded {indicator_count} bundled threat indicators from {feed_count} feeds"
-                    ),
-                );
-                db.set_setting("last_blacklist_update", &now_unix().to_string());
-                let sources = RECOMMENDED_BLOCKLISTS
-                    .iter()
-                    .map(|feed| feed.url.to_string())
-                    .collect::<Vec<_>>();
-                start_blacklist_updates(sources, &security_tx);
-            }
             maybe_schedule_blacklist_updates(&db, &security_tx);
             maybe_schedule_adblock_updates(&db, &adblock_tx);
             let mut geo_results = Vec::new();
@@ -3856,7 +4411,7 @@ fn update_intelligence_map(
     state: &mut AppState,
     db: &Db,
     public_connections: &[&Connection],
-    blacklists: &[crate::models::BlacklistEntry],
+    blacklist_matcher: &BlacklistMatcher,
 ) {
     let mut countries: HashMap<String, (usize, bool, String, String)> = HashMap::new();
     let mut incoming_countries: HashMap<String, bool> = HashMap::new();
@@ -3867,7 +4422,7 @@ fn update_intelligence_map(
         {
             continue;
         }
-        let malicious = blacklist_match(conn, blacklists).is_some()
+        let malicious = blacklist_matcher.match_index(conn).is_some()
             || matches!(conn.service_category.as_str(), "trojan" | "worm");
         let entry = countries
             .entry(geo.country_code.clone())
@@ -4356,7 +4911,10 @@ fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
                     );
                     continue;
                 }
-                indicator_count += db.add_blacklist_entries(&entries, feed.url);
+                for chunk in entries.chunks(1000) {
+                    indicator_count += db.add_blacklist_entries(chunk, feed.url);
+                    std::thread::yield_now();
+                }
                 feed_count += 1;
             }
             Err(error) => {
@@ -4366,6 +4924,9 @@ fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
                 );
             }
         }
+    }
+    if indicator_count > 0 {
+        db.touch_blacklist_revision();
     }
     (feed_count, indicator_count)
 }
@@ -4377,6 +4938,9 @@ fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     }
     let parsed = entries.len();
     let added = db.add_blacklist_entries(&entries, source);
+    if added > 0 {
+        db.touch_blacklist_revision();
+    }
     format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
 }
 
@@ -4465,7 +5029,7 @@ fn detect_events(
         return;
     }
     let favorites = db.favorites();
-    let blacklists = db.blacklists();
+    let (blacklists, blacklist_matcher, _) = state.blacklist_data(db);
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
         if !conn.remote_ip.is_empty() {
@@ -4510,7 +5074,8 @@ fn detect_events(
                 conn.service_category, conn.remote_port, conn.service
             ));
         }
-        if let Some(indicator) = blacklist_match_entry(conn, &blacklists) {
+        if let Some(index) = blacklist_matcher.match_index(conn) {
+            let indicator = &blacklists[index];
             blacklist_hit = true;
             db.record_blacklist_use(indicator.id);
             hits.push(format!(
@@ -4904,7 +5469,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
     let favorites = db.favorites();
-    let blacklists = db.blacklists();
+    let (blacklists, blacklist_matcher, blacklist_feed_stats) = state.blacklist_data(db);
     let query = state.filter.trim().to_lowercase();
     let source_conns =
         filter_connections_by_interface(visible_source_connections(state), state, db);
@@ -5010,7 +5575,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         debug_assert_eq!(canonical_key, group_key);
         let group_tone = conns
             .iter()
-            .map(|conn| conn_tone(conn, &favorites, &blacklists))
+            .map(|conn| conn_tone(conn, &favorites, &blacklist_matcher))
             .max()
             .unwrap_or(0);
         let expanded = !state.collapsed_apps.contains(&group_key);
@@ -5104,7 +5669,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                     group_kind: -1,
                     expanded: false,
                     count: 0,
-                    tone: conn_tone(&conn, &favorites, &blacklists),
+                    tone: conn_tone(&conn, &favorites, &blacklist_matcher),
                     selected: state.selected_conn_key.as_deref() == Some(key.as_str()),
                     icon: state.icon_cache.icon_for(&conn.app, &conn.exe),
                 };
@@ -5542,8 +6107,13 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         AppWindow::set_favorite_conn_rows,
     );
 
+    // Large permissive feeds can contain hundreds of thousands of rows.
+    // They are matched through the compiled in-memory index, but rendering
+    // every row would make the UI itself the expensive part. Individual-row
+    // management is therefore capped; aggregate feed counts remain complete.
     let blacklist_rows = blacklists
         .iter()
+        .take(500)
         .map(|entry| BlacklistRow {
             id: entry.id as i32,
             kind: entry.kind.clone().into(),
@@ -5569,28 +6139,18 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         AppWindow::set_blacklist_rows,
     );
 
-    let mut feed_stats: BTreeMap<String, (usize, usize, i64, i64)> = BTreeMap::new();
-    for entry in &blacklists {
-        let stat = feed_stats.entry(entry.source.clone()).or_default();
-        stat.0 += 1;
-        if entry.enabled {
-            stat.1 += 1;
-        }
-        stat.2 += entry.usage_count;
-        stat.3 = stat.3.max(entry.last_used);
-    }
-    let security_feed_rows = feed_stats
-        .into_iter()
+    let security_feed_rows = blacklist_feed_stats
+        .iter()
         .map(
-            |(source, (total, enabled, matches, last_used))| SecurityFeedRow {
-                source: source.into(),
+            |(source, total, enabled, matches, last_used)| SecurityFeedRow {
+                source: source.clone().into(),
                 indicators: total.to_string().into(),
                 enabled: format!("{enabled}/{total}").into(),
                 matches: matches.to_string().into(),
-                last_used: if last_used == 0 {
+                last_used: if *last_used == 0 {
                     "never".into()
                 } else {
-                    format_short_ts(last_used).into()
+                    format_short_ts(*last_used).into()
                 },
             },
         )
@@ -5724,7 +6284,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     for conn in &source_conns {
         let indicator_text;
         let source_text;
-        if let Some(indicator) = blacklist_match_entry(conn, &blacklists) {
+        if let Some(index) = blacklist_matcher.match_index(conn) {
+            let indicator = &blacklists[index];
             indicator_text = format!("{} {}", indicator.kind, indicator.value);
             source_text = indicator.source.clone();
         } else if matches!(conn.service_category.as_str(), "trojan" | "worm") {
@@ -5791,7 +6352,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         enriched_connections * 100 / public_connections.len()
     };
     app.set_geo_coverage(format!("{coverage}%").into());
-    update_intelligence_map(app, state, db, &public_connections, &blacklists);
+    update_intelligence_map(app, state, db, &public_connections, &blacklist_matcher);
     let (traffic_count, connection_count) = db.history_counts();
     app.set_history_sample_count(traffic_count.to_string().into());
     app.set_history_connection_count(connection_count.to_string().into());
@@ -6167,16 +6728,16 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
             vec![
                 detail_section("Recommended feeds"),
                 detail_row(
-                    "Bundled offline starters",
-                    "Feodo Tracker botnet C2, Spamhaus DROP IPv4/IPv6, IPsum consensus IPs, phishunt phishing, and TweetFeed community malicious domains/IPs. Snapshots are imported once even without network access, then refreshed from upstream.",
+                    "Bundled offline starter",
+                    "Phishing.Database active domains (MIT) is imported once even without network access, then refreshed from upstream. Botnet/IP reputation feeds are manual user choices while their terms are unresolved.",
                 ),
                 detail_row(
-                    "Refresh-only",
-                    "OpenPhish remains available as a recommended live feed, but its community-feed terms do not permit embedding a redistributed copy.",
+                    "Restricted feeds",
+                    "OpenPhish, Feodo Tracker, and derived botnet/phishing aggregates are not used automatically because their upstream terms are not permissive enough for default use.",
                 ),
                 detail_row(
                     "Attribution",
-                    "Bundled-feed licence and attribution notes are in assets/threat-feeds/NOTICES.md. TweetFeed rows are community-reported watchlist signals rather than verified blocking decisions.",
+                    "Bundled-feed licence and attribution notes are in assets/adblock-lists/NOTICES.md. Connection data is never uploaded to feed providers.",
                 ),
                 detail_section("Supported formats"),
                 detail_row(
@@ -7725,10 +8286,10 @@ fn favorite_matches(favorite: &Favorite, conn: &Connection) -> bool {
 fn conn_tone(
     conn: &Connection,
     favorites: &[Favorite],
-    blacklists: &[crate::models::BlacklistEntry],
+    blacklist_matcher: &BlacklistMatcher,
 ) -> i32 {
     if matches!(conn.service_category.as_str(), "trojan" | "worm")
-        || blacklist_match(conn, blacklists).is_some()
+        || blacklist_matcher.match_index(conn).is_some()
     {
         1
     } else if favorites.iter().any(|f| {
@@ -7858,12 +8419,20 @@ mod tests {
             };
             bundled_count += 1;
             let text = decode_embedded_feed(compressed).expect(feed.name);
+            // Keep the unit test bounded in debug builds: validating a prefix
+            // catches corruption/format regressions without parsing hundreds
+            // of thousands of live feed rows on every test run.
+            let mut prefix_len = text.len().min(256 * 1024);
+            while !text.is_char_boundary(prefix_len) {
+                prefix_len -= 1;
+            }
+            let prefix_end = text[..prefix_len].rfind('\n').unwrap_or(prefix_len);
             assert!(
-                !parse_indicators(&text).is_empty(),
-                "{} has no supported indicators",
+                !parse_indicators(&text[..prefix_end]).is_empty(),
+                "{} has no supported indicators in its first rows",
                 feed.name
             );
         }
-        assert_eq!(bundled_count, 7);
+        assert_eq!(bundled_count, 1);
     }
 }

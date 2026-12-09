@@ -1,9 +1,11 @@
 use crate::models::{BlacklistEntry, Connection};
 use ipnet::IpNet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
     let mut output = Vec::new();
+    let mut seen = HashSet::new();
     for original_line in text.lines() {
         let line = original_line.split('#').next().unwrap_or_default().trim();
         if line.is_empty() || line.starts_with("//") {
@@ -21,9 +23,7 @@ pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
                 continue;
             }
             if let Some((kind, value)) = classify_indicator(&candidate)
-                && !output
-                    .iter()
-                    .any(|existing| existing == &(kind.clone(), value.clone()))
+                && seen.insert((kind.clone(), value.clone()))
             {
                 output.push((kind, value));
             }
@@ -103,56 +103,94 @@ fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
         .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
 }
 
-pub fn blacklist_match_entry<'a>(
-    conn: &Connection,
-    entries: &'a [BlacklistEntry],
-) -> Option<&'a BlacklistEntry> {
-    let host = normalize_domain(&conn.remote_host);
-    let ip = conn.remote_ip.parse::<IpAddr>().ok();
-    for entry in entries.iter().filter(|entry| entry.enabled) {
-        let matched = match entry.kind.as_str() {
-            "domain" => {
-                let indicator = entry
-                    .value
-                    .trim()
-                    .trim_end_matches('.')
-                    .trim_start_matches("*.");
-                !host.is_empty()
-                    && (host == indicator
-                        || (host.len() > indicator.len()
-                            && host.ends_with(indicator)
-                            && host.as_bytes()[host.len() - indicator.len() - 1] == b'.'))
-            }
-            "ip" => match (ip, entry.value.parse::<IpAddr>()) {
-                (Some(ip), Ok(indicator_ip)) => ip == indicator_ip,
-                _ => false,
-            },
-            "cidr" => {
-                let network = entry.value.parse::<IpNet>().ok();
-                match (network, ip) {
-                    (Some(network), Some(ip)) => network.contains(&ip),
-                    _ => false,
-                }
-            }
-            "ipport" => {
-                if let Some((indicator_ip, indicator_port)) = parse_ip_port(&entry.value) {
-                    ip == Some(indicator_ip) && conn.remote_port == indicator_port
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        };
-        if matched {
-            return Some(entry);
-        }
-    }
-    None
+/// Compiled in-memory indicator index. The raw blacklist can contain
+/// hundreds of thousands of domains; scanning it once per connection is not
+/// viable, so exact addresses/domains are hash-indexed and only CIDRs use a
+/// small linear fallback.
+#[derive(Default)]
+pub struct BlacklistMatcher {
+    domains: HashMap<String, usize>,
+    ips: HashMap<IpAddr, usize>,
+    ipports: HashMap<(IpAddr, u16), usize>,
+    cidrs: Vec<(IpNet, usize)>,
 }
 
-pub fn blacklist_match(conn: &Connection, entries: &[BlacklistEntry]) -> Option<String> {
-    blacklist_match_entry(conn, entries)
-        .map(|entry| format!("{} {} ({})", entry.kind, entry.value, entry.source))
+impl BlacklistMatcher {
+    pub fn compile(entries: &[BlacklistEntry]) -> Self {
+        let mut matcher = Self::default();
+        for (index, entry) in entries.iter().enumerate() {
+            if !entry.enabled {
+                continue;
+            }
+            match entry.kind.as_str() {
+                "domain" => {
+                    let value = normalize_domain(&entry.value);
+                    if !value.is_empty() {
+                        matcher.domains.entry(value).or_insert(index);
+                    }
+                }
+                "ip" => {
+                    if let Ok(ip) = entry.value.parse::<IpAddr>() {
+                        matcher.ips.entry(ip).or_insert(index);
+                    }
+                }
+                "ipport" => {
+                    if let Some(key) = parse_ip_port(&entry.value) {
+                        matcher.ipports.entry(key).or_insert(index);
+                    }
+                }
+                "cidr" => {
+                    if let Ok(network) = entry.value.parse::<IpNet>() {
+                        matcher.cidrs.push((network, index));
+                    }
+                }
+                _ => {}
+            }
+        }
+        matcher
+    }
+
+    /// Return the index of the first matching row in the original entry vector.
+    pub fn match_index(&self, conn: &Connection) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        let mut consider = |index: usize| {
+            if best.is_none_or(|current| index < current) {
+                best = Some(index);
+            }
+        };
+
+        let host = normalize_domain(&conn.remote_host);
+        if !host.is_empty() {
+            let mut suffix = host.as_str();
+            loop {
+                if let Some(index) = self.domains.get(suffix) {
+                    consider(*index);
+                }
+                let Some(dot) = suffix.find('.') else {
+                    break;
+                };
+                suffix = &suffix[dot + 1..];
+                if suffix.is_empty() {
+                    break;
+                }
+            }
+        }
+
+        if let Ok(ip) = conn.remote_ip.parse::<IpAddr>() {
+            if let Some(index) = self.ips.get(&ip) {
+                consider(*index);
+            }
+            if let Some(index) = self.ipports.get(&(ip, conn.remote_port)) {
+                consider(*index);
+            }
+            for (network, index) in &self.cidrs {
+                if network.contains(&ip) {
+                    consider(*index);
+                }
+            }
+        }
+        best
+    }
 }
 
 fn normalize_domain(value: &str) -> String {
@@ -208,10 +246,53 @@ mod tests {
             usage_count: 0,
             last_used: 0,
         };
-        assert!(blacklist_match_entry(&conn, &[entry("domain", "example.com")]).is_some());
-        assert!(blacklist_match_entry(&conn, &[entry("ip", "192.0.2.8")]).is_some());
-        assert!(blacklist_match_entry(&conn, &[entry("cidr", "192.0.2.0/24")]).is_some());
-        assert!(blacklist_match_entry(&conn, &[entry("ipport", "192.0.2.8:8080")]).is_some());
-        assert!(blacklist_match_entry(&conn, &[entry("ipport", "192.0.2.8:443")]).is_none());
+        for (kind, value, expected) in [
+            ("domain", "example.com", true),
+            ("ip", "192.0.2.8", true),
+            ("cidr", "192.0.2.0/24", true),
+            ("ipport", "192.0.2.8:8080", true),
+            ("ipport", "192.0.2.8:443", false),
+        ] {
+            let entries = vec![entry(kind, value)];
+            let matcher = BlacklistMatcher::compile(&entries);
+            assert_eq!(matcher.match_index(&conn).is_some(), expected);
+        }
+    }
+    #[test]
+    fn compiled_matcher_uses_domain_suffixes_and_exact_network_rows() {
+        let conn = Connection {
+            key: "test".into(),
+            app: "app".into(),
+            exe: "app".into(),
+            pid: 1,
+            proto: "TCP".into(),
+            local_ip: "192.0.2.2".into(),
+            local_port: 10000,
+            remote_ip: "192.0.2.8".into(),
+            remote_port: 443,
+            remote_host: "deep.sub.example.com".into(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: "https".into(),
+            service_category: "web".into(),
+        };
+        let entry = |kind: &str, value: &str, enabled: bool| BlacklistEntry {
+            id: 1,
+            kind: kind.into(),
+            value: value.into(),
+            source: "test".into(),
+            enabled,
+            usage_count: 0,
+            last_used: 0,
+        };
+        let entries = vec![
+            entry("domain", "example.com", true),
+            entry("ip", "192.0.2.8", true),
+            entry("domain", "disabled.example", false),
+        ];
+        let matcher = BlacklistMatcher::compile(&entries);
+        assert_eq!(matcher.match_index(&conn), Some(0));
+        assert!(matcher.domains.contains_key("example.com"));
+        assert!(!matcher.domains.contains_key("disabled.example"));
     }
 }
