@@ -1,3 +1,5 @@
+pub mod filter;
+
 use serde::{Deserialize, Serialize};
 
 pub const IPC_PROTOCOL_VERSION: u16 = 1;

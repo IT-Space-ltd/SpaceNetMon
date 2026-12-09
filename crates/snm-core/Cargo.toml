@@ -7,3 +7,4 @@ description = "Shared Space Net Monitor domain types"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
+ipnet = { version = "2.12.3", features = ["serde"] }
