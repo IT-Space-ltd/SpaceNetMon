@@ -92,13 +92,12 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
         other => return Err(format!("unsupported firewall protocol {other:?}")),
     };
     let mut ports = rule.remote_ports.clone();
-    if let Some(port) = rule.remote_port {
-        if !ports
+    if let Some(port) = rule.remote_port
+        && !ports
             .iter()
             .any(|range| range.start == port && range.end == port)
-        {
-            ports.push(snm_core::PortRange::single(port));
-        }
+    {
+        ports.push(snm_core::PortRange::single(port));
     }
     if !ports.is_empty() {
         if !matches!(protocol.as_str(), "tcp" | "udp") {

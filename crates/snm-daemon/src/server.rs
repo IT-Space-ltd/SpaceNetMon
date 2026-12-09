@@ -18,18 +18,16 @@ pub fn run_server() -> io::Result<()> {
 }
 
 pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result<()> {
+    let shutdown = shutdown.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let state = Arc::new(Mutex::new(DaemonState::load()));
-    {
+    let maintenance = {
         let state = Arc::clone(&state);
-        let shutdown = shutdown.clone();
+        let shutdown = Arc::clone(&shutdown);
         thread::spawn(move || {
             let mut dns_maintenance_ticks = 0_u32;
             loop {
                 thread::sleep(Duration::from_secs(1));
-                if shutdown
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
-                {
+                if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
                 if let Ok(mut guard) = state.lock() {
@@ -41,16 +39,17 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                     guard.firewall.tick();
                 }
             }
-        });
-    }
-    if let Some(flag) = shutdown.clone() {
+        })
+    };
+    let shutdown_waker = {
+        let shutdown = Arc::clone(&shutdown);
         thread::spawn(move || {
-            while !flag.load(Ordering::SeqCst) {
+            while !shutdown.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(100));
             }
             wake_listener();
-        });
-    }
+        })
+    };
     let name = endpoint_name()?;
     if !name.is_namespaced() {
         #[cfg(unix)]
@@ -75,18 +74,16 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
     eprintln!("spacenetmond: IPC listener ready (protocol {IPC_PROTOCOL_VERSION})");
 
     loop {
-        if shutdown
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::SeqCst))
-        {
+        if shutdown.load(Ordering::SeqCst) {
             eprintln!("spacenetmond: IPC listener stopping");
             break;
         }
         match listener.accept() {
             Ok(stream) => {
                 let state = Arc::clone(&state);
+                let shutdown = Arc::clone(&shutdown);
                 thread::spawn(move || {
-                    if let Err(e) = handle_connection(stream, state) {
+                    if let Err(e) = handle_connection(stream, state, shutdown) {
                         eprintln!("spacenetmond: IPC connection failed: {e}");
                     }
                 });
@@ -97,6 +94,8 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
     if let Ok(mut guard) = state.lock() {
         guard.adblock.shutdown();
     }
+    let _ = maintenance.join();
+    let _ = shutdown_waker.join();
     Ok(())
 }
 
@@ -118,7 +117,11 @@ pub fn wake_listener() {
     }
 }
 
-fn handle_connection<S>(mut stream: S, state: Arc<Mutex<DaemonState>>) -> io::Result<()>
+fn handle_connection<S>(
+    mut stream: S,
+    state: Arc<Mutex<DaemonState>>,
+    shutdown: Arc<AtomicBool>,
+) -> io::Result<()>
 where
     S: interprocess::local_socket::traits::Stream,
 {
@@ -144,7 +147,7 @@ where
             ),
         )
     } else {
-        dispatch(request.command, state, actor)
+        dispatch(request.command, state, actor, shutdown)
     };
     write_frame(
         &mut stream,
@@ -319,7 +322,12 @@ fn unix_user_is_admin(uid: u32) -> bool {
     }
 }
 
-fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -> IpcResult {
+fn dispatch(
+    command: IpcCommand,
+    state: Arc<Mutex<DaemonState>>,
+    actor: Actor,
+    shutdown: Arc<AtomicBool>,
+) -> IpcResult {
     match command {
         IpcCommand::Hello { client } => {
             eprintln!("spacenetmond: IPC hello from {client}");
@@ -354,10 +362,17 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             url,
             content,
         } => match state.lock() {
-            Ok(mut guard) => match guard
-                .adblock
-                .replace_list(list_id, name, license, category, url, content, actor)
-            {
+            Ok(mut guard) => match guard.adblock.replace_list(
+                crate::adblock::AdblockListReplacement {
+                    list_id,
+                    name,
+                    license,
+                    category,
+                    url,
+                    content,
+                },
+                actor,
+            ) {
                 Ok(()) => IpcResult::Ack,
                 Err(e) => error_result("adblock_list_failed", e),
             },
@@ -559,13 +574,8 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
             IpcResult::DisableReport(Box::new(report))
         }
         IpcCommand::Shutdown => {
-            if let Ok(mut guard) = state.lock() {
-                guard.adblock.shutdown();
-            }
-            thread::spawn(|| {
-                thread::sleep(Duration::from_millis(100));
-                std::process::exit(0);
-            });
+            shutdown.store(true, Ordering::SeqCst);
+            wake_listener();
             IpcResult::Ack
         }
     }

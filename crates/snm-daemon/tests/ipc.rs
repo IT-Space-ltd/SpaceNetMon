@@ -569,11 +569,10 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     while Instant::now() < deadline {
         if let Ok(IpcResult::FirewallPrompts { prompts }) =
             snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallPrompts)
+            && let Some(first) = prompts.into_iter().next()
         {
-            if let Some(first) = prompts.into_iter().next() {
-                prompt = Some(first);
-                break;
-            }
+            prompt = Some(first);
+            break;
         }
         std::thread::sleep(Duration::from_millis(100));
     }

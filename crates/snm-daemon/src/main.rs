@@ -22,6 +22,7 @@ fn usage() {
            spacenetmond uninstall            Stop and remove the OS service\n\
            spacenetmond disable-all          Idempotently remove all protection state\n\
            spacenetmond set-protection on|off\n\
+           spacenetmond shutdown             Ask the running daemon to exit\n\
            spacenetmond hello                IPC connectivity check"
     );
 }
@@ -42,6 +43,7 @@ fn main() -> ExitCode {
         "hello" => print_json_command(IpcCommand::Hello {
             client: "spacenetmond-cli".into(),
         }),
+        "shutdown" => print_json_command(IpcCommand::Shutdown),
         "adblock-status" => print_json_command(IpcCommand::AdblockStatus),
         "adblock" => match args.get(1).map(String::as_str) {
             Some("on") => print_json_command(IpcCommand::SetAdblockEnabled { enabled: true }),

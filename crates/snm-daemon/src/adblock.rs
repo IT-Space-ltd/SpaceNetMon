@@ -32,6 +32,15 @@ pub struct AdblockManager {
 /// They are derived from the resolver configuration rather than stored as a
 /// separate policy so custom resolvers, encrypted DNS, exceptions and explicit
 /// plaintext fallback cannot be cut off accidentally by the firewall backend.
+pub struct AdblockListReplacement {
+    pub list_id: u32,
+    pub name: String,
+    pub license: String,
+    pub category: String,
+    pub url: Option<String>,
+    pub content: String,
+}
+
 pub(crate) fn configured_essential_dns_upstreams() -> Vec<snm_core::EssentialDnsUpstream> {
     let config: DnsResolverConfig = state::read_setting(RESOLVER_CONFIG_KEY)
         .ok()
@@ -280,21 +289,24 @@ impl AdblockManager {
 
     pub fn replace_list(
         &mut self,
-        list_id: u32,
-        name: String,
-        license: String,
-        category: String,
-        url: Option<String>,
-        content: String,
+        replacement: AdblockListReplacement,
         actor: Actor,
     ) -> Result<(), String> {
+        let AdblockListReplacement {
+            list_id,
+            name,
+            license,
+            category,
+            url,
+            content,
+        } = replacement;
         if content.len() > 50 * 1024 * 1024 {
             return Err("adblock list exceeds the 50 MiB safety limit".into());
         }
-        if let Some(url) = &url {
-            if !url.starts_with("https://") {
-                return Err("remote adblock lists must use HTTPS URLs".into());
-            }
+        if let Some(url) = &url
+            && !url.starts_with("https://")
+        {
+            return Err("remote adblock lists must use HTTPS URLs".into());
         }
         let parsed = parse_filter_list(&content, list_id, FilterRuleOrigin::Subscription);
         let new_total = parsed.domain_rules.len() + parsed.network_rules.len();

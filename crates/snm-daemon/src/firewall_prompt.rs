@@ -253,10 +253,10 @@ impl CachedDecision {
         if self.protocol != flow.protocol {
             return false;
         }
-        if let Some(port) = self.destination_port {
-            if port != flow.destination_port {
-                return false;
-            }
+        if let Some(port) = self.destination_port
+            && port != flow.destination_port
+        {
+            return false;
         }
         self.any_destination || self.destination_ip == Some(flow.destination)
     }
@@ -275,10 +275,10 @@ impl CachedDecision {
         {
             return false;
         }
-        if let Some(pid) = self.until_pid {
-            if identity.pid != Some(pid) {
-                return false;
-            }
+        if let Some(pid) = self.until_pid
+            && identity.pid != Some(pid)
+        {
+            return false;
         }
         self.flow_shape_matches(flow)
     }
@@ -534,10 +534,10 @@ impl Drop for FirewallPromptEngine {
 
 fn verdict_message(queue: &Arc<Mutex<Queue>>, mut message: nfq::Message, verdict: Verdict) {
     message.set_verdict(verdict);
-    if let Ok(mut queue) = queue.lock() {
-        if let Err(e) = queue.verdict(message) {
-            eprintln!("spacenetmond: NFQUEUE verdict failed: {e}");
-        }
+    if let Ok(mut queue) = queue.lock()
+        && let Err(e) = queue.verdict(message)
+    {
+        eprintln!("spacenetmond: NFQUEUE verdict failed: {e}");
     }
 }
 
@@ -617,17 +617,17 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
     std::thread::spawn(move || {
         let identity = process_identity(&flow);
         let program_changed = shared.program_changed_for_scoped_decision(&flow, &identity);
-        if let Ok(mut pending) = shared.pending.lock() {
-            if let Some(entry) = pending.get_mut(&key) {
-                entry.prompt.process_name = identity.name;
-                entry.prompt.pid = identity.pid;
-                entry.prompt.parent_name = identity.parent_name;
-                entry.prompt.process_path = identity.path;
-                entry.prompt.process_sha256 = identity.sha256;
-                entry.prompt.user = identity.user;
-                if program_changed {
-                    entry.prompt.detail = "Program changed since a previous scoped decision. Review it again instead of silently inheriting the old decision.".into();
-                }
+        if let Ok(mut pending) = shared.pending.lock()
+            && let Some(entry) = pending.get_mut(&key)
+        {
+            entry.prompt.process_name = identity.name;
+            entry.prompt.pid = identity.pid;
+            entry.prompt.parent_name = identity.parent_name;
+            entry.prompt.process_path = identity.path;
+            entry.prompt.process_sha256 = identity.sha256;
+            entry.prompt.user = identity.user;
+            if program_changed {
+                entry.prompt.detail = "Program changed since a previous scoped decision. Review it again instead of silently inheriting the old decision.".into();
             }
         }
         let started = Instant::now();

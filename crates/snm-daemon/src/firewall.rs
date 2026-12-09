@@ -153,7 +153,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
             )?;
-            return snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
+            snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -172,13 +172,12 @@ impl FirewallExecutor for PlatformFirewallExecutor {
 
 fn firewall_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
     let mut ports = rule.remote_ports.clone();
-    if let Some(port) = rule.remote_port {
-        if !ports
+    if let Some(port) = rule.remote_port
+        && !ports
             .iter()
             .any(|range| range.start == port && range.end == port)
-        {
-            ports.push(snm_core::PortRange::single(port));
-        }
+    {
+        ports.push(snm_core::PortRange::single(port));
     }
     ports
 }
@@ -295,10 +294,10 @@ impl FirewallManager {
             #[cfg(target_os = "linux")]
             prompt_engine: None,
         };
-        if manager.config.enabled {
-            if let Err(e) = manager.apply_current() {
-                manager.last_error = e;
-            }
+        if manager.config.enabled
+            && let Err(e) = manager.apply_current()
+        {
+            manager.last_error = e;
         }
         manager.tick();
         manager
@@ -400,7 +399,7 @@ impl FirewallManager {
 
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
-        return match self.executor.apply(&self.config) {
+        match self.executor.apply(&self.config) {
             Ok(()) => {
                 if let Err(e) = self.sync_prompt_engine() {
                     let _ = self.executor.clear();
@@ -417,7 +416,7 @@ impl FirewallManager {
                 self.last_error = e.clone();
                 Err(e)
             }
-        };
+        }
     }
 
     fn persist(&self) -> Result<(), String> {
@@ -481,17 +480,15 @@ impl FirewallManager {
             self.pending = previous_pending;
             return Err(e);
         }
-        if was_enabled {
-            if let Err(e) = self.apply_current() {
-                self.config = previous.clone();
-                self.pending = previous_pending;
-                if let Err(pe) = self.persist() {
-                    return Err(format!(
-                        "{e}; additionally could not restore persisted firewall configuration: {pe}"
-                    ));
-                }
-                return Err(e);
+        if was_enabled && let Err(e) = self.apply_current() {
+            self.config = previous.clone();
+            self.pending = previous_pending;
+            if let Err(pe) = self.persist() {
+                return Err(format!(
+                    "{e}; additionally could not restore persisted firewall configuration: {pe}"
+                ));
             }
+            return Err(e);
         }
         state::write_config_with_audit(
             &state::read_config().unwrap_or_default(),
@@ -727,10 +724,10 @@ impl FirewallManager {
             self.config
                 .rules
                 .retain(|rule| !rule_lifetime_expired(rule, now));
-            if self.config.enabled {
-                if let Err(e) = self.apply_current() {
-                    self.last_error = format!("expired firewall rule removal failed: {e}");
-                }
+            if self.config.enabled
+                && let Err(e) = self.apply_current()
+            {
+                self.last_error = format!("expired firewall rule removal failed: {e}");
             }
             if let Err(e) = self.persist() {
                 self.last_error = format!("expired firewall rule persistence failed: {e}");
@@ -889,17 +886,17 @@ impl FirewallManager {
             let Some(engine) = &self.prompt_engine else {
                 return Err("firewall prompt engine is not active".into());
             };
-            return engine.decide(&id, decision).map(|_| ());
+            engine.decide(&id, decision).map(|_| ())
         }
     }
 
     /// Reapply derived allow rules after DNS resolver settings change. This
     /// does not alter user policy and therefore does not need an audit entry.
     pub fn refresh_derived_rules(&mut self) {
-        if self.config.enabled {
-            if let Err(e) = self.apply_current() {
-                self.last_error = e;
-            }
+        if self.config.enabled
+            && let Err(e) = self.apply_current()
+        {
+            self.last_error = e;
         }
     }
 

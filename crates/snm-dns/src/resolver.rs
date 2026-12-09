@@ -19,29 +19,19 @@ pub const MAX_TCP_MESSAGE: usize = 16 * 1024;
 pub const MAX_QUERY_LOG: usize = 500;
 const MAX_IN_FLIGHT: usize = 64;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum BlockedAnswer {
+    #[default]
     ZeroAddress,
     Nxdomain,
 }
 
-impl Default for BlockedAnswer {
-    fn default() -> Self {
-        Self::ZeroAddress
-    }
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum QueryLogMode {
     Full,
+    #[default]
     BlockedOnly,
     Off,
-}
-
-impl Default for QueryLogMode {
-    fn default() -> Self {
-        Self::BlockedOnly
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -594,12 +584,12 @@ fn process_query_packet(
         Err(_) => return None,
     };
     let Some(query) = request.queries().first() else {
-        return Some(error_response(&request, ResponseCode::FormErr)?);
+        return error_response(&request, ResponseCode::FormErr);
     };
 
     let mut name_buf = [0u8; 254];
     let Some(name) = normalized_name_into(query.name(), &mut name_buf) else {
-        return Some(error_response(&request, ResponseCode::FormErr)?);
+        return error_response(&request, ResponseCode::FormErr);
     };
     if name.is_empty() {
         return forward_packet(packet, &request, runtime, config, name).map(|r| r.packet);
@@ -888,13 +878,12 @@ fn cname_filtered_response(
         };
         if let Some(target) = target {
             let mut buf = [0u8; 254];
-            if let Some(name) = normalized_name_into(target, &mut buf) {
-                if runtime.filtering_active()
-                    && let DomainDecision::Block(matched) = index.decide_normalized(name)
-                {
-                    cname_match = Some((matched.pattern.to_string(), matched.list_id));
-                    break;
-                }
+            if let Some(name) = normalized_name_into(target, &mut buf)
+                && runtime.filtering_active()
+                && let DomainDecision::Block(matched) = index.decide_normalized(name)
+            {
+                cname_match = Some((matched.pattern.to_string(), matched.list_id));
+                break;
             }
         }
     }

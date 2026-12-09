@@ -4,16 +4,11 @@ pub mod system;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum DnsMode {
+    #[default]
     Disabled,
     LocalFilteringResolver,
-}
-
-impl Default for DnsMode {
-    fn default() -> Self {
-        Self::Disabled
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

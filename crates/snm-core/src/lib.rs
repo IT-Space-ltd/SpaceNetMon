@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 pub const IPC_PROTOCOL_VERSION: u16 = 3;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum FeatureState {
+    #[default]
     Disabled,
     Enabled,
     Degraded(String),
@@ -21,12 +22,6 @@ impl FeatureState {
             Self::Degraded(_) => "degraded",
             Self::Failed(_) => "failed",
         }
-    }
-}
-
-impl Default for FeatureState {
-    fn default() -> Self {
-        Self::Disabled
     }
 }
 
@@ -59,16 +54,11 @@ pub struct AdblockStats {
     pub active_unique_domains: usize,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum EncryptedDnsProtocol {
+    #[default]
     Tls,
     Https,
-}
-
-impl Default for EncryptedDnsProtocol {
-    fn default() -> Self {
-        Self::Tls
-    }
 }
 
 impl EncryptedDnsProtocol {
@@ -255,17 +245,12 @@ pub struct DomainTestResult {
     pub origin: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum FirewallInputPolicy {
+    #[default]
     AllowAll,
     Drop,
     Reject,
-}
-
-impl Default for FirewallInputPolicy {
-    fn default() -> Self {
-        Self::AllowAll
-    }
 }
 
 impl FirewallInputPolicy {
@@ -289,16 +274,12 @@ impl FirewallInputPolicy {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum FirewallMode {
     Ask,
+    #[default]
     SilentAllow,
     SilentDeny,
-}
-
-impl Default for FirewallMode {
-    fn default() -> Self {
-        Self::SilentAllow
-    }
 }
 
 impl FirewallMode {
@@ -337,16 +318,14 @@ impl PortRange {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Default)]
 pub enum InboundSource {
     Anyone,
+    #[default]
     Lan,
-    Cidr { cidr: String },
-}
-
-impl Default for InboundSource {
-    fn default() -> Self {
-        Self::Lan
-    }
+    Cidr {
+        cidr: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -586,18 +565,16 @@ pub enum RulePriority {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Default)]
 pub enum RuleLifetime {
+    #[default]
     Permanent,
     Once,
     UntilAppExits,
     UntilReboot,
-    Timed { seconds: u64 },
-}
-
-impl Default for RuleLifetime {
-    fn default() -> Self {
-        Self::Permanent
-    }
+    Timed {
+        seconds: u64,
+    },
 }
 
 fn default_rule_group() -> String {

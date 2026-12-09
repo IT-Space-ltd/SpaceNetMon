@@ -3139,6 +3139,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(destination) => {
                     let mut state = state.borrow_mut();
                     state.catalog = crate::catalog::Catalog::load();
+                    state.domain_catalog_cache.clear();
                     format!(
                         "Imported verified offline catalog to {}",
                         destination.display()
@@ -8221,6 +8222,12 @@ fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch
         return cached.clone();
     }
     let found = state.catalog.lookup_domain(&normalized);
+    // Catalog lookups are negative-cache heavy because most destinations are
+    // unknown. Keep even that cache bounded so long-running tray sessions do
+    // not grow without limit; clearing is cheaper than unbounded memory use.
+    if state.domain_catalog_cache.len() >= 4096 {
+        state.domain_catalog_cache.clear();
+    }
     state.domain_catalog_cache.insert(normalized, found.clone());
     found
 }
@@ -8261,10 +8268,15 @@ fn cached_identity(
         return identity.clone();
     }
     let identity = crate::identify::collect_identity(pid, app_name, exe);
-    state
-        .identity_cache
-        .borrow_mut()
-        .insert(key, identity.clone());
+    let mut cache = state.identity_cache.borrow_mut();
+    // Process IDs and executable paths churn on long-running systems. Identity
+    // data is only a lookup accelerator, so cap it rather than retaining every
+    // process ever seen for the lifetime of the tray-resident GUI.
+    if cache.len() >= 2048 {
+        cache.clear();
+    }
+    cache.insert(key, identity.clone());
+    drop(cache);
     identity
 }
 

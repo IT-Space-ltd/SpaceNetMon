@@ -313,10 +313,10 @@ fn parse_default_route_interfaces(output: &str) -> Vec<String> {
         let mut parts = line.split_whitespace();
         while let Some(part) = parts.next() {
             if part == "dev" {
-                if let Some(dev) = parts.next() {
-                    if !out.iter().any(|existing| existing == dev) {
-                        out.push(dev.to_string());
-                    }
+                if let Some(dev) = parts.next()
+                    && !out.iter().any(|existing| existing == dev)
+                {
+                    out.push(dev.to_string());
                 }
                 break;
             }

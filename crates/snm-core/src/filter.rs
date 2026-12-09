@@ -154,10 +154,9 @@ fn parse_network(
 fn adblock_domain_pattern(text: &str) -> Option<(&str, FilterRuleAction)> {
     let (action, rest) = if let Some(rest) = text.strip_prefix("@@||") {
         (FilterRuleAction::Allow, rest)
-    } else if let Some(rest) = text.strip_prefix("||") {
-        (FilterRuleAction::Block, rest)
     } else {
-        return None;
+        let rest = text.strip_prefix("||")?;
+        (FilterRuleAction::Block, rest)
     };
     let end = rest.find('^')?;
     let domain = &rest[..end];
@@ -216,18 +215,17 @@ pub fn parse_filter_list(input: &str, list_id: u32, origin: FilterRuleOrigin) ->
             if !domain_text.contains(char::is_whitespace)
                 && !domain_text.contains('/')
                 && !domain_text.contains('*')
+                && let Some(name) = normalize_domain(domain_text).filter(|n| valid_list_domain(n))
             {
-                if let Some(name) = normalize_domain(domain_text).filter(|n| valid_list_domain(n)) {
-                    out.domain_rules.push(DomainFilterRule {
-                        name,
-                        kind,
-                        action,
-                        origin,
-                        list_id,
-                        line: line_no,
-                    });
-                    parsed_rule = true;
-                }
+                out.domain_rules.push(DomainFilterRule {
+                    name,
+                    kind,
+                    action,
+                    origin,
+                    list_id,
+                    line: line_no,
+                });
+                parsed_rule = true;
             }
         }
         if !parsed_rule {
@@ -349,25 +347,13 @@ fn finish_space_map(
     (map, metadata)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct RuleSpace {
     exact: fst::Map<Vec<u8>>,
     exact_meta: Vec<StoredRuleMeta>,
     suffixes: fst::Map<Vec<u8>>,
     suffix_meta: Vec<StoredRuleMeta>,
     redundant_rules: usize,
-}
-
-impl Default for RuleSpace {
-    fn default() -> Self {
-        Self {
-            exact: fst::Map::default(),
-            exact_meta: Vec::new(),
-            suffixes: fst::Map::default(),
-            suffix_meta: Vec::new(),
-            redundant_rules: 0,
-        }
-    }
 }
 
 impl RuleSpace {
@@ -388,10 +374,10 @@ impl RuleSpace {
         let suffix_keys = suffixes.keys().cloned().collect::<Vec<_>>();
         let mut compact_suffixes = BTreeMap::new();
         for key in suffix_keys {
-            if !has_suffix_ancestor(&key, &suffixes, false) {
-                if let Some(meta) = suffixes.get(&key) {
-                    compact_suffixes.insert(key, meta.clone());
-                }
+            if !has_suffix_ancestor(&key, &suffixes, false)
+                && let Some(meta) = suffixes.get(&key)
+            {
+                compact_suffixes.insert(key, meta.clone());
             }
         }
 
@@ -400,10 +386,10 @@ impl RuleSpace {
         for key in exact_keys {
             // A suffix entry covers the exact name as well as subdomains, so
             // a same-name or child exact hosts-file entry is redundant.
-            if !has_suffix_ancestor(&key, &compact_suffixes, true) {
-                if let Some(meta) = exact.get(&key) {
-                    compact_exact.insert(key, meta.clone());
-                }
+            if !has_suffix_ancestor(&key, &compact_suffixes, true)
+                && let Some(meta) = exact.get(&key)
+            {
+                compact_exact.insert(key, meta.clone());
             }
         }
         let redundant_rules = source_rules - compact_exact.len() - compact_suffixes.len();
@@ -658,11 +644,11 @@ fn merge_v4(mut intervals: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     intervals.sort_unstable();
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(intervals.len());
     for (start, end) in intervals {
-        if let Some((_, last_end)) = out.last_mut() {
-            if start <= last_end.saturating_add(1) {
-                *last_end = (*last_end).max(end);
-                continue;
-            }
+        if let Some((_, last_end)) = out.last_mut()
+            && start <= last_end.saturating_add(1)
+        {
+            *last_end = (*last_end).max(end);
+            continue;
         }
         out.push((start, end));
     }
@@ -673,11 +659,11 @@ fn merge_v6(mut intervals: Vec<(u128, u128)>) -> Vec<(u128, u128)> {
     intervals.sort_unstable();
     let mut out: Vec<(u128, u128)> = Vec::with_capacity(intervals.len());
     for (start, end) in intervals {
-        if let Some((_, last_end)) = out.last_mut() {
-            if start <= last_end.saturating_add(1) {
-                *last_end = (*last_end).max(end);
-                continue;
-            }
+        if let Some((_, last_end)) = out.last_mut()
+            && start <= last_end.saturating_add(1)
+        {
+            *last_end = (*last_end).max(end);
+            continue;
         }
         out.push((start, end));
     }

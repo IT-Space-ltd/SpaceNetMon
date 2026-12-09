@@ -157,20 +157,20 @@ pub fn read_config() -> io::Result<DaemonConfig> {
             config.protection_enabled = value.value() == "true";
         }
     }
-    if let Ok(table) = txn.open_table(AUTHORIZED_UNIX_UIDS) {
-        if let Ok(rows) = table.iter() {
-            for row in rows.flatten() {
-                config.authorized_unix_uids.push(row.0.value());
-            }
+    if let Ok(table) = txn.open_table(AUTHORIZED_UNIX_UIDS)
+        && let Ok(rows) = table.iter()
+    {
+        for row in rows.flatten() {
+            config.authorized_unix_uids.push(row.0.value());
         }
     }
-    if let Ok(table) = txn.open_table(AUTHORIZED_WINDOWS_SIDS) {
-        if let Ok(rows) = table.iter() {
-            for row in rows.flatten() {
-                config
-                    .authorized_windows_sids
-                    .push(row.0.value().to_string());
-            }
+    if let Ok(table) = txn.open_table(AUTHORIZED_WINDOWS_SIDS)
+        && let Ok(rows) = table.iter()
+    {
+        for row in rows.flatten() {
+            config
+                .authorized_windows_sids
+                .push(row.0.value().to_string());
         }
     }
     Ok(config)
@@ -412,12 +412,12 @@ pub fn current_uid() -> Option<u32> {
 pub fn installer_user_ids() -> Vec<u32> {
     let mut out = Vec::new();
     for key in ["SUDO_UID", "PKEXEC_UID"] {
-        if let Ok(raw) = std::env::var(key) {
-            if let Ok(uid) = raw.parse::<u32>() {
-                if uid != 0 && !out.contains(&uid) {
-                    out.push(uid);
-                }
-            }
+        if let Ok(raw) = std::env::var(key)
+            && let Ok(uid) = raw.parse::<u32>()
+            && uid != 0
+            && !out.contains(&uid)
+        {
+            out.push(uid);
         }
     }
     out
