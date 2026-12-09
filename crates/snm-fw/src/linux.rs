@@ -154,8 +154,13 @@ fn rule_line(
     if rule.user.is_some() {
         return Err("user-scoped nftables rules need the owner/backend phase".into());
     }
-    if !matches!(rule.lifetime, RuleLifetime::Permanent) {
-        return Err("temporary rule lifetimes need daemon-side expiry support".into());
+    if matches!(
+        rule.lifetime,
+        RuleLifetime::Once | RuleLifetime::UntilAppExits
+    ) {
+        return Err(
+            "once and until-app-exits rule lifetimes need hit/process tracking support".into(),
+        );
     }
     let verdict = match rule.action {
         RuleAction::Allow => "accept",
@@ -378,6 +383,51 @@ pub fn render_nftables_script_full_with_mode(
     prompt_fail_open: bool,
     mode: FirewallMode,
 ) -> Result<String, String> {
+    render_nftables_script_full_with_mode_and_dns(
+        table,
+        rules,
+        input_policy,
+        inbound_services,
+        prompt_fail_open,
+        mode,
+        &[],
+    )
+}
+
+fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<String>, String> {
+    let ip = upstream.address.ip();
+    let port = upstream.address.port();
+    if port == 0 || ip.is_unspecified() || ip.is_multicast() {
+        return Err(format!(
+            "invalid essential DNS upstream {}",
+            upstream.address
+        ));
+    }
+    let family = if ip.is_ipv4() { "ip" } else { "ip6" };
+    let mut lines = Vec::new();
+    let protocols: &[&str] = match upstream.protocol.as_str() {
+        "tcp" => &["tcp"],
+        "udp" => &["udp"],
+        "tcp_udp" => &["tcp", "udp"],
+        other => return Err(format!("invalid essential DNS protocol {other:?}")),
+    };
+    for protocol in protocols {
+        lines.push(format!(
+            "    {family} daddr {ip} {protocol} dport {port} counter accept\n"
+        ));
+    }
+    Ok(lines)
+}
+
+pub fn render_nftables_script_full_with_mode_and_dns(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    prompt_fail_open: bool,
+    mode: FirewallMode,
+    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+) -> Result<String, String> {
     let table_name = nft_identifier(table)?;
     let input_chain_policy = match input_policy {
         FirewallInputPolicy::Drop => "drop",
@@ -420,6 +470,14 @@ pub fn render_nftables_script_full_with_mode(
     out.push_str(
         "  }\n  chain output {\n    type filter hook output priority filter; policy accept;\n    ct state established,related accept\n    oifname \"lo\" accept\n",
     );
+    // DNS upstreams are connectivity essentials. They are accepted before user
+    // rules and before the final silent-deny/Ask fallback so enabling the
+    // firewall cannot accidentally sever the resolver path it depends on.
+    for upstream in essential_dns_upstreams {
+        for line in dns_upstream_lines(upstream)? {
+            out.push_str(&line);
+        }
+    }
     for rule in &ordered_rules {
         if let Some(line) = rule_line(rule, "output", prompt_fail_open)? {
             out.push_str(&line);
@@ -616,6 +674,37 @@ mod tests {
         assert!(filter.contains("table inet filter"));
         assert!(filter.contains("policy accept"));
         assert!(!filter.contains("spacenetmon"));
+    }
+
+    #[test]
+    fn essential_dns_upstreams_are_accepted_before_fallbacks() {
+        let upstreams = vec![
+            snm_core::EssentialDnsUpstream {
+                address: std::net::SocketAddr::from(([1, 1, 1, 1], 853)),
+                protocol: "tcp".into(),
+            },
+            snm_core::EssentialDnsUpstream {
+                address: std::net::SocketAddr::from(([192, 168, 1, 1], 53)),
+                protocol: "tcp_udp".into(),
+            },
+        ];
+        let script = render_nftables_script_full_with_mode_and_dns(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentDeny,
+            &upstreams,
+        )
+        .unwrap();
+        assert!(script.contains("ip daddr 1.1.1.1 tcp dport 853 counter accept"));
+        assert!(script.contains("ip daddr 192.168.1.1 tcp dport 53 counter accept"));
+        assert!(script.contains("ip daddr 192.168.1.1 udp dport 53 counter accept"));
+        assert!(
+            script.find("tcp dport 853").unwrap()
+                < script.find("ct state new counter drop").unwrap()
+        );
     }
 
     #[test]

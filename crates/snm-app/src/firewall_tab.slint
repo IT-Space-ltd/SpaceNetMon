@@ -68,6 +68,9 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> rule_group: "User rules";
     in-out property <string> rule_note: "";
     in-out property <bool> rule_priority_high: false;
+    in-out property <int> rule_lifetime_index: 0;
+    in-out property <string> rule_filter: "";
+    in-out property <int> rule_sort_index: 0;
     in-out property <bool> risk_acknowledged: false;
     in-out property <string> custom_name: "";
     in-out property <string> custom_ports: "";
@@ -88,6 +91,7 @@ export component FirewallTab inherits Rectangle {
     callback copy_ruleset();
     callback save_rule();
     callback edit_rule(string);
+    callback duplicate_rule(string);
     callback clear_rule_form();
     callback rule_toggled(string, bool);
     callback remove_rule(string);
@@ -251,7 +255,7 @@ export component FirewallTab inherits Rectangle {
                         spacing: 5px;
                         Text { text: "Firewall rules"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
                         Text {
-                            text: "Create IP/CIDR, port, protocol and interface rules. Prompt, per-application and hostname enforcement require the connection-holding/process-backend phase and are not silently approximated.";
+                            text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Ask mode holds new outbound connections in NFQUEUE; hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
                             color: Palette.foreground.transparentize(0.38);
                             font-size: 11px;
                             wrap: word-wrap;
@@ -276,6 +280,12 @@ export component FirewallTab inherits Rectangle {
                                 Button { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
                             }
                         }
+                        HorizontalLayout {
+                            height: 30px;
+                            spacing: 7px;
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "search rules by destination, group, note, action"; text <=> root.rule_filter; }
+                            ComboBox { width: 118px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
+                        }
                         Rectangle {
                             height: 108px;
                             border-radius: 6px;
@@ -296,6 +306,7 @@ export component FirewallTab inherits Rectangle {
                                     LineEdit { width: 82px; placeholder-text: "interface"; text <=> root.rule_interface; }
                                     LineEdit { width: 108px; placeholder-text: "group"; text <=> root.rule_group; }
                                     CheckBox { width: 96px; text: "High priority"; checked <=> root.rule_priority_high; }
+                                    ComboBox { width: 102px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
                                     LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
                                     Button { text: "Clear"; clicked => { root.clear_rule_form(); } }
                                     Button { text: root.rule_edit_id.is-empty ? "Add rule" : "Save rule"; clicked => { root.save_rule(); } }
@@ -346,6 +357,7 @@ export component FirewallTab inherits Rectangle {
                                 Text { width: 82px; text: row.group; color: #61afef; font-size: 11px; vertical-alignment: center; overflow: elide; }
                                 Text { text: row.note.is-empty ? row.interface : row.note; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 Button { text: "Edit"; clicked => { root.edit_rule(row.id); } }
+                                Button { text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
                                 Button { text: "Delete"; clicked => { root.remove_rule(row.id); } }
                             }
                         }

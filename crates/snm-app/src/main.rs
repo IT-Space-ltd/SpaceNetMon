@@ -2365,6 +2365,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         let tray = Rc::clone(&tray);
         let panel = Rc::clone(&tray_panel);
+        let firewall_tx = firewall_tx.clone();
         move |index, action| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
@@ -2434,6 +2435,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                             conn.remote_ip
                         };
                         db.add_favorite("host", &host, "");
+                    }
+                }
+                "fw-why" => {
+                    if let Some(conn) = row.conn.as_ref() {
+                        explain_connection_firewall_decision(conn, firewall_tx.clone());
+                        app.set_status_text("Explaining firewall decision…".into());
+                    }
+                }
+                "fw-allow" | "fw-block" => {
+                    if let Some(conn) = row.conn.as_ref() {
+                        create_firewall_rule_from_connection(
+                            conn,
+                            action.as_str() == "fw-allow",
+                            firewall_tx.clone(),
+                        );
+                        app.set_status_text("Creating firewall rule…".into());
                     }
                 }
                 "copy-remote" | "copy-address" | "copy-path" => {
@@ -4428,6 +4445,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                         firewall_ui::apply_listen_rows(&app, &sockets);
                     }
                     FirewallUiMessage::Prompts(prompts) => {
+                        // Decision suppression is only meaningful while the daemon still
+                        // reports that prompt. Retaining live IDs prevents this set from
+                        // growing for the lifetime of the GUI.
+                        let live_ids = prompts
+                            .iter()
+                            .map(|prompt| prompt.id.clone())
+                            .collect::<HashSet<_>>();
+                        decided_firewall_prompts
+                            .borrow_mut()
+                            .retain(|id| live_ids.contains(id));
                         let decided = decided_firewall_prompts.borrow();
                         let prompt = prompts
                             .iter()
@@ -4618,6 +4645,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_firewall_rule_group("User rules".into());
                         app.set_firewall_rule_note("".into());
                         app.set_firewall_rule_priority_high(false);
+                        app.set_firewall_rule_lifetime_index(0);
                     }
                 }
             }
@@ -6158,6 +6186,161 @@ fn render_signature(state: &AppState) -> u64 {
     state.expanded_apps.len().hash(&mut hasher);
     state.zoom_range.is_some().hash(&mut hasher);
     hasher.finish()
+}
+
+fn connection_firewall_rule_matches(rule: &snm_core::FirewallRule, conn: &Connection) -> bool {
+    if !rule.enabled
+        || matches!(rule.direction, snm_core::RuleDirection::Inbound)
+        || rule.remote_host.as_deref().is_some_and(|host| {
+            let host = host.trim();
+            if host.is_empty() || host.eq_ignore_ascii_case("any") {
+                false
+            } else if host == conn.remote_ip {
+                false
+            } else if let Ok(network) = host.parse::<ipnet::IpNet>() {
+                conn.remote_ip
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| !network.contains(&ip))
+            } else {
+                true
+            }
+        })
+    {
+        return false;
+    }
+    if let Some(protocol) = rule.protocol.as_deref()
+        && protocol != "any"
+        && protocol != conn.proto
+    {
+        return false;
+    }
+    let mut ports = rule.remote_ports.clone();
+    if let Some(port) = rule.remote_port {
+        ports.push(snm_core::PortRange::single(port));
+    }
+    if !ports.is_empty()
+        && !ports
+            .iter()
+            .any(|range| conn.remote_port >= range.start && conn.remote_port <= range.end)
+    {
+        return false;
+    }
+    rule.program.is_none() && rule.program_sha256.is_none() && rule.user.is_none()
+}
+
+fn explain_connection_firewall_decision(
+    conn: &Connection,
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+) {
+    let conn = conn.clone();
+    std::thread::spawn(move || {
+        let message = match firewall_client::status() {
+            Ok(status) => {
+                let enabled_groups = status
+                    .rule_groups
+                    .iter()
+                    .filter(|group| group.enabled)
+                    .map(|group| group.name.clone())
+                    .collect::<HashSet<_>>();
+                let mut rules = status
+                    .rules
+                    .iter()
+                    .filter(|rule| enabled_groups.contains(&rule.group))
+                    .collect::<Vec<_>>();
+                rules.sort_by_key(|rule| {
+                    (
+                        usize::from(rule.priority != snm_core::RulePriority::High),
+                        usize::from(matches!(rule.action, snm_core::RuleAction::Prompt)),
+                    )
+                });
+                if let Some(rule) = rules
+                    .into_iter()
+                    .find(|rule| connection_firewall_rule_matches(rule, &conn))
+                {
+                    format!(
+                        "Firewall decision for {}:{}/{}: {:?} by rule {:?} in group {:?}. Interface, user and per-application conditions are outside the current Linux matcher.",
+                        conn.remote_ip,
+                        conn.remote_port,
+                        conn.proto,
+                        rule.action,
+                        rule.id,
+                        rule.group
+                    )
+                } else {
+                    format!(
+                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. Threat-list matches are shown in Security but are not yet kernel firewall rules.",
+                        conn.remote_ip, conn.remote_port, conn.proto, status.mode
+                    )
+                }
+            }
+            Err(e) => format!("Could not explain firewall decision: {e}"),
+        };
+        let _ = tx.send(FirewallUiMessage::Notice(message));
+    });
+}
+
+fn create_firewall_rule_from_connection(
+    conn: &Connection,
+    allow: bool,
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+) {
+    let conn = conn.clone();
+    std::thread::spawn(move || {
+        let outcome = (|| -> Result<String, String> {
+            let mut status = firewall_client::status()?;
+            let now = epoch_millis();
+            let mut id = format!("conn-{now:x}");
+            while status.rules.iter().any(|rule| rule.id == id) {
+                id.push('x');
+            }
+            let action = if allow {
+                snm_core::RuleAction::Allow
+            } else {
+                snm_core::RuleAction::Block
+            };
+            status.rules.push(snm_core::FirewallRule {
+                id,
+                enabled: true,
+                action,
+                direction: snm_core::RuleDirection::Outbound,
+                program: None,
+                program_sha256: None,
+                remote_host: Some(conn.remote_ip.clone()),
+                remote_port: None,
+                remote_ports: (conn.remote_port != 0)
+                    .then_some(snm_core::PortRange::single(conn.remote_port))
+                    .into_iter()
+                    .collect(),
+                protocol: matches!(conn.proto.as_str(), "tcp" | "udp")
+                    .then_some(conn.proto.clone()),
+                user: None,
+                interface: None,
+                lifetime: snm_core::RuleLifetime::Permanent,
+                priority: snm_core::RulePriority::Normal,
+                group: "User rules".into(),
+                note: format!(
+                    "Created from Connections for {} to {}:{}",
+                    conn.app, conn.remote_ip, conn.remote_port
+                ),
+                created_unix_ms: now,
+                hit_count: 0,
+                last_hit_unix_ms: 0,
+            });
+            let status = firewall_client::replace_rules(status.rules)?;
+            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            Ok(format!(
+                "Firewall {} rule created for {}:{}",
+                if allow { "allow" } else { "block" },
+                conn.remote_ip,
+                conn.remote_port
+            ))
+        })();
+        let message = match outcome {
+            Ok(message) => message,
+            Err(e) => format!("Could not create firewall rule from connection: {e}"),
+        };
+        let _ = tx.send(FirewallUiMessage::Notice(message));
+    });
 }
 
 fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
@@ -7907,7 +8090,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
-                    "Per-application rules, hostname correlation, outbound prompt holding, blocked-flow explanations, rule groups, and catalog-aware prompts belong to the next firewall phases. Unsupported rule forms are rejected rather than silently misapplied.",
+                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Complete per-application kernel enforcement, hostname correlation, hit counters, once/until-app-exits manual rules, and threat-list firewall enforcement remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
         ),

@@ -520,6 +520,13 @@ pub struct FirewallDaemonStatus {
     pub warnings: Vec<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct EssentialDnsUpstream {
+    pub address: std::net::SocketAddr,
+    /// `tcp`, `udp`, or `tcp_udp`.
+    pub protocol: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DisableReport {
     pub dns_removed: bool,

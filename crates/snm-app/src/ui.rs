@@ -953,6 +953,9 @@ slint::slint! {
         in-out property <string> firewall_rule_group: "User rules";
         in-out property <string> firewall_rule_note: "";
         in-out property <bool> firewall_rule_priority_high: false;
+        in-out property <int> firewall_rule_lifetime_index: 0;
+        in-out property <string> firewall_rule_filter: "";
+        in-out property <int> firewall_rule_sort_index: 0;
         in-out property <bool> firewall_risk_acknowledged: false;
         in-out property <string> firewall_custom_name: "";
         in-out property <string> firewall_custom_ports: "";
@@ -1115,6 +1118,7 @@ slint::slint! {
         callback firewall_copy_ruleset();
         callback firewall_save_rule();
         callback firewall_edit_rule(string);
+        callback firewall_duplicate_rule(string);
         callback firewall_clear_rule_form();
         callback firewall_rule_toggled(string, bool);
         callback firewall_remove_rule(string);
@@ -1648,6 +1652,10 @@ slint::slint! {
                                             MenuItem { title: "Details"; activated => { root.conn_action(i, "details"); } }
                                             MenuItem { title: "Add app to favorites"; enabled: !row.is_group || row.group_kind == 0; activated => { root.conn_action(i, "fav-app"); } }
                                             MenuItem { title: "Add host to favorites"; enabled: !row.is_group; activated => { root.conn_action(i, "fav-host"); } }
+                                            MenuSeparator {}
+                                            MenuItem { title: "Allow destination in firewall"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-allow"); } }
+                                            MenuItem { title: "Block destination in firewall"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-block"); } }
+                                            MenuItem { title: "Explain firewall decision"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-why"); } }
                                             MenuSeparator {}
                                             MenuItem { title: "Copy remote endpoint"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-remote"); } }
                                             MenuItem { title: "Copy remote address"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-address"); } }
@@ -2837,6 +2845,9 @@ slint::slint! {
                         rule_group <=> root.firewall_rule_group;
                         rule_note <=> root.firewall_rule_note;
                         rule_priority_high <=> root.firewall_rule_priority_high;
+                        rule_lifetime_index <=> root.firewall_rule_lifetime_index;
+                        rule_filter <=> root.firewall_rule_filter;
+                        rule_sort_index <=> root.firewall_rule_sort_index;
                         risk_acknowledged <=> root.firewall_risk_acknowledged;
                         custom_name <=> root.firewall_custom_name;
                         custom_ports <=> root.firewall_custom_ports;
@@ -2857,6 +2868,7 @@ slint::slint! {
                         copy_ruleset() => { root.firewall_copy_ruleset(); }
                         save_rule() => { root.firewall_save_rule(); }
                         edit_rule(id) => { root.firewall_edit_rule(id); }
+                        duplicate_rule(id) => { root.firewall_duplicate_rule(id); }
                         clear_rule_form() => { root.firewall_clear_rule_form(); }
                         rule_toggled(id, enabled) => { root.firewall_rule_toggled(id, enabled); }
                         remove_rule(id) => { root.firewall_remove_rule(id); }

@@ -28,6 +28,44 @@ pub struct AdblockManager {
     unsupported_lines: u32,
 }
 
+/// DNS endpoints which must remain reachable even in silent-deny/Ask mode.
+/// They are derived from the resolver configuration rather than stored as a
+/// separate policy so custom resolvers, encrypted DNS, exceptions and explicit
+/// plaintext fallback cannot be cut off accidentally by the firewall backend.
+pub(crate) fn configured_essential_dns_upstreams() -> Vec<snm_core::EssentialDnsUpstream> {
+    let config: DnsResolverConfig = state::read_setting(RESOLVER_CONFIG_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let mut upstreams = Vec::new();
+    let mut push = |address: std::net::SocketAddr, protocol: &str| {
+        let upstream = snm_core::EssentialDnsUpstream {
+            address,
+            protocol: protocol.into(),
+        };
+        if !upstreams.contains(&upstream) {
+            upstreams.push(upstream);
+        }
+    };
+    if config.encrypted_dns.enabled {
+        for server in &config.encrypted_dns.servers {
+            push(server.address, "tcp");
+        }
+    }
+    // Plaintext upstreams are required when encrypted DNS is disabled, for
+    // explicit per-domain exceptions, captive-portal mode, and user-approved
+    // plaintext fallback. They are harmless additional essentials otherwise.
+    for address in config
+        .upstreams
+        .iter()
+        .chain(config.network_upstreams.iter())
+    {
+        push(*address, "tcp_udp");
+    }
+    upstreams
+}
+
 impl AdblockManager {
     pub fn load() -> Self {
         let enabled = state::read_setting(ENABLED_KEY)

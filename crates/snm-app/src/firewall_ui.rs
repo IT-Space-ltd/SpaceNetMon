@@ -404,7 +404,12 @@ fn firewall_rule_from_form(
         },
         user: None,
         interface: (!interface.is_empty()).then_some(interface),
-        lifetime: snm_core::RuleLifetime::Permanent,
+        lifetime: match app.get_firewall_rule_lifetime_index() {
+            1 => snm_core::RuleLifetime::Timed { seconds: 5 * 60 },
+            2 => snm_core::RuleLifetime::Timed { seconds: 60 * 60 },
+            3 => snm_core::RuleLifetime::UntilReboot,
+            _ => snm_core::RuleLifetime::Permanent,
+        },
         priority: if app.get_firewall_rule_priority_high() {
             snm_core::RulePriority::High
         } else {
@@ -644,9 +649,30 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     });
     app.set_firewall_pending_confirmation(status.pending_confirmation);
     app.set_firewall_pending_text(format!("{}s", status.pending_seconds_remaining).into());
-    let rule_rows = status
+    let filter = app.get_firewall_rule_filter().to_lowercase();
+    let mut filtered_rules = status
         .rules
         .iter()
+        .filter(|rule| {
+            filter.is_empty()
+                || [
+                    rule.id.as_str(),
+                    rule.group.as_str(),
+                    rule.note.as_str(),
+                    rule.remote_host.as_deref().unwrap_or("any"),
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&filter))
+        })
+        .collect::<Vec<_>>();
+    match app.get_firewall_rule_sort_index() {
+        1 => filtered_rules.sort_by_key(|rule| format!("{:?}", rule.action)),
+        2 => filtered_rules.sort_by_key(|rule| rule.remote_host.clone().unwrap_or_default()),
+        3 => filtered_rules.sort_by_key(|rule| rule.group.clone()),
+        _ => {}
+    }
+    let rule_rows = filtered_rules
+        .into_iter()
         .map(firewall_rule_row)
         .collect::<Vec<_>>();
     app.set_firewall_rule_rows(ModelRc::new(VecModel::from(rule_rows)));
@@ -1112,6 +1138,58 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
             app.set_firewall_rule_group(rule.group.clone().into());
             app.set_firewall_rule_note(rule.note.clone().into());
             app.set_firewall_rule_priority_high(rule.priority == snm_core::RulePriority::High);
+            app.set_firewall_rule_lifetime_index(match rule.lifetime {
+                snm_core::RuleLifetime::Timed { seconds } if seconds <= 5 * 60 => 1,
+                snm_core::RuleLifetime::Timed { .. } => 2,
+                snm_core::RuleLifetime::UntilReboot => 3,
+                _ => 0,
+            });
+        }
+    });
+
+    app.on_firewall_duplicate_rule({
+        let tx = firewall_tx.clone();
+        move |id| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let Some(original) = cached
+                .rules
+                .iter()
+                .find(|rule| rule.id == id.as_str())
+                .cloned()
+            else {
+                return;
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or_default();
+            let mut duplicate = original;
+            duplicate.id = format!("{}-copy-{now:x}", duplicate.id);
+            if duplicate.id.len() > 96 {
+                duplicate.id = format!("copy-{now:x}");
+            }
+            duplicate.enabled = false;
+            duplicate.hit_count = 0;
+            duplicate.last_hit_unix_ms = 0;
+            duplicate.created_unix_ms = now;
+            duplicate.note = if duplicate.note.is_empty() {
+                "Duplicated rule; disabled by default".into()
+            } else {
+                format!("{} (copy)", duplicate.note)
+            };
+            let mut rules = cached.rules.clone();
+            rules.push(duplicate);
+            replace_firewall_rules_async(
+                tx.clone(),
+                rules,
+                "Firewall rule duplicated disabled; edit and enable it when ready".into(),
+            );
         }
     });
 

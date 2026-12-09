@@ -61,14 +61,34 @@ fn normalized_rule_groups(groups: Vec<FirewallRuleGroup>) -> Vec<FirewallRuleGro
     output
 }
 
+fn current_boot_id() -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(id) = std::fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+        return id.trim().to_string();
+    }
+    String::new()
+}
+
+fn rule_lifetime_expired(rule: &FirewallRule, now_unix_ms: u64) -> bool {
+    match rule.lifetime {
+        snm_core::RuleLifetime::Timed { seconds } => {
+            rule.created_unix_ms
+                .saturating_add(seconds.saturating_mul(1000))
+                <= now_unix_ms
+        }
+        _ => false,
+    }
+}
+
 fn config_with_enforceable_rules(config: &FirewallConfigState) -> FirewallConfigState {
     let mut effective = config.clone();
     effective.rules.retain(|rule| {
-        config
-            .groups
-            .iter()
-            .find(|group| group.name == rule.group)
-            .is_none_or(|group| group.enabled)
+        !rule_lifetime_expired(rule, state::now_unix_ms())
+            && config
+                .groups
+                .iter()
+                .find(|group| group.name == rule.group)
+                .is_none_or(|group| group.enabled)
     });
     effective
 }
@@ -86,6 +106,8 @@ struct FirewallConfigState {
     rules: Vec<FirewallRule>,
     #[serde(default = "default_rule_groups")]
     groups: Vec<FirewallRuleGroup>,
+    #[serde(default = "current_boot_id")]
+    boot_id: String,
     #[serde(default = "snm_core::inbound_service_presets")]
     services: Vec<InboundService>,
 }
@@ -99,6 +121,7 @@ impl Default for FirewallConfigState {
             prompt_fail_open: true,
             rules: Vec::new(),
             groups: default_rule_groups(),
+            boot_id: current_boot_id(),
             services: snm_core::inbound_service_presets(),
         }
     }
@@ -121,13 +144,14 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let script = snm_fw::linux::render_nftables_script_full_with_mode(
+            let script = snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
                 snm_fw::LINUX_NFT_TABLE,
                 &config_with_enforceable_rules(config).rules,
                 config.input_policy,
                 &config.services,
                 config.prompt_fail_open,
                 config.mode,
+                &crate::adblock::configured_essential_dns_upstreams(),
             )?;
             return snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script);
         }
@@ -251,6 +275,13 @@ impl FirewallManager {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         config.groups = normalized_rule_groups(config.groups);
+        let boot_id = current_boot_id();
+        if !boot_id.is_empty() && config.boot_id != boot_id {
+            config
+                .rules
+                .retain(|rule| !matches!(rule.lifetime, snm_core::RuleLifetime::UntilReboot));
+            config.boot_id = boot_id;
+        }
         let pending = state::read_setting(PENDING_KEY)
             .ok()
             .flatten()
@@ -321,13 +352,14 @@ impl FirewallManager {
             }
         }
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_full_with_mode(
+        snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
             snm_fw::LINUX_NFT_TABLE,
             &config_with_enforceable_rules(config).rules,
             config.input_policy,
             &config.services,
             config.prompt_fail_open,
             config.mode,
+            &crate::adblock::configured_essential_dns_upstreams(),
         )?;
         #[cfg(not(target_os = "linux"))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -684,6 +716,32 @@ impl FirewallManager {
     }
 
     pub fn tick(&mut self) {
+        let now = state::now_unix_ms();
+        let expired_rules = self
+            .config
+            .rules
+            .iter()
+            .filter(|rule| rule_lifetime_expired(rule, now))
+            .count();
+        if expired_rules > 0 {
+            self.config
+                .rules
+                .retain(|rule| !rule_lifetime_expired(rule, now));
+            if self.config.enabled {
+                if let Err(e) = self.apply_current() {
+                    self.last_error = format!("expired firewall rule removal failed: {e}");
+                }
+            }
+            if let Err(e) = self.persist() {
+                self.last_error = format!("expired firewall rule persistence failed: {e}");
+            }
+            let _ = state::write_config_with_audit(
+                &state::read_config().unwrap_or_default(),
+                state::local_cli_actor(),
+                "firewall_rule_lifetime_expired",
+                &format!("removed {expired_rules} expired rule(s)"),
+            );
+        }
         let expired = self
             .pending
             .as_ref()
@@ -758,7 +816,18 @@ impl FirewallManager {
             let prompt = engine
                 .get_prompt(&id)
                 .ok_or_else(|| "firewall prompt no longer exists or has timed out".to_string())?;
-            if matches!(decision.duration, snm_core::PromptDuration::Forever) {
+            let persistent_lifetime = match decision.duration {
+                snm_core::PromptDuration::Forever => Some(snm_core::RuleLifetime::Permanent),
+                snm_core::PromptDuration::FiveMinutes => {
+                    Some(snm_core::RuleLifetime::Timed { seconds: 5 * 60 })
+                }
+                snm_core::PromptDuration::OneHour => {
+                    Some(snm_core::RuleLifetime::Timed { seconds: 60 * 60 })
+                }
+                snm_core::PromptDuration::UntilReboot => Some(snm_core::RuleLifetime::UntilReboot),
+                snm_core::PromptDuration::Once | snm_core::PromptDuration::UntilAppExits => None,
+            };
+            if let Some(lifetime) = persistent_lifetime {
                 let action = if decision.allow {
                     RuleAction::Allow
                 } else {
@@ -805,7 +874,7 @@ impl FirewallManager {
                         .then_some(prompt.protocol.clone()),
                     user: None,
                     interface: None,
-                    lifetime: snm_core::RuleLifetime::Permanent,
+                    lifetime,
                     priority: snm_core::RulePriority::Normal,
                     group: decision.group.clone(),
                     note: format!(
@@ -821,6 +890,16 @@ impl FirewallManager {
                 return Err("firewall prompt engine is not active".into());
             };
             return engine.decide(&id, decision).map(|_| ());
+        }
+    }
+
+    /// Reapply derived allow rules after DNS resolver settings change. This
+    /// does not alter user policy and therefore does not need an audit entry.
+    pub fn refresh_derived_rules(&mut self) {
+        if self.config.enabled {
+            if let Err(e) = self.apply_current() {
+                self.last_error = e;
+            }
         }
     }
 
@@ -980,9 +1059,41 @@ mod tests {
             prompt_fail_open: true,
             rules: vec![broad, narrow],
             groups: default_rule_groups(),
+            boot_id: current_boot_id(),
             services: Vec::new(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("duplicate or conflicting"));
+    }
+
+    #[test]
+    fn protected_groups_cannot_be_disabled_and_expired_rules_are_not_enforced() {
+        let mut config = FirewallConfigState {
+            enabled: false,
+            input_policy: FirewallInputPolicy::AllowAll,
+            mode: FirewallMode::SilentAllow,
+            prompt_fail_open: true,
+            rules: vec![FirewallRule {
+                id: "expired".into(),
+                enabled: true,
+                action: RuleAction::Block,
+                direction: RuleDirection::Outbound,
+                lifetime: snm_core::RuleLifetime::Timed { seconds: 1 },
+                created_unix_ms: 1,
+                ..Default::default()
+            }],
+            groups: default_rule_groups(),
+            boot_id: current_boot_id(),
+            services: Vec::new(),
+        };
+        assert!(config_with_enforceable_rules(&config).rules.is_empty());
+        config
+            .groups
+            .iter_mut()
+            .find(|group| group.name == "Essentials")
+            .unwrap()
+            .enabled = false;
+        let error = FirewallManager::validate(&config).unwrap_err();
+        assert!(error.contains("protected"));
     }
 }

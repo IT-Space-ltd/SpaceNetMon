@@ -22,6 +22,7 @@ pub const PROMPT_QUEUE_NUM: u16 = 100;
 pub const MAX_PENDING_PROMPTS: usize = 100;
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
 const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
+const MAX_CACHED_DECISIONS: usize = 1024;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct FlowKey {
@@ -233,6 +234,8 @@ struct PromptShared {
 struct CachedDecision {
     allow: bool,
     exact_flow: Option<String>,
+    process_path: Option<String>,
+    process_sha256: Option<String>,
     any_destination: bool,
     destination_ip: Option<IpAddr>,
     protocol: u8,
@@ -242,10 +245,11 @@ struct CachedDecision {
 }
 
 impl CachedDecision {
-    fn matches(&self, flow: &FlowKey) -> bool {
-        if let Some(exact) = &self.exact_flow {
-            return exact == &flow.text();
-        }
+    fn matches_exact_flow(&self, flow: &FlowKey) -> bool {
+        self.exact_flow.as_deref() == Some(&flow.text())
+    }
+
+    fn flow_shape_matches(&self, flow: &FlowKey) -> bool {
         if self.protocol != flow.protocol {
             return false;
         }
@@ -255,6 +259,28 @@ impl CachedDecision {
             }
         }
         self.any_destination || self.destination_ip == Some(flow.destination)
+    }
+
+    fn matches_scoped_flow(&self, flow: &FlowKey, identity: &ProcessIdentity) -> bool {
+        if self.exact_flow.is_some() {
+            return false;
+        }
+        // A remembered scoped decision is process-scoped even though the
+        // kernel backend cannot yet encode per-program nftables rules. Pid
+        // reuse, executable replacement and same-name binaries therefore must
+        // not inherit a decision. Unknown identities never match broad scope.
+        if self.process_path.as_deref() != identity.path.as_deref()
+            || self.process_sha256.as_deref() != identity.sha256.as_deref()
+            || identity.path.is_none()
+        {
+            return false;
+        }
+        if let Some(pid) = self.until_pid {
+            if identity.pid != Some(pid) {
+                return false;
+            }
+        }
+        self.flow_shape_matches(flow)
     }
 
     fn expired(&self, now: Instant) -> bool {
@@ -270,18 +296,48 @@ impl PromptShared {
         let now = Instant::now();
         let mut decisions = self.decisions.lock().ok()?;
         decisions.retain(|decision| !decision.expired(now));
+        if let Some(decision) = decisions
+            .iter()
+            .find(|decision| decision.matches_exact_flow(flow))
+        {
+            return Some(decision.allow);
+        }
+        // Exact-flow decisions need no further process lookup. Scoped decisions
+        // do, because allowing a destination for one executable must never
+        // silently become an allowance for another executable.
+        let identity = process_identity(flow);
         decisions
             .iter()
-            .find(|decision| decision.matches(flow))
+            .find(|decision| decision.matches_scoped_flow(flow, &identity))
             .map(|decision| decision.allow)
+    }
+
+    fn program_changed_for_scoped_decision(
+        &self,
+        flow: &FlowKey,
+        identity: &ProcessIdentity,
+    ) -> bool {
+        let Some(path) = identity.path.as_deref() else {
+            return false;
+        };
+        let Ok(decisions) = self.decisions.lock() else {
+            return false;
+        };
+        decisions.iter().any(|decision| {
+            decision.process_path.as_deref() == Some(path)
+                && decision.process_sha256.is_some()
+                && decision.process_sha256.as_deref() != identity.sha256.as_deref()
+                && decision.flow_shape_matches(flow)
+        })
     }
 
     fn remember_decision(
         &self,
         flow: &FlowKey,
-        pid: Option<u32>,
+        prompt: &FirewallPrompt,
         decision: &FirewallPromptDecision,
     ) {
+        let pid = prompt.pid;
         let until_app_exit_without_pid =
             matches!(decision.duration, PromptDuration::UntilAppExits) && pid.is_none();
         let expires_at = match decision.duration {
@@ -317,6 +373,9 @@ impl PromptShared {
             .flatten();
         if let Ok(mut decisions) = self.decisions.lock() {
             decisions.retain(|cached| cached.exact_flow.as_deref() != Some(&flow.text()));
+            while decisions.len() >= MAX_CACHED_DECISIONS {
+                decisions.remove(0);
+            }
             decisions.push(CachedDecision {
                 allow: decision.allow,
                 exact_flow,
@@ -324,6 +383,8 @@ impl PromptShared {
                 destination_ip: Some(flow.destination),
                 protocol: flow.protocol,
                 destination_port,
+                process_path: prompt.process_path.clone(),
+                process_sha256: prompt.process_sha256.clone(),
                 expires_at,
                 until_pid,
             });
@@ -449,7 +510,7 @@ impl FirewallPromptEngine {
             pending.decision = Some(decision.clone());
             (pending.prompt.clone(), pending.flow.clone())
         };
-        self.shared.remember_decision(&flow, prompt.pid, &decision);
+        self.shared.remember_decision(&flow, &prompt, &decision);
         self.shared.condvar.notify_all();
         Ok(prompt)
     }
@@ -555,6 +616,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
 
     std::thread::spawn(move || {
         let identity = process_identity(&flow);
+        let program_changed = shared.program_changed_for_scoped_decision(&flow, &identity);
         if let Ok(mut pending) = shared.pending.lock() {
             if let Some(entry) = pending.get_mut(&key) {
                 entry.prompt.process_name = identity.name;
@@ -563,6 +625,9 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
                 entry.prompt.process_path = identity.path;
                 entry.prompt.process_sha256 = identity.sha256;
                 entry.prompt.user = identity.user;
+                if program_changed {
+                    entry.prompt.detail = "Program changed since a previous scoped decision. Review it again instead of silently inheriting the old decision.".into();
+                }
             }
         }
         let started = Instant::now();

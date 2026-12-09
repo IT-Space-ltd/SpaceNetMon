@@ -394,7 +394,10 @@ fn dispatch(command: IpcCommand, state: Arc<Mutex<DaemonState>>, actor: Actor) -
         },
         IpcCommand::SetEncryptedDnsConfig { config } => match state.lock() {
             Ok(mut guard) => match guard.adblock.set_encrypted_dns_config(config, actor) {
-                Ok(()) => IpcResult::Ack,
+                Ok(()) => {
+                    guard.firewall.refresh_derived_rules();
+                    IpcResult::Ack
+                }
                 Err(e) => error_result("encrypted_dns_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
