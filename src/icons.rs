@@ -95,7 +95,6 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
     bundled_icon(app, exe)
 }
 
-#[cfg(target_os = "linux")]
 fn normalize_name(value: &str) -> String {
     value.trim().trim_end_matches(".desktop").trim_end_matches(".exe").to_lowercase()
 }

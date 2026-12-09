@@ -29,12 +29,14 @@
 - `src/map.rs` — public-domain Natural Earth map rendering
 - `src/icons.rs` — cross-platform icon resolution and generated fallbacks
 - `src/chart.rs` — software-rendered smoothed traffic chart and tray icon
+- `src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
+- `src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `src/services.rs` — curated service/malware-port metadata
 - `src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
 - `src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `src/identify.rs` — platform-specific process/service identity collection and local system descriptions
 - `src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
-- `assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image
+- `assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable threat-feed snapshots (`threat-feeds/`, see its `NOTICES.md`)
 
 ## Important behavior boundaries
 
@@ -42,7 +44,7 @@
 - Reverse DNS is forward-confirmed and TTL-cached. Capture adds passive-DNS and exact TLS SNI/HTTP-host correlation.
 - Zoom filtering uses capture-minute activity when available and otherwise observed socket lifetimes.
 - GeoIP/ASN enrichment must remain offline; never send endpoint addresses to a lookup service.
-- Threat feeds are downloaded as indicator lists only; local connection data must never be uploaded.
+- Threat feeds are downloaded as indicator lists only; local connection data must never be uploaded. Redistributable default feeds are seeded from compressed snapshots once for offline use, then refreshed upstream by source URL. Do not bundle restricted/redistribution-prohibited feed data.
 
 ## Style and compatibility
 
@@ -56,4 +58,5 @@
 - `slint::set_xdg_app_id` must be called after the first component exists but before the window is shown; at the start of `main` it silently fails because the Slint context does not exist yet.
 - GNOME/GLib refuses to load a `.desktop` file whose `Exec` binary is not in PATH — the desktop file then does not resolve at all and the dock shows a generic fallback icon. For dev runs, symlink the binary into `~/.local/bin`; packaged installs are unaffected.
 - After changing desktop files/icons, `touch` the desktop file so gnome-shell rescans; otherwise it serves the cached lookup failure.
-- GNOME/Zorin tray behavior is shell-controlled: single left-click always opens the native shell menu when a menu exists; the SNI `Activate` method (which opens the quick-activity popover) only fires on double-click. KDE/Windows activate on single click. This cannot be overridden through the StatusNotifier protocol.
+- GNOME/Zorin StatusNotifier behavior is shell-controlled: `Activate` is only sent for a double left-click, while single left-click opens the shell menu or does nothing. This cannot be fixed through `ksni`/StatusNotifier. SpaceNetMon therefore uses tray backend selection `auto`/`modern`/`legacy` (`tray_backend` setting). Auto probes `_NET_SYSTEM_TRAY_S0` once at startup; when a legacy XEmbed host exists, it uses `tray_x11.rs`, giving direct left-click activation and an application-owned right-click menu. Windows/macOS always use the native `tray-icon` backend and are unaffected by this Linux decision.
+- Wayland intentionally does not let applications choose absolute window coordinates. When the legacy XEmbed backend is active, the app removes `WAYLAND_DISPLAY` before Slint initialization so its windows use X11/XWayland; tray-adjacent positioning then works even inside a Wayland desktop session. The quick panel and menu are converted to override-redirect popup windows after creation so mutter cannot clamp them away from the panel. Raw XInput button/key events are only used to implement outside-click/Escape dismissal; input is never recorded or sent anywhere.

@@ -13,11 +13,14 @@ mod models;
 mod notifier;
 mod security;
 mod services;
+mod tray;
+#[cfg(target_os = "linux")]
+mod tray_x11;
 mod ui;
 mod userdb;
 mod identify;
 
-use chart::{make_tray_icon, push_history, render_chart, History};
+use chart::{push_history, render_chart, History};
 use collector::{collector_loop, fmt_rate};
 use crossbeam_channel::unbounded;
 use db::Db;
@@ -33,15 +36,63 @@ use std::error::Error;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::catalog::CatalogMatch;
-use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SpaceTray, TrayPanel};
+use ui::{AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow, NetworkRow, SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, TrayMenu, TrayPanel};
 
 
-const RECOMMENDED_BLOCKLISTS: &[(&str, &str)] = &[
-    ("Feodo Tracker botnet C2 IPs", "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
-    ("OpenPhish phishing domains", "https://openphish.com/feed.txt"),
-    ("Phishunt phishing domains", "https://phishunt.io/feed.txt"),
+static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
+
+struct RecommendedFeed {
+    name: &'static str,
+    url: &'static str,
+    bundled: Option<&'static [u8]>,
+}
+
+const DEFAULT_FEED_SEED_VERSION: &str = "1";
+const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[
+    RecommendedFeed {
+        name: "Feodo Tracker botnet C2 IPs",
+        url: "https://feodotracker.abuse.ch/downloads/ipblocklist.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/feodo-ipblocklist.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "Spamhaus DROP criminal netblocks IPv4",
+        url: "https://www.spamhaus.org/drop/drop.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/spamhaus-drop-v4.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "Spamhaus DROP criminal netblocks IPv6",
+        url: "https://www.spamhaus.org/drop/dropv6.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/spamhaus-drop-v6.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "IPsum consensus malicious IPs",
+        url: "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/4.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/ipsum-level4.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "Phishunt phishing domains",
+        url: "https://phishunt.io/feed.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/phishunt-feed.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "TweetFeed community malicious domains",
+        url: "https://api.tweetfeed.live/v1/blocklist/domains.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/tweetfeed-domains.txt.gz")),
+    },
+    RecommendedFeed {
+        name: "TweetFeed community malicious IPs",
+        url: "https://api.tweetfeed.live/v1/blocklist/ips.txt",
+        bundled: Some(include_bytes!("../assets/threat-feeds/tweetfeed-ips.txt.gz")),
+    },
+    // OpenPhish is intentionally refresh-only: its community-feed terms do not
+    // permit redistributing an embedded copy inside the application.
+    RecommendedFeed {
+        name: "OpenPhish phishing domains",
+        url: "https://openphish.com/feed.txt",
+        bundled: None,
+    },
 ];
 
 pub struct ControlState {
@@ -223,6 +274,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || collector_loop(db, snapshot_tx, control)
     });
 
+    let tray_backend = tray::TrayBackendPreference::parse(&db.get_setting("tray_backend", "auto"));
+    #[cfg(target_os = "linux")]
+    let legacy_x11_windows = tray_backend != tray::TrayBackendPreference::Modern
+        && crate::tray_x11::legacy_host_available();
+    #[cfg(target_os = "linux")]
+    if legacy_x11_windows && std::env::var_os("WAYLAND_DISPLAY").is_some()
+    {
+        // Wayland deliberately does not allow applications to position windows
+        // next to a tray icon. The legacy tray is inherently X11, so run the
+        // Slint windows through XWayland in that mode; then tray-adjacent
+        // placement works even when the desktop session itself is Wayland.
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+        eprintln!("legacy tray selected: using X11 windows for tray-adjacent positioning");
+    }
+
     let app = AppWindow::new()?;
     // Match the window to the installed spacenetmon.desktop entry so Linux
     // docks/taskbars show the application icon instead of a generic fallback.
@@ -254,6 +320,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
     app.set_sound_alerts(db.get_setting("sound_alerts", "0") == "1");
     app.set_capture_enabled(capture_enabled);
+    app.set_tray_backend_visible(cfg!(target_os = "linux"));
+    app.set_tray_backend_index(match db.get_setting("tray_backend", "auto").as_str() {
+        "modern" => 1,
+        "legacy" => 2,
+        _ => 0,
+    });
     app.set_security_update_index(db.get_setting("security_update_index", "2").parse::<i32>().unwrap_or(2).clamp(0, 3));
     app.set_selected_interface_text(interface_selection_text(&selected_interface).into());
     for (key, default, apply) in [
@@ -297,53 +369,56 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.sort_index = sort_index;
     }
     let notifier = Rc::new(Notifier::default());
-    let tray = Rc::new(SpaceTray::new()?);
-    tray.set_tray_visible(false);
     let tray_panel = Rc::new(TrayPanel::new()?);
-    tray.set_tray_icon(make_tray_icon(&History::new()));
-    tray.set_tray_visible(true);
     tray_panel.set_dark_theme(dark);
     tray_panel.invoke_apply_theme();
+    let tray_menu = Rc::new(TrayMenu::new()?);
+    tray_menu.set_dark_theme(dark);
+    tray_menu.invoke_apply_theme();
 
-    tray.on_show_window({
-        let weak = app.as_weak();
-        move || {
-            if let Some(app) = weak.upgrade() {
-                let _ = app.show();
-            }
-        }
-    });
-    tray.on_show_panel({
-        let panel = Rc::clone(&tray_panel);
-        move || {
-            show_tray_panel(&panel);
-        }
-    });
-    tray.on_tray_clicked({
-        let panel = Rc::clone(&tray_panel);
-        move || {
-            if panel.window().is_visible() {
-                hide_tray_panel(&panel);
-            } else {
-                show_tray_panel(&panel);
-            }
-        }
-    });
-    tray.on_quit_app({
-        let db = Arc::clone(&db);
-        let weak = app.as_weak();
-        move || {
-            if let Some(app) = weak.upgrade() {
-                persist_window_geometry(&app, &db);
-            }
-            let _ = slint::quit_event_loop();
-        }
-    });
+    let (tray_command_tx, tray_command_rx) = unbounded::<tray::TrayCommand>();
+    let tray = Rc::new(tray::new_tray(tray_command_tx, tray_backend)?);
+    start_tray_command_forwarder(tray_command_rx, tray_panel.as_weak(), tray_menu.as_weak(), app.as_weak(), Arc::clone(&db));
 
     tray_panel.on_close_requested({
         let panel = Rc::clone(&tray_panel);
         move || {
             hide_tray_panel(&panel);
+        }
+    });
+
+    tray_panel.on_focus_lost({
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            if panel.window().is_visible() {
+                LAST_PANEL_FOCUS_CLOSE_MS.store(epoch_millis(), Ordering::Relaxed);
+                hide_tray_panel(&panel);
+            }
+        }
+    });
+
+    tray_menu.on_close_requested({
+        let menu = Rc::clone(&tray_menu);
+        move || hide_tray_menu(&menu)
+    });
+    tray_menu.on_focus_lost({
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            if menu.window().is_visible() {
+                hide_tray_menu(&menu);
+            }
+        }
+    });
+    tray_menu.on_quit_app({
+        let db = Arc::clone(&db);
+        let app_weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = app_weak.upgrade() {
+                persist_window_geometry(&app, &db);
+            }
+            let _ = slint::quit_event_loop();
         }
     });
 
@@ -987,13 +1062,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_status_text("Downloading recommended threat-intelligence feeds…".into());
             let tx = security_tx.clone();
             std::thread::spawn(move || {
-                for (_name, url) in RECOMMENDED_BLOCKLISTS {
-                    let result = ureq::get(url)
+                for feed in RECOMMENDED_BLOCKLISTS {
+                    let result = ureq::get(feed.url)
                         .timeout(std::time::Duration::from_secs(25))
                         .call()
                         .map_err(|err| err.to_string())
                         .and_then(|response| response.into_string().map_err(|err| err.to_string()));
-                    let _ = tx.send((url.to_string(), result));
+                    let _ = tx.send((feed.url.to_string(), result));
                 }
             });
         }
@@ -1364,6 +1439,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
 
+    app.on_tray_backend_selected({
+        let db = Arc::clone(&db);
+        move |index| {
+            let value = match index {
+                1 => "modern",
+                2 => "legacy",
+                _ => "auto",
+            };
+            db.set_setting("tray_backend", value);
+            db.log_event("settings", &format!("Tray backend set to {value}; restart required"));
+        }
+    });
+
     app.on_process_aliases_changed({
         let db = Arc::clone(&db);
         move |text| db.set_setting("process_alias_rules", &text)
@@ -1666,11 +1754,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let panel = Rc::clone(&tray_panel);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            // First-run seeding: curated community threat-intelligence feeds are
-            // downloaded once automatically so protection is useful by default.
-            if db.get_setting("seeded_default_feeds", "0") != "1" {
+            // Seed redistributable snapshots synchronously once so protection
+            // exists even offline, then refresh every default feed from its
+            // upstream URL. Manual URL/file entries use distinct source names
+            // and are not touched by these replacements.
+            if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
+                let (feed_count, indicator_count) = seed_bundled_default_feeds(&db);
                 db.set_setting("seeded_default_feeds", "1");
-                let sources = RECOMMENDED_BLOCKLISTS.iter().map(|(_, url)| url.to_string()).collect::<Vec<_>>();
+                db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
+                db.log_event("security", &format!("Seeded {indicator_count} bundled threat indicators from {feed_count} feeds"));
+                db.set_setting("last_blacklist_update", &now_unix().to_string());
+                let sources = RECOMMENDED_BLOCKLISTS.iter().map(|feed| feed.url.to_string()).collect::<Vec<_>>();
                 start_blacklist_updates(sources, &security_tx);
             }
             maybe_schedule_blacklist_updates(&db, &security_tx);
@@ -1759,6 +1853,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     panel.set_bandwidth_text(app.get_bandwidth_text());
                     panel.set_download_rate_text(app.get_download_text().trim_start_matches('▼').trim().into());
                     panel.set_upload_rate_text(app.get_upload_text().trim_start_matches('▲').trim().into());
+                    tray.update(&state.history);
                 }
             }
         }
@@ -1784,52 +1879,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut state = state.borrow_mut();
         render(&app, &mut state, &db, &tray, &tray_panel);
     }
-    // Native tray via the tray-icon crate: proper left/right/single-click
-    // semantics that Slint's SystemTrayIcon cannot express on Linux. Falls
-    // back silently to the (hidden) Slint tray if initialization fails.
-    {
-        use tray_icon::{menu::{Menu, MenuItem}, TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
-        let (rgba, w, h) = chart::make_tray_icon_rgba(&History::new());
-        let quit_item = MenuItem::with_id("spacenetmon-quit", "Quit Space Net Monitor", true, None);
-        let menu = Menu::new();
-        let _ = menu.append(&quit_item);
-        let tray_result = tray_icon::Icon::from_rgba(rgba, w, h).ok().and_then(|icon| {
-            TrayIconBuilder::new()
-                .with_icon(icon)
-                .with_menu(Box::new(menu))
-                .with_tooltip("Space Net Monitor")
-                .build()
-                .ok()
-        });
-        if let Some(_native_tray) = tray_result {
-            // Keep the tray alive for the whole run; poll its events on a
-            // dedicated thread and forward into the Slint event loop.
-            let _native_tray = Box::leak(Box::new(_native_tray));
-            let panel_weak = tray_panel.as_weak();
-            std::thread::spawn(move || loop {
-                if let Ok(event) = TrayIconEvent::receiver().try_recv() {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                        let pw = panel_weak.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(panel) = pw.upgrade() {
-                                if panel.window().is_visible() { hide_tray_panel(&panel); } else { show_tray_panel(&panel); }
-                            }
-                        });
-                    }
-                }
-                if let Ok(menu_event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-                    if menu_event.id.0 == "spacenetmon-quit" {
-                        let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(120));
-            });
-        } else {
-            eprintln!("native tray unavailable; tray icon hidden on this system");
-        }
-    }
-
-    app.run()?;
+    app.show()?;
+    // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
+    // use it as a reason to keep the event loop alive while every window is hidden.
+    slint::run_event_loop_until_quit()?;
     drop(timer);
     Ok(())
 }
@@ -2634,6 +2687,38 @@ fn registrable_domain(host: &str) -> String {
     labels[labels.len() - take..].join(".").to_ascii_lowercase()
 }
 
+fn decode_embedded_feed(compressed: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(compressed)
+        .read_to_string(&mut text)
+        .map_err(|err| err.to_string())?;
+    Ok(text)
+}
+
+fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
+    let mut feed_count = 0;
+    let mut indicator_count = 0;
+    for feed in RECOMMENDED_BLOCKLISTS {
+        let Some(compressed) = feed.bundled else { continue };
+        match decode_embedded_feed(compressed) {
+            Ok(text) => {
+                let entries = parse_indicators(&text);
+                if entries.is_empty() {
+                    db.log_event("security", &format!("Bundled {} feed contained no supported indicators", feed.name));
+                    continue;
+                }
+                indicator_count += db.add_blacklist_entries(&entries, feed.url);
+                feed_count += 1;
+            }
+            Err(error) => {
+                db.log_event("security", &format!("Could not decode bundled {} feed: {error}", feed.name));
+            }
+        }
+    }
+    (feed_count, indicator_count)
+}
+
 fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     let entries = parse_indicators(text);
     if entries.is_empty() {
@@ -2826,20 +2911,230 @@ fn render_signature(state: &AppState) -> u64 {
 }
 
 
-fn show_tray_panel(panel: &TrayPanel) {
+
+fn epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn start_tray_command_forwarder(
+    receiver: crossbeam_channel::Receiver<tray::TrayCommand>,
+    panel: slint::Weak<TrayPanel>,
+    menu: slint::Weak<TrayMenu>,
+    app: slint::Weak<AppWindow>,
+    db: Arc<Db>,
+) {
+    std::thread::spawn(move || {
+        while let Ok(command) = receiver.recv() {
+            match command {
+                tray::TrayCommand::TogglePanel { activation_token, position } => {
+                    let panel = panel.clone();
+                    let menu = menu.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(menu) = menu.upgrade() {
+                            hide_tray_menu(&menu);
+                        }
+                        if let Some(panel) = panel.upgrade() {
+                            if panel.window().is_visible() {
+                                hide_tray_panel(&panel);
+                            } else if epoch_millis().saturating_sub(
+                                LAST_PANEL_FOCUS_CLOSE_MS.load(Ordering::Relaxed),
+                            ) > 300
+                            {
+                                show_tray_panel(&panel, activation_token.as_deref(), position);
+                            }
+                        }
+                    });
+                }
+                tray::TrayCommand::ShowMenu { position } => {
+                    let menu = menu.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(menu) = menu.upgrade() {
+                            show_tray_menu(&menu, position);
+                        }
+                    });
+                }
+                tray::TrayCommand::HidePanel => {
+                    let panel = panel.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(panel) = panel.upgrade() {
+                            hide_tray_panel(&panel);
+                        }
+                    });
+                }
+                tray::TrayCommand::HideMenu => {
+                    let menu = menu.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(menu) = menu.upgrade() {
+                            hide_tray_menu(&menu);
+                        }
+                    });
+                }
+                tray::TrayCommand::Quit => {
+                    let app = app.clone();
+                    let db = Arc::clone(&db);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = app.upgrade() {
+                            persist_window_geometry(&app, &db);
+                        }
+                        let _ = slint::quit_event_loop();
+                    });
+                }
+            }
+        }
+    });
+}
+
+
+#[cfg(target_os = "linux")]
+fn configure_x11_popup(window: &slint::Window, window_type: &str) {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ChangeWindowAttributesAux, InputFocus, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    let configured = window.with_winit_window(|winit_window| {
+        let Ok(handle) = winit_window.window_handle() else { return false };
+        let RawWindowHandle::Xlib(xlib) = handle.as_raw() else { return false };
+        let Ok((conn, _)) = x11rb::connect(None) else { return false };
+        let window = xlib.window as u32;
+        let values = ChangeWindowAttributesAux::new().override_redirect(1);
+        if conn.change_window_attributes(window, &values).is_err() {
+            return false;
+        }
+        let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, window, x11rb::CURRENT_TIME);
+        let intern = |name: &str| {
+            conn.intern_atom(false, name.as_bytes()).ok()?.reply().ok().map(|reply| reply.atom)
+        };
+        if let (Some(type_atom), Some(value_atom)) = (intern("_NET_WM_WINDOW_TYPE"), intern(window_type)) {
+            let _ = conn.change_property32(PropMode::REPLACE, window, type_atom, AtomEnum::ATOM, &[value_atom]);
+        }
+        conn.flush().is_ok()
+    });
+    if configured != Some(true) {
+        eprintln!("warning: could not configure X11 popup window behavior before first show");
+    }
+}
+
+fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
+    let width = 224.0 * scale;
+    let height = 56.0 * scale;
+    let margin = 4.0 * scale;
+    let icon_half = 8.0 * scale;
+    let mut x = anchor.x - width / 2.0;
+    let lower_half = if let Some((_, screen_y, _, screen_height)) = anchor.screen {
+        anchor.y >= screen_y + screen_height / 2.0
+    } else {
+        anchor.y >= height + margin * 2.0
+    };
+    let mut y = if lower_half { anchor.y - icon_half - height - margin } else { anchor.y + icon_half + margin };
+    if let Some((screen_x, screen_y, screen_width, screen_height)) = anchor.screen {
+        x = x.clamp(screen_x + margin, (screen_x + screen_width - width - margin).max(screen_x + margin));
+        y = y.clamp(screen_y + margin, (screen_y + screen_height - height - margin).max(screen_y + margin));
+    }
+    (x.round() as i32, y.round() as i32)
+}
+
+fn show_tray_menu(menu: &TrayMenu, anchor: tray::TrayAnchor) {
+    let (x, y) = tray_menu_position(anchor, menu.window().scale_factor());
+    menu.window().set_position(slint::PhysicalPosition::new(x, y));
+    let _ = menu.show();
+    #[cfg(target_os = "linux")]
+    configure_x11_popup(menu.window(), "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+    menu.window().set_position(slint::PhysicalPosition::new(x, y));
+    menu.invoke_grab_focus();
+}
+
+fn hide_tray_menu(menu: &TrayMenu) {
+    let _ = menu.hide();
+}
+
+fn tray_popover_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32) {
+    let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
+    let panel_width = 430.0 * scale;
+    let panel_height = 640.0 * scale;
+    let margin = 6.0 * scale;
+    let icon_half = 8.0 * scale;
+
+    let mut x = anchor.x - panel_width / 2.0;
+    let lower_half = if let Some((_, screen_y, _, screen_height)) = anchor.screen {
+        anchor.y >= screen_y + screen_height / 2.0
+    } else {
+        anchor.y >= panel_height + margin * 2.0
+    };
+    let mut y = if lower_half {
+        anchor.y - icon_half - panel_height - margin
+    } else {
+        anchor.y + icon_half + margin
+    };
+
+    if let Some((screen_x, screen_y, screen_width, screen_height)) = anchor.screen {
+        let min_x = screen_x + margin;
+        let max_x = screen_x + screen_width - panel_width - margin;
+        if min_x <= max_x {
+            x = x.clamp(min_x, max_x);
+        } else {
+            x = screen_x + (screen_width - panel_width).max(0.0) / 2.0;
+        }
+        let min_y = screen_y + margin;
+        let max_y = screen_y + screen_height - panel_height - margin;
+        if min_y <= max_y {
+            y = y.clamp(min_y, max_y);
+        }
+    } else {
+        x = x.max(margin);
+    }
+    (x.round() as i32, y.round() as i32)
+}
+
+fn show_tray_panel(panel: &TrayPanel, activation_token: Option<&str>, position: Option<tray::TrayAnchor>) {
+    tray::TRAY_PANEL_OPEN.store(true, Ordering::Relaxed);
+    // Slint/winit consumes Linux startup activation environment variables while
+    // creating the native window.
+    if let Some(token) = activation_token {
+        unsafe {
+            std::env::set_var("XDG_ACTIVATION_TOKEN", token);
+            std::env::set_var("DESKTOP_STARTUP_ID", token);
+        }
+    }
+    if let Some(anchor) = position {
+        let (x, y) = tray_popover_position(anchor, panel.window().scale_factor());
+        panel.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
     // The progress is reset to 0 whenever the panel closes, so setting it to 1
     // here plays the popover opening animation from a hidden state each time.
     let _ = panel.show();
+    #[cfg(target_os = "linux")]
+    configure_x11_popup(panel.window(), "_NET_WM_WINDOW_TYPE_MENU");
+    if let Some(anchor) = position {
+        let (x, y) = tray_popover_position(anchor, panel.window().scale_factor());
+        panel.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
+    if activation_token.is_some() {
+        // On Wayland the hidden window is recreated asynchronously when the
+        // event loop reaches about_to_wait. Keep the token until that creation
+        // had a chance to consume it; Slint also clears both variables there.
+        slint::Timer::single_shot(Duration::from_millis(250), || unsafe {
+            std::env::remove_var("XDG_ACTIVATION_TOKEN");
+            std::env::remove_var("DESKTOP_STARTUP_ID");
+        });
+    }
+    panel.invoke_grab_focus();
     panel.set_open_progress(1.0);
 }
 
 fn hide_tray_panel(panel: &TrayPanel) {
+    tray::TRAY_PANEL_OPEN.store(false, Ordering::Relaxed);
     let _ = panel.hide();
     // Reset while invisible so the next opening animates from 0 to 1.
     panel.set_open_progress(0.0);
 }
 
-fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, panel: &TrayPanel) {
+fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
     let favorites = db.favorites();
@@ -3494,17 +3789,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &SpaceTray, pane
         panel.set_insight_volume(format!("↓{} ↑{}", fmt_volume(rx_bytes), fmt_volume(tx_bytes)).into());
     }
 
-    let latest = state.history.back().copied().unwrap_or_default();
-    let rate_text = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
-    tray.set_status_rate(rate_text.into());
-    tray.set_status_connections(format!("{} connections · {} apps", total_connections, count_app_names(&source_conns, &query)).into());
-    let top_text = panel_top_rows
-        .first()
-        .map(|row| format!("Top: {} ({})", row.name, row.count))
-        .unwrap_or_else(|| "No active apps".into());
-    tray.set_status_top(top_text.into());
-    tray.set_tray_title(format!("↓{} ↑{}", compact_rate(latest.rx), compact_rate(latest.tx)).into());
-    tray.set_tray_icon(make_tray_icon(&state.history));
+    tray.update(&state.history);
 }
 
 fn simple_row(state: &AppState, kind: &str, key: &str, name: &str, count: usize) -> SimpleRow {
@@ -3570,21 +3855,6 @@ fn format_duration(duration: Duration) -> String {
     }
 }
 
-fn compact_rate(bytes_per_sec: f64) -> String {
-    let mut value = bytes_per_sec;
-    let mut unit = 0;
-    const UNITS: [&str; 4] = ["B", "K", "M", "G"];
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if value >= 10.0 || unit == 0 {
-        format!("{value:.0}{}", UNITS[unit])
-    } else {
-        format!("{value:.1}{}", UNITS[unit])
-    }
-}
-
 
 fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
     clear_catalog_panel_state(app);
@@ -3643,9 +3913,9 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite"),
             "Local threat-indicator matching",
             vec![
                 detail_section("Recommended feeds"),
-                detail_row("Botnet C2", "https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
-                detail_row("Phishing", "https://openphish.com/feed.txt
-https://phishunt.io/feed.txt"),
+                detail_row("Bundled offline starters", "Feodo Tracker botnet C2, Spamhaus DROP IPv4/IPv6, IPsum consensus IPs, phishunt phishing, and TweetFeed community malicious domains/IPs. Snapshots are imported once even without network access, then refreshed from upstream."),
+                detail_row("Refresh-only", "OpenPhish remains available as a recommended live feed, but its community-feed terms do not permit embedding a redistributed copy."),
+                detail_row("Attribution", "Bundled-feed licence and attribution notes are in assets/threat-feeds/NOTICES.md. TweetFeed rows are community-reported watchlist signals rather than verified blocking decisions."),
                 detail_section("Supported formats"),
                 detail_row("Formats", "One domain per line, hosts-file entries, plain IPv4/IPv6 addresses, CIDR ranges, IP:port pairs, and URLs whose host should be extracted."),
                 detail_row("Matching", "All matching is local. Connection data is never uploaded to the feed provider."),
@@ -3667,7 +3937,7 @@ https://phishunt.io/feed.txt"),
                 detail_row("Flow collector", "The optional UDP listener accepts NetFlow v5/v9 or IPFIX records from routers on the configured local port."),
                 detail_section("Threat intelligence"),
                 detail_row("GeoIP and ASN", "Download or import offline MMDB databases here. Enrichment is performed locally and endpoint addresses are never sent to a lookup service."),
-                detail_row("Feeds", "Import local indicator files or URL feeds. URL refreshes download only indicator lists; connection data is never uploaded."),
+                detail_row("Feeds", "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually. URL refreshes download only indicator lists; connection data is never uploaded."),
                 detail_section("Data and storage"),
                 detail_row("Retention", "Choose how long traffic-rate samples and connection lifetimes remain available. Older rows are pruned automatically."),
                 detail_row("Backup", "JSON export/import preserves history. User-catalog export/import contains only notes, overrides, custom descriptions, and local cached text."),
@@ -4633,4 +4903,39 @@ mod tests {
         assert_eq!(csv_escape("a,b"), "\"a,b\"");
         assert_eq!(csv_escape("say \"hi\""), "\"say \"\"hi\"\"\"");
     }
+    #[test]
+    fn tray_popover_is_above_bottom_anchor_and_below_top_anchor() {
+        let (_, bottom_y) = tray_popover_position(tray::TrayAnchor::new(1000.0, 1048.0), 1.0);
+        assert_eq!(bottom_y, 394);
+        let (_, top_y) = tray_popover_position(tray::TrayAnchor::new(1000.0, 22.0), 1.0);
+        assert_eq!(top_y, 36);
+    }
+
+    #[test]
+    fn tray_popover_is_clamped_to_work_area() {
+        let mut anchor = tray::TrayAnchor::new(1880.0, 1056.0);
+        anchor.screen = Some((0.0, 0.0, 1920.0, 1032.0));
+        assert_eq!(tray_popover_position(anchor, 1.0), (1484, 386));
+
+        anchor.y = 24.0;
+        anchor.screen = Some((0.0, 48.0, 1920.0, 1032.0));
+        assert_eq!(tray_popover_position(anchor, 1.0), (1484, 54));
+    }
+
+    #[test]
+    fn bundled_default_feeds_contain_supported_indicators() {
+        let mut bundled_count = 0;
+        for feed in RECOMMENDED_BLOCKLISTS {
+            let Some(compressed) = feed.bundled else { continue };
+            bundled_count += 1;
+            let text = decode_embedded_feed(compressed).expect(feed.name);
+            assert!(
+                !parse_indicators(&text).is_empty(),
+                "{} has no supported indicators",
+                feed.name
+            );
+        }
+        assert_eq!(bundled_count, 7);
+    }
+
 }

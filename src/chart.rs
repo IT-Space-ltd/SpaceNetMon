@@ -175,6 +175,19 @@ fn catmull(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
     0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 }
 
+fn point_segment_distance(px: f64, py: f64, from: (f64, f64), to: (f64, f64)) -> f64 {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let length_squared = dx * dx + dy * dy;
+    if length_squared <= f64::EPSILON {
+        return ((px - from.0).powi(2) + (py - from.1).powi(2)).sqrt();
+    }
+    let t = (((px - from.0) * dx + (py - from.1) * dy) / length_squared).clamp(0.0, 1.0);
+    let closest_x = from.0 + t * dx;
+    let closest_y = from.1 + t * dy;
+    ((px - closest_x).powi(2) + (py - closest_y).powi(2)).sqrt()
+}
+
 struct Canvas<'a> {
     pixels: &'a mut [Rgba8Pixel],
     width: usize,
@@ -258,6 +271,55 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    fn stroke_polyline(&mut self, points: &[(f64, f64)], width: f64, color: (u8, u8, u8, u8)) {
+        if points.len() < 2 {
+            return;
+        }
+        let radius = width * 0.5;
+        let feather = 0.65;
+        let outer = radius + feather;
+        let min_x = points.iter().map(|point| point.0).fold(f64::INFINITY, f64::min) - outer - 1.0;
+        let max_x = points.iter().map(|point| point.0).fold(f64::NEG_INFINITY, f64::max) + outer + 1.0;
+        let min_y = points.iter().map(|point| point.1).fold(f64::INFINITY, f64::min) - outer - 1.0;
+        let max_y = points.iter().map(|point| point.1).fold(f64::NEG_INFINITY, f64::max) + outer + 1.0;
+        for y in min_y.floor().max(0.0) as i32..=max_y.ceil().min(self.height as f64 - 1.0) as i32 {
+            for x in min_x.floor().max(0.0) as i32..=max_x.ceil().min(self.width as f64 - 1.0) as i32 {
+                let px = x as f64 + 0.5;
+                let py = y as f64 + 0.5;
+                let distance = points
+                    .windows(2)
+                    .map(|segment| point_segment_distance(px, py, segment[0], segment[1]))
+                    .fold(f64::INFINITY, f64::min);
+                if distance >= outer {
+                    continue;
+                }
+                let coverage = if distance <= radius { 1.0 } else { ((outer - distance) / feather).clamp(0.0, 1.0) };
+                let alpha = (color.3 as f64 * coverage).round() as u8;
+                if alpha > 0 {
+                    self.blend_pixel(x, y, (color.0, color.1, color.2, alpha));
+                }
+            }
+        }
+    }
+
+    fn fill_circle(&mut self, center_x: f64, center_y: f64, radius: f64, color: (u8, u8, u8, u8)) {
+        let feather = 0.55;
+        let outer = radius + feather;
+        for y in (center_y - outer - 1.0).floor().max(0.0) as i32..=(center_y + outer + 1.0).ceil().min(self.height as f64 - 1.0) as i32 {
+            for x in (center_x - outer - 1.0).floor().max(0.0) as i32..=(center_x + outer + 1.0).ceil().min(self.width as f64 - 1.0) as i32 {
+                let distance = ((x as f64 + 0.5 - center_x).powi(2) + (y as f64 + 0.5 - center_y).powi(2)).sqrt();
+                if distance >= outer {
+                    continue;
+                }
+                let coverage = if distance <= radius { 1.0 } else { ((outer - distance) / feather).clamp(0.0, 1.0) };
+                let alpha = (color.3 as f64 * coverage).round() as u8;
+                if alpha > 0 {
+                    self.blend_pixel(x, y, (color.0, color.1, color.2, alpha));
+                }
+            }
+        }
+    }
+
     fn fill_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: (u8, u8, u8, u8)) {
         for y in y0.max(0)..=y1.min(self.height as i32 - 1) {
             for x in x0.max(0)..=x1.min(self.width as i32 - 1) {
@@ -303,14 +365,18 @@ impl<'a> Canvas<'a> {
     }
 }
 
+#[cfg(test)]
 pub fn make_tray_icon(history: &History) -> Image {
-    let (rgba, w, h) = make_tray_icon_rgba(history);
-    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
-    Image::from_rgba8(buffer)
+    Image::from_rgba8(render_tray_icon_buffer(history))
 }
 
-/// Raw RGBA tray pixels for the tray-icon crate (proper click semantics).
+/// Raw RGBA tray pixels for StatusNotifier implementations.
 pub fn make_tray_icon_rgba(history: &History) -> (Vec<u8>, u32, u32) {
+    let buffer = render_tray_icon_buffer(history);
+    (buffer.as_bytes().to_vec(), 32, 32)
+}
+
+fn render_tray_icon_buffer(history: &History) -> SharedPixelBuffer<Rgba8Pixel> {
     // StatusNotifier implementations usually render this at only 16–24 px.
     // A normal linear traffic chart becomes almost invisible at that size, so
     // the tray uses a purpose-built miniature: a full-canvas rounded chart tile,
@@ -324,11 +390,6 @@ pub fn make_tray_icon_rgba(history: &History) -> (Vec<u8>, u32, u32) {
         canvas.fill_rounded_rect(1, 2, 30, 29, 6, (11, 25, 48, 246));
         canvas.fill_rounded_rect(2, 3, 29, 28, 5, (18, 38, 68, 210));
 
-        for y in [10_usize, 17, 24] {
-            for x in 4..28 {
-                canvas.blend_pixel(x, y as i32, (105, 137, 190, 22));
-            }
-        }
         canvas.fill_rect(3, 28, 28, 28, (92, 118, 164, 58));
 
         let mut values = history
@@ -343,14 +404,14 @@ pub fn make_tray_icon_rgba(history: &History) -> (Vec<u8>, u32, u32) {
         }
         if values.len() >= 2 {
             let max_value = values.iter().map(|(rx, tx)| rx.max(*tx)).fold(1.0_f64, f64::max);
-            draw_tray_series(&mut canvas, &values, max_value, true, (76, 141, 255, 255), (76, 141, 255, 64));
-            draw_tray_series(&mut canvas, &values, max_value, false, (43, 216, 179, 255), (43, 193, 163, 72));
+            draw_tray_series(&mut canvas, &values, max_value, true, (92, 166, 255, 255));
+            draw_tray_series(&mut canvas, &values, max_value, false, (45, 224, 190, 255));
         } else {
-            canvas.line((4, 24), (28, 24), (76, 141, 255, 180));
-            canvas.line((4, 25), (28, 25), (43, 216, 179, 180));
+            canvas.stroke_polyline(&[(4.0, 24.0), (28.0, 24.0)], 1.35, (92, 166, 255, 190));
+            canvas.stroke_polyline(&[(4.0, 25.5), (28.0, 25.5)], 1.35, (45, 224, 190, 190));
         }
     }
-    (buffer.as_bytes().to_vec(), 32, 32)
+    buffer
 }
 
 fn tray_bucketed(values: &[(f64, f64)], rx: bool, buckets: usize) -> Vec<f64> {
@@ -375,7 +436,6 @@ fn draw_tray_series(
     max_value: f64,
     rx: bool,
     line_color: (u8, u8, u8, u8),
-    fill_color: (u8, u8, u8, u8),
 ) {
     let series = tray_bucketed(values, rx, 24);
     if series.len() < 2 {
@@ -397,33 +457,9 @@ fn draw_tray_series(
         })
         .collect::<Vec<_>>();
     let dense = catmull_rom_points(&points, 3);
-    for segment in dense.windows(2) {
-        let (x0, y0) = segment[0];
-        let (x1, y1) = segment[1];
-        let start = x0.floor().max(3.0) as i32;
-        let end = x1.ceil().min(28.0) as i32;
-        for x in start..=end {
-            let span = (x1 - x0).abs().max(0.001);
-            let t = ((x as f64 - x0) / span).clamp(0.0, 1.0);
-            let line_y = (y0 + (y1 - y0) * t).clamp(5.0, 26.0);
-            for y in line_y.floor() as i32..=26 {
-                let depth = ((y as f64 - line_y) / (26.0 - line_y).max(1.0)).clamp(0.0, 1.0);
-                let alpha = (fill_color.3 as f64 * (1.0 - depth * 0.68)).round() as u8;
-                canvas.blend_pixel(x, y, (fill_color.0, fill_color.1, fill_color.2, alpha));
-            }
-        }
-    }
-    for segment in dense.windows(2) {
-        canvas.line(
-            (segment[0].0.round() as i32, segment[0].1.round() as i32),
-            (segment[1].0.round() as i32, segment[1].1.round() as i32),
-            line_color,
-        );
-    }
+    canvas.stroke_polyline(&dense, 1.45, line_color);
     if let Some((x, y)) = dense.last() {
-        let x = x.round() as i32;
-        let y = y.round() as i32;
-        canvas.fill_rect(x - 1, y - 1, x + 1, y + 1, line_color);
+        canvas.fill_circle(*x, *y, 1.45, line_color);
     }
 }
 

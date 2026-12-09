@@ -53,7 +53,7 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
         return Some(("ip".into(), ip.to_string()));
     }
     if let Some((host, port)) = parse_ip_port(&lower) {
-        return Some(("ipport".into(), if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }));
+        return Some(("ipport".into(), if host.is_ipv6() { format!("[{host}]:{port}") } else { format!("{host}:{port}") }));
     }
     let valid_domain = lower
         .chars()
@@ -65,16 +65,16 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
     valid_domain.then(|| ("domain".into(), lower))
 }
 
-fn parse_ip_port(value: &str) -> Option<(String, u16)> {
+fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
     if let Some(rest) = value.strip_prefix('[') {
         let (host, port) = rest.split_once("]:")?;
-        return host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip.to_string(), port)));
+        return host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)));
     }
     let (host, port) = value.rsplit_once(':')?;
     if host.contains(':') {
         return None;
     }
-    host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip.to_string(), port)))
+    host.parse::<IpAddr>().ok().and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
 }
 
 pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry]) -> Option<&'a BlacklistEntry> {
@@ -83,10 +83,17 @@ pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry
     for entry in entries.iter().filter(|entry| entry.enabled) {
         let matched = match entry.kind.as_str() {
             "domain" => {
-                let indicator = normalize_domain(&entry.value);
-                !host.is_empty() && (host == indicator || host.ends_with(&format!(".{indicator}")))
+                let indicator = entry.value.trim().trim_end_matches('.').trim_start_matches("*.");
+                !host.is_empty()
+                    && (host == indicator
+                        || (host.len() > indicator.len()
+                            && host.ends_with(indicator)
+                            && host.as_bytes()[host.len() - indicator.len() - 1] == b'.'))
             }
-            "ip" => ip.map(|ip| ip.to_string() == entry.value).unwrap_or(false),
+            "ip" => match (ip, entry.value.parse::<IpAddr>()) {
+                (Some(ip), Ok(indicator_ip)) => ip == indicator_ip,
+                _ => false,
+            },
             "cidr" => {
                 let network = entry.value.parse::<IpNet>().ok();
                 match (network, ip) {
@@ -96,7 +103,7 @@ pub fn blacklist_match_entry<'a>(conn: &Connection, entries: &'a [BlacklistEntry
             }
             "ipport" => {
                 if let Some((indicator_ip, indicator_port)) = parse_ip_port(&entry.value) {
-                    ip.map(|ip| ip.to_string() == indicator_ip).unwrap_or(false) && conn.remote_port == indicator_port
+                    ip == Some(indicator_ip) && conn.remote_port == indicator_port
                 } else {
                     false
                 }
@@ -132,5 +139,39 @@ mod tests {
         assert!(parsed.contains(&("domain".into(), "example.org".into())));
         let urls = parse_indicators("https://sub.example.com/path?q=1\nhttp://192.0.2.8:8080/x\n");
         assert!(urls.contains(&("domain".into(), "sub.example.com".into())));
+    }
+
+    #[test]
+    fn matches_domain_ip_cidr_and_ipport() {
+        let conn = Connection {
+            key: "test".into(),
+            app: "app".into(),
+            exe: "app".into(),
+            pid: 1,
+            proto: "TCP".into(),
+            local_ip: "192.0.2.2".into(),
+            local_port: 10000,
+            remote_ip: "192.0.2.8".into(),
+            remote_port: 8080,
+            remote_host: "sub.example.com".into(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: "http".into(),
+            service_category: "web".into(),
+        };
+        let entry = |kind: &str, value: &str| BlacklistEntry {
+            id: 1,
+            kind: kind.into(),
+            value: value.into(),
+            source: "test".into(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        };
+        assert!(blacklist_match_entry(&conn, &[entry("domain", "example.com")]).is_some());
+        assert!(blacklist_match_entry(&conn, &[entry("ip", "192.0.2.8")]).is_some());
+        assert!(blacklist_match_entry(&conn, &[entry("cidr", "192.0.2.0/24")]).is_some());
+        assert!(blacklist_match_entry(&conn, &[entry("ipport", "192.0.2.8:8080")]).is_some());
+        assert!(blacklist_match_entry(&conn, &[entry("ipport", "192.0.2.8:443")]).is_none());
     }
 }

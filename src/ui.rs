@@ -795,6 +795,8 @@ slint::slint! {
         in-out property <int> sort_index: 0;
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
+        in-out property <int> tray_backend_index: 0;
+        in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
         in-out property <string> chart_max_text: "0 B/s";
         in-out property <string> chart_mid_text: "0 B/s";
@@ -989,6 +991,7 @@ slint::slint! {
         callback column_layout_changed();
         callback interface_select_all();
         callback interface_select_none();
+        callback tray_backend_selected(int);
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
@@ -1424,15 +1427,15 @@ slint::slint! {
                             horizontal-stretch: 1;
                             spacing: 4px;
                             if root.zoom_active: Rectangle {
-                                height: 24px;
-                                border-radius: 5px;
+                                height: 32px;
+                                border-radius: 6px;
                                 background: #4c8dff.transparentize(0.86);
                                 HorizontalLayout {
-                                    padding-left: 9px;
-                                    padding-right: 9px;
-                                    Text { text: root.zoom_text; color: #4c8dff; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    Text { text: root.zoom_text; color: #4c8dff; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "Reset from the chart"; color: Palette.foreground.transparentize(0.35); font-size: 9px; vertical-alignment: center; }
+                                    Text { text: "Reset from the chart"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
                                 }
                             }
                             Rectangle {
@@ -2297,10 +2300,10 @@ slint::slint! {
                                         padding-right: 8px;
                                         spacing: 7px;
                                         HeaderText { text: "Feed / source"; horizontal-stretch: 1; }
-                                        HeaderText { text: "Items"; width: 58px; horizontal-alignment: right; }
-                                        HeaderText { text: "Enabled"; width: 72px; horizontal-alignment: right; }
-                                        HeaderText { text: "Hits"; width: 56px; horizontal-alignment: right; }
-                                        HeaderText { text: "Last hit"; width: 84px; horizontal-alignment: right; }
+                                        HeaderText { text: "Items"; width: 64px; horizontal-alignment: right; }
+                                        HeaderText { text: "Enabled"; width: 84px; horizontal-alignment: right; }
+                                        HeaderText { text: "Hits"; width: 60px; horizontal-alignment: right; }
+                                        HeaderText { text: "Last hit"; width: 92px; horizontal-alignment: right; }
                                     }
                                     Rectangle { height: 1px; background: Palette.foreground.transparentize(0.25); }
                                     if root.security_feed_rows.length > 0: ListView {
@@ -2313,11 +2316,11 @@ slint::slint! {
                                                 padding-left: 8px;
                                                 padding-right: 8px;
                                                 spacing: 7px;
-                                                SelectableText { text: row.source; horizontal-stretch: 1; font-size: 13px; single-line: true; wrap: no-wrap; }
-                                                RowText { text: row.indicators; width: 58px; horizontal-alignment: right; font-size: 13px; }
-                                                RowText { text: row.enabled; width: 72px; horizontal-alignment: right; font-size: 13px; color: Palette.foreground.transparentize(0.16); }
-                                                RowText { text: row.matches; width: 56px; horizontal-alignment: right; font-size: 13px; color: row.matches == "0" ? Palette.foreground.transparentize(0.35) : #f2555a; }
-                                                RowText { text: row.last-used; width: 84px; horizontal-alignment: right; font-size: 12px; color: Palette.foreground.transparentize(0.25); }
+                                                RowText { text: row.source; horizontal-stretch: 1; font-size: 13px; }
+                                                RowText { text: row.indicators; width: 64px; horizontal-alignment: right; font-size: 13px; }
+                                                RowText { text: row.enabled; width: 84px; horizontal-alignment: right; font-size: 13px; color: Palette.foreground.transparentize(0.16); }
+                                                RowText { text: row.matches; width: 60px; horizontal-alignment: right; font-size: 13px; color: row.matches == "0" ? Palette.foreground.transparentize(0.35) : #f2555a; }
+                                                RowText { text: row.last-used; width: 92px; horizontal-alignment: right; font-size: 12px; color: Palette.foreground.transparentize(0.25); }
                                             }
                                         }
                                     }
@@ -2495,6 +2498,32 @@ slint::slint! {
                                                     height: parent.height;
                                                     image-fit: contain;
                                                     image-rendering: smooth;
+                                                }
+                                            }
+
+                                            if root.tray_backend_visible: Panel {
+                                                height: 146px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Tray icon"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Backend"; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        ComboBox {
+                                                            width: 190px;
+                                                            model: ["Auto", "Modern (StatusNotifier)", "Legacy (XEmbed)"];
+                                                            current-index <=> root.tray_backend_index;
+                                                            selected(_) => { root.tray_backend_selected(self.current-index); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: "Auto uses a legacy X11/XEmbed tray when one is available, which gives direct left-click activation on GNOME/Zorin; otherwise it uses the modern StatusNotifier protocol. Changing the backend takes effect after restarting Space Net Monitor.";
+                                                        color: Palette.foreground.transparentize(0.18);
+                                                        font-size: 14px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
                                             }
 
@@ -2724,13 +2753,13 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 212px;
+                                                height: 224px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "Use one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
+                                                        text: "Redistributable starter feeds are bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
                                                         color: Palette.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3065,6 +3094,7 @@ slint::slint! {
         no-frame: true;
         background: Palette.background;
         callback close_requested();
+        callback focus_lost();
         in-out property <image> chart_image;
         in-out property <string> bandwidth_text: "▼ 0 B/s   ▲ 0 B/s";
         in-out property <string> download_rate_text: "0 B/s";
@@ -3077,6 +3107,7 @@ slint::slint! {
         in-out property <[SimpleRow]> top_rows: [];
         in-out property <[EventRow]> event_rows: [];
         in-out property <float> open_progress: 0;
+        forward-focus: esc_scope;
         callback open_main();
         callback quit_app();
 
@@ -3086,21 +3117,19 @@ slint::slint! {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
         }
 
+        public function grab_focus() {
+            esc_scope.focus();
+        }
+
         // Popover opening: the panel content fades in while sliding up slightly,
         // so activating the tray feels like a quick overlay rather than a plain
         // window appearing.
-        content_frame := Rectangle {
-            width: parent.width;
-            height: parent.height;
-            x: 0;
-            y: (1.0 - root.open_progress) * 22px;
-            opacity: 0.25 + root.open_progress * 0.75;
-            background: Palette.background;
-
-        forward-focus: esc_scope;
         esc_scope := FocusScope {
             width: 0px;
             height: 0px;
+            init => {
+                self.focus();
+            }
             key-pressed(event) => {
                 if event.text == Key.Escape {
                     root.close_requested();
@@ -3108,7 +3137,20 @@ slint::slint! {
                 }
                 reject
             }
+            focus-lost(reason) => {
+                if reason == FocusReason.window-activation {
+                    root.focus_lost();
+                }
+            }
         }
+
+        content_frame := Rectangle {
+            width: parent.width;
+            height: parent.height;
+            x: 0;
+            y: (1.0 - root.open_progress) * 22px;
+            opacity: 0.25 + root.open_progress * 0.75;
+            background: Palette.background;
 
         VerticalLayout {
             padding: 10px;
@@ -3308,6 +3350,95 @@ slint::slint! {
                 ToolbarButton { text: "Quit"; clicked => { root.quit_app(); } }
             }
         }
+        }
+    }
+
+
+    component TrayMenuRow inherits Rectangle {
+        in property <string> title;
+        in property <bool> danger: false;
+        callback clicked();
+        height: 36px;
+        border-radius: 8px;
+        background: touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : Palette.accent-background.transparentize(0.84)) : transparent;
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            Text {
+                text: root.title;
+                color: root.danger ? (touch.has-hover ? #ff7b80 : #f2555a) : Palette.foreground;
+                font-size: 13.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    export component TrayMenu inherits Window {
+        title: "Space Net Monitor Tray Menu";
+        preferred-width: 224px;
+        preferred-height: 56px;
+        min-width: 224px;
+        max-width: 224px;
+        min-height: 56px;
+        max-height: 56px;
+        always-on-top: true;
+        no-frame: true;
+        background: transparent;
+        forward-focus: esc_scope;
+        callback close_requested();
+        callback focus_lost();
+        callback quit_app();
+        in-out property <bool> dark_theme: true;
+
+        public function apply_theme() {
+            Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
+        }
+
+        public function grab_focus() {
+            esc_scope.focus();
+        }
+
+        esc_scope := FocusScope {
+            width: 0px;
+            height: 0px;
+            init => { self.focus(); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.close_requested();
+                    return accept;
+                }
+                reject
+            }
+            focus-lost(reason) => {
+                if reason == FocusReason.window-activation {
+                    root.focus_lost();
+                }
+            }
+        }
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 11px;
+            background: Palette.alternate-background;
+            border-width: 1px;
+            border-color: Palette.foreground.transparentize(0.84);
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000066;
+            drop-shadow-offset-y: 4px;
+            VerticalLayout {
+                padding: 8px;
+                TrayMenuRow {
+                    title: "Quit Space Net Monitor";
+                    danger: true;
+                    clicked => { root.quit_app(); }
+                }
+            }
         }
     }
 
