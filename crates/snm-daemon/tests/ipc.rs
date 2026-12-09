@@ -403,6 +403,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         remote_host: Some("192.0.2.0/24".into()),
         remote_port: Some(443),
         protocol: Some("tcp".into()),
+        ..Default::default()
     };
     let response = snm_ipc::request_with_namespace(
         namespace,
@@ -469,6 +470,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         remote_host: Some("example.com".into()),
         remote_port: None,
         protocol: None,
+        ..Default::default()
     };
     invalid_rule.remote_port = Some(443);
     let invalid = snm_ipc::request_with_namespace(

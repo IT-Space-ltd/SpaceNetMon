@@ -413,28 +413,85 @@ impl Default for DaemonConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum RuleAction {
+    #[default]
     Allow,
     Block,
+    Reject,
     Prompt,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum RuleDirection {
+    #[default]
     Outbound,
     Inbound,
     Both,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RulePriority {
+    #[default]
+    Normal,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RuleLifetime {
+    Permanent,
+    Once,
+    UntilAppExits,
+    UntilReboot,
+    Timed { seconds: u64 },
+}
+
+impl Default for RuleLifetime {
+    fn default() -> Self {
+        Self::Permanent
+    }
+}
+
+fn default_rule_group() -> String {
+    "User rules".into()
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FirewallRule {
     pub id: String,
     pub enabled: bool,
     pub action: RuleAction,
     pub direction: RuleDirection,
+    /// Executable path when per-application enforcement is available. Never
+    /// treat a display name alone as a security identity.
     pub program: Option<String>,
+    #[serde(default)]
+    pub program_sha256: Option<String>,
+    /// Any, IP, CIDR, hostname/domain, LAN, localhost, or a catalog-service
+    /// reference. Backends reject forms they cannot enforce yet.
     pub remote_host: Option<String>,
+    /// Legacy single-port form retained for IPC/state compatibility.
     pub remote_port: Option<u16>,
+    #[serde(default)]
+    pub remote_ports: Vec<PortRange>,
     pub protocol: Option<String>,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub interface: Option<String>,
+    #[serde(default)]
+    pub lifetime: RuleLifetime,
+    #[serde(default)]
+    pub priority: RulePriority,
+    #[serde(default = "default_rule_group")]
+    pub group: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub created_unix_ms: u64,
+    #[serde(default)]
+    pub hit_count: u64,
+    #[serde(default)]
+    pub last_hit_unix_ms: u64,
 }

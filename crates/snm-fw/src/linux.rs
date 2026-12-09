@@ -1,6 +1,7 @@
 use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
 use snm_core::{
     FirewallInputPolicy, FirewallRule, InboundService, InboundSource, RuleAction, RuleDirection,
+    RuleLifetime, RulePriority,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -68,6 +69,14 @@ fn destination_clause(rule: &FirewallRule) -> Result<String, String> {
     Ok(format!(" {family} daddr {addr}"))
 }
 
+fn port_range_text(range: snm_core::PortRange) -> String {
+    if range.start == range.end {
+        range.start.to_string()
+    } else {
+        format!("{}-{}", range.start, range.end)
+    }
+}
+
 fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
     let protocol = rule
         .protocol
@@ -78,14 +87,42 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
     let mut out = match protocol.as_str() {
         "any" | "" => String::new(),
         "tcp" | "udp" => format!(" meta l4proto {protocol}"),
+        "icmp" => " ip protocol icmp".into(),
+        "icmpv6" | "icmp6" => " ip6 nexthdr icmpv6".into(),
         other => return Err(format!("unsupported firewall protocol {other:?}")),
     };
+    let mut ports = rule.remote_ports.clone();
     if let Some(port) = rule.remote_port {
-        if matches!(protocol.as_str(), "tcp" | "udp") {
-            let _ = write!(out, " {protocol} dport {port}");
-        } else {
+        if !ports
+            .iter()
+            .any(|range| range.start == port && range.end == port)
+        {
+            ports.push(snm_core::PortRange::single(port));
+        }
+    }
+    if !ports.is_empty() {
+        if !matches!(protocol.as_str(), "tcp" | "udp") {
             return Err("a destination port requires TCP or UDP".into());
         }
+        if ports
+            .iter()
+            .any(|range| range.start == 0 || range.start > range.end)
+        {
+            return Err("invalid firewall rule destination port range".into());
+        }
+        let port_text = if ports.len() == 1 {
+            port_range_text(ports[0])
+        } else {
+            format!(
+                "{{ {} }}",
+                ports
+                    .into_iter()
+                    .map(port_range_text)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let _ = write!(out, " {protocol} dport {port_text}");
     }
     Ok(out)
 }
@@ -106,12 +143,19 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
     if !applies {
         return Ok(None);
     }
-    if rule.program.is_some() {
+    if rule.program.is_some() || rule.program_sha256.is_some() {
         return Err("per-application nftables rules need the cgroup/process backend phase".into());
+    }
+    if rule.user.is_some() {
+        return Err("user-scoped nftables rules need the owner/backend phase".into());
+    }
+    if !matches!(rule.lifetime, RuleLifetime::Permanent) {
+        return Err("temporary rule lifetimes need daemon-side expiry support".into());
     }
     let verdict = match rule.action {
         RuleAction::Allow => "accept",
         RuleAction::Block => "drop",
+        RuleAction::Reject => "reject",
         RuleAction::Prompt => unreachable!(),
     };
     let address_family = if outbound { "daddr" } else { "saddr" };
@@ -119,8 +163,19 @@ fn rule_line(rule: &FirewallRule, chain: &str) -> Result<Option<String>, String>
     if chain == "input" {
         dest = dest.replace(" daddr ", &format!(" {address_family} "));
     }
+    let interface = if let Some(interface) = rule.interface.as_deref() {
+        validate_interface(interface)?;
+        format!(
+            " {}ifname \"{}\"",
+            if outbound { "o" } else { "i" },
+            interface
+        )
+    } else {
+        String::new()
+    };
     Ok(Some(format!(
-        "    {}{} counter {verdict}\n",
+        "    {}{}{} counter {verdict}\n",
+        interface,
         dest,
         protocol_clause(rule)?
     )))
@@ -287,7 +342,16 @@ pub fn render_nftables_script_full(
          \x20   iifname \"lo\" accept\n\
          \x20   meta l4proto ipv6-icmp accept\n"
     );
-    for rule in rules {
+    let ordered_rules = rules
+        .iter()
+        .filter(|rule| rule.priority == RulePriority::High)
+        .chain(
+            rules
+                .iter()
+                .filter(|rule| rule.priority != RulePriority::High),
+        )
+        .collect::<Vec<_>>();
+    for rule in &ordered_rules {
         if let Some(line) = rule_line(rule, "input")? {
             out.push_str(&line);
         }
@@ -303,7 +367,7 @@ pub fn render_nftables_script_full(
     out.push_str(
         "  }\n  chain output {\n    type filter hook output priority filter; policy accept;\n    ct state established,related accept\n    oifname \"lo\" accept\n",
     );
-    for rule in rules {
+    for rule in &ordered_rules {
         if let Some(line) = rule_line(rule, "output")? {
             out.push_str(&line);
         }
@@ -398,6 +462,7 @@ mod tests {
             remote_host: Some("192.0.2.0/24".into()),
             remote_port: Some(443),
             protocol: Some("tcp".into()),
+            ..Default::default()
         };
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
         assert!(
@@ -529,6 +594,7 @@ mod tests {
             remote_host: None,
             remote_port: None,
             protocol: None,
+            ..Default::default()
         };
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
     }
@@ -544,10 +610,62 @@ mod tests {
             remote_host: Some("example.com".into()),
             remote_port: None,
             protocol: None,
+            ..Default::default()
         };
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).is_err());
         rule.remote_host = None;
         rule.program = Some("/usr/bin/test".into());
+        assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
+    }
+    #[test]
+    fn reject_port_sets_interfaces_and_high_priority_are_rendered() {
+        let normal = FirewallRule {
+            id: "normal".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.0/24".into()),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let high = FirewallRule {
+            id: "high".into(),
+            enabled: true,
+            action: RuleAction::Reject,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            remote_ports: vec![
+                snm_core::PortRange::single(443),
+                snm_core::PortRange {
+                    start: 8000,
+                    end: 8010,
+                },
+            ],
+            protocol: Some("tcp".into()),
+            interface: Some("wlp2s0".into()),
+            priority: RulePriority::High,
+            ..Default::default()
+        };
+        let script = render_nftables_script(LINUX_NFT_TABLE, &[normal, high]).unwrap();
+        let high_pos = script
+            .find("oifname \"wlp2s0\" ip daddr 192.0.2.10")
+            .unwrap();
+        let normal_pos = script.find("ip daddr 192.0.2.0/24").unwrap();
+        assert!(high_pos < normal_pos);
+        assert!(script.contains("tcp dport { 443, 8000-8010 } counter reject"));
+    }
+
+    #[test]
+    fn invalid_rule_port_ranges_are_rejected() {
+        let rule = FirewallRule {
+            id: "bad-ports".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_ports: vec![snm_core::PortRange { start: 90, end: 80 }],
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
     }
 }
