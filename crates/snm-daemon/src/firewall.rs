@@ -189,29 +189,44 @@ impl FirewallManager {
     ) -> Result<(), String> {
         Self::validate(&next)?;
         let previous = self.config.clone();
+        let previous_pending = self.pending.clone();
         let was_enabled = previous.enabled;
         next.enabled = was_enabled;
         self.config = next;
+        if was_enabled && Self::requires_safe_apply(&self.config) {
+            let rollback_target = previous_pending
+                .as_ref()
+                .map(|pending| pending.previous.clone())
+                .unwrap_or(previous.clone());
+            self.pending = Some(PendingApply {
+                previous: rollback_target,
+                rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
+            });
+        } else {
+            self.pending = None;
+        }
+
+        // Persist the rollback state before touching the kernel. If the disk
+        // write fails, no restrictive ruleset has been installed yet; if the
+        // daemon crashes after kernel application, restart recovery can still
+        // roll the change back.
+        if let Err(e) = self.persist() {
+            self.config = previous;
+            self.pending = previous_pending;
+            return Err(e);
+        }
         if was_enabled {
             if let Err(e) = self.apply_current() {
-                self.config = previous;
+                self.config = previous.clone();
+                self.pending = previous_pending;
+                if let Err(pe) = self.persist() {
+                    return Err(format!(
+                        "{e}; additionally could not restore persisted firewall configuration: {pe}"
+                    ));
+                }
                 return Err(e);
             }
-            if Self::requires_safe_apply(&self.config) {
-                let rollback_target = self
-                    .pending
-                    .as_ref()
-                    .map(|pending| pending.previous.clone())
-                    .unwrap_or(previous);
-                self.pending = Some(PendingApply {
-                    previous: rollback_target,
-                    rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
-                });
-            } else {
-                self.pending = None;
-            }
         }
-        self.persist()?;
         state::write_config_with_audit(
             &state::read_config().unwrap_or_default(),
             actor,
@@ -254,24 +269,35 @@ impl FirewallManager {
 
     pub fn set_enabled(&mut self, enabled: bool, actor: Actor) -> Result<(), String> {
         let previous = self.config.clone();
+        let previous_pending = self.pending.clone();
         self.config.enabled = enabled;
         if enabled {
-            if let Err(e) = self.apply_current() {
-                self.config = previous;
-                return Err(e);
-            }
             if Self::requires_safe_apply(&self.config) {
-                let rollback_target = self
-                    .pending
+                let rollback_target = previous_pending
                     .as_ref()
                     .map(|pending| pending.previous.clone())
-                    .unwrap_or(previous);
+                    .unwrap_or(previous.clone());
                 self.pending = Some(PendingApply {
                     previous: rollback_target,
                     rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
                 });
             } else {
                 self.pending = None;
+            }
+            if let Err(e) = self.persist() {
+                self.config = previous;
+                self.pending = previous_pending;
+                return Err(e);
+            }
+            if let Err(e) = self.apply_current() {
+                self.config = previous.clone();
+                self.pending = previous_pending;
+                if let Err(pe) = self.persist() {
+                    return Err(format!(
+                        "{e}; additionally could not restore persisted firewall configuration: {pe}"
+                    ));
+                }
+                return Err(e);
             }
         } else {
             if let Err(e) = self.executor.clear() {
@@ -280,8 +306,8 @@ impl FirewallManager {
             }
             self.active = false;
             self.pending = None;
+            self.persist()?;
         }
-        self.persist()?;
         state::write_config_with_audit(
             &state::read_config().unwrap_or_default(),
             actor,
