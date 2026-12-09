@@ -223,6 +223,52 @@ fn firewall_rule_covers(outer: &FirewallRule, inner: &FirewallRule) -> bool {
         && firewall_ports_cover(&firewall_rule_ports(outer), &firewall_rule_ports(inner))
 }
 
+#[cfg(target_os = "linux")]
+fn firewall_coexistence_warnings() -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (program, label) in [
+        ("ufw", "ufw"),
+        ("firewall-cmd", "firewalld"),
+        ("docker", "Docker"),
+    ] {
+        let present = std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if present {
+            warnings.push(format!(
+                "{label} is installed; its rules are separate and remain authoritative"
+            ));
+        }
+    }
+    if let Ok(output) = std::process::Command::new("nft")
+        .arg("list tables")
+        .output()
+        && output.status.success()
+    {
+        let text = String::from_utf8_lossy(&output.stdout);
+        let tables = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.contains("inet spacenetmon"))
+            .take(6)
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if !tables.is_empty() {
+            warnings.push(format!(
+                "other nftables tables are present ({}); they are shown as external context and are never modified. A drop there stays final even when SpaceNetMon allows traffic",
+                tables.join(", ")
+            ));
+        }
+    }
+    warnings
+}
+
+#[cfg(not(target_os = "linux"))]
+fn firewall_coexistence_warnings() -> Vec<String> {
+    Vec::new()
+}
+
 fn ordered_enabled_rules(rules: &[FirewallRule]) -> Vec<&FirewallRule> {
     rules
         .iter()
@@ -936,7 +982,8 @@ impl FirewallManager {
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
             warnings: {
-                let mut warnings = firewall_rule_warnings(&self.config.rules);
+                let mut warnings = firewall_coexistence_warnings();
+                warnings.extend(firewall_rule_warnings(&self.config.rules));
                 #[cfg(target_os = "linux")]
                 if let Some(engine) = &self.prompt_engine {
                     let overflow = engine.overflow_count();

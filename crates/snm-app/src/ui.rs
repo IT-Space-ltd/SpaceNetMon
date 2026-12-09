@@ -442,29 +442,6 @@ slint::slint! {
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
-                Rectangle {
-                    width: 58px;
-                    height: 30px;
-                    y: 8px;
-                    border-radius: 7px;
-                    background: close_touch.has-hover ? #c84d5a : #9f3d4c;
-                    border-width: 1px;
-                    border-color: #e0838d;
-                    close_touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.close_details(); }
-                    }
-                    Text {
-                        text: "Close";
-                        width: parent.width;
-                        height: parent.height;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        color: white;
-                        font-size: 12px;
-                        font-weight: 700;
-                    }
-                }
             }
 
             HorizontalLayout {
@@ -609,6 +586,34 @@ slint::slint! {
                 }
             }
 
+        }
+
+        // Keep the close control outside the flowing header layout. Very long
+        // firewall/help text must never be able to push it outside the clipped
+        // panel width.
+        Rectangle {
+            x: parent.width - 68px;
+            y: 12px;
+            width: 58px;
+            height: 30px;
+            border-radius: 7px;
+            background: close_touch.has-hover ? #c84d5a : #9f3d4c;
+            border-width: 1px;
+            border-color: #e0838d;
+            close_touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.close_details(); }
+            }
+            Text {
+                text: "Close";
+                width: parent.width;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: white;
+                font-size: 12px;
+                font-weight: 700;
+            }
         }
     }
 
