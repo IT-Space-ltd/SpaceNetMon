@@ -941,6 +941,7 @@ slint::slint! {
         in-out property <int> firewall_prompt_overflow_count: 0;
         in-out property <int> firewall_input_policy_index: 0;
         in-out property <int> firewall_mode_index: 0;
+        in-out property <bool> firewall_ask_wizard_open: false;
         in-out property <bool> firewall_pending_confirmation: false;
         in-out property <string> firewall_pending_text: "";
         in-out property <[FirewallServiceRow]> firewall_service_rows: [];
@@ -1119,6 +1120,7 @@ slint::slint! {
         callback firewall_enabled_toggled(bool);
         callback firewall_input_policy_selected(int);
         callback firewall_mode_selected(int);
+        callback firewall_ask_wizard_confirmed();
         callback firewall_prompt_fail_open_toggled(bool);
         callback firewall_prompt_timeout_selected(int);
         callback firewall_service_toggled(string, bool);
@@ -3994,6 +3996,66 @@ slint::slint! {
             toggle_detail_edit => { root.toggle_detail_edit(); }
         }
 
+        if root.firewall_ask_wizard_open: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: #00000088;
+            TouchArea { }
+            Panel {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: 620px;
+                height: 438px;
+                border-color: ItSpaceTheme.accent.transparentize(0.45);
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: "Enable Ask mode?";
+                        color: ItSpaceTheme.foreground;
+                        font-size: 19px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: "Ask mode holds the first packet of a new outbound connection briefly while you decide. A missing answer is never an automatic allow: the connection follows the configured fail-open/fail-closed behavior and timeout.";
+                        color: ItSpaceTheme.foreground.transparentize(0.12);
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Each prompt lets you choose:\n• Allow or Block\n• once, until the application quits, timed, until reboot, or permanent\n• this destination or a broader domain scope\n• this port or any port\n• the firewall rule group for persistent decisions";
+                        color: ItSpaceTheme.foreground.transparentize(0.16);
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "When uncertain, choose Block. You can review and change the resulting rule later in Firewall → Rules. Broad permanent Allow rules should be reserved for programs and destinations you trust.";
+                        color: ItSpaceTheme.warning-text;
+                        font-size: 12.5px;
+                        font-weight: 650;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        height: 34px;
+                        spacing: 9px;
+                        Rectangle { horizontal-stretch: 1; }
+                        ToolbarButton {
+                            text: "Cancel";
+                            clicked => { root.firewall_ask_wizard_open = false; }
+                        }
+                        ToolbarButton {
+                            text: "Enable Ask mode";
+                            prominent: true;
+                            clicked => { root.firewall_ask_wizard_confirmed(); }
+                        }
+                    }
+                }
+            }
+        }
+
         if root.adblock_install_open: Rectangle {
             x: 0px;
             y: 0px;
@@ -4139,7 +4201,7 @@ slint::slint! {
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    height: root.details_open ? 152px : 100px;
+                    height: root.details_open ? 176px : 128px;
                     border-radius: 7px;
                     background: ItSpaceTheme.surface;
                     VerticalLayout {
@@ -4149,8 +4211,8 @@ slint::slint! {
                         Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 11px; overflow: elide; }
                         Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
                         Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
-                        if root.details_open: Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
-                        if root.details_open: Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
+                        Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
+                        Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
                         if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
                     }
                 }
@@ -4197,6 +4259,7 @@ slint::slint! {
                 HorizontalLayout {
                     height: 36px;
                     spacing: 10px;
+                    cross-axis-alignment: center;
                     Text {
                         horizontal-stretch: 1;
                         text: "Timeout: " + root.remaining_text + " · " + root.queue_text + " · Esc denies once";

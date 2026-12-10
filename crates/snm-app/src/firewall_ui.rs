@@ -5,7 +5,7 @@ use crate::ui::{
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub struct FirewallListenSocket {
@@ -13,9 +13,13 @@ pub struct FirewallListenSocket {
     pub endpoint: String,
     pub process: String,
     pub detail: String,
+    pub pid: u32,
+    pub process_name: String,
+    pub process_path: String,
 }
 
 pub enum FirewallUiMessage {
+    AskModeEnabled,
     Status(Result<snm_core::FirewallDaemonStatus, String>),
     ListenSockets(Vec<FirewallListenSocket>),
     Prompts(Vec<snm_core::FirewallPrompt>),
@@ -64,7 +68,48 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     });
 }
 
-fn firewall_service_detail(service: &snm_core::InboundService) -> String {
+fn catalog_port_text(
+    catalog: &crate::catalog::Catalog,
+    port: u16,
+    protocol: &str,
+) -> Option<String> {
+    catalog.lookup_port(port, protocol).map(|found| {
+        if found.display_name.is_empty() {
+            found.name
+        } else {
+            found.display_name
+        }
+    })
+}
+
+fn catalog_service_port_text(
+    catalog: &crate::catalog::Catalog,
+    service: &snm_core::InboundService,
+) -> String {
+    let Some(port) = service.ports.first().map(|range| range.start) else {
+        return String::new();
+    };
+    let protocols: &[&str] = match service.protocol.as_str() {
+        "tcp" => &["tcp"],
+        "udp" => &["udp"],
+        "tcp_udp" => &["tcp", "udp"],
+        _ => &[],
+    };
+    let names = protocols
+        .iter()
+        .filter_map(|protocol| catalog_port_text(catalog, port, protocol))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(" · catalog port: {}", names.join("/"))
+    }
+}
+
+fn firewall_service_detail(
+    service: &snm_core::InboundService,
+    catalog: &crate::catalog::Catalog,
+) -> String {
     let ports = if service.ports.is_empty() {
         service.protocol.clone()
     } else {
@@ -87,21 +132,39 @@ fn firewall_service_detail(service: &snm_core::InboundService) -> String {
         snm_core::InboundSource::Cidr { cidr } => cidr.clone(),
     };
     let interface = service.interface.as_deref().unwrap_or("all interfaces");
-    format!("{ports} · {source} · {interface}")
+    format!(
+        "{ports} · {source} · {interface}{}",
+        catalog_service_port_text(catalog, service)
+    )
 }
 
-fn process_label(pid: u32) -> String {
+fn process_scan_identity(pid: u32) -> (String, String, String) {
     if pid == 0 {
-        return "system/kernel".into();
+        return (
+            "system/kernel".into(),
+            "system/kernel".into(),
+            String::new(),
+        );
     }
     #[cfg(target_os = "linux")]
-    if let Ok(name) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
-        let name = name.trim();
-        if !name.is_empty() {
-            return format!("{name} ({pid})");
-        }
+    {
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|name| name.trim().to_string())
+            .ok()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| format!("pid {pid}"));
+        let path = std::fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())
+            .unwrap_or_default();
+        return (format!("{name} ({pid})"), name, path);
     }
-    format!("pid {pid}")
+    #[cfg(not(target_os = "linux"))]
+    {
+        let name = format!("pid {pid}");
+        (name.clone(), name, String::new())
+    }
 }
 
 fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
@@ -141,11 +204,15 @@ fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
         if !seen.insert(key.clone()) {
             continue;
         }
+        let (process, process_name, process_path) = process_scan_identity(pid);
         rows.push(FirewallListenSocket {
             key,
             endpoint: format!("{ip}:{port}/{proto}"),
-            process: process_label(pid),
+            process,
             detail,
+            pid,
+            process_name,
+            process_path,
         });
     }
     rows.sort_by(|a, b| a.key.cmp(&b.key));
@@ -642,7 +709,11 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
-pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
+pub fn apply_status(
+    app: &AppWindow,
+    status: &snm_core::FirewallDaemonStatus,
+    catalog: &crate::catalog::Catalog,
+) {
     if let Ok(mut cached) = LAST_FIREWALL_STATUS.lock() {
         *cached = Some(status.clone());
     }
@@ -770,7 +841,7 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
         .map(|service| FirewallServiceRow {
             id: service.id.clone().into(),
             name: service.name.clone().into(),
-            detail: firewall_service_detail(service).into(),
+            detail: firewall_service_detail(service, catalog).into(),
             enabled: service.enabled,
             is_custom: service.id.starts_with("custom-"),
         })
@@ -778,7 +849,56 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     app.set_firewall_service_rows(ModelRc::new(VecModel::from(rows)));
 }
 
-pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>) {
+pub const ASK_MODE_WIZARD_KEY: &str = "firewall_ask_mode_wizard_seen";
+
+fn firewall_mode_index(mode: &str) -> i32 {
+    match mode {
+        "silent_deny" => 1,
+        "ask" => 2,
+        _ => 0,
+    }
+}
+
+fn cached_firewall_mode_index() -> i32 {
+    LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| {
+            cached
+                .as_ref()
+                .map(|status| firewall_mode_index(&status.mode))
+        })
+        .unwrap_or(0)
+}
+
+fn request_firewall_mode_update(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    mode: &'static str,
+) {
+    std::thread::spawn(move || match firewall_client::set_mode(mode) {
+        Ok(status) => {
+            if mode == "ask" {
+                let _ = tx.send(FirewallUiMessage::AskModeEnabled);
+            }
+            let _ = tx.send(FirewallUiMessage::Notice(
+                "Firewall outbound mode updated; confirm safe apply if prompted".into(),
+            ));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+        }
+        Err(e) => {
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Could not update firewall outbound mode: {e}"
+            )));
+            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+        }
+    });
+}
+
+pub fn wire(
+    app: &AppWindow,
+    firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    db: Arc<crate::db::Db>,
+) {
     set_firewall_interface_choices(app, "");
     app.on_firewall_refresh({
         let tx = firewall_tx.clone();
@@ -872,27 +992,33 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
 
     app.on_firewall_mode_selected({
         let tx = firewall_tx.clone();
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
         move |index| {
             let mode = match index {
                 1 => "silent_deny",
                 2 => "ask",
                 _ => "silent_allow",
             };
-            let tx = tx.clone();
-            std::thread::spawn(move || match firewall_client::set_mode(mode) {
-                Ok(status) => {
-                    let _ = tx.send(FirewallUiMessage::Notice(
-                        "Firewall outbound mode updated; confirm safe apply if prompted".into(),
-                    ));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
-                }
-                Err(e) => {
-                    let _ = tx.send(FirewallUiMessage::Notice(format!(
-                        "Could not update firewall outbound mode: {e}"
-                    )));
-                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
-                }
-            });
+            if mode == "ask" && db.get_setting(ASK_MODE_WIZARD_KEY, "0") != "1" {
+                let Some(app) = weak.upgrade() else { return };
+                app.set_firewall_mode_index(cached_firewall_mode_index());
+                app.set_firewall_ask_wizard_open(true);
+                app.set_status_text("Review Ask mode before enabling it".into());
+                return;
+            }
+            request_firewall_mode_update(tx.clone(), mode);
+        }
+    });
+
+    app.on_firewall_ask_wizard_confirmed({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_firewall_ask_wizard_open(false);
+            }
+            request_firewall_mode_update(tx.clone(), "ask");
         }
     });
 

@@ -69,6 +69,7 @@ component FirewallActionButton inherits Rectangle {
     callback clicked();
     width: max(52px, button_text.preferred-width + 18px);
     height: 26px;
+    cross-axis-self-alignment: center;
     border-radius: 7px;
     border-width: 1px;
     border-color: root.enabled ? (touch.has-hover ? ItSpaceTheme.accent : ItSpaceTheme.secondary.transparentize(0.42)) : ItSpaceTheme.foreground.transparentize(0.86);
@@ -467,6 +468,7 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 10px;
+                            cross-axis-alignment: center;
                             Text { width: 190px; text: row.endpoint; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                             Text { width: 150px; text: row.process; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; overflow: elide; }
                             Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }

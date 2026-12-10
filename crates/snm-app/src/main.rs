@@ -1478,6 +1478,8 @@ struct AppState {
     app_order: Vec<String>,
     cloud_apps: HashMap<String, Vec<String>>,
     domain_catalog_cache: HashMap<String, Option<CatalogMatch>>,
+    process_catalog_cache: RefCell<HashMap<String, Option<CatalogMatch>>>,
+    port_catalog_cache: RefCell<HashMap<String, Option<CatalogMatch>>>,
     identity_cache: RefCell<HashMap<String, crate::identify::ItemIdentity>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
@@ -1537,6 +1539,8 @@ impl AppState {
             app_order: Vec::new(),
             cloud_apps: HashMap::new(),
             domain_catalog_cache: HashMap::new(),
+            process_catalog_cache: RefCell::new(HashMap::new()),
+            port_catalog_cache: RefCell::new(HashMap::new()),
             identity_cache: RefCell::new(HashMap::new()),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
@@ -1898,6 +1902,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let firewall_prompt_window = Rc::new(FirewallPromptWindow::new()?);
     let active_firewall_prompt = Rc::new(RefCell::new(Option::<String>::None));
     let decided_firewall_prompts = Rc::new(RefCell::new(HashSet::<String>::new()));
+    let attention_reviewed_firewall_prompts = Rc::new(RefCell::new(HashSet::<String>::new()));
     firewall_prompt_window.set_group_model(ModelRc::new(VecModel::from(
         snm_core::builtin_firewall_rule_groups()
             .iter()
@@ -3142,6 +3147,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let mut state = state.borrow_mut();
                     state.catalog = crate::catalog::Catalog::load();
                     state.domain_catalog_cache.clear();
+                    state.process_catalog_cache.borrow_mut().clear();
+                    state.port_catalog_cache.borrow_mut().clear();
                     format!(
                         "Imported verified offline catalog to {}",
                         destination.display()
@@ -3646,7 +3653,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    firewall_ui::wire(&app, firewall_tx.clone());
+    firewall_ui::wire(&app, firewall_tx.clone(), Arc::clone(&db));
 
     app.on_adblock_install_confirmed({
         let tx = adblock_tx.clone();
@@ -4397,6 +4404,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let firewall_prompt_weak = firewall_prompt_window.as_weak();
         let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
+        let attention_reviewed_firewall_prompts =
+            Rc::clone(&attention_reviewed_firewall_prompts);
         move || {
             let Some(app) = weak.upgrade() else { return };
             maybe_schedule_blacklist_updates(&db, &security_tx);
@@ -4441,9 +4450,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             for message in firewall_messages {
                 match message {
-                    FirewallUiMessage::Status(Ok(status)) => {
+                    FirewallUiMessage::AskModeEnabled => {
+                        db.set_setting(firewall_ui::ASK_MODE_WIZARD_KEY, "1");
+                    }
+                    FirewallUiMessage::Status(Ok(mut status)) => {
                         let previous_overflow = app.get_firewall_prompt_overflow_count() as usize;
-                        firewall_ui::apply_status(&app, &status);
+                        {
+                            let state = state.borrow();
+                            for rule in &mut status.rules {
+                                let annotation = firewall_rule_user_annotation(&state, rule);
+                                if !annotation.is_empty() && !rule.note.contains(&annotation) {
+                                    if rule.note.is_empty() {
+                                        rule.note = annotation;
+                                    } else {
+                                        rule.note = format!("{} · {}", rule.note, annotation);
+                                    }
+                                }
+                            }
+                            firewall_ui::apply_status(&app, &status, &state.catalog);
+                        }
                         if status.prompt_overflow_count > previous_overflow {
                             db.log_event(
                                 "firewall",
@@ -4454,7 +4479,45 @@ fn main() -> Result<(), Box<dyn Error>> {
                             );
                         }
                     }
-                    FirewallUiMessage::ListenSockets(sockets) => {
+                    FirewallUiMessage::ListenSockets(mut sockets) => {
+                        {
+                            let state = state.borrow();
+                            for socket in &mut sockets {
+                                let Some((protocol, port_text)) = socket.key.split_once(':') else {
+                                    continue;
+                                };
+                                let Ok(port) = port_text.parse::<u16>() else {
+                                    continue;
+                                };
+                                let mut catalog_parts = Vec::new();
+                                if let Some(port_match) =
+                                    lookup_port_catalog_match(&state, port, protocol)
+                                {
+                                    catalog_parts.push(format!(
+                                        "port {}",
+                                        catalog_match_display_name(&port_match, protocol)
+                                    ));
+                                }
+                                if let Some(process_match) = lookup_process_catalog_match(
+                                    &state,
+                                    socket.pid,
+                                    &socket.process_name,
+                                    &socket.process_path,
+                                ) {
+                                    catalog_parts.push(format!(
+                                        "owner {}",
+                                        catalog_match_display_name(
+                                            &process_match,
+                                            &socket.process_name
+                                        )
+                                    ));
+                                }
+                                if !catalog_parts.is_empty() {
+                                    socket.detail =
+                                        format!("{} · catalog: {}", socket.detail, catalog_parts.join(" · "));
+                                }
+                            }
+                        }
                         firewall_ui::apply_listen_rows(&app, &sockets);
                     }
                     FirewallUiMessage::Prompts(prompts) => {
@@ -4468,14 +4531,45 @@ fn main() -> Result<(), Box<dyn Error>> {
                         decided_firewall_prompts
                             .borrow_mut()
                             .retain(|id| live_ids.contains(id));
+                        let tray_panel_open = tray::TRAY_PANEL_OPEN.load(Ordering::Relaxed);
+                        if tray_panel_open && !prompts.is_empty() {
+                            let mut reviewed = attention_reviewed_firewall_prompts.borrow_mut();
+                            reviewed.retain(|id| live_ids.contains(id));
+                            reviewed.extend(prompts.iter().map(|prompt| prompt.id.clone()));
+                        } else {
+                            attention_reviewed_firewall_prompts
+                                .borrow_mut()
+                                .retain(|id| live_ids.contains(id));
+                        }
+                        let explicit_review = {
+                            let reviewed = attention_reviewed_firewall_prompts.borrow();
+                            prompts
+                                .iter()
+                                .any(|prompt| reviewed.contains(&prompt.id))
+                        };
                         let suppression = attention::current();
-                        let prompt_suppressed = suppression.suppressed();
-                        tray.set_attention(prompt_suppressed && !prompts.is_empty());
+                        let environment_suppressed = suppression.suppressed();
+                        let prompt_suppressed =
+                            firewall_prompt_suppressed(environment_suppressed, explicit_review);
+                        tray.set_attention(environment_suppressed && !prompts.is_empty());
                         if prompt_suppressed && !prompts.is_empty() {
+                            let app_label = prompts.first().map_or_else(
+                                || "An application".to_string(),
+                                |prompt| {
+                                    let state = state.borrow();
+                                    catalog_process_display_label(
+                                        &state,
+                                        prompt.pid.unwrap_or_default(),
+                                        &prompt.process_name,
+                                        prompt.process_path.as_deref().unwrap_or_default(),
+                                    )
+                                },
+                            );
                             let message = format!(
-                                "{} connection(s) waiting for a firewall decision ({})",
+                                "{} connection(s) waiting for a firewall decision ({}; latest: {})",
                                 prompts.len(),
-                                suppression.reason()
+                                suppression.reason(),
+                                app_label
                             );
                             if notifier.notify(
                                 "firewall-connection-waiting",
@@ -4548,21 +4642,27 @@ fn main() -> Result<(), Box<dyn Error>> {
                             );
                             {
                                 let state = state.borrow();
-                                let process_match = prompt
-                                    .process_path
-                                    .as_deref()
-                                    .and_then(|path| state.catalog.lookup_exe_path(path))
-                                    .or_else(|| {
-                                        state.catalog.lookup_process(
-                                            &prompt.process_name,
-                                            prompt
-                                                .process_path
-                                                .as_deref()
-                                                .unwrap_or(&prompt.process_name),
-                                        )
-                                    });
+                                let process_match = lookup_process_catalog_match(
+                                    &state,
+                                    prompt.pid.unwrap_or_default(),
+                                    &prompt.process_name,
+                                    prompt.process_path.as_deref().unwrap_or_default(),
+                                );
+                                let process_key = cached_identity(
+                                    &state,
+                                    prompt.pid.unwrap_or_default(),
+                                    &prompt.process_name,
+                                    prompt.process_path.as_deref().unwrap_or_default(),
+                                )
+                                .strongest_key();
+                                let process_note = state.userdb.note(&process_key);
                                 window.set_app_catalog_text(
-                                    catalog_prompt_line("Application", process_match).into(),
+                                    catalog_prompt_line_with_note(
+                                        "Application",
+                                        process_match,
+                                        &process_note,
+                                    )
+                                    .into(),
                                 );
                                 let domain_match =
                                     if prompt.destination.parse::<std::net::IpAddr>().is_err() {
@@ -4571,15 +4671,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         None
                                     };
                                 let port_match = prompt.destination_port.and_then(|port| {
-                                    state.catalog.lookup_port(port, &prompt.protocol)
+                                    lookup_port_catalog_match(&state, port, &prompt.protocol)
                                 });
-                                let destination_text = if domain_match.is_some() {
+                                let mut destination_text = if domain_match.is_some() {
                                     catalog_prompt_line("Destination", domain_match)
                                 } else if port_match.is_some() {
                                     catalog_prompt_line("Service", port_match)
                                 } else {
                                     "Destination: no offline catalog match".to_string()
                                 };
+                                if prompt.destination.parse::<std::net::IpAddr>().is_err() {
+                                    let domain_key = format!(
+                                        "domain:{}",
+                                        crate::identify::normalize_domain(&prompt.destination)
+                                    );
+                                    let domain_note = state.userdb.note(&domain_key);
+                                    if !domain_note.trim().is_empty() {
+                                        destination_text = append_catalog_prompt_note(
+                                            destination_text,
+                                            &domain_note,
+                                        );
+                                    }
+                                }
                                 window.set_destination_catalog_text(destination_text.into());
                                 let geo = state.geo.lookup(&prompt.destination);
                                 let geo_text =
@@ -4929,6 +5042,10 @@ fn instant_to_unix(instant: std::time::Instant) -> i64 {
     } else {
         now.saturating_add(instant.duration_since(now_instant).as_secs() as i64)
     }
+}
+
+fn firewall_prompt_suppressed(environment_suppressed: bool, explicit_review: bool) -> bool {
+    environment_suppressed && !explicit_review
 }
 
 fn csv_escape(value: &str) -> String {
@@ -6079,6 +6196,7 @@ fn detect_events(
                 state.connection_log.pop_back();
             }
         }
+        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
         let mut hits = Vec::new();
         let mut favorite_hit = false;
         let mut malware_hit = false;
@@ -6115,7 +6233,7 @@ fn detect_events(
         if !hits.is_empty() {
             let text = format!(
                 "{} -> {}:{} — {}",
-                conn.app,
+                app_label,
                 conn.remote_host,
                 conn.remote_port,
                 hits.join("; ")
@@ -6377,6 +6495,145 @@ fn create_firewall_rule_from_connection(
     });
 }
 
+fn truncate_user_text(text: &str, max_chars: usize) -> String {
+    let flattened = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flattened.chars().count() <= max_chars {
+        return flattened;
+    }
+    let mut output = flattened
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect::<String>();
+    output.push('…');
+    output
+}
+
+fn firewall_rule_user_annotation(state: &AppState, rule: &snm_core::FirewallRule) -> String {
+    let mut parts = Vec::new();
+    if let Some(program) = rule
+        .program
+        .as_deref()
+        .filter(|program| !program.is_empty())
+    {
+        let process_name = std::path::Path::new(program)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or(program);
+        if let Some(found) = lookup_process_catalog_match(state, 0, process_name, program) {
+            parts.push(format!(
+                "application {}",
+                catalog_match_display_name(&found, process_name)
+            ));
+        }
+        let identity = cached_identity(state, 0, process_name, program);
+        let note = state.userdb.note(&identity.strongest_key());
+        if !note.trim().is_empty() {
+            parts.push(format!(
+                "application note: {}",
+                truncate_user_text(&note, 80)
+            ));
+        }
+    }
+    if let Some(host) = rule.remote_host.as_deref().map(str::trim)
+        && !host.is_empty()
+        && !host.eq_ignore_ascii_case("any")
+        && host.parse::<std::net::IpAddr>().is_err()
+        && !host.contains('/')
+    {
+        let domain = crate::identify::normalize_domain(host);
+        let key = format!("domain:{domain}");
+        let overrides = state.userdb.overrides(&key);
+        let entry = state.userdb.lookup_identifier("domain", &domain);
+        let label = overrides
+            .get("display_name")
+            .cloned()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                entry.as_ref().and_then(|entry| {
+                    let value = if entry.display_name.is_empty() {
+                        entry.name.clone()
+                    } else {
+                        entry.display_name.clone()
+                    };
+                    (!value.trim().is_empty()).then_some(value)
+                })
+            });
+        if let Some(label) = label {
+            parts.push(format!("destination {label}"));
+        }
+        let description = overrides
+            .get("description")
+            .or_else(|| overrides.get("summary"))
+            .cloned()
+            .or_else(|| {
+                entry.as_ref().map(|entry| {
+                    if entry.description.is_empty() {
+                        entry.summary.clone()
+                    } else {
+                        entry.description.clone()
+                    }
+                })
+            })
+            .filter(|value| !value.trim().is_empty());
+        if let Some(description) = description {
+            parts.push(format!(
+                "destination note: {}",
+                truncate_user_text(&description, 90)
+            ));
+        }
+        let note = state.userdb.note(&key);
+        if !note.trim().is_empty() {
+            parts.push(format!("your note: {}", truncate_user_text(&note, 80)));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("user catalog: {}", parts.join(" · "))
+    }
+}
+
+fn catalog_match_display_name(found: &CatalogMatch, fallback: &str) -> String {
+    let display = if found.display_name.is_empty() {
+        found.name.as_str()
+    } else {
+        found.display_name.as_str()
+    };
+    if display.trim().is_empty() {
+        fallback.to_string()
+    } else {
+        display.to_string()
+    }
+}
+
+fn catalog_process_display_label(state: &AppState, pid: u32, app_name: &str, exe: &str) -> String {
+    lookup_process_catalog_match(state, pid, app_name, exe)
+        .as_ref()
+        .map(|found| catalog_match_display_name(found, app_name))
+        .unwrap_or_else(|| app_name.to_string())
+}
+
+fn catalog_app_display_label(state: &AppState, app_name: &str) -> String {
+    let Some(conn) = state.rows.values().find(|conn| conn.app == app_name) else {
+        return app_name.to_string();
+    };
+    catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe)
+}
+
+fn catalog_prompt_confidence(label: &str, found: &CatalogMatch) -> String {
+    if label == "Application" {
+        if found.confidence == "probable" {
+            "confidence: name only; another program can imitate this name".into()
+        } else {
+            "confidence: verified identity".into()
+        }
+    } else if label == "Destination" {
+        "confidence: offline domain match; not a safety verdict".into()
+    } else {
+        "confidence: port/protocol match".into()
+    }
+}
+
 fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
     let Some(found) = found else {
         return format!("{label}: no offline catalog match");
@@ -6396,17 +6653,43 @@ fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
     } else {
         found.recommendation.clone()
     };
-    format!(
-        "{label}: {} — {} · {} · {}",
-        if found.display_name.is_empty() {
-            found.name
-        } else {
-            found.display_name
-        },
-        summary,
-        publisher,
-        recommendation
-    )
+    let confidence = catalog_prompt_confidence(label, &found);
+    let display = if found.display_name.is_empty() {
+        found.name.clone()
+    } else {
+        found.display_name.clone()
+    };
+    if label == "Destination" {
+        let shared_infrastructure = found.category.to_lowercase();
+        let infrastructure =
+            if shared_infrastructure.contains("cloud") || shared_infrastructure.contains("cdn") {
+                " · shared cloud/CDN infrastructure can host unrelated content"
+            } else {
+                ""
+            };
+        format!(
+            "{label}: associated with {} — {} · {} · {} · {}{}",
+            display, summary, publisher, recommendation, confidence, infrastructure
+        )
+    } else {
+        format!(
+            "{label}: {} — {} · {} · {} · {}",
+            display, summary, publisher, recommendation, confidence
+        )
+    }
+}
+
+fn append_catalog_prompt_note(base: String, note: &str) -> String {
+    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    if note.is_empty() {
+        base
+    } else {
+        format!("{base} · your note: {note}")
+    }
+}
+
+fn catalog_prompt_line_with_note(label: &str, found: Option<CatalogMatch>, note: &str) -> String {
+    append_catalog_prompt_note(catalog_prompt_line(label, found), note)
 }
 
 fn epoch_millis() -> u64 {
@@ -7148,7 +7431,15 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         })
         .collect::<Vec<_>>();
 
-    let panel_top_rows = top_app_rows.iter().take(4).cloned().collect::<Vec<_>>();
+    let panel_top_rows = top_app_rows
+        .iter()
+        .take(4)
+        .map(|row| {
+            let mut row = row.clone();
+            row.name = catalog_app_display_label(state, row.key.as_str()).into();
+            row
+        })
+        .collect::<Vec<_>>();
     set_model(
         app,
         "top_app_rows",
@@ -8335,6 +8626,81 @@ fn cached_identity(
     identity
 }
 
+fn lookup_process_catalog_match(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> Option<CatalogMatch> {
+    let identity = cached_identity(state, pid, app_name, exe);
+    if let Some((entry, confidence)) = find_user_match_with_confidence(state, &identity) {
+        let mut found = user_entry_as_match(&entry);
+        found.confidence = confidence.into();
+        return Some(found);
+    }
+    let key = identity.strongest_key();
+    let cached = state.process_catalog_cache.borrow().get(&key).cloned();
+    let found = if let Some(cached) = cached {
+        cached
+    } else {
+        let mut found = None;
+        for (kind, value) in &identity.service_identifiers {
+            found = state.catalog.lookup_service_identifier(kind, value);
+            if found.is_some() {
+                break;
+            }
+        }
+        if found.is_none() && !identity.signing_identity.is_empty() {
+            found = state
+                .catalog
+                .lookup_service_identifier("bundle_id", &identity.signing_identity);
+        }
+        if found.is_none() && !identity.exe_path.is_empty() {
+            found = state.catalog.lookup_exe_path(&identity.exe_path);
+        }
+        if found.is_none() {
+            found = state.catalog.lookup_process(app_name, exe);
+        }
+        let mut cache = state.process_catalog_cache.borrow_mut();
+        if cache.len() >= 2048 {
+            cache.clear();
+        }
+        cache.insert(key.clone(), found.clone());
+        drop(cache);
+        found
+    };
+    let mut found = found?;
+    let overrides = state.userdb.overrides(&key);
+    if let Some(value) = overrides.get("display_name") {
+        found.display_name = value.clone();
+    }
+    if let Some(value) = overrides.get("summary") {
+        found.summary = value.clone();
+    }
+    if let Some(value) = overrides.get("description") {
+        found.description = value.clone();
+    }
+    if let Some(value) = overrides.get("category") {
+        found.category = value.clone();
+    }
+    Some(found)
+}
+
+fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
+    let key = format!("{port}/{}", protocol.to_lowercase());
+    if let Some(cached) = state.port_catalog_cache.borrow().get(&key) {
+        return cached.clone();
+    }
+    let found = state.catalog.lookup_port(port, protocol);
+    let mut cache = state.port_catalog_cache.borrow_mut();
+    if cache.len() >= 1024 {
+        cache.clear();
+    }
+    cache.insert(key, found.clone());
+    drop(cache);
+    found
+}
+
 fn observed_hosts_for_conn(state: &AppState, selected: &Connection) -> Vec<String> {
     let mut hosts = state
         .rows
@@ -8578,13 +8944,13 @@ fn catalog_detail_rows(
     presentation
 }
 
-fn find_user_match(
+fn find_user_match_with_confidence(
     state: &AppState,
     identity: &crate::identify::ItemIdentity,
-) -> Option<crate::userdb::UserEntry> {
+) -> Option<(crate::userdb::UserEntry, &'static str)> {
     for (kind, value) in &identity.service_identifiers {
         if let Some(entry) = state.userdb.lookup_identifier(kind, value) {
-            return Some(entry);
+            return Some((entry, "exact"));
         }
     }
     if !identity.exe_path.is_empty()
@@ -8592,7 +8958,7 @@ fn find_user_match(
             .userdb
             .lookup_identifier("exe_path", &identity.exe_path)
     {
-        return Some(entry);
+        return Some((entry, "exact"));
     }
     for value in [
         identity.exe_name.clone(),
@@ -8602,10 +8968,17 @@ fn find_user_match(
         if !value.is_empty()
             && let Some(entry) = state.userdb.lookup_identifier("exe_name", &value)
         {
-            return Some(entry);
+            return Some((entry, "probable"));
         }
     }
     None
+}
+
+fn find_user_match(
+    state: &AppState,
+    identity: &crate::identify::ItemIdentity,
+) -> Option<crate::userdb::UserEntry> {
+    find_user_match_with_confidence(state, identity).map(|(entry, _)| entry)
 }
 
 fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
@@ -9805,5 +10178,76 @@ mod tests {
             );
         }
         assert_eq!(bundled_count, 1);
+    }
+    fn prompt_catalog_match(confidence: &str, category: &str) -> CatalogMatch {
+        CatalogMatch {
+            kind: "process".into(),
+            platform: "linux".into(),
+            name: "example-entry".into(),
+            display_name: "Example Service".into(),
+            summary: "example summary".into(),
+            description: String::new(),
+            publisher: "Example publisher".into(),
+            category: category.into(),
+            homepage_url: String::new(),
+            os_versions: String::new(),
+            default_startup: String::new(),
+            recommendation: "review before allowing".into(),
+            source_id: "SRC-TEST".into(),
+            source_label: "Test source".into(),
+            source_url: String::new(),
+            attribution: String::new(),
+            licence: "CC0".into(),
+            confidence: confidence.into(),
+            alternative_descriptions: 0,
+            alternative_text: String::new(),
+        }
+    }
+
+    #[test]
+    fn prompt_catalog_line_shows_name_only_confidence_warning() {
+        let text = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("probable", "application")),
+        );
+        assert!(text.contains("confidence: name only"));
+        assert!(text.contains("can imitate"));
+    }
+
+    #[test]
+    fn prompt_catalog_domain_line_is_associative_and_warns_about_shared_clouds() {
+        let text = catalog_prompt_line(
+            "Destination",
+            Some(prompt_catalog_match("exact", "cloud service")),
+        );
+        assert!(text.contains("associated with Example Service"));
+        assert!(text.contains("not a safety verdict"));
+        assert!(text.contains("shared cloud/CDN infrastructure"));
+    }
+    #[test]
+    fn explicit_attention_review_overrides_environment_prompt_suppression() {
+        assert!(firewall_prompt_suppressed(true, false));
+        assert!(!firewall_prompt_suppressed(true, true));
+        assert!(!firewall_prompt_suppressed(false, false));
+    }
+    #[test]
+    fn prompt_note_is_flattened_and_appended() {
+        let text = catalog_prompt_line_with_note("Application", None, "mine\ntrusted tool");
+        assert!(text.contains("your note: mine trusted tool"));
+    }
+    #[test]
+    fn catalog_match_prompt_keeps_match_text_when_note_is_appended() {
+        let base = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("exact", "application")),
+        );
+        let text = append_catalog_prompt_note(base, "approved for updates");
+        assert!(text.contains("Application: Example Service"));
+        assert!(text.contains("your note: approved for updates"));
+    }
+    #[test]
+    fn user_rule_text_is_flattened_and_bounded() {
+        let text = truncate_user_text("alpha\n beta gamma", 12);
+        assert_eq!(text, "alpha beta …");
     }
 }
