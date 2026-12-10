@@ -978,6 +978,150 @@ fn local_day_start_unix_ms() -> u64 {
         .unwrap_or_else(|| epoch_millis().saturating_sub(24 * 60 * 60 * 1000))
 }
 
+fn sync_tray_menu_state(menu: &TrayMenu) {
+    let adblock = LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|status| status.clone());
+    let firewall = firewall_ui::last_firewall_status();
+    let pending = LAST_FIREWALL_PROMPT_COUNT.load(Ordering::Relaxed);
+    let now = epoch_millis();
+
+    let adblock_active = adblock
+        .as_ref()
+        .is_some_and(|status| status.enabled && status.resolver_running);
+    let firewall_active = firewall
+        .as_ref()
+        .is_some_and(|status| status.enabled && status.active);
+    menu.set_protection_title(
+        if adblock_active && firewall_active {
+            "Space Net Monitor — Protected"
+        } else if adblock_active || firewall_active {
+            "Space Net Monitor — Partial protection"
+        } else {
+            "Space Net Monitor — Protection off"
+        }
+        .into(),
+    );
+
+    let adblock_paused = adblock.as_ref().is_some_and(|status| {
+        status.paused_until_unix_ms != 0 && status.paused_until_unix_ms > now
+    });
+    menu.set_adblock_state(
+        if adblock_active {
+            "Adblock: On"
+        } else {
+            "Adblock: Off"
+        }
+        .into(),
+    );
+    menu.set_adblock_detail(
+        adblock
+            .as_ref()
+            .map_or_else(
+                || "daemon unavailable".to_string(),
+                |status| {
+                    if adblock_paused {
+                        "paused".to_string()
+                    } else {
+                        format!("{} blocked today", status.stats.blocked_total)
+                    }
+                },
+            )
+            .into(),
+    );
+    menu.set_pause_title(
+        if adblock_paused {
+            "Resume Adblock"
+        } else {
+            "Pause Adblock"
+        }
+        .into(),
+    );
+
+    menu.set_firewall_state(
+        if firewall_active {
+            "Firewall: On"
+        } else {
+            "Firewall: Off"
+        }
+        .into(),
+    );
+    menu.set_firewall_detail(
+        firewall
+            .as_ref()
+            .map_or_else(
+                || "daemon unavailable".to_string(),
+                |status| format!("{} rules", status.rule_count),
+            )
+            .into(),
+    );
+    let mode = firewall
+        .as_ref()
+        .map_or("ask", |status| status.mode.as_str());
+    menu.set_firewall_mode_detail(
+        match mode {
+            "silent_allow" => "Silent allow",
+            "silent_deny" => "Silent deny",
+            _ => "Ask",
+        }
+        .into(),
+    );
+    menu.set_input_policy_detail(
+        match firewall
+            .as_ref()
+            .map_or("allow", |status| status.input_policy.as_str())
+        {
+            "drop" => "Block",
+            "reject" => "Reject",
+            _ => "Allow all",
+        }
+        .into(),
+    );
+    menu.set_pending_detail(if pending == 0 {
+        "0".into()
+    } else {
+        pending.to_string().into()
+    });
+
+    let encrypted_enabled = adblock
+        .as_ref()
+        .is_some_and(|status| status.encrypted_dns.enabled);
+    menu.set_encrypted_dns_state(
+        if encrypted_enabled {
+            "Encrypted DNS: On"
+        } else {
+            "Encrypted DNS: Off"
+        }
+        .into(),
+    );
+    menu.set_encrypted_dns_detail(
+        adblock
+            .as_ref()
+            .map_or_else(
+                || "daemon unavailable".to_string(),
+                |status| {
+                    if status.encrypted_dns.enabled {
+                        let server = status.encrypted_dns_status.last_server.trim();
+                        if server.is_empty() {
+                            "configured".to_string()
+                        } else {
+                            server.to_string()
+                        }
+                    } else {
+                        "plain upstream".to_string()
+                    }
+                },
+            )
+            .into(),
+    );
+}
+
+fn open_main_window_at_tab(app: &AppWindow, tab: i32) {
+    app.set_current_tab(tab);
+    let _ = app.show();
+}
+
 fn apply_tray_panel_protection(panel: &TrayPanel) {
     let adblock = LAST_ADBLOCK_STATUS
         .lock()
@@ -2219,6 +2363,222 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             hide_tray_menu(&menu);
             if let Some(app) = app_weak.upgrade() {
+                persist_window_geometry(&app, &db);
+            }
+            let _ = slint::quit_event_loop();
+        }
+    });
+
+    tray_menu.on_open_main({
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = weak.upgrade() {
+                let _ = app.show();
+            }
+        }
+    });
+    tray_menu.on_open_adblock_tab({
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = weak.upgrade() {
+                open_main_window_at_tab(&app, 6);
+            }
+        }
+    });
+    tray_menu.on_open_firewall_tab({
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = weak.upgrade() {
+                open_main_window_at_tab(&app, 7);
+            }
+        }
+    });
+    tray_menu.on_review_pending({
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = weak.upgrade() {
+                open_main_window_at_tab(&app, 7);
+            }
+        }
+    });
+    tray_menu.on_toggle_adblock({
+        let tx = adblock_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let enabled = LAST_ADBLOCK_STATUS
+                .lock()
+                .ok()
+                .and_then(|status| status.clone())
+                .is_some_and(|status| status.enabled);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_enabled(!enabled) {
+                    Ok(()) => format!(
+                        "Adblock resolver {}",
+                        if !enabled { "enabled" } else { "disabled" }
+                    ),
+                    Err(e) => format!("Could not change adblock state: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+    tray_menu.on_pause_adblock({
+        let tx = adblock_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let now = epoch_millis();
+            let paused = LAST_ADBLOCK_STATUS
+                .lock()
+                .ok()
+                .and_then(|status| status.clone())
+                .is_some_and(|status| status.paused_until_unix_ms > now);
+            let until = if paused { 0 } else { now + 5 * 60 * 1000 };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_paused_until(until) {
+                    Ok(()) if paused => "Adblock resumed".to_string(),
+                    Ok(()) => "Adblock paused for 5 minutes".to_string(),
+                    Err(e) => format!("Could not change adblock pause: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+    tray_menu.on_update_lists({
+        let db = Arc::clone(&db);
+        let tx = adblock_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let db = Arc::clone(&db);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let (succeeded, message, failures) = match update_all_adblock_lists(&db) {
+                    Ok((message, failures)) => (true, message, failures),
+                    Err(e) => (false, e, Vec::new()),
+                };
+                if succeeded {
+                    if let Ok(status) = adblock_client::status() {
+                        let _ = tx.send(AdblockUiMessage::Status(Ok(status)));
+                    }
+                }
+                for (list, failure) in failures {
+                    let _ = tx.send(AdblockUiMessage::Notice(format!("{list}: {failure}")));
+                }
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+            });
+        }
+    });
+    tray_menu.on_toggle_firewall({
+        let tx = firewall_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let enabled = firewall_ui::last_firewall_status().is_some_and(|status| status.enabled);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = firewall_client::set_enabled(!enabled);
+                let _ = tx.send(FirewallUiMessage::Status(match result {
+                    Ok(status) => Ok(status),
+                    Err(_) => firewall_client::status(),
+                }));
+            });
+        }
+    });
+    tray_menu.on_cycle_firewall_mode({
+        let tx = firewall_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let current =
+                firewall_ui::last_firewall_status().map_or("ask".to_string(), |status| status.mode);
+            let next = match current.as_str() {
+                "ask" => "silent_allow",
+                "silent_allow" => "silent_deny",
+                _ => "ask",
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = firewall_client::set_mode(next);
+                let _ = tx.send(FirewallUiMessage::Status(match result {
+                    Ok(status) => Ok(status),
+                    Err(_) => firewall_client::status(),
+                }));
+            });
+        }
+    });
+    tray_menu.on_cycle_input_policy({
+        let tx = firewall_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let current = firewall_ui::last_firewall_status()
+                .map_or("allow".to_string(), |status| status.input_policy);
+            let next = match current.as_str() {
+                "allow" => "drop",
+                "drop" => "reject",
+                _ => "allow",
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let result = firewall_client::set_input_policy(next);
+                let _ = tx.send(FirewallUiMessage::Status(match result {
+                    Ok(status) => Ok(status),
+                    Err(_) => firewall_client::status(),
+                }));
+            });
+        }
+    });
+    tray_menu.on_toggle_encrypted_dns({
+        let tx = adblock_tx.clone();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let Some(mut config) = LAST_ADBLOCK_STATUS
+                .lock()
+                .ok()
+                .and_then(|status| status.clone())
+                .map(|status| status.encrypted_dns)
+            else {
+                return;
+            };
+            config.enabled = !config.enabled;
+            let enabled = config.enabled;
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_encrypted_dns_config(config) {
+                    Ok(()) => format!(
+                        "Encrypted DNS {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
+                    Err(e) => format!("Could not change encrypted DNS: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+    tray_menu.on_quit_stop_protection({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            let _ = snm_ipc::request(snm_ipc::IpcCommand::DisableAll);
+            if let Some(app) = weak.upgrade() {
                 persist_window_geometry(&app, &db);
             }
             let _ = slint::quit_event_loop();
@@ -7936,8 +8296,8 @@ fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32)
     } else {
         1.0
     };
-    let width = 224.0 * scale;
-    let height = 56.0 * scale;
+    let width = 292.0 * scale;
+    let height = 486.0 * scale;
     let margin = 4.0 * scale;
     let icon_half = 8.0 * scale;
     let mut x = anchor.x - width / 2.0;
@@ -7965,6 +8325,7 @@ fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32)
 }
 
 fn show_tray_menu(menu: &TrayMenu, anchor: tray::TrayAnchor) {
+    sync_tray_menu_state(menu);
     let (x, y) = tray_menu_position(anchor, menu.window().scale_factor());
     menu.window()
         .set_position(slint::PhysicalPosition::new(x, y));

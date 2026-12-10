@@ -4806,19 +4806,25 @@ slint::slint! {
                         Text { text: root.protection_pending_text; color: root.protection_pending_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     }
                     Text { height: 16px; text: root.protection_detail_text; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 10.5px; overflow: elide; }
-                    for row in root.protection_block_rows: Text {
-                        height: 11px;
-                        text: row;
-                        color: #f2555a.transparentize(0.08);
-                        font-size: 9.5px;
-                        overflow: elide;
-                    }
-                    if root.protection_block_rows.length == 0: Text {
-                        height: 11px;
-                        text: "No blocked DNS/firewall entries recorded yet.";
-                        color: ItSpaceTheme.foreground.transparentize(0.46);
-                        font-size: 10px;
-                        overflow: elide;
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 0px;
+                            for row in root.protection_block_rows: Text {
+                                height: 11px;
+                                text: row;
+                                color: #f2555a.transparentize(0.08);
+                                font-size: 9.5px;
+                                overflow: elide;
+                            }
+                            if root.protection_block_rows.length == 0: Text {
+                                height: 11px;
+                                text: "No blocked DNS/firewall entries recorded yet.";
+                                color: ItSpaceTheme.foreground.transparentize(0.46);
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
                     }
                 }
             }
@@ -4923,9 +4929,11 @@ slint::slint! {
 
     component TrayMenuRow inherits Rectangle {
         in property <string> title;
+        in property <string> detail: "";
         in property <bool> danger: false;
+        in property <bool> checked: false;
         callback clicked();
-        height: 36px;
+        height: 28px;
         border-radius: 8px;
         background: touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : ItSpaceTheme.accent.transparentize(0.84)) : transparent;
         touch := TouchArea {
@@ -4934,33 +4942,85 @@ slint::slint! {
         }
         HorizontalLayout {
             padding-left: 12px;
-            padding-right: 12px;
+            padding-right: 10px;
+            spacing: 7px;
             Text {
-                text: root.title;
-                color: root.danger ? (touch.has-hover ? #ff7b80 : #f2555a) : ItSpaceTheme.foreground;
-                font-size: 13.5px;
-                font-weight: 600;
+                text: root.checked ? "✓" : "";
+                width: 15px;
+                color: ItSpaceTheme.teal;
+                font-size: 12.5px;
+                font-weight: 700;
                 vertical-alignment: center;
             }
+            Text {
+                text: root.title;
+                horizontal-stretch: 1;
+                color: root.danger ? (touch.has-hover ? #ff7b80 : #f2555a) : ItSpaceTheme.foreground;
+                font-size: 12.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: root.danger ? #f2555a.transparentize(0.24) : ItSpaceTheme.foreground.transparentize(0.38);
+                font-size: 10.5px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    component TrayMenuSeparator inherits Rectangle {
+        height: 9px;
+        Rectangle {
+            x: 9px;
+            y: 4px;
+            width: parent.width - 18px;
+            height: 1px;
+            background: ItSpaceTheme.foreground.transparentize(0.88);
         }
     }
 
     export component TrayMenu inherits Window {
         title: "Space Net Monitor Tray Menu";
-        preferred-width: 224px;
-        preferred-height: 56px;
-        min-width: 224px;
-        max-width: 224px;
-        min-height: 56px;
-        max-height: 56px;
+        preferred-width: 292px;
+        preferred-height: 486px;
+        min-width: 292px;
+        max-width: 292px;
+        min-height: 486px;
+        max-height: 486px;
         always-on-top: true;
         no-frame: true;
         background: transparent;
         forward-focus: esc_scope;
         callback close_requested();
         callback focus_lost();
+        callback open_main();
+        callback open_adblock_tab();
+        callback open_firewall_tab();
+        callback toggle_adblock();
+        callback pause_adblock();
+        callback update_lists();
+        callback toggle_firewall();
+        callback cycle_firewall_mode();
+        callback cycle_input_policy();
+        callback review_pending();
+        callback toggle_encrypted_dns();
         callback quit_app();
+        callback quit_stop_protection();
         in-out property <bool> dark_theme: true;
+        in-out property <string> protection_title: "Space Net Monitor";
+        in-out property <string> adblock_state: "Adblock";
+        in-out property <string> adblock_detail: "";
+        in-out property <string> pause_title: "Pause Adblock";
+        in-out property <string> firewall_state: "Firewall";
+        in-out property <string> firewall_detail: "";
+        in-out property <string> firewall_mode_detail: "";
+        in-out property <string> input_policy_detail: "";
+        in-out property <string> pending_detail: "";
+        in-out property <string> encrypted_dns_state: "Encrypted DNS";
+        in-out property <string> encrypted_dns_detail: "";
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
@@ -4998,13 +5058,42 @@ slint::slint! {
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000066;
             drop-shadow-offset-y: 4px;
+            clip: true;
             VerticalLayout {
                 padding: 8px;
-                TrayMenuRow {
-                    title: "Quit Space Net Monitor";
-                    danger: true;
-                    clicked => { root.quit_app(); }
+                spacing: 1px;
+                Rectangle {
+                    height: 31px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        Text {
+                            text: root.protection_title;
+                            color: ItSpaceTheme.primary;
+                            font-size: 12px;
+                            font-weight: 800;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
                 }
+                TrayMenuRow { title: "Open Space Net Monitor"; clicked => { root.open_main(); } }
+                TrayMenuSeparator {}
+                TrayMenuRow { title: root.adblock_state; detail: root.adblock_detail; clicked => { root.toggle_adblock(); } }
+                TrayMenuRow { title: root.pause_title; detail: "5 min"; clicked => { root.pause_adblock(); } }
+                TrayMenuRow { title: "Update lists now"; clicked => { root.update_lists(); } }
+                TrayMenuSeparator {}
+                TrayMenuRow { title: root.firewall_state; detail: root.firewall_detail; clicked => { root.toggle_firewall(); } }
+                TrayMenuRow { title: "Firewall mode"; detail: root.firewall_mode_detail; clicked => { root.cycle_firewall_mode(); } }
+                TrayMenuRow { title: "Inbound policy"; detail: root.input_policy_detail; clicked => { root.cycle_input_policy(); } }
+                TrayMenuRow { title: "Pending connections"; detail: root.pending_detail; clicked => { root.review_pending(); } }
+                TrayMenuSeparator {}
+                TrayMenuRow { title: root.encrypted_dns_state; detail: root.encrypted_dns_detail; clicked => { root.toggle_encrypted_dns(); } }
+                TrayMenuRow { title: "Open Adblock tab"; clicked => { root.open_adblock_tab(); } }
+                TrayMenuRow { title: "Open Firewall tab"; clicked => { root.open_firewall_tab(); } }
+                TrayMenuSeparator {}
+                TrayMenuRow { title: "Quit (protection keeps running)"; clicked => { root.quit_app(); } }
+                TrayMenuRow { title: "Quit and stop protection"; danger: true; clicked => { root.quit_stop_protection(); } }
             }
         }
     }
