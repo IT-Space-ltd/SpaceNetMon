@@ -19,6 +19,7 @@
 
 - `crates/snm-app/src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
 - `crates/snm-app/src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
+- `crates/snm-app/src/theme.slint` — centralized IT-Space brand palette and dark/light semantic color mapping
 - `crates/snm-app/src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
 - `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata, anomalies
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector

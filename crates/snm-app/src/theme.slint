@@ -1,0 +1,22 @@
+import { Palette } from "std-widgets.slint";
+
+export global ItSpaceTheme {
+    out property <color> navy: #002535;
+    out property <color> primary: #5f7894;
+    out property <color> secondary: #b3c8d0;
+    out property <color> cloud: #e8ebed;
+    out property <color> light_yellow: #f1eac7;
+    out property <color> yellow: #f1cf6e;
+    out property <color> teal: #00b6a1;
+
+    out property <color> background: Palette.color-scheme == ColorScheme.dark ? #002535 : #e8ebed;
+    out property <color> foreground: Palette.color-scheme == ColorScheme.dark ? #e8ebed : #002535;
+    out property <color> surface: Palette.color-scheme == ColorScheme.dark ? #b3c8d022 : #b3c8d038;
+    out property <color> surface-strong: Palette.color-scheme == ColorScheme.dark ? #b3c8d030 : #b3c8d052;
+    out property <color> accent: #00b6a1;
+    out property <color> download: Palette.color-scheme == ColorScheme.dark ? #b3c8d0 : #5f7894;
+    out property <color> info: Palette.color-scheme == ColorScheme.dark ? #b3c8d0 : #5f7894;
+    out property <color> success: #00b6a1;
+    out property <color> warning: #f1cf6e;
+    out property <color> warning-text: Palette.color-scheme == ColorScheme.dark ? #f1cf6e : #745500;
+}

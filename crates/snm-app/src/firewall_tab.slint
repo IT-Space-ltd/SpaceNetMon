@@ -1,4 +1,5 @@
-import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { ItSpaceTheme } from "theme.slint";
 
 export struct FirewallServiceRow {
     id: string,
@@ -45,7 +46,7 @@ component FirewallNavButton inherits Rectangle {
     callback clicked();
     height: 34px;
     border-radius: 7px;
-    background: selected ? Palette.accent-background.transparentize(0.72) : (touch.has-hover ? Palette.foreground.transparentize(0.93) : transparent);
+    background: selected ? ItSpaceTheme.accent.transparentize(0.72) : (touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : transparent);
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
@@ -55,10 +56,42 @@ component FirewallNavButton inherits Rectangle {
         width: parent.width - 22px;
         height: parent.height;
         text: root.label;
-        color: root.selected ? Palette.foreground : Palette.foreground.transparentize(0.24);
+        color: root.selected ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.24);
         font-size: 12.5px;
         font-weight: root.selected ? 700 : 500;
         vertical-alignment: center;
+    }
+}
+
+component FirewallActionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: max(52px, button_text.preferred-width + 18px);
+    height: 26px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: root.enabled ? (touch.has-hover ? ItSpaceTheme.accent : ItSpaceTheme.secondary.transparentize(0.42)) : ItSpaceTheme.foreground.transparentize(0.86);
+    background: !root.enabled ? ItSpaceTheme.surface.transparentize(0.48) : (touch.has-hover ? ItSpaceTheme.accent : ItSpaceTheme.surface-strong);
+    opacity: root.enabled ? 1 : 0.58;
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+    button_text := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: !root.enabled ? ItSpaceTheme.foreground.transparentize(0.48) : (touch.has-hover ? ItSpaceTheme.navy : ItSpaceTheme.foreground);
+        font-size: 10.8px;
+        font-weight: 650;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }
 
@@ -140,63 +173,64 @@ export component FirewallTab inherits Rectangle {
         Rectangle {
             width: 164px;
             border-radius: 8px;
-            background: Palette.alternate-background;
+            background: ItSpaceTheme.surface;
             VerticalLayout {
                 padding: 10px;
                 spacing: 6px;
-                Text { height: 28px; text: "Firewall"; color: Palette.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                Text { height: 28px; text: "Firewall"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
                 FirewallNavButton { label: "Overview"; selected: root.section == 0; clicked => { root.section = 0; } }
                 FirewallNavButton { label: "Rules"; selected: root.section == 1; clicked => { root.section = 1; } }
                 FirewallNavButton { label: "Inbound"; selected: root.section == 2; clicked => { root.section = 2; } }
                 FirewallNavButton { label: "System ruleset"; selected: root.section == 3; clicked => { root.section = 3; } }
                 Rectangle { vertical-stretch: 1; }
-                Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? #35c46f : #e5c07b; font-size: 11px; wrap: word-wrap; }
+                Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
             }
         }
 
         Rectangle {
             horizontal-stretch: 1;
             border-radius: 8px;
-            background: Palette.alternate-background;
+            background: ItSpaceTheme.surface;
             clip: true;
 
             if root.section == 0: ScrollView {
                 width: parent.width;
                 height: parent.height;
                 VerticalLayout {
+                    alignment: LayoutAlignment.start;
                     padding: 14px;
                     spacing: 9px;
-                    Text { text: "Firewall overview"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Text { text: "Firewall overview"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Rectangle {
                         height: 132px;
                         border-radius: 7px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         VerticalLayout {
                             padding: 10px;
                             spacing: 7px;
                             HorizontalLayout {
                                 height: 34px;
                                 spacing: 12px;
-                                Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? #35c46f : Palette.foreground.transparentize(0.24); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
+                                Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.24); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                                 CheckBox { width: 104px; text: root.enabled ? "Enabled" : "Disabled"; checked: root.enabled; toggled => { root.enabled_toggled(self.checked); } }
-                                Button { width: 76px; text: "Refresh"; clicked => { root.refresh(); } }
+                                FirewallActionButton { width: 76px; text: "Refresh"; clicked => { root.refresh(); } }
                             }
                             HorizontalLayout {
                                 height: 32px;
                                 spacing: 9px;
-                                Text { width: 88px; text: "Inbound policy"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                Text { width: 88px; text: "Inbound policy"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                 ComboBox { width: 178px; model: ["Allow all", "Block (drop)", "Reject"]; current-index: root.input_policy_index; selected(_) => { root.input_policy_selected(self.current-index); } }
-                                Text { width: 62px; text: "Outbound"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                Text { width: 62px; text: "Outbound"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                 ComboBox { width: 158px; model: ["Silent allow", "Silent deny", "Ask"]; current-index: root.mode_index; selected(_) => { root.mode_selected(self.current-index); } }
                             }
                             HorizontalLayout {
                                 height: 27px;
                                 spacing: 14px;
-                                Text { width: 86px; text: "Prompt timeout"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                Text { width: 86px; text: "Prompt timeout"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                 ComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
                                 CheckBox { width: 202px; text: "Remote-access risk accepted"; checked <=> root.risk_acknowledged; }
                                 CheckBox { width: 178px; text: "Daemon-down: fail open"; checked: root.prompt_fail_open; toggled => { root.prompt_fail_open_toggled(self.checked); } }
-                                if root.pending_confirmation: Button { text: "Confirm apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
+                                if root.pending_confirmation: FirewallActionButton { text: "Confirm apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
                             }
                         }
                     }
@@ -208,13 +242,13 @@ export component FirewallTab inherits Rectangle {
                     }
                     if root.pending_confirmation: Text {
                         text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";
-                        color: #e5c07b;
+                        color: ItSpaceTheme.warning-text;
                         font-size: 11.5px;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Outbound rules and prompts are managed in Rules. Inbound service exposure, safe apply and listening endpoints are managed in Inbound. The generated kernel objects are available in System ruleset.";
-                        color: Palette.foreground.transparentize(0.36);
+                        color: ItSpaceTheme.foreground.transparentize(0.36);
                         font-size: 11.5px;
                         wrap: word-wrap;
                     }
@@ -225,12 +259,13 @@ export component FirewallTab inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 VerticalLayout {
+                    alignment: LayoutAlignment.start;
                     padding: 14px;
                     spacing: 7px;
-                    Text { text: "Firewall rules"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Text { text: "Firewall rules"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
                         text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Ask mode holds new outbound connections in NFQUEUE; hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
-                        color: Palette.foreground.transparentize(0.38);
+                        color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;
                     }
@@ -238,8 +273,8 @@ export component FirewallTab inherits Rectangle {
                         height: 31px;
                         spacing: 7px;
                         LineEdit { horizontal-stretch: 1; placeholder-text: "new or renamed group name"; text <=> root.group_name_text; }
-                        Button { width: 100px; text: "Create group"; clicked => { root.create_group(); } }
-                        Button { width: 100px; text: "Import group"; clicked => { root.import_group(); } }
+                        FirewallActionButton { width: 100px; text: "Create group"; clicked => { root.create_group(); } }
+                        FirewallActionButton { width: 100px; text: "Import group"; clicked => { root.import_group(); } }
                     }
                     if !root.group_import_preview.is-empty: Rectangle {
                         height: 54px;
@@ -249,9 +284,9 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 8px;
                             padding-right: 8px;
                             spacing: 8px;
-                            Text { text: root.group_import_preview; color: #ffe2a8; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
-                            Button { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
-                            Button { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
+                            Text { text: root.group_import_preview; color: ItSpaceTheme.light_yellow; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            FirewallActionButton { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
+                            FirewallActionButton { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
                         }
                     }
                     HorizontalLayout {
@@ -263,7 +298,7 @@ export component FirewallTab inherits Rectangle {
                     Rectangle {
                         height: 142px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         VerticalLayout {
                             padding: 9px;
                             spacing: 7px;
@@ -298,39 +333,39 @@ export component FirewallTab inherits Rectangle {
                                 Text {
                                     horizontal-stretch: 1;
                                     text: root.rule_edit_id.is-empty ? "Rules are validated by the privileged daemon before kernel application." : "Editing " + root.rule_edit_id + " · hit statistics are preserved.";
-                                    color: Palette.foreground.transparentize(0.45);
+                                    color: ItSpaceTheme.foreground.transparentize(0.45);
                                     font-size: 10.5px;
                                     vertical-alignment: center;
                                 }
-                                Button { width: 70px; text: "Clear"; clicked => { root.clear_rule_form(); } }
-                                Button { width: 92px; text: root.rule_edit_id.is-empty ? "Add rule" : "Save rule"; clicked => { root.save_rule(); } }
+                                FirewallActionButton { width: 70px; text: "Clear"; clicked => { root.clear_rule_form(); } }
+                                FirewallActionButton { width: 92px; text: root.rule_edit_id.is-empty ? "Add rule" : "Save rule"; clicked => { root.save_rule(); } }
                             }
                         }
                     }
-                    Text { text: "Rule groups"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Rule groups"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
                     for group in root.rule_group_rows: Rectangle {
                         height: 44px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
                             spacing: 6px;
-                            Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: #61afef; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: #e5c07b; font-size: 10px; vertical-alignment: center; }
-                            Button { width: 56px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
-                            Button { width: 60px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
-                            Button { width: 60px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
-                            Button { width: 56px; text: "Export"; clicked => { root.export_group(group.name); } }
-                            Button { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
+                            Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: ItSpaceTheme.info; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; }
+                            FirewallActionButton { width: 56px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
+                            FirewallActionButton { width: 60px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
+                            FirewallActionButton { width: 60px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
+                            FirewallActionButton { width: 56px; text: "Export"; clicked => { root.export_group(group.name); } }
+                            FirewallActionButton { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
                         }
                     }
-                    Text { text: "Rules"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Rules"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
                     for row in root.rule_rows: Rectangle {
                         height: 64px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         VerticalLayout {
                             padding: 6px;
                             spacing: 3px;
@@ -343,20 +378,20 @@ export component FirewallTab inherits Rectangle {
                                     checked: row.enabled;
                                     toggled => { root.rule_toggled(row.id, self.checked); }
                                 }
-                                Text { width: 76px; text: row.direction; color: Palette.foreground.transparentize(0.24); font-size: 11px; vertical-alignment: center; }
-                                Text { horizontal-stretch: 1; text: row.destination; color: Palette.foreground; font-size: 12px; font-weight: 650; vertical-alignment: center; overflow: elide; }
-                                Button { width: 58px; text: "Edit"; clicked => { root.edit_rule(row.id); } }
-                                Button { width: 58px; text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
-                                Button { width: 64px; text: "Delete"; clicked => { root.remove_rule(row.id); } }
+                                Text { width: 76px; text: row.direction; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 11px; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: row.destination; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                FirewallActionButton { width: 58px; text: "Edit"; clicked => { root.edit_rule(row.id); } }
+                                FirewallActionButton { width: 58px; text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
+                                FirewallActionButton { width: 64px; text: "Delete"; clicked => { root.remove_rule(row.id); } }
                             }
                             HorizontalLayout {
                                 height: 22px;
                                 spacing: 9px;
-                                Text { width: 112px; text: "ports " + (row.ports.is-empty ? "any" : row.ports); color: Palette.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 58px; text: row.protocol; color: Palette.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
-                                Text { width: 104px; text: row.group; color: #61afef; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: Palette.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { horizontal-stretch: 1; text: row.note; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 112px; text: "ports " + (row.ports.is-empty ? "any" : row.ports); color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
+                                Text { width: 104px; text: row.group; color: ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                         }
                     }
@@ -367,19 +402,20 @@ export component FirewallTab inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 VerticalLayout {
+                    alignment: LayoutAlignment.start;
                     padding: 14px;
                     spacing: 7px;
-                    Text { text: "Inbound policy and services"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Text { text: "Inbound policy and services"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
                         text: "Service defaults are LAN-only. Restrictive input policies use the daemon's thirty-second safe-apply rollback. Before blocking inbound traffic, make sure the active SSH/RDP/VNC service is allowed if this machine is managed remotely.";
-                        color: Palette.foreground.transparentize(0.36);
+                        color: ItSpaceTheme.foreground.transparentize(0.36);
                         font-size: 11.5px;
                         wrap: word-wrap;
                     }
                     Rectangle {
                         height: 104px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         VerticalLayout {
                             padding: 9px;
                             spacing: 7px;
@@ -387,7 +423,7 @@ export component FirewallTab inherits Rectangle {
                                 height: 30px;
                                 spacing: 6px;
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "Service name"; text <=> root.custom_name; }
-                                LineEdit { width: 128px; placeholder-text: "ports 80,8000-8010"; text <=> root.custom_ports; }
+                                LineEdit { width: 150px; placeholder-text: "ports 80,8000-8010"; text <=> root.custom_ports; }
                                 ComboBox { width: 104px; model: ["TCP", "UDP", "TCP+UDP"]; current-index <=> root.custom_protocol_index; }
                                 ComboBox { width: 108px; model: ["LAN", "Anyone", "CIDR"]; current-index <=> root.custom_source_index; }
                             }
@@ -395,18 +431,18 @@ export component FirewallTab inherits Rectangle {
                                 height: 30px;
                                 spacing: 6px;
                                 LineEdit { width: 148px; placeholder-text: "CIDR if selected"; text <=> root.custom_cidr; }
-                                LineEdit { width: 116px; placeholder-text: "interface optional"; text <=> root.custom_interface; }
+                                LineEdit { width: 138px; placeholder-text: "interface optional"; text <=> root.custom_interface; }
                                 CheckBox { horizontal-stretch: 1; text: "Confirm anyone exposure"; checked <=> root.custom_anyone_confirmed; }
-                                Button { width: 96px; text: "Add service"; clicked => { root.add_custom_service(); } }
+                                FirewallActionButton { width: 96px; text: "Add service"; clicked => { root.add_custom_service(); } }
                             }
-                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: #e5c07b; font-size: 10.8px; wrap: word-wrap; }
+                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: ItSpaceTheme.warning-text; font-size: 10.8px; wrap: word-wrap; }
                         }
                     }
-                    Text { text: "Inbound services"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "Inbound services"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
                     for row in root.service_rows: Rectangle {
                         height: 46px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
@@ -417,24 +453,24 @@ export component FirewallTab inherits Rectangle {
                                 checked: row.enabled;
                                 toggled => { root.service_toggled(row.id, self.checked); }
                             }
-                            Text { text: row.detail; color: Palette.foreground.transparentize(0.32); font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
-                            if row.is_custom: Button { width: 72px; text: "Remove"; clicked => { root.remove_service(row.id); } }
+                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.32); font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            if row.is_custom: FirewallActionButton { width: 72px; text: "Remove"; clicked => { root.remove_service(row.id); } }
                         }
                     }
-                    Text { text: "Listening endpoints"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
-                    Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: Palette.foreground.transparentize(0.42); font-size: 11px; wrap: word-wrap; }
+                    Text { text: "Listening endpoints"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 11px; wrap: word-wrap; }
                     for row in root.listen_rows: Rectangle {
                         height: 42px;
                         border-radius: 6px;
-                        background: Palette.background;
+                        background: ItSpaceTheme.background;
                         HorizontalLayout {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 10px;
-                            Text { width: 190px; text: row.endpoint; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
-                            Text { width: 150px; text: row.process; color: Palette.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; overflow: elide; }
-                            Text { text: row.detail; color: Palette.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                            Button { width: 102px; text: "Allow inbound"; clicked => { root.listen_allow(row.key); } }
+                            Text { width: 190px; text: row.endpoint; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
+                            Text { width: 150px; text: row.process; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            FirewallActionButton { width: 76px; text: "Allow"; clicked => { root.listen_allow(row.key); } }
                         }
                     }
                 }
@@ -447,14 +483,14 @@ export component FirewallTab inherits Rectangle {
                 spacing: 8px;
                 HorizontalLayout {
                     height: 30px;
-                    Text { horizontal-stretch: 1; text: "System ruleset"; color: Palette.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
-                    Button { width: 72px; text: "Copy"; clicked => { root.copy_ruleset(); } }
+                    Text { horizontal-stretch: 1; text: "System ruleset"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                    FirewallActionButton { width: 72px; text: "Copy"; clicked => { root.copy_ruleset(); } }
                 }
-                Text { text: "Generated project-owned objects. External firewall tables are never modified; kernel counters and live state may differ from this template."; color: Palette.foreground.transparentize(0.38); font-size: 11px; wrap: word-wrap; }
+                Text { text: "Generated project-owned objects. External firewall tables are never modified; kernel counters and live state may differ from this template."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; wrap: word-wrap; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 6px;
-                    background: Palette.background;
+                    background: ItSpaceTheme.background;
                     TextEdit {
                         x: 8px;
                         y: 6px;

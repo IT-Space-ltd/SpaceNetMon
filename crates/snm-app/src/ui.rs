@@ -2,6 +2,7 @@ slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { ItSpaceTheme } from "theme.slint";
 
     export struct ConnRow {
         key: string,
@@ -181,7 +182,7 @@ slint::slint! {
 
     component RowText inherits Text {
         font-size: 14px;
-        color: Palette.foreground;
+        color: ItSpaceTheme.foreground;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -189,23 +190,23 @@ slint::slint! {
     component HeaderText inherits Text {
         font-size: 13px;
         font-weight: 700;
-        color: Palette.foreground;
+        color: ItSpaceTheme.foreground;
         vertical-alignment: center;
         overflow: elide;
     }
 
     component SelectableText inherits TextInput {
         read-only: true;
-        color: Palette.foreground;
+        color: ItSpaceTheme.foreground;
         font-size: 13px;
         wrap: word-wrap;
     }
 
     component Panel inherits Rectangle {
-        background: Palette.alternate-background;
+        background: ItSpaceTheme.surface;
         border-radius: 10px;
         border-width: 1px;
-        border-color: Palette.foreground.transparentize(0.88);
+        border-color: ItSpaceTheme.foreground.transparentize(0.88);
     }
 
     component LegendDot inherits Rectangle {
@@ -224,8 +225,8 @@ slint::slint! {
 
     component DetailBadge inherits Rectangle {
         in property <string> label;
-        in property <color> badge_background: Palette.foreground.transparentize(0.92);
-        in property <color> badge_color: Palette.foreground.transparentize(0.28);
+        in property <color> badge_background: ItSpaceTheme.foreground.transparentize(0.92);
+        in property <color> badge_color: ItSpaceTheme.foreground.transparentize(0.28);
         width: badge_text.preferred-width + 20px;
         height: 23px;
         border-radius: 11px;
@@ -250,20 +251,20 @@ slint::slint! {
         VerticalLayout {
             padding: 11px;
             spacing: 3px;
-            Text { text: root.title; color: Palette.foreground.transparentize(0.3); font-size: 12px; font-weight: 700; }
-            SelectableText { text: root.value; color: Palette.foreground; font-size: 20px; font-weight: 700; height: 25px; single-line: true; wrap: no-wrap; }
-            SelectableText { text: root.explanation; color: Palette.foreground.transparentize(0.3); font-size: 11.5px; height: 31px; }
+            Text { text: root.title; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; font-weight: 700; }
+            SelectableText { text: root.value; color: ItSpaceTheme.foreground; font-size: 20px; font-weight: 700; height: 25px; single-line: true; wrap: no-wrap; }
+            SelectableText { text: root.explanation; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11.5px; height: 31px; }
         }
     }
 
     component SecurityStatusItem inherits VerticalLayout {
         in property <string> label;
         in property <string> value;
-        in property <color> value-color: Palette.foreground;
+        in property <color> value-color: ItSpaceTheme.foreground;
         horizontal-stretch: 1;
         spacing: 2px;
         Rectangle { height: 10px; }
-        Text { text: root.label; color: Palette.foreground.transparentize(0.32); font-size: 12px; font-weight: 700; overflow: elide; }
+        Text { text: root.label; color: ItSpaceTheme.foreground.transparentize(0.32); font-size: 12px; font-weight: 700; overflow: elide; }
         Text { text: root.value; color: root.value-color; font-size: 15px; font-weight: 700; overflow: elide; }
     }
 
@@ -273,9 +274,9 @@ slint::slint! {
         callback clicked();
         height: 38px;
         border-radius: 8px;
-        background: root.selected ? Palette.accent-background.transparentize(0.78) : touch.has-hover ? Palette.foreground.transparentize(0.94) : transparent;
+        background: root.selected ? ItSpaceTheme.accent.transparentize(0.78) : touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.94) : transparent;
         border-width: root.selected ? 1px : 0px;
-        border-color: Palette.accent-background.transparentize(0.56);
+        border-color: ItSpaceTheme.accent.transparentize(0.56);
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
@@ -289,11 +290,11 @@ slint::slint! {
                 height: 17px;
                 y: 9px;
                 border-radius: 2.5px;
-                background: root.selected ? Palette.accent-background : transparent;
+                background: root.selected ? ItSpaceTheme.accent : transparent;
             }
             Text {
                 text: root.title;
-                color: root.selected ? Palette.accent-background : Palette.foreground.transparentize(0.14);
+                color: root.selected ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.14);
                 font-size: 14px;
                 font-weight: root.selected ? 700 : 500;
                 vertical-alignment: center;
@@ -311,9 +312,9 @@ slint::slint! {
         VerticalLayout {
             padding: 10px;
             spacing: 3px;
-            Text { text: root.title; color: Palette.foreground.transparentize(0.3); font-size: 12px; font-weight: 700; }
-            Text { text: root.value; color: Palette.foreground; font-size: 18px; font-weight: 700; overflow: elide; }
-            Text { text: root.explanation; color: Palette.foreground.transparentize(0.36); font-size: 12px; wrap: word-wrap; overflow: elide; }
+            Text { text: root.title; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; font-weight: 700; }
+            Text { text: root.value; color: ItSpaceTheme.foreground; font-size: 18px; font-weight: 700; overflow: elide; }
+            Text { text: root.explanation; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 12px; wrap: word-wrap; overflow: elide; }
         }
     }
 
@@ -348,7 +349,7 @@ slint::slint! {
             height: parent.height - 8px;
             x: 4px;
             y: 4px;
-            background: resize_touch.has-hover || resize_touch.pressed ? Palette.accent-background : Palette.foreground.transparentize(0.78);
+            background: resize_touch.has-hover || resize_touch.pressed ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.78);
         }
     }
 
@@ -411,7 +412,7 @@ slint::slint! {
                     Rectangle { height: 2px; }
                     SelectableText {
                         text: root.details_title;
-                        color: Palette.foreground;
+                        color: ItSpaceTheme.foreground;
                         font-size: 19px;
                         font-weight: 700;
                         horizontal-stretch: 1;
@@ -420,7 +421,7 @@ slint::slint! {
                     }
                     SelectableText {
                         text: root.details_subtitle;
-                        color: Palette.foreground.transparentize(0.28);
+                        color: ItSpaceTheme.foreground.transparentize(0.28);
                         font-size: 13.5px;
                         horizontal-stretch: 1;
                         height: 19px;
@@ -431,13 +432,13 @@ slint::slint! {
                         spacing: 7px;
                         if root.detail_kind != "": DetailBadge {
                             label: root.detail_kind;
-                            badge_background: #4c8dff.transparentize(0.84);
-                            badge_color: #78a8ff;
+                            badge_background: ItSpaceTheme.download.transparentize(0.84);
+                            badge_color: ItSpaceTheme.info;
                         }
                         if root.detail_platform != "": DetailBadge {
                             label: root.detail_platform;
-                            badge_background: Palette.foreground.transparentize(0.9);
-                            badge_color: Palette.foreground.transparentize(0.26);
+                            badge_background: ItSpaceTheme.foreground.transparentize(0.9);
+                            badge_color: ItSpaceTheme.foreground.transparentize(0.26);
                         }
                         Rectangle { horizontal-stretch: 1; }
                     }
@@ -450,19 +451,19 @@ slint::slint! {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
-                    background: Palette.accent-background.transparentize(0.84);
+                    background: ItSpaceTheme.accent.transparentize(0.84);
                     VerticalLayout {
                         padding: 7px;
                         spacing: 1px;
                         Text {
                             text: root.stat_left_label;
-                            color: Palette.foreground.transparentize(0.32);
+                            color: ItSpaceTheme.foreground.transparentize(0.32);
                             font-size: 12px;
                             horizontal-alignment: center;
                         }
                         Text {
                             text: root.stat_left_value;
-                            color: Palette.foreground;
+                            color: ItSpaceTheme.foreground;
                             font-size: 17px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -473,19 +474,19 @@ slint::slint! {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
-                    background: Palette.selection-background.transparentize(0.72);
+                    background: ItSpaceTheme.accent.transparentize(0.72);
                     VerticalLayout {
                         padding: 7px;
                         spacing: 1px;
                         Text {
                             text: root.stat_right_label;
-                            color: Palette.foreground.transparentize(0.32);
+                            color: ItSpaceTheme.foreground.transparentize(0.32);
                             font-size: 12px;
                             horizontal-alignment: center;
                         }
                         Text {
                             text: root.stat_right_value;
-                            color: Palette.foreground;
+                            color: ItSpaceTheme.foreground;
                             font-size: 16px;
                             font-weight: 700;
                             horizontal-alignment: center;
@@ -497,7 +498,7 @@ slint::slint! {
 
             Rectangle {
                 height: 1px;
-                background: Palette.foreground.transparentize(0.88);
+                background: ItSpaceTheme.foreground.transparentize(0.88);
             }
 
             ScrollView {
@@ -514,7 +515,7 @@ slint::slint! {
                             spacing: 7px;
                             Text {
                                 text: row.label;
-                                color: Palette.foreground.transparentize(0.3);
+                                color: ItSpaceTheme.foreground.transparentize(0.3);
                                 font-size: 12.5px;
                                 font-weight: 700;
                                 vertical-alignment: center;
@@ -523,7 +524,7 @@ slint::slint! {
                                 horizontal-stretch: 1;
                                 height: 1px;
                                 y: 15px;
-                                background: Palette.foreground.transparentize(0.9);
+                                background: ItSpaceTheme.foreground.transparentize(0.9);
                             }
                         }
                         if !row.is_section: HorizontalLayout {
@@ -533,7 +534,7 @@ slint::slint! {
                             Text {
                                 text: row.label;
                                 width: 130px;
-                                color: Palette.foreground.transparentize(0.36);
+                                color: ItSpaceTheme.foreground.transparentize(0.36);
                                 font-size: 14px;
                                 vertical-alignment: top;
                             }
@@ -547,7 +548,7 @@ slint::slint! {
                                 width: 58px;
                                 height: 20px;
                                 border-radius: 8px;
-                                background: expand_touch.has-hover ? Palette.foreground.transparentize(0.86) : Palette.foreground.transparentize(0.93);
+                                background: expand_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.86) : ItSpaceTheme.foreground.transparentize(0.93);
                                 expand_touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => { expanded = !expanded; }
@@ -558,7 +559,7 @@ slint::slint! {
                                     height: parent.height;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
-                                    color: Palette.foreground.transparentize(0.34);
+                                    color: ItSpaceTheme.foreground.transparentize(0.34);
                                     font-size: 10.5px;
                                 }
                             }
@@ -566,7 +567,7 @@ slint::slint! {
                                 width: 44px;
                                 height: 20px;
                                 border-radius: 8px;
-                                background: open_touch.has-hover ? #4c8dff.transparentize(0.72) : Palette.accent-background.transparentize(0.78);
+                                background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
                                 open_touch := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => { root.open_detail_link(row.action_url); }
@@ -577,7 +578,7 @@ slint::slint! {
                                     height: parent.height;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
-                                    color: open_touch.has-hover ? #6da2ff : Palette.foreground.transparentize(0.4);
+                                    color: open_touch.has-hover ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.4);
                                     font-size: 10px;
                                 }
                             }
@@ -626,14 +627,14 @@ slint::slint! {
         VerticalLayout {
             padding: 10px;
             spacing: 4px;
-            Text { text: root.title; font-size: 14px; font-weight: 700; color: Palette.foreground; }
-            Rectangle { height: 1px; background: Palette.foreground.transparentize(0.86); }
+            Text { text: root.title; font-size: 14px; font-weight: 700; color: ItSpaceTheme.foreground; }
+            Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.86); }
             ListView {
                 vertical-stretch: 1;
                 for row[i] in root.rows: Rectangle {
                     height: 30px;
                     border-radius: 5px;
-                    background: row.selected ? Palette.accent-background.transparentize(0.74) : transparent;
+                    background: row.selected ? ItSpaceTheme.accent.transparentize(0.74) : transparent;
                     ContextMenuArea {
                         Menu {
                             MenuItem { title: "Open in Connections"; activated => { root.row_action(i, root.kind, "connections"); } }
@@ -666,9 +667,9 @@ slint::slint! {
         height: 32px;
         horizontal-stretch: 0;
         border-radius: 8px;
-        background: root.prominent ? Palette.accent-background.transparentize(0.78) : touch.has-hover ? Palette.foreground.transparentize(0.93) : Palette.alternate-background.transparentize(0.28);
+        background: root.prominent ? ItSpaceTheme.accent : touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
         border-width: 1px;
-        border-color: root.prominent ? Palette.accent-background.transparentize(0.45) : Palette.foreground.transparentize(0.9);
+        border-color: root.prominent ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.9);
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
@@ -678,7 +679,7 @@ slint::slint! {
             padding-right: 11px;
             button_text := Text {
                 text: root.text;
-                color: root.prominent ? Palette.accent-background : Palette.foreground;
+                color: root.prominent ? ItSpaceTheme.navy : ItSpaceTheme.foreground;
                 font-size: 11px;
                 font-weight: 600;
                 vertical-alignment: center;
@@ -695,9 +696,9 @@ slint::slint! {
         height: 32px;
         horizontal-stretch: 0;
         border-radius: 8px;
-        background: touch.has-hover ? Palette.foreground.transparentize(0.93) : Palette.alternate-background.transparentize(0.28);
+        background: touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
         border-width: 1px;
-        border-color: Palette.foreground.transparentize(0.9);
+        border-color: ItSpaceTheme.foreground.transparentize(0.9);
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
@@ -708,20 +709,20 @@ slint::slint! {
             spacing: 6px;
             pill_label := Text {
                 text: root.label;
-                color: Palette.foreground.transparentize(0.42);
+                color: ItSpaceTheme.foreground.transparentize(0.42);
                 font-size: 10px;
                 vertical-alignment: center;
             }
             pill_value := Text {
                 text: root.value;
-                color: Palette.foreground;
+                color: ItSpaceTheme.foreground;
                 font-size: 11px;
                 font-weight: 650;
                 vertical-alignment: center;
             }
             pill_arrow := Text {
                 text: "▾";
-                color: Palette.foreground.transparentize(0.42);
+                color: ItSpaceTheme.foreground.transparentize(0.42);
                 font-size: 9px;
                 vertical-alignment: center;
             }
@@ -736,9 +737,9 @@ slint::slint! {
         height: 32px;
         horizontal-stretch: 0;
         border-radius: 8px;
-        background: touch.has-hover ? Palette.foreground.transparentize(0.93) : Palette.alternate-background.transparentize(0.28);
+        background: touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
         border-width: 1px;
-        border-color: Palette.foreground.transparentize(0.9);
+        border-color: ItSpaceTheme.foreground.transparentize(0.9);
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.toggled(!root.checked); }
@@ -755,21 +756,21 @@ slint::slint! {
                     height: 16px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 8px;
-                    background: root.checked ? Palette.accent-background.transparentize(0.18) : Palette.foreground.transparentize(0.82);
+                    background: root.checked ? ItSpaceTheme.accent.transparentize(0.18) : ItSpaceTheme.foreground.transparentize(0.82);
                     Rectangle {
                         width: 12px;
                         height: 12px;
                         y: 2px;
                         x: root.checked ? 13px : 2px;
                         border-radius: 6px;
-                        background: root.checked ? #ffffff : Palette.foreground.transparentize(0.18);
+                        background: root.checked ? #ffffff : ItSpaceTheme.foreground.transparentize(0.18);
                         animate x { duration: 110ms; easing: ease-out; }
                     }
                 }
             }
             switch_text := Text {
                 text: root.text;
-                color: Palette.foreground;
+                color: ItSpaceTheme.foreground;
                 font-size: 11px;
                 vertical-alignment: center;
             }
@@ -783,9 +784,9 @@ slint::slint! {
         callback clicked();
         width: max(76px, content.preferred-width);
         border-radius: 8px;
-        background: root.selected ? Palette.accent-background.transparentize(0.78) : touch.has-hover ? Palette.foreground.transparentize(0.94) : transparent;
+        background: root.selected ? ItSpaceTheme.accent.transparentize(0.78) : touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.94) : transparent;
         border-width: root.selected ? 1px : 0px;
-        border-color: Palette.accent-background.transparentize(0.58);
+        border-color: ItSpaceTheme.accent.transparentize(0.58);
 
         touch := TouchArea {
             mouse-cursor: pointer;
@@ -808,7 +809,7 @@ slint::slint! {
             }
             Text {
                 text: root.title;
-                color: root.selected ? Palette.accent-background : Palette.foreground.transparentize(0.18);
+                color: root.selected ? ItSpaceTheme.foreground : ItSpaceTheme.foreground.transparentize(0.18);
                 font-size: 11px;
                 font-weight: root.selected ? 700 : 500;
                 vertical-alignment: center;
@@ -823,7 +824,7 @@ slint::slint! {
         preferred-height: 720px;
         min-width: 1280px;
         min-height: 720px;
-        background: Palette.background;
+        background: ItSpaceTheme.background;
         forward-focus: key_scope;
 
         in-out property <string> filter_text: "";
@@ -1202,12 +1203,12 @@ slint::slint! {
                         x: 3px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 6px;
-                        background: #4c8dff;
+                        background: ItSpaceTheme.download;
                     }
                 }
                 Text {
                     text: "Space Net Monitor";
-                    color: Palette.foreground;
+                    color: ItSpaceTheme.foreground;
                     font-size: 16px;
                     font-weight: 700;
                     vertical-alignment: center;
@@ -1224,16 +1225,16 @@ slint::slint! {
                     width: chip_layout.preferred-width + 18px;
                     height: 32px;
                     border-radius: 14px;
-                    background: #3b82f6.transparentize(0.82);
+                    background: ItSpaceTheme.accent.transparentize(0.82);
                     border-width: 1px;
-                    border-color: #3b82f6.transparentize(0.4);
+                    border-color: ItSpaceTheme.accent.transparentize(0.4);
                     chip_layout := HorizontalLayout {
                         padding-left: 10px;
                         padding-right: 4px;
                         spacing: 6px;
                         Text {
                             text: root.country_filter_text;
-                            color: #5d96ff;
+                            color: ItSpaceTheme.info;
                             font-size: 11px;
                             font-weight: 700;
                             vertical-alignment: center;
@@ -1250,7 +1251,7 @@ slint::slint! {
                             }
                             Text {
                                 text: "✕";
-                                color: chip_clear_touch.has-hover ? #ffffff : Palette.foreground.transparentize(0.4);
+                                color: chip_clear_touch.has-hover ? #ffffff : ItSpaceTheme.foreground.transparentize(0.4);
                                 font-size: 10px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -1282,8 +1283,8 @@ slint::slint! {
                     height: 32px;
                     border-radius: 8px;
                     border-width: 1px;
-                    border-color: toolbar_interface_touch.has-hover ? #3b82f6.transparentize(0.35) : Palette.foreground.transparentize(0.84);
-                    background: root.interface_dropdown_open ? #3b82f6.transparentize(0.86) : (toolbar_interface_touch.has-hover ? Palette.foreground.transparentize(0.94) : Palette.background);
+                    border-color: toolbar_interface_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.35) : ItSpaceTheme.foreground.transparentize(0.84);
+                    background: root.interface_dropdown_open ? ItSpaceTheme.accent.transparentize(0.86) : (toolbar_interface_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.94) : ItSpaceTheme.background);
                     toolbar_interface_touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -1298,14 +1299,14 @@ slint::slint! {
                         spacing: 5px;
                         Text {
                             text: root.selected_interface_text;
-                            color: root.interface_dropdown_open ? #5d96ff : Palette.foreground;
+                            color: root.interface_dropdown_open ? ItSpaceTheme.info : ItSpaceTheme.foreground;
                             font-size: 11px;
                             font-weight: 700;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        Text { text: "▾"; color: Palette.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
+                        Text { text: "▾"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10px; vertical-alignment: center; }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
@@ -1337,9 +1338,9 @@ slint::slint! {
                     width: 32px;
                     height: 32px;
                     border-radius: 16px;
-                    background: help_touch.has-hover ? Palette.accent-background.transparentize(0.25) : Palette.accent-background.transparentize(0.78);
+                    background: help_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.accent.transparentize(0.78);
                     border-width: 1px;
-                    border-color: Palette.accent-background.transparentize(0.42);
+                    border-color: ItSpaceTheme.accent.transparentize(0.42);
                     help_touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.help_requested(); }
@@ -1350,7 +1351,7 @@ slint::slint! {
                         height: parent.height;
                         horizontal-alignment: center;
                         vertical-alignment: center;
-                        color: Palette.accent-background;
+                        color: help_touch.has-hover ? ItSpaceTheme.navy : ItSpaceTheme.foreground;
                         font-size: 14px;
                         font-weight: 700;
                     }
@@ -1369,7 +1370,7 @@ slint::slint! {
                 Rectangle {
                     width: max(tab_buttons.preferred-width + 8px, root.width - 20px);
                     height: 42px;
-                    background: Palette.alternate-background.transparentize(0.32);
+                    background: ItSpaceTheme.surface.transparentize(0.32);
                     tab_buttons := HorizontalLayout {
                         padding: 4px;
                         spacing: 3px;
@@ -1437,7 +1438,7 @@ slint::slint! {
                 }
 
                 }
-                Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                 ScrollView {
                     vertical-stretch: 1;
                     horizontal-stretch: 1;
@@ -1460,22 +1461,22 @@ slint::slint! {
                                 padding: 10px;
                                 spacing: 6px;
                                 HorizontalLayout {
-                                    Text { text: "Network traffic"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                                    Text { text: "Network traffic"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
                                     Rectangle { width: 10px; }
                                     for label[index] in ["Live", "24h", "7d", "30d"]: Rectangle {
                                         width: 38px;
                                         height: 20px;
                                         border-radius: 10px;
                                         border-width: 1px;
-                                        border-color: root.chart_range_index == index ? #4c8dff : Palette.foreground.transparentize(0.85);
-                                        background: root.chart_range_index == index ? #4c8dff.transparentize(0.8) : (range_touch.has-hover ? Palette.foreground.transparentize(0.93) : transparent);
+                                        border-color: root.chart_range_index == index ? ItSpaceTheme.download : ItSpaceTheme.foreground.transparentize(0.85);
+                                        background: root.chart_range_index == index ? ItSpaceTheme.download.transparentize(0.8) : (range_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : transparent);
                                         range_touch := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { root.chart_range_selected(index); }
                                         }
                                         Text {
                                             text: label;
-                                            color: root.chart_range_index == index ? #6da2ff : Palette.foreground.transparentize(0.3);
+                                            color: root.chart_range_index == index ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.3);
                                             font-size: 12px;
                                             font-weight: 700;
                                             horizontal-alignment: center;
@@ -1489,29 +1490,29 @@ slint::slint! {
                                     }
                                     Rectangle { width: 8px; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    LegendDot { dot_color: #4c8dff; }
-                                    Text { text: "download"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                    LegendDot { dot_color: ItSpaceTheme.download; }
+                                    Text { text: "download"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                     Rectangle { width: 10px; }
-                                    LegendDot { dot_color: #2bc1a3; }
-                                    Text { text: "upload"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                    LegendDot { dot_color: ItSpaceTheme.teal; }
+                                    Text { text: "upload"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                     Rectangle { width: 18px; }
-                                    Text { text: root.download_text; color: #4c8dff; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.download_text; color: ItSpaceTheme.download; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { width: 10px; }
-                                    Text { text: root.upload_text; color: #2bc1a3; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.upload_text; color: ItSpaceTheme.teal; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { width: 16px; }
-                                    Text { text: root.chart_totals_text; color: Palette.foreground.transparentize(0.3); font-size: 13px; vertical-alignment: center; }
-                                    if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: Palette.accent-background; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.chart_totals_text; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 13px; vertical-alignment: center; }
+                                    if root.chart_hover_text != "": Text { text: root.chart_hover_text; color: ItSpaceTheme.accent; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                 }
                                 HorizontalLayout {
                                     vertical-stretch: 1;
                                     spacing: 5px;
                                     VerticalLayout {
                                         width: 56px;
-                                        Text { text: root.chart_max_text; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
+                                        Text { text: root.chart_max_text; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                         Rectangle { vertical-stretch: 1; }
-                                        Text { text: root.chart_mid_text; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
+                                        Text { text: root.chart_mid_text; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                         Rectangle { vertical-stretch: 1; }
-                                        Text { text: "0 B/s"; color: Palette.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
+                                        Text { text: "0 B/s"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; horizontal-alignment: right; }
                                     }
                                     VerticalLayout {
                                         horizontal-stretch: 1;
@@ -1529,9 +1530,9 @@ slint::slint! {
                                                 x: root.chart_select_start * parent.width;
                                                 width: (root.chart_select_end - root.chart_select_start) * parent.width;
                                                 height: parent.height;
-                                                background: #4c8dff33;
+                                                background: ItSpaceTheme.download.transparentize(0.8);
                                                 border-width: 1px;
-                                                border-color: #4c8dff88;
+                                                border-color: ItSpaceTheme.download.transparentize(0.47);
                                             }
                                             chart_touch := TouchArea {
                                                 mouse-cursor: crosshair;
@@ -1557,11 +1558,11 @@ slint::slint! {
                                         }
                                         HorizontalLayout {
                                             height: 15px;
-                                            Text { text: root.chart_time_left; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
+                                            Text { text: root.chart_time_left; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.chart_time_mid; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
+                                            Text { text: root.chart_time_mid; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            Text { text: root.chart_time_right; color: Palette.foreground.transparentize(0.25); font-size: 12px; }
+                                            Text { text: root.chart_time_right; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 12px; }
                                         }
                                     }
                                 }
@@ -1570,7 +1571,7 @@ slint::slint! {
                         Text {
                             height: 20px;
                             text: root.stats_scope_text;
-                            color: Palette.foreground.transparentize(0.35);
+                            color: ItSpaceTheme.foreground.transparentize(0.35);
                             font-size: 12px;
                             vertical-alignment: center;
                         }
@@ -1615,18 +1616,18 @@ slint::slint! {
                             if root.zoom_active: Rectangle {
                                 height: 32px;
                                 border-radius: 6px;
-                                background: #4c8dff.transparentize(0.86);
+                                background: ItSpaceTheme.download.transparentize(0.86);
                                 HorizontalLayout {
                                     padding-left: 11px;
                                     padding-right: 11px;
-                                    Text { text: root.zoom_text; color: #4c8dff; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: root.zoom_text; color: ItSpaceTheme.download; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "Reset from the chart"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                    Text { text: "Reset from the chart"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
                                 }
                             }
                             Rectangle {
                                 height: 27px;
-                                background: Palette.alternate-background;
+                                background: ItSpaceTheme.surface;
                                 border-radius: 6px;
                                 HorizontalLayout {
                                     padding-left: 10px;
@@ -1656,7 +1657,7 @@ slint::slint! {
                                 for row[i] in root.conn_rows: Rectangle {
                                     height: row.is_group ? 37px : 34px;
                                     border-radius: 5px;
-                                    background: row.selected ? Palette.accent-background.transparentize(0.72) : row.is_group ? Palette.alternate-background : transparent;
+                                    background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : row.is_group ? ItSpaceTheme.surface : transparent;
                                     ContextMenuArea {
                                         Menu {
                                             MenuItem { title: "Details"; activated => { root.conn_action(i, "details"); } }
@@ -1690,7 +1691,7 @@ slint::slint! {
                                                         Text {
                                                             text: row.is_group ? (row.expanded ? "▾" : "▸") : "";
                                                             width: 13px;
-                                                            color: Palette.foreground;
+                                                            color: ItSpaceTheme.foreground;
                                                             font-size: 12px;
                                                             vertical-alignment: center;
                                                         }
@@ -1712,14 +1713,14 @@ slint::slint! {
                                                                 border-radius: 4px;
                                                                 background: #f2555a;
                                                                 border-width: 1px;
-                                                                border-color: Palette.background;
+                                                                border-color: ItSpaceTheme.background;
                                                             }
                                                         }
                                                         Text {
                                                             text: row.is_group ? row.label + "  ·  " + row.count : row.label;
                                                             horizontal-stretch: 1;
                                                             overflow: elide;
-                                                            color: row.tone == 1 ? #f2555a : row.tone == 2 ? #eab676 : row.tone == 3 ? #55aa66 : Palette.foreground;
+                                                            color: row.tone == 1 ? #f2555a : row.tone == 2 ? ItSpaceTheme.warning-text : row.tone == 3 ? ItSpaceTheme.success : ItSpaceTheme.foreground;
                                                             font-size: 14px;
                                                             font-weight: row.is_group ? 700 : 400;
                                                             vertical-alignment: center;
@@ -1731,8 +1732,8 @@ slint::slint! {
                                                 RowText { text: row.ip; width: root.conn_col_ip; }
                                                 RowText { text: row.port; width: root.conn_col_port; }
                                                 RowText { text: row.service; width: root.conn_col_service; }
-                                                RowText { text: row.country; width: root.conn_col_country; color: row.country == "LAN" ? #55aa66 : Palette.foreground; }
-                                                RowText { text: row.asn; width: root.conn_col_asn; color: Palette.foreground.transparentize(0.18); }
+                                                RowText { text: row.country; width: root.conn_col_country; color: row.country == "LAN" ? ItSpaceTheme.success : ItSpaceTheme.foreground; }
+                                                RowText { text: row.asn; width: root.conn_col_asn; color: ItSpaceTheme.foreground.transparentize(0.18); }
                                                 RowText { text: row.state; horizontal-stretch: 1; }
                                             }
                                         }
@@ -1742,21 +1743,21 @@ slint::slint! {
                             Rectangle {
                                 height: 34px;
                                 border-radius: 5px;
-                                background: Palette.alternate-background;
+                                background: ItSpaceTheme.surface;
                                 HorizontalLayout {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     spacing: 8px;
                                     LegendDot { dot_color: #f2555a; }
-                                    Text { text: "malware / blacklist"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                    Text { text: "malware / blacklist"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                     Rectangle { width: 9px; }
-                                    LegendDot { dot_color: #eab676; }
-                                    Text { text: "favorite"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                    LegendDot { dot_color: ItSpaceTheme.warning; }
+                                    Text { text: "favorite"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                     Rectangle { width: 9px; }
-                                    LegendDot { dot_color: #55aa66; }
-                                    Text { text: "local network"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                    LegendDot { dot_color: ItSpaceTheme.success; }
+                                    Text { text: "local network"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Text { text: "right-click a row for details"; color: Palette.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
+                                    Text { text: "right-click a row for details"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 12px; vertical-alignment: center; }
                                 }
                             }
                         }
@@ -1772,7 +1773,7 @@ slint::slint! {
                             spacing: 4px;
                             Rectangle {
                                 height: 27px;
-                                background: Palette.alternate-background;
+                                background: ItSpaceTheme.surface;
                                 border-radius: 6px;
                                 HorizontalLayout {
                                     padding-left: 10px; padding-right: 10px; spacing: 8px;
@@ -1792,7 +1793,7 @@ slint::slint! {
                                 for row[i] in root.app_rows: Rectangle {
                                     height: 34px;
                                     border-radius: 5px;
-                                    background: row.selected ? Palette.accent-background.transparentize(0.72) : transparent;
+                                    background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : transparent;
                                     ContextMenuArea {
                                         Menu {
                                             MenuItem { title: "Details"; activated => { root.app_action(i, "details"); } }
@@ -1817,7 +1818,7 @@ slint::slint! {
                                                         Text {
                                                             text: row.expandable ? (row.expanded ? "▾" : "▸") : "";
                                                             width: 14px;
-                                                            color: Palette.accent-background;
+                                                            color: ItSpaceTheme.accent;
                                                             font-size: 11px;
                                                             vertical-alignment: center;
                                                         }
@@ -1832,12 +1833,12 @@ slint::slint! {
                                                                 y: (parent.height - self.height) / 2;
                                                             }
                                                         }
-                                                        RowText { text: row.app; horizontal-stretch: 1; color: row.is_child ? Palette.foreground.transparentize(0.25) : Palette.foreground; font-size: 14px; }
+                                                        RowText { text: row.app; horizontal-stretch: 1; color: row.is_child ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.foreground; font-size: 14px; }
                                                     }
                                                 }
                                                 RowText { text: row.conns; width: root.app_col_connections; }
-                                                RowText { text: row.dests; width: root.app_col_destinations; color: row.is_child ? Palette.foreground.transparentize(0.2) : Palette.foreground; }
-                                                RowText { text: row.volume; width: root.app_col_captured; color: #4c8dff; }
+                                                RowText { text: row.dests; width: root.app_col_destinations; color: row.is_child ? ItSpaceTheme.foreground.transparentize(0.2) : ItSpaceTheme.foreground; }
+                                                RowText { text: row.volume; width: root.app_col_captured; color: ItSpaceTheme.download; }
                                                 RowText { text: row.ports; horizontal-stretch: 1; }
                                             }
                                         }
@@ -1854,7 +1855,7 @@ slint::slint! {
                         spacing: 8px;
                         Rectangle {
                             height: 31px;
-                            background: Palette.alternate-background;
+                            background: ItSpaceTheme.surface;
                             border-radius: 6px;
                             HorizontalLayout {
                                 padding-left: 10px; padding-right: 10px; spacing: 8px;
@@ -1872,7 +1873,7 @@ slint::slint! {
                             for row[i] in root.favorite_rows: Rectangle {
                                 height: 40px;
                                 border-radius: 7px;
-                                background: row.selected ? Palette.accent-background.transparentize(0.74) : transparent;
+                                background: row.selected ? ItSpaceTheme.accent.transparentize(0.74) : transparent;
                                 TouchArea { clicked => { root.favorite_clicked(i); } }
                                 HorizontalLayout {
                                     padding-left: 10px; padding-right: 10px; spacing: 8px;
@@ -1892,11 +1893,11 @@ slint::slint! {
                                         }
                                         RowText { text: row.value; horizontal-stretch: 1; font-size: 14px; font-weight: 650; }
                                     }
-                                    RowText { text: row.kind; width: 72px; color: Palette.foreground.transparentize(0.2); }
+                                    RowText { text: row.kind; width: 72px; color: ItSpaceTheme.foreground.transparentize(0.2); }
                                     RowText { text: row.connections; width: 100px; }
                                     RowText { text: row.destinations; width: 105px; }
-                                    RowText { text: row.volume; width: 128px; color: #4c8dff; }
-                                    RowText { text: row.ports; width: 180px; color: Palette.foreground.transparentize(0.16); }
+                                    RowText { text: row.volume; width: 128px; color: ItSpaceTheme.download; }
+                                    RowText { text: row.ports; width: 180px; color: ItSpaceTheme.foreground.transparentize(0.16); }
                                     Button { text: "Remove"; width: 82px; clicked => { root.favorite_delete(row.id); } }
                                 }
                             }
@@ -1904,7 +1905,7 @@ slint::slint! {
                         if root.favorite_rows.length == 0: Text {
                             height: 44px;
                             text: "No favorites yet. Add applications or hosts from the connection and app context menus.";
-                            color: Palette.foreground.transparentize(0.38);
+                            color: ItSpaceTheme.foreground.transparentize(0.38);
                             font-size: 14px;
                             wrap: word-wrap;
                         }
@@ -1919,14 +1920,14 @@ slint::slint! {
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         spacing: 2px;
-                                        Text { text: root.favorite_group_title; color: Palette.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
-                                        Text { text: root.favorite_group_subtitle; color: Palette.foreground.transparentize(0.36); font-size: 12.5px; overflow: elide; }
+                                        Text { text: root.favorite_group_title; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
+                                        Text { text: root.favorite_group_subtitle; color: ItSpaceTheme.foreground.transparentize(0.36); font-size: 12.5px; overflow: elide; }
                                     }
-                                    Text { text: "selected favorite group"; color: Palette.foreground.transparentize(0.42); font-size: 11.5px; vertical-alignment: center; }
+                                    Text { text: "selected favorite group"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 11.5px; vertical-alignment: center; }
                                 }
                                 Rectangle {
                                     height: 29px;
-                                    background: Palette.alternate-background;
+                                    background: ItSpaceTheme.surface;
                                     border-radius: 6px;
                                     HorizontalLayout {
                                         padding-left: 9px; padding-right: 9px; spacing: 7px;
@@ -1959,21 +1960,21 @@ slint::slint! {
                                                 }
                                                 RowText { text: row.endpoint; horizontal-stretch: 1; }
                                             }
-                                            RowText { text: row.app; width: 155px; color: Palette.foreground.transparentize(0.14); }
+                                            RowText { text: row.app; width: 155px; color: ItSpaceTheme.foreground.transparentize(0.14); }
                                             RowText { text: row.ip; width: 128px; }
                                             RowText { text: row.port; width: 54px; }
                                             RowText { text: row.service; width: 88px; }
-                                            RowText { text: row.country; width: 42px; color: row.country == "LAN" ? #55aa66 : Palette.foreground; }
-                                            RowText { text: row.asn; width: 128px; color: Palette.foreground.transparentize(0.2); }
-                                            RowText { text: row.volume; width: 108px; color: #4c8dff; }
-                                            RowText { text: row.state; horizontal-stretch: 1; color: Palette.foreground.transparentize(0.14); }
+                                            RowText { text: row.country; width: 42px; color: row.country == "LAN" ? ItSpaceTheme.success : ItSpaceTheme.foreground; }
+                                            RowText { text: row.asn; width: 128px; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                            RowText { text: row.volume; width: 108px; color: ItSpaceTheme.download; }
+                                            RowText { text: row.state; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.14); }
                                         }
                                     }
                                 }
                                 if root.favorite_conn_rows.length == 0: Text {
                                     height: 38px;
                                     text: root.favorite_rows.length == 0 ? "The selected favorite's live connections, destinations, ports, protocols, services, geography, and captured bytes will appear here." : "No live connections currently match the selected favorite.";
-                                    color: Palette.foreground.transparentize(0.38);
+                                    color: ItSpaceTheme.foreground.transparentize(0.38);
                                     font-size: 13px;
                                     wrap: word-wrap;
                                 }
@@ -2014,7 +2015,7 @@ slint::slint! {
                                 spacing: 6px;
                                 HorizontalLayout {
                                     height: 27px;
-                                    Text { text: "Endpoint countries"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: "Endpoint countries"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                     Rectangle { horizontal-stretch: 1; }
                                     ToolbarSwitch {
                                         text: "Threats only";
@@ -2025,7 +2026,7 @@ slint::slint! {
                                 Rectangle {
                                     height: 30px;
                                     border-radius: 7px;
-                                    background: Palette.foreground.transparentize(0.94);
+                                    background: ItSpaceTheme.foreground.transparentize(0.94);
                                     HorizontalLayout {
                                         padding-left: 14px;
                                         padding-right: 14px;
@@ -2046,7 +2047,7 @@ slint::slint! {
                                     for row[index] in root.country_rows: Rectangle {
                                         height: 40px;
                                         border-radius: 7px;
-                                        background: row.selected ? Palette.accent-background.transparentize(0.74) : transparent;
+                                        background: row.selected ? ItSpaceTheme.accent.transparentize(0.74) : transparent;
                                         country_touch := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { root.map_entry_clicked(index); }
@@ -2066,7 +2067,7 @@ slint::slint! {
                                                     height: 18px;
                                                     border-radius: 2px;
                                                     clip: true;
-                                                    background: Palette.foreground.transparentize(0.9);
+                                                    background: ItSpaceTheme.foreground.transparentize(0.9);
                                                     if row.flag-x >= 0: Image {
                                                         x: -row.flag-x * 1px;
                                                         y: -row.flag-y * 1px;
@@ -2082,7 +2083,7 @@ slint::slint! {
                                                         // with door cutout proportions, no stroke.
                                                         viewbox-width: 24;
                                                         viewbox-height: 24;
-                                                        fill: #5d96ff;
+                                                        fill: ItSpaceTheme.info;
                                                         MoveTo { x: 12; y: 3.2; }
                                                         LineTo { x: 22; y: 12; }
                                                         LineTo { x: 19.2; y: 12; }
@@ -2098,7 +2099,7 @@ slint::slint! {
                                                     }
                                                     if row.flag-x < 0 && row.code != "LAN": Text {
                                                         text: "?";
-                                                        color: Palette.foreground.transparentize(0.5);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.5);
                                                         font-size: 11px;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -2110,7 +2111,7 @@ slint::slint! {
                                             Text {
                                                 text: row.code;
                                                 width: 46px;
-                                                color: Palette.foreground.transparentize(0.45);
+                                                color: ItSpaceTheme.foreground.transparentize(0.45);
                                                 font-size: 11.5px;
                                                 font-weight: 600;
                                                 vertical-alignment: center;
@@ -2120,7 +2121,7 @@ slint::slint! {
                                                 spacing: 7px;
                                                 SelectableText {
                                                     text: row.country;
-                                                    color: Palette.foreground;
+                                                    color: ItSpaceTheme.foreground;
                                                     font-size: 13px;
                                                     font-weight: 600;
                                                     horizontal-stretch: 1;
@@ -2137,7 +2138,7 @@ slint::slint! {
                                             Text {
                                                 text: row.direction;
                                                 width: 92px;
-                                                color: row.direction == "incoming" ? #4a80d8 : #128a6d;
+                                                color: row.direction == "incoming" ? ItSpaceTheme.info : ItSpaceTheme.teal;
                                                 font-size: 12px;
                                                 font-weight: 700;
                                                 vertical-alignment: center;
@@ -2145,35 +2146,35 @@ slint::slint! {
                                             Text {
                                                 text: row.connections;
                                                 width: 64px;
-                                                color: Palette.foreground;
+                                                color: ItSpaceTheme.foreground;
                                                 font-size: 12.5px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.volume;
                                                 width: 96px;
-                                                color: Palette.foreground;
+                                                color: ItSpaceTheme.foreground;
                                                 font-size: 12px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.first-seen;
                                                 width: 76px;
-                                                color: Palette.foreground.transparentize(0.3);
+                                                color: ItSpaceTheme.foreground.transparentize(0.3);
                                                 font-size: 11px;
                                                 vertical-alignment: center;
                                             }
                                             Text {
                                                 text: row.last-seen;
                                                 width: 76px;
-                                                color: Palette.foreground.transparentize(0.3);
+                                                color: ItSpaceTheme.foreground.transparentize(0.3);
                                                 font-size: 11px;
                                                 vertical-alignment: center;
                                             }
                                             SelectableText {
                                                 text: row.asn;
                                                 width: 330px;
-                                                color: Palette.foreground.transparentize(0.25);
+                                                color: ItSpaceTheme.foreground.transparentize(0.25);
                                                 font-size: 12px;
                                                 single-line: true; wrap: no-wrap;
                                             }
@@ -2182,7 +2183,7 @@ slint::slint! {
                                 }
                                 if root.country_rows.length == 0: Text {
                                     text: "No enriched public endpoints yet. Install GeoIP databases in Settings → Threat intelligence and wait for outbound traffic.";
-                                    color: Palette.foreground.transparentize(0.4);
+                                    color: ItSpaceTheme.foreground.transparentize(0.4);
                                     font-size: 12px;
                                 }
                             }
@@ -2199,9 +2200,9 @@ slint::slint! {
                                     spacing: 7px;
                                     HorizontalLayout {
                                         height: 24px;
-                                        Text { text: "LAN devices"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                        Text { text: "LAN devices"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
-                                        Text { text: "private endpoints and discovered neighbors"; color: Palette.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "private endpoints and discovered neighbors"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
                                     }
                                     HorizontalLayout {
                                         vertical-stretch: 1;
@@ -2209,14 +2210,14 @@ slint::slint! {
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
-                                            Text { text: "Active endpoints"; color: Palette.foreground.transparentize(0.28); font-size: 12px; font-weight: 700; }
-                                            Rectangle { height: 1px; background: Palette.foreground.transparentize(0.91); }
+                                            Text { text: "Active endpoints"; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 12px; font-weight: 700; }
+                                            Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.91); }
                                             ListView {
                                                 vertical-stretch: 1;
                                                 for row in root.lan_rows: Rectangle {
                                                     height: 38px;
                                                     border-radius: 7px;
-                                                    background: Palette.foreground.transparentize(0.97);
+                                                    background: ItSpaceTheme.foreground.transparentize(0.97);
                                                     HorizontalLayout {
                                                         padding-left: 8px;
                                                         padding-right: 8px;
@@ -2225,7 +2226,7 @@ slint::slint! {
                                                             width: 170px;
                                                             background: transparent;
                                                             clip: true;
-                                                            Text { text: row.name; width: parent.width; height: parent.height; color: Palette.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                                            Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
                                                         }
                                                         Rectangle {
                                                             horizontal-stretch: 1;
@@ -2235,41 +2236,41 @@ slint::slint! {
                                                                 text: row.name == row.key ? row.detail : (row.detail == "" ? row.key : row.key + " · " + row.detail);
                                                                 width: parent.width;
                                                                 height: parent.height;
-                                                                color: Palette.foreground.transparentize(0.42);
+                                                                color: ItSpaceTheme.foreground.transparentize(0.42);
                                                                 font-size: 12px;
                                                                 vertical-alignment: center;
                                                                 overflow: elide;
                                                             }
                                                         }
-                                                        Text { text: row.count + " active"; width: 78px; color: #55aa66; font-size: 12.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                                                        Text { text: row.count + " active"; width: 78px; color: ItSpaceTheme.success; font-size: 12.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                                                     }
                                                 }
                                             }
                                             if root.lan_rows.length == 0: Text {
                                                 height: 36px;
                                                 text: "No active private endpoints.";
-                                                color: Palette.foreground.transparentize(0.42);
+                                                color: ItSpaceTheme.foreground.transparentize(0.42);
                                                 font-size: 11.5px;
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        Rectangle { width: 1px; background: Palette.foreground.transparentize(0.9); }
+                                        Rectangle { width: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             spacing: 4px;
                                             HorizontalLayout {
                                                 height: 18px;
-                                                Text { text: "Neighbors and mDNS"; color: Palette.foreground.transparentize(0.28); font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                                Text { text: "Neighbors and mDNS"; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                                 Rectangle { horizontal-stretch: 1; }
-                                                Text { text: "MAC"; width: 132px; color: Palette.foreground.transparentize(0.38); font-size: 10.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+                                                Text { text: "MAC"; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 10.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
                                             }
-                                            Rectangle { height: 1px; background: Palette.foreground.transparentize(0.91); }
+                                            Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.91); }
                                             ListView {
                                                 vertical-stretch: 1;
                                                 for row in root.lan_device_rows: Rectangle {
                                                     height: 38px;
                                                     border-radius: 7px;
-                                                    background: Palette.foreground.transparentize(0.97);
+                                                    background: ItSpaceTheme.foreground.transparentize(0.97);
                                                     HorizontalLayout {
                                                         padding-left: 8px;
                                                         padding-right: 8px;
@@ -2278,7 +2279,7 @@ slint::slint! {
                                                             width: 250px;
                                                             background: transparent;
                                                             clip: true;
-                                                            Text { text: row.name; width: parent.width; height: parent.height; color: Palette.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                                            Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 650; vertical-alignment: center; overflow: elide; }
                                                         }
                                                         Rectangle {
                                                             horizontal-stretch: 1;
@@ -2288,7 +2289,7 @@ slint::slint! {
                                                                 text: row.name == row.addresses ? row.rate : (row.rate == "" ? row.addresses : row.addresses + " · " + row.rate);
                                                                 width: parent.width;
                                                                 height: parent.height;
-                                                                color: Palette.foreground.transparentize(0.42);
+                                                                color: ItSpaceTheme.foreground.transparentize(0.42);
                                                                 font-size: 12px;
                                                                 vertical-alignment: center;
                                                                 overflow: elide;
@@ -2297,7 +2298,7 @@ slint::slint! {
                                                         Text {
                                                             text: row.mac;
                                                             width: 132px;
-                                                            color: Palette.foreground.transparentize(0.26);
+                                                            color: ItSpaceTheme.foreground.transparentize(0.26);
                                                             font-size: 12px;
                                                             horizontal-alignment: right;
                                                             vertical-alignment: center;
@@ -2309,7 +2310,7 @@ slint::slint! {
                                             if root.lan_device_rows.length == 0: Text {
                                                 height: 36px;
                                                 text: "No neighbor entries available.";
-                                                color: Palette.foreground.transparentize(0.42);
+                                                color: ItSpaceTheme.foreground.transparentize(0.42);
                                                 font-size: 11.5px;
                                                 wrap: word-wrap;
                                             }
@@ -2336,14 +2337,14 @@ slint::slint! {
                                     width: 128px;
                                     spacing: 2px;
                                     Rectangle { height: 9px; }
-                                    Text { text: "Security"; color: Palette.foreground; font-size: 16px; font-weight: 700; }
-                                    Text { text: "local-only matching"; color: Palette.foreground.transparentize(0.34); font-size: 12px; overflow: elide; }
+                                    Text { text: "Security"; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
+                                    Text { text: "local-only matching"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 12px; overflow: elide; }
                                 }
-                                Rectangle { width: 1px; background: Palette.foreground.transparentize(0.9); }
+                                Rectangle { width: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                                 SecurityStatusItem {
                                     label: "Live matches";
                                     value: root.security_match_count;
-                                    value-color: root.security_match_rows.length == 0 ? #2bc1a3 : #f2555a;
+                                    value-color: root.security_match_rows.length == 0 ? ItSpaceTheme.teal : #f2555a;
                                 }
                                 SecurityStatusItem {
                                     label: "Indicators";
@@ -2356,7 +2357,7 @@ slint::slint! {
                                 SecurityStatusItem {
                                     label: "Capture";
                                     value: root.capture_enabled ? "enabled" : "socket table";
-                                    value-color: root.capture_enabled ? #2bc1a3 : #f0b35e;
+                                    value-color: root.capture_enabled ? ItSpaceTheme.teal : ItSpaceTheme.warning-text;
                                 }
                                 SecurityStatusItem {
                                     label: "GeoIP / ASN";
@@ -2365,7 +2366,7 @@ slint::slint! {
                                 SecurityStatusItem {
                                     label: "Threat alerts";
                                     value: root.notify_blacklist ? "on" : "off";
-                                    value-color: root.notify_blacklist ? #2bc1a3 : #f0b35e;
+                                    value-color: root.notify_blacklist ? ItSpaceTheme.teal : ItSpaceTheme.warning-text;
                                 }
                             }
                         }
@@ -2393,14 +2394,14 @@ slint::slint! {
                                                 x: 2px;
                                                 y: 29px;
                                                 border-radius: 15px;
-                                                background: #2bc1a3.transparentize(0.84);
+                                                background: ItSpaceTheme.teal.transparentize(0.84);
                                                 Text {
                                                     text: "✓";
                                                     width: parent.width;
                                                     height: parent.height;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
-                                                    color: #2bc1a3;
+                                                    color: ItSpaceTheme.teal;
                                                     font-size: 16px;
                                                     font-weight: 700;
                                                 }
@@ -2410,10 +2411,10 @@ slint::slint! {
                                             horizontal-stretch: 1;
                                             spacing: 3px;
                                             Rectangle { height: 22px; }
-                                            Text { text: "All clear"; color: #2bc1a3; font-size: 18px; font-weight: 700; }
+                                            Text { text: "All clear"; color: ItSpaceTheme.teal; font-size: 18px; font-weight: 700; }
                                             Text {
                                                 text: "No current connection matches the local indicator set or a known malware service.";
-                                                color: Palette.foreground.transparentize(0.2);
+                                                color: ItSpaceTheme.foreground.transparentize(0.2);
                                                 font-size: 14px;
                                                 overflow: elide;
                                             }
@@ -2434,7 +2435,7 @@ slint::slint! {
                                             height: 28px;
                                             padding-left: 8px;
                                             padding-right: 8px;
-                                            Text { text: "Live matches"; color: Palette.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                            Text { text: "Live matches"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                             Rectangle { horizontal-stretch: 1; }
                                             Text { text: root.security_match_count + " active · click a row for details"; color: #f2555a; font-size: 11.5px; font-weight: 700; vertical-alignment: center; }
                                         }
@@ -2448,7 +2449,7 @@ slint::slint! {
                                             HeaderText { text: "Indicator"; width: 176px; }
                                             HeaderText { text: "Source"; width: 118px; }
                                         }
-                                        Rectangle { height: 1px; background: Palette.foreground.transparentize(0.25); }
+                                        Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
                                         ListView {
                                             vertical-stretch: 1;
                                             for row[i] in root.security_match_rows: Rectangle {
@@ -2463,7 +2464,7 @@ slint::slint! {
                                                     RowText { text: row.app; width: 140px; color: #f2555a; font-weight: 700; }
                                                     SelectableText { text: row.endpoint; horizontal-stretch: 1; font-size: 12px; single-line: true; wrap: no-wrap; }
                                                     SelectableText { text: row.indicator; width: 176px; color: #f2555a; font-size: 12px; single-line: true; wrap: no-wrap; }
-                                                    RowText { text: row.source; width: 118px; color: Palette.foreground.transparentize(0.18); font-size: 11.5px; }
+                                                    RowText { text: row.source; width: 118px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 11.5px; }
                                                 }
                                             }
                                         }
@@ -2480,9 +2481,9 @@ slint::slint! {
                                         height: 28px;
                                         padding-left: 8px;
                                         padding-right: 8px;
-                                        Text { text: "Threat-intelligence feeds"; color: Palette.foreground; font-size: 14.5px; font-weight: 700; vertical-alignment: center; }
+                                        Text { text: "Threat-intelligence feeds"; color: ItSpaceTheme.foreground; font-size: 14.5px; font-weight: 700; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
-                                        Text { text: "per-source breakdown"; color: Palette.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
+                                        Text { text: "per-source breakdown"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 12px; vertical-alignment: center; }
                                     }
                                     HorizontalLayout {
                                         height: 25px;
@@ -2495,7 +2496,7 @@ slint::slint! {
                                         HeaderText { text: "Hits"; width: 60px; horizontal-alignment: right; }
                                         HeaderText { text: "Last hit"; width: 92px; horizontal-alignment: right; }
                                     }
-                                    Rectangle { height: 1px; background: Palette.foreground.transparentize(0.25); }
+                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
                                     if root.security_feed_rows.length > 0: ListView {
                                         vertical-stretch: 1;
                                         for row in root.security_feed_rows: Rectangle {
@@ -2508,9 +2509,9 @@ slint::slint! {
                                                 spacing: 7px;
                                                 RowText { text: row.source; horizontal-stretch: 1; font-size: 13px; }
                                                 RowText { text: row.indicators; width: 64px; horizontal-alignment: right; font-size: 13px; }
-                                                RowText { text: row.enabled; width: 84px; horizontal-alignment: right; font-size: 13px; color: Palette.foreground.transparentize(0.16); }
-                                                RowText { text: row.matches; width: 60px; horizontal-alignment: right; font-size: 13px; color: row.matches == "0" ? Palette.foreground.transparentize(0.35) : #f2555a; }
-                                                RowText { text: row.last-used; width: 92px; horizontal-alignment: right; font-size: 12px; color: Palette.foreground.transparentize(0.25); }
+                                                RowText { text: row.enabled; width: 84px; horizontal-alignment: right; font-size: 13px; color: ItSpaceTheme.foreground.transparentize(0.16); }
+                                                RowText { text: row.matches; width: 60px; horizontal-alignment: right; font-size: 13px; color: row.matches == "0" ? ItSpaceTheme.foreground.transparentize(0.35) : #f2555a; }
+                                                RowText { text: row.last-used; width: 92px; horizontal-alignment: right; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.25); }
                                             }
                                         }
                                     }
@@ -2521,14 +2522,14 @@ slint::slint! {
                                         Text {
                                             horizontal-alignment: center;
                                             text: "No threat-intelligence feeds imported yet.";
-                                            color: Palette.foreground;
+                                            color: ItSpaceTheme.foreground;
                                             font-size: 12.5px;
                                             font-weight: 700;
                                         }
                                         Text {
                                             horizontal-alignment: center;
                                             text: "Import URL or file feeds in Settings → Threat intelligence.";
-                                            color: Palette.foreground.transparentize(0.28);
+                                            color: ItSpaceTheme.foreground.transparentize(0.28);
                                             font-size: 11.5px;
                                         }
                                         Rectangle { vertical-stretch: 1; }
@@ -2543,12 +2544,12 @@ slint::slint! {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 spacing: 10px;
-                                Text { text: "Match history"; width: 112px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
-                                Rectangle { width: 1px; background: Palette.foreground.transparentize(0.9); }
+                                Text { text: "Match history"; width: 112px; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                Rectangle { width: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                                 if root.security_history_rows.length == 0: Text {
                                     horizontal-stretch: 1;
                                     text: "No blacklist or malware-service matches recorded yet.";
-                                    color: Palette.foreground.transparentize(0.34);
+                                    color: ItSpaceTheme.foreground.transparentize(0.34);
                                     font-size: 13px;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -2557,8 +2558,8 @@ slint::slint! {
                                     horizontal-stretch: 1;
                                     spacing: 2px;
                                     Rectangle { vertical-stretch: 1; }
-                                    Text { text: row.time; color: Palette.foreground.transparentize(0.34); font-size: 11.5px; font-weight: 700; overflow: elide; }
-                                    SelectableText { text: row.text; horizontal-stretch: 1; color: Palette.foreground.transparentize(0.1); font-size: 13px; single-line: true; wrap: no-wrap; }
+                                    Text { text: row.time; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11.5px; font-weight: 700; overflow: elide; }
+                                    SelectableText { text: row.text; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.1); font-size: 13px; single-line: true; wrap: no-wrap; }
                                     Rectangle { vertical-stretch: 1; }
                                 }
                             }
@@ -2582,10 +2583,10 @@ slint::slint! {
                                     horizontal-stretch: 1;
                                     spacing: 4px;
                                     Rectangle { vertical-stretch: 1; }
-                                    Text { text: "DNS Adblock"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                                    Text { text: "DNS Adblock"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                                     Text {
                                         text: root.adblock_status_text;
-                                        color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.3) : #f2555a;
+                                        color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.3) : #f2555a;
                                         font-size: 12px;
                                         overflow: elide;
                                     }
@@ -2632,9 +2633,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Queries"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
-                                    Text { text: root.adblock_queries_text; color: Palette.foreground; font-size: 21px; font-weight: 700; }
-                                    Text { text: "today"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "Queries"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_queries_text; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
+                                    Text { text: "today"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
                                 }
                             }
                             Panel {
@@ -2642,9 +2643,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Blocked"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: "Blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
                                     Text { text: root.adblock_blocked_text; color: #f2555a; font-size: 21px; font-weight: 700; }
-                                    Text { text: root.adblock_percent_text + " of queries"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: root.adblock_percent_text + " of queries"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
                                 }
                             }
                             Panel {
@@ -2652,9 +2653,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Active domains"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
-                                    Text { text: root.adblock_active_domains_text; color: Palette.foreground; font-size: 21px; font-weight: 700; }
-                                    Text { text: "in the local query log"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "Active domains"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_active_domains_text; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
+                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
                                 }
                             }
                             Panel {
@@ -2662,9 +2663,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Top blocked"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
-                                    Text { text: root.adblock_top_blocked_text; color: Palette.foreground; font-size: 13px; font-weight: 700; overflow: elide; }
-                                    Text { text: "in the local query log"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; }
+                                    Text { text: "Top blocked"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_top_blocked_text; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; overflow: elide; }
+                                    Text { text: "in the local query log"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
                                 }
                             }
                             Panel {
@@ -2672,9 +2673,9 @@ slint::slint! {
                                 VerticalLayout {
                                     padding: 10px;
                                     spacing: 4px;
-                                    Text { text: "Last update"; color: Palette.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
-                                    Text { text: root.adblock_last_update_text; color: Palette.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
-                                    Text { text: root.adblock_rules_text + " compiled"; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
+                                    Text { text: "Last update"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                                    Text { text: root.adblock_last_update_text; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.adblock_rules_text + " compiled"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
                                 }
                             }
                         }
@@ -2685,7 +2686,7 @@ slint::slint! {
                                 padding-left: 12px;
                                 padding-right: 12px;
                                 spacing: 8px;
-                                Text { text: "Test a domain"; width: 95px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                Text { text: "Test a domain"; width: 95px; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     Rectangle { vertical-stretch: 1; }
@@ -2705,7 +2706,7 @@ slint::slint! {
                                 Text {
                                     width: 310px;
                                     text: root.adblock_test_result;
-                                    color: Palette.foreground.transparentize(0.14);
+                                    color: ItSpaceTheme.foreground.transparentize(0.14);
                                     font-size: 12px;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -2721,7 +2722,7 @@ slint::slint! {
                                 HorizontalLayout {
                                     height: 34px;
                                     spacing: 8px;
-                                    Text { text: "Query log"; width: 72px; color: Palette.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                    Text { text: "Query log"; width: 72px; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                     LineEdit {
                                         horizontal-stretch: 1;
                                         height: 32px;
@@ -2743,7 +2744,7 @@ slint::slint! {
                                     Text {
                                         horizontal-stretch: 1;
                                         text: root.adblock_selected_domain;
-                                        color: Palette.foreground;
+                                        color: ItSpaceTheme.foreground;
                                         font-size: 12.5px;
                                         font-weight: 700;
                                         vertical-alignment: center;
@@ -2765,7 +2766,7 @@ slint::slint! {
                                 }
                                 Rectangle {
                                     height: 31px;
-                                    background: Palette.alternate-background;
+                                    background: ItSpaceTheme.surface;
                                     border-radius: 6px;
                                     clip: true;
                                     HorizontalLayout {
@@ -2785,11 +2786,11 @@ slint::slint! {
                                         clip: true;
                                         HorizontalLayout {
                                             padding-left: 10px; padding-right: 10px; spacing: 8px;
-                                            RowText { text: row.time; width: 86px; font-size: 12px; color: Palette.foreground.transparentize(0.3); }
+                                            RowText { text: row.time; width: 86px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.3); }
                                             SelectableText { text: row.name; horizontal-stretch: 1; font-size: 12.5px; single-line: true; wrap: no-wrap; }
                                             RowText { text: row.query-type; width: 58px; font-size: 12px; }
-                                            RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : #35c46f; }
-                                            SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: Palette.foreground.transparentize(0.2); }
+                                            RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : ItSpaceTheme.success; }
+                                            SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.2); }
                                             Rectangle {
                                                 width: 58px;
                                                 ToolbarButton {
@@ -2806,7 +2807,7 @@ slint::slint! {
                                 if root.adblock_query_rows.length == 0: Text {
                                     height: 54px;
                                     text: "No daemon query log entries yet. Query logging can be limited or disabled in Settings → Adblock lists; entries stay on this machine and are capped at 500.";
-                                    color: Palette.foreground.transparentize(0.36);
+                                    color: ItSpaceTheme.foreground.transparentize(0.36);
                                     font-size: 12px;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -2818,7 +2819,7 @@ slint::slint! {
                         Text {
                             height: 34px;
                             text: "DNS blocking cannot remove advertisements served from the same domain as the content. Applications using their own encrypted DNS bypass it unless a later DNS-bypass protection option is enabled.";
-                            color: Palette.foreground.transparentize(0.38);
+                            color: ItSpaceTheme.foreground.transparentize(0.38);
                             font-size: 11.5px;
                             wrap: word-wrap;
                         }
@@ -2904,7 +2905,7 @@ slint::slint! {
                         spacing: 4px;
                         Rectangle {
                             height: 31px;
-                            background: Palette.alternate-background;
+                            background: ItSpaceTheme.surface;
                             border-radius: 6px;
                             clip: true;
                             HorizontalLayout {
@@ -2932,7 +2933,7 @@ slint::slint! {
                         Text {
                             height: 22px;
                             text: "Live connection starts appear first, followed by alerts, imports, GeoIP updates, and lifecycle messages. The live log is memory-only; alert and settings events are stored locally.";
-                            color: Palette.foreground.transparentize(0.38);
+                            color: ItSpaceTheme.foreground.transparentize(0.38);
                             font-size: 11.5px;
                             vertical-alignment: center;
                         }
@@ -2952,7 +2953,7 @@ slint::slint! {
                                 Text {
                                     height: 34px;
                                     text: "Settings";
-                                    color: Palette.foreground;
+                                    color: ItSpaceTheme.foreground;
                                     font-size: 15px;
                                     font-weight: 700;
                                     vertical-alignment: center;
@@ -2963,11 +2964,11 @@ slint::slint! {
                                     clicked => { root.settings_category = index; }
                                 }
                                 Rectangle { vertical-stretch: 1; }
-                                Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
+                                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                                 Text {
                                     height: 52px;
                                     text: "Preferences and local data remain on this machine. Threat feeds are downloaded as lists only.";
-                                    color: Palette.foreground.transparentize(0.36);
+                                    color: ItSpaceTheme.foreground.transparentize(0.36);
                                     font-size: 11px;
                                     wrap: word-wrap;
                                 }
@@ -2988,19 +2989,19 @@ slint::slint! {
                                         Rectangle { height: 8px; }
                                         Text {
                                             text: root.settings_category == 0 ? "General" : root.settings_category == 1 ? "Network" : root.settings_category == 2 ? "Threat intelligence" : root.settings_category == 3 ? "Adblock lists" : "Data & storage";
-                                            color: Palette.foreground;
+                                            color: ItSpaceTheme.foreground;
                                             font-size: 15px;
                                             font-weight: 700;
                                         }
                                         Text {
                                             text: root.settings_category == 0 ? "Alerts and application attribution" : root.settings_category == 1 ? "Interfaces, capture, and router flow input" : root.settings_category == 2 ? "Offline GeoIP, ASN, and local indicator feeds" : root.settings_category == 3 ? "Daemon-enforced DNS blocking lists and personal rules" : "Retention, backup, and local database cleanup";
-                                            color: Palette.foreground.transparentize(0.36);
+                                            color: ItSpaceTheme.foreground.transparentize(0.36);
                                             font-size: 13px;
                                             overflow: elide;
                                         }
                                     }
                                 }
-                                Rectangle { height: 1px; background: Palette.foreground.transparentize(0.9); }
+                                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
                                 ScrollView {
                                     vertical-stretch: 1;
                                     horizontal-stretch: 1;
@@ -3028,10 +3029,10 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Tray icon"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Tray icon"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Backend"; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Backend"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 190px;
                                                             model: ["Auto", "Modern (StatusNotifier)", "Legacy (XEmbed)"];
@@ -3042,7 +3043,7 @@ slint::slint! {
                                                     }
                                                     Text {
                                                         text: "Auto uses a legacy X11/XEmbed tray when one is available, which gives direct left-click activation on GNOME/Zorin; otherwise it uses the modern StatusNotifier protocol. Changing the backend takes effect after restarting Space Net Monitor.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3054,7 +3055,7 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Desktop notifications"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Desktop notifications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 15px;
                                                         ToolbarSwitch {
@@ -3094,7 +3095,7 @@ slint::slint! {
                                                     }
                                                     Text {
                                                         text: "Alerts are always written to Events; these switches control desktop notifications and optional alert sound. Sound uses the operating-system audio player when available.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3106,16 +3107,16 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Process attribution customization"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Process attribution customization"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "Optional comma-separated rules. Aliases use pattern=Display Name and support * wildcards. Runtime names are interpreters whose first script argument becomes the application name. Helper names are attributed as parent via helper when a useful parent exists.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Text { text: "Aliases"; width: 78px; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Aliases"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
                                                             height: 30px;
@@ -3126,7 +3127,7 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Text { text: "Interpreters"; width: 78px; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Interpreters"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
                                                             height: 30px;
@@ -3137,7 +3138,7 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Text { text: "Helpers"; width: 78px; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Helpers"; width: 78px; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
                                                             height: 30px;
@@ -3157,15 +3158,15 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Monitored interface"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Monitored interface"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: root.selected_interface_text; color: #3b82f6; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+                                                        Text { text: root.selected_interface_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; vertical-alignment: center; }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
                                                         text: "Use the multi-select interface dropdown in Intelligence to choose one or more adapters. All selects every adapter; None samples no interface traffic. Connection sockets remain system-wide, while bandwidth charts use the union of selected interfaces.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3179,7 +3180,7 @@ slint::slint! {
                                                     spacing: 7px;
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Packet capture"; color: Palette.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                                        Text { text: "Packet capture"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                                                         ToolbarSwitch {
                                                             text: "Enabled";
                                                             checked: root.capture_enabled;
@@ -3189,11 +3190,11 @@ slint::slint! {
                                                             }
                                                         }
                                                     }
-                                                    SelectableText { text: root.capture_status_text; color: #3b82f6; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.capture_stats_text; color: Palette.foreground.transparentize(0.18); font-size: 14px; height: 21px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.capture_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.capture_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 21px; single-line: true; wrap: no-wrap; }
                                                     Text {
                                                         text: "Capture uses the operating-system libpcap/Npcap library. When permission is required, enabling capture opens the operating system’s administrator/authentication prompt inside the application flow; no terminal command is needed. Attributed download/upload bytes appear in connection and application details.";
-                                                        color: Palette.foreground;
+                                                        color: ItSpaceTheme.foreground;
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3205,7 +3206,7 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "NetFlow / IPFIX collector"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "NetFlow / IPFIX collector"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 12px;
                                                         ToolbarSwitch {
@@ -3216,7 +3217,7 @@ slint::slint! {
                                                                 root.flow_collector_toggled(value);
                                                             }
                                                         }
-                                                        Text { text: "UDP port"; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "UDP port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         LineEdit {
                                                             width: 82px;
                                                             height: 30px;
@@ -3225,11 +3226,11 @@ slint::slint! {
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
-                                                    SelectableText { text: root.flow_status_text; color: #3b82f6; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.flow_stats_text; color: Palette.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.flow_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.flow_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
                                                     Text {
                                                         text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
-                                                        color: Palette.foreground.transparentize(0.25);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3244,10 +3245,10 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Offline GeoIP and ASN databases"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Offline GeoIP and ASN databases"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "Databases are stored locally and queried offline. Download the free DB-IP Lite country and ASN databases, or import compatible MMDB files. No destination addresses are sent to a lookup service.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3267,7 +3268,7 @@ slint::slint! {
                                                     }
                                                     SelectableText {
                                                         text: "Status: country " + root.geo_country_status + " · ASN " + root.geo_asn_status + " · attribution: IP Geolocation by DB-IP, CC BY 4.0 — https://db-ip.com";
-                                                        color: Palette.foreground.transparentize(0.25);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
                                                         font-size: 14px;
                                                         height: 38px;
                                                     }
@@ -3279,10 +3280,10 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Threat intelligence import"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3300,7 +3301,7 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Text { text: "Automatic updates"; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Automatic updates"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 100px;
                                                             model: ["Off", "Hourly", "Daily", "Weekly"];
@@ -3318,7 +3319,7 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 8px;
                                                     spacing: 4px;
-                                                    Text { text: "Threat indicators"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Threat indicators"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         height: 25px;
                                                         padding-left: 8px;
@@ -3331,7 +3332,7 @@ slint::slint! {
                                                         HeaderText { text: "Last used"; width: 108px; font-size: 13px; }
                                                         HeaderText { text: ""; width: 142px; }
                                                     }
-                                                    Rectangle { height: 1px; background: Palette.foreground.transparentize(0.25); }
+                                                    Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
                                                     ListView {
                                                         vertical-stretch: 1;
                                                         for row in root.blacklist_rows: Rectangle {
@@ -3345,9 +3346,9 @@ slint::slint! {
                                                                 spacing: 8px;
                                                                 RowText { text: row.kind; width: 76px; color: #f2555a; font-size: 13px; }
                                                                 SelectableText { text: row.value; horizontal-stretch: 1; font-size: 13px; single-line: true; wrap: no-wrap; }
-                                                                RowText { text: row.source; width: 132px; color: Palette.foreground.transparentize(0.18); font-size: 13px; }
-                                                                RowText { text: row.usage; width: 48px; color: Palette.foreground.transparentize(0.22); font-size: 13px; }
-                                                                RowText { text: row.last_used; width: 108px; color: Palette.foreground.transparentize(0.18); font-size: 12.5px; }
+                                                                RowText { text: row.source; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; }
+                                                                RowText { text: row.usage; width: 48px; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; }
+                                                                RowText { text: row.last_used; width: 108px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; }
                                                                 Button { text: row.enabled ? "Disable" : "Enable"; width: 66px; clicked => { root.blacklist_toggle(row.id); } }
                                                                 Button { text: "Remove"; width: 70px; clicked => { root.blacklist_delete(row.id); } }
                                                             }
@@ -3365,10 +3366,10 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Recommended permissively licensed lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Recommended permissively licensed lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "StevenBlack unified hosts (MIT) and Phishing.Database active domains (MIT) ship as compressed first-run snapshots and are then refreshed directly by this machine. GPL or commercially restricted lists are not preselected. Downloaded data is passed to the daemon; connection data is never uploaded.";
-                                                        color: Palette.foreground.transparentize(0.2);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.2);
                                                         font-size: 12px;
                                                         wrap: word-wrap;
                                                     }
@@ -3397,14 +3398,14 @@ slint::slint! {
                                                     Text {
                                                         height: 15px;
                                                         text: root.adblock_notice_text;
-                                                        color: root.adblock_notice_text == "" ? Palette.foreground.transparentize(0.42) : Palette.accent-background;
+                                                        color: root.adblock_notice_text == "" ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.accent;
                                                         font-size: 11.5px;
                                                         overflow: elide;
                                                     }
                                                     Text {
                                                         height: 15px;
                                                         text: root.adblock_error_text;
-                                                        color: root.adblock_error_text == "" ? Palette.foreground.transparentize(0.4) : #f2555a;
+                                                        color: root.adblock_error_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a;
                                                         font-size: 11.5px;
                                                         overflow: elide;
                                                     }
@@ -3416,17 +3417,17 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 8px;
                                                     spacing: 4px;
-                                                    Text { text: "Community adblock lists"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Community adblock lists"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         height: 18px;
                                                         text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
-                                                        color: Palette.foreground.transparentize(0.26);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.26);
                                                         font-size: 11.5px;
                                                         overflow: elide;
                                                     }
                                                     Rectangle {
                                                         height: 28px;
-                                                        background: Palette.alternate-background;
+                                                        background: ItSpaceTheme.surface;
                                                         border-radius: 6px;
                                                         HorizontalLayout {
                                                             padding-left: 10px; padding-right: 10px; spacing: 7px;
@@ -3447,7 +3448,7 @@ slint::slint! {
                                                                 width: parent.width;
                                                                 height: 30px;
                                                                 border-radius: 5px;
-                                                                background: group_touch.has-hover ? Palette.accent-background.transparentize(0.9) : Palette.accent-background.transparentize(0.94);
+                                                                background: group_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.9) : ItSpaceTheme.accent.transparentize(0.94);
                                                                 group_touch := TouchArea {
                                                                     mouse-cursor: pointer;
                                                                     clicked => { root.adblock_suggested_group_toggled(row.category); }
@@ -3457,7 +3458,7 @@ slint::slint! {
                                                                     width: 22px;
                                                                     height: parent.height;
                                                                     text: row.collapsed ? "▸" : "▾";
-                                                                    color: Palette.accent-background;
+                                                                    color: ItSpaceTheme.accent;
                                                                     font-size: 12px;
                                                                     font-weight: 800;
                                                                     vertical-alignment: center;
@@ -3467,7 +3468,7 @@ slint::slint! {
                                                                     width: 220px;
                                                                     height: parent.height;
                                                                     text: row.category;
-                                                                    color: Palette.accent-background;
+                                                                    color: ItSpaceTheme.accent;
                                                                     font-size: 11px;
                                                                     font-weight: 800;
                                                                     vertical-alignment: center;
@@ -3477,7 +3478,7 @@ slint::slint! {
                                                                     width: 70px;
                                                                     height: parent.height;
                                                                     text: row.description;
-                                                                    color: Palette.foreground.transparentize(0.42);
+                                                                    color: ItSpaceTheme.foreground.transparentize(0.42);
                                                                     font-size: 10px;
                                                                     horizontal-alignment: right;
                                                                     vertical-alignment: center;
@@ -3488,9 +3489,9 @@ slint::slint! {
                                                                 height: 32px;
                                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
                                                                 RowText { text: row.name; width: 210px; font-size: 11.5px; }
-                                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: Palette.foreground.transparentize(0.2); }
-                                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? #ffb020 : Palette.foreground.transparentize(0.18); }
-                                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: Palette.foreground.transparentize(0.28); }
+                                                                RowText { text: row.category; width: 118px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                                                RowText { text: row.license; width: 112px; font-size: 10.5px; color: row.license == "upstream terms" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.18); }
+                                                                RowText { text: row.description; horizontal-stretch: 1; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                                 Rectangle {
                                                                     width: 82px;
                                                                     if !row.installed && !row.pending: ToolbarButton {
@@ -3504,7 +3505,7 @@ slint::slint! {
                                                                         height: 26px;
                                                                         y: 2px;
                                                                         text: "Adding…";
-                                                                        color: Palette.accent-background;
+                                                                        color: ItSpaceTheme.accent;
                                                                         font-size: 10.5px;
                                                                         font-weight: 700;
                                                                         horizontal-alignment: center;
@@ -3515,7 +3516,7 @@ slint::slint! {
                                                                         height: 26px;
                                                                         y: 2px;
                                                                         text: "Installed";
-                                                                        color: Palette.foreground.transparentize(0.45);
+                                                                        color: ItSpaceTheme.foreground.transparentize(0.45);
                                                                         font-size: 10.5px;
                                                                         horizontal-alignment: center;
                                                                         vertical-alignment: center;
@@ -3532,24 +3533,24 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Resolver options"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Resolver options"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
                                                         spacing: 9px;
-                                                        Text { text: "Updates"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Updates"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 94px;
                                                             model: ["Manual", "Daily", "Weekly"];
                                                             current-index <=> root.adblock_update_index;
                                                             selected(_) => { root.adblock_update_selected(self.current-index); }
                                                         }
-                                                        Text { text: "Blocked answer"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Blocked answer"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 118px;
                                                             model: ["0.0.0.0 / ::", "NXDOMAIN"];
                                                             current-index <=> root.adblock_block_answer_index;
                                                             selected(_) => { root.adblock_block_answer_selected(self.current-index); }
                                                         }
-                                                        Text { text: "Query log"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Query log"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 118px;
                                                             model: ["Full", "Blocked only", "Off"];
@@ -3560,7 +3561,7 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Encrypted DNS"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 142px;
                                                             model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom DoT", "Custom DoH"];
@@ -3578,7 +3579,7 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Custom"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Custom"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
                                                             text <=> root.adblock_encrypted_custom_text;
@@ -3588,13 +3589,13 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Exceptions"; color: Palette.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        Text { text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
                                                         LineEdit {
                                                             horizontal-stretch: 1;
                                                             text <=> root.adblock_encrypted_exceptions_text;
                                                             placeholder-text: "local, lan, home.arpa, corp.example";
                                                         }
-                                                        Text { text: "Failover ms"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                                        Text { text: "Failover ms"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
                                                         LineEdit {
                                                             width: 66px;
                                                             text <=> root.adblock_encrypted_timeout_text;
@@ -3603,13 +3604,13 @@ slint::slint! {
                                                     Text {
                                                         height: 17px;
                                                         text: root.adblock_encrypted_status_text;
-                                                        color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? Palette.foreground.transparentize(0.38) : Palette.accent-background;
+                                                        color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
                                                         font-size: 11.5px;
                                                         overflow: elide;
                                                     }
                                                     Text {
                                                         text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. DNS bypass protection requires the firewall backend phase. Query logs remain local.";
-                                                        color: Palette.foreground.transparentize(0.28);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.28);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
                                                     }
@@ -3623,7 +3624,7 @@ slint::slint! {
                                                     spacing: 4px;
                                                     Rectangle {
                                                         height: 30px;
-                                                        background: Palette.alternate-background;
+                                                        background: ItSpaceTheme.surface;
                                                         border-radius: 6px;
                                                         HorizontalLayout {
                                                             padding-left: 10px; padding-right: 10px; spacing: 7px;
@@ -3645,12 +3646,12 @@ slint::slint! {
                                                             HorizontalLayout {
                                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
                                                                 RowText { text: row.name; width: 160px; font-size: 12px; }
-                                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: Palette.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
+                                                                SelectableText { text: row.url; horizontal-stretch: 1; font-size: 11px; color: ItSpaceTheme.foreground.transparentize(0.3); single-line: true; wrap: no-wrap; vertical-alignment: center; }
                                                                 RowText { text: row.category; width: 92px; font-size: 11px; }
                                                                 RowText { text: row.license; width: 72px; font-size: 11px; }
                                                                 RowText { text: row.rules; width: 72px; font-size: 11px; horizontal-alignment: right; }
-                                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? Palette.foreground.transparentize(0.25) : #ffb020; }
-                                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: Palette.foreground.transparentize(0.28); }
+                                                                RowText { text: row.unsupported; width: 58px; font-size: 11px; horizontal-alignment: right; color: row.unsupported == "0" ? ItSpaceTheme.foreground.transparentize(0.25) : ItSpaceTheme.warning-text; }
+                                                                RowText { text: row.updated; width: 122px; font-size: 10.5px; color: ItSpaceTheme.foreground.transparentize(0.28); }
                                                                 Rectangle {
                                                                     width: 76px;
                                                                     ToolbarSwitch {
@@ -3676,7 +3677,7 @@ slint::slint! {
                                                     if root.adblock_list_rows.length == 0: Text {
                                                         height: 34px;
                                                         text: "No daemon adblock subscriptions installed yet.";
-                                                        color: Palette.foreground.transparentize(0.38);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.38);
                                                         font-size: 12px;
                                                         horizontal-alignment: center;
                                                         vertical-alignment: center;
@@ -3692,7 +3693,7 @@ slint::slint! {
                                                     VerticalLayout {
                                                         padding: 10px;
                                                         spacing: 6px;
-                                                        Text { text: "My allowlist"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
+                                                        Text { text: "My allowlist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                                                         TextEdit {
                                                             vertical-stretch: 1;
                                                             text <=> root.adblock_allow_text;
@@ -3711,7 +3712,7 @@ slint::slint! {
                                                     VerticalLayout {
                                                         padding: 10px;
                                                         spacing: 6px;
-                                                        Text { text: "My blocklist"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
+                                                        Text { text: "My blocklist"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
                                                         TextEdit {
                                                             vertical-stretch: 1;
                                                             text <=> root.adblock_block_text;
@@ -3730,7 +3731,7 @@ slint::slint! {
                                             Text {
                                                 height: 40px;
                                                 text: "One domain per line. Hosts-file lines, *.domain, ||domain^ and @@||domain^ exceptions are supported. Personal allow entries override personal blocks and subscriptions; built-in safety entries protect local names.";
-                                                color: Palette.foreground.transparentize(0.34);
+                                                color: ItSpaceTheme.foreground.transparentize(0.34);
                                                 font-size: 11.5px;
                                                 wrap: word-wrap;
                                             }
@@ -3768,22 +3769,22 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "History retention"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "History retention"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "History is sampled about every five seconds to remain lightweight. Older rows are pruned automatically. Exact per-process byte volumes require capture mode; unprivileged monitoring records socket lifetimes and system-wide rates.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
                                                     SelectableText {
                                                         text: root.longterm_stats_text;
-                                                        color: #3b82f6;
+                                                        color: ItSpaceTheme.accent;
                                                         font-size: 14px;
                                                         height: 34px;
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 8px;
-                                                        Text { text: "Keep history"; color: Palette.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        Text { text: "Keep history"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
                                                         ComboBox {
                                                             width: 130px;
                                                             model: ["2 hours", "24 hours", "7 days", "30 days"];
@@ -3800,10 +3801,10 @@ slint::slint! {
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Import, export, catalog, and cleanup"; color: Palette.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Import, export, catalog, and cleanup"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
                                                         text: "JSON export/import preserves history. User-catalog JSON contains only your notes, overrides, custom descriptions, and local cached text. Imported offline catalogs are checked for schema version and content integrity before use.";
-                                                        color: Palette.foreground.transparentize(0.18);
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
                                                     }
@@ -3839,14 +3840,14 @@ slint::slint! {
                 }
             Rectangle {
                 height: 32px;
-                background: Palette.alternate-background;
+                background: ItSpaceTheme.surface;
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 12px;
                     spacing: 10px;
-                    SelectableText { text: root.status_text; color: Palette.foreground; font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; }
-                    Text { text: root.download_text; color: #4c8dff; font-size: 13px; font-weight: 700; vertical-alignment: center; }
-                    Text { text: root.upload_text; color: #2bc1a3; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    SelectableText { text: root.status_text; color: ItSpaceTheme.foreground; font-size: 13px; horizontal-stretch: 1; vertical-alignment: center; }
+                    Text { text: root.download_text; color: ItSpaceTheme.download; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                    Text { text: root.upload_text; color: ItSpaceTheme.teal; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                 }
             }
         }
@@ -3871,27 +3872,27 @@ slint::slint! {
                 HorizontalLayout {
                     height: 25px;
                     spacing: 7px;
-                    Text { text: "Monitor interfaces"; color: Palette.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: "Monitor interfaces"; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
                     ToolbarButton { text: "All"; clicked => { root.interface_select_all(); } }
                     ToolbarButton { text: "None"; clicked => { root.interface_select_none(); } }
                     ToolbarButton { text: "Done"; clicked => { root.interface_dropdown_open = false; } }
                 }
                 Text {
                     text: "Select any combination of adapters. Bandwidth history uses the union of selected interfaces.";
-                    color: Palette.foreground.transparentize(0.36);
+                    color: ItSpaceTheme.foreground.transparentize(0.36);
                     font-size: 9px;
                     wrap: word-wrap;
                 }
                 Rectangle {
                     height: 1px;
-                    background: Palette.foreground.transparentize(0.9);
+                    background: ItSpaceTheme.foreground.transparentize(0.9);
                 }
                 ListView {
                     vertical-stretch: 1;
                     for row[index] in root.network_rows: Rectangle {
                         height: 39px;
                         border-radius: 6px;
-                        background: row.selected ? #3b82f6.transparentize(0.9) : (dropdown_row_touch.has-hover ? Palette.foreground.transparentize(0.96) : transparent);
+                        background: row.selected ? ItSpaceTheme.accent.transparentize(0.9) : (dropdown_row_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.96) : transparent);
                         dropdown_row_touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.interface_row_clicked(index); }
@@ -3910,8 +3911,8 @@ slint::slint! {
                                     y: (parent.height - self.height) / 2;
                                     border-radius: 4px;
                                     border-width: 1px;
-                                    border-color: row.selected ? #3b82f6 : Palette.foreground.transparentize(0.65);
-                                    background: row.selected ? #3b82f6 : transparent;
+                                    border-color: row.selected ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.65);
+                                    background: row.selected ? ItSpaceTheme.accent : transparent;
                                     if row.selected: Rectangle {
                                         width: 7px;
                                         height: 7px;
@@ -3926,16 +3927,16 @@ slint::slint! {
                                 horizontal-stretch: 1;
                                 spacing: 1px;
                                 Rectangle { height: 5px; }
-                                Text { text: row.name; color: Palette.foreground; font-size: 11px; font-weight: 700; overflow: elide; }
-                                Text { text: row.addresses; color: Palette.foreground.transparentize(0.42); font-size: 9px; overflow: elide; }
+                                Text { text: row.name; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; overflow: elide; }
+                                Text { text: row.addresses; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9px; overflow: elide; }
                             }
-                            Text { text: row.rate; color: #4c8dff; font-size: 9px; width: 72px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.rate; color: ItSpaceTheme.download; font-size: 9px; width: 72px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                         }
                     }
                 }
                 Text {
                     text: "The list stays open while selecting multiple adapters.";
-                    color: Palette.foreground.transparentize(0.48);
+                    color: ItSpaceTheme.foreground.transparentize(0.48);
                     font-size: 8px;
                 }
             }
@@ -4005,31 +4006,31 @@ slint::slint! {
                 y: (root.height - self.height) / 2;
                 width: 620px;
                 height: 392px;
-                border-color: Palette.accent-background.transparentize(0.45);
+                border-color: ItSpaceTheme.accent.transparentize(0.45);
                 VerticalLayout {
                     padding: 18px;
                     spacing: 11px;
                     Text {
                         text: "Install the protection service?";
-                        color: Palette.foreground;
+                        color: ItSpaceTheme.foreground;
                         font-size: 19px;
                         font-weight: 800;
                     }
                     Text {
                         text: "Adblock lists are compiled and applied by the small privileged spacenetmond service. The service is required before lists can be added or enabled.";
-                        color: Palette.foreground.transparentize(0.12);
+                        color: ItSpaceTheme.foreground.transparentize(0.12);
                         font-size: 13px;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Installing will:\n• copy spacenetmond to an administrator-owned system location\n• install and start the operating-system service\n• create protected local policy, audit and IPC state\n• start the service automatically after restart";
-                        color: Palette.foreground.transparentize(0.18);
+                        color: ItSpaceTheme.foreground.transparentize(0.18);
                         font-size: 12.5px;
                         wrap: word-wrap;
                     }
                     Text {
                         text: "Installing the service does not change DNS, firewall or network configuration. Those changes happen only when you explicitly enable a protection feature. Uninstall and disable-all remove service-owned state.";
-                        color: #ffb020;
+                        color: ItSpaceTheme.warning-text;
                         font-size: 12.5px;
                         wrap: word-wrap;
                     }
@@ -4068,7 +4069,7 @@ slint::slint! {
         min-height: 560px;
         max-height: 560px;
         always-on-top: true;
-        background: Palette.background;
+        background: ItSpaceTheme.background;
         in-out property <string> process_text: "";
         in-out property <string> target_text: "";
         in-out property <string> path_text: "";
@@ -4108,7 +4109,7 @@ slint::slint! {
         Rectangle {
             width: parent.width;
             height: parent.height;
-            background: Palette.background;
+            background: ItSpaceTheme.background;
             VerticalLayout {
                 padding: 16px;
                 spacing: 8px;
@@ -4118,7 +4119,7 @@ slint::slint! {
                     Text {
                         horizontal-stretch: 1;
                         text: "Allow this outbound connection?";
-                        color: Palette.foreground;
+                        color: ItSpaceTheme.foreground;
                         font-size: 19px;
                         font-weight: 700;
                         vertical-alignment: center;
@@ -4132,7 +4133,7 @@ slint::slint! {
                 Text {
                     height: 38px;
                     text: root.process_text + " → " + root.target_text;
-                    color: Palette.foreground;
+                    color: ItSpaceTheme.foreground;
                     font-size: 15px;
                     font-weight: 600;
                     wrap: word-wrap;
@@ -4140,29 +4141,29 @@ slint::slint! {
                 Rectangle {
                     height: root.details_open ? 152px : 100px;
                     border-radius: 7px;
-                    background: Palette.alternate-background;
+                    background: ItSpaceTheme.surface;
                     VerticalLayout {
                         padding: 9px;
                         spacing: 4px;
-                        Text { text: "Program: " + root.path_text; color: Palette.foreground.transparentize(0.16); font-size: 11.5px; overflow: elide; }
-                        Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: Palette.foreground.transparentize(0.28); font-size: 11px; overflow: elide; }
-                        Text { text: "SHA-256: " + root.hash_text; color: Palette.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
-                        Text { text: root.detail_text; color: #e5c07b; font-size: 11px; wrap: word-wrap; }
-                        if root.details_open: Text { text: root.app_catalog_text; color: Palette.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
-                        if root.details_open: Text { text: root.destination_catalog_text; color: Palette.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
-                        if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? Palette.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
+                        Text { text: "Program: " + root.path_text; color: ItSpaceTheme.foreground.transparentize(0.16); font-size: 11.5px; overflow: elide; }
+                        Text { text: "Identity: " + root.identity_text + " · User: " + root.user_text; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 11px; overflow: elide; }
+                        Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
+                        Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
+                        if root.details_open: Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
+                        if root.details_open: Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; wrap: word-wrap; }
+                        if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
                     }
                 }
                 HorizontalLayout {
                     height: 29px;
                     spacing: 7px;
-                    Text { width: 58px; text: "Duration"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 58px; text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
                     ComboBox {
                         horizontal-stretch: 1;
                         model: ["Once", "Until app quits", "5 minutes", "1 hour", "Until reboot", "Forever"];
                         current-index <=> root.duration_index;
                     }
-                    Text { width: 38px; text: "Scope"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 38px; text: "Scope"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
                     ComboBox {
                         horizontal-stretch: 1;
                         model: ["This host", "Whole domain", "This IP", "Any destination"];
@@ -4172,13 +4173,13 @@ slint::slint! {
                 HorizontalLayout {
                     height: 29px;
                     spacing: 7px;
-                    Text { width: 58px; text: "Port"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 58px; text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
                     ComboBox {
                         horizontal-stretch: 1;
                         model: ["This port", "Any port"];
                         current-index <=> root.port_scope_index;
                     }
-                    Text { width: 38px; text: "Group"; color: Palette.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
+                    Text { width: 38px; text: "Group"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
                     ComboBox {
                         horizontal-stretch: 1;
                         model: root.group_model;
@@ -4188,7 +4189,7 @@ slint::slint! {
                 Text {
                     height: 42px;
                     text: "No answer is the safe answer: when the timer expires this held packet is blocked. Hostname/domain scope requires DNS correlation; current NFQUEUE packets normally expose only the destination IP, so those choices are enforced no broader than the observed destination until correlation is available.";
-                    color: Palette.foreground.transparentize(0.38);
+                    color: ItSpaceTheme.foreground.transparentize(0.38);
                     font-size: 10.8px;
                     wrap: word-wrap;
                 }
@@ -4199,7 +4200,7 @@ slint::slint! {
                     Text {
                         horizontal-stretch: 1;
                         text: "Timeout: " + root.remaining_text + " · " + root.queue_text + " · Esc denies once";
-                        color: Palette.foreground.transparentize(0.38);
+                        color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 10.5px;
                         vertical-alignment: center;
                     }
@@ -4229,7 +4230,7 @@ slint::slint! {
         max-height: 640px;
         always-on-top: true;
         no-frame: true;
-        background: Palette.background;
+        background: ItSpaceTheme.background;
         callback close_requested();
         callback focus_lost();
         in-out property <image> chart_image;
@@ -4287,7 +4288,7 @@ slint::slint! {
             x: 0;
             y: (1.0 - root.open_progress) * 22px;
             opacity: 0.25 + root.open_progress * 0.75;
-            background: Palette.background;
+            background: ItSpaceTheme.background;
 
         VerticalLayout {
             padding: 10px;
@@ -4301,9 +4302,9 @@ slint::slint! {
                     height: 36px;
                     border-radius: 10px;
                     clip: true;
-                    background: Palette.background;
+                    background: ItSpaceTheme.background;
                     border-width: 1px;
-                    border-color: #4c8dff.transparentize(0.45);
+                    border-color: ItSpaceTheme.download.transparentize(0.45);
                     Image {
                         source: @image-url("../assets/app-icon/spacenetmon.png");
                         width: parent.width;
@@ -4315,8 +4316,8 @@ slint::slint! {
                     horizontal-stretch: 1;
                     spacing: 2px;
                     Rectangle { height: 2px; }
-                    Text { text: "Network activity"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
-                    Text { text: root.status_text; color: Palette.foreground.transparentize(0.4); font-size: 12px; overflow: elide; }
+                    Text { text: "Network activity"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
+                    Text { text: root.status_text; color: ItSpaceTheme.foreground.transparentize(0.4); font-size: 12px; overflow: elide; }
                 }
             }
 
@@ -4326,35 +4327,35 @@ slint::slint! {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 11px;
-                    background: #4c8dff.transparentize(0.88);
+                    background: ItSpaceTheme.download.transparentize(0.88);
                     VerticalLayout {
                         padding: 8px;
                         spacing: 1px;
                         HorizontalLayout {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
-                            Text { text: "▼"; color: #4c8dff; font-size: 12.5px; }
-                            Text { text: "DOWNLOAD"; color: #4c8dff; font-size: 10.5px; font-weight: 700; }
+                            Text { text: "▼"; color: ItSpaceTheme.download; font-size: 12.5px; }
+                            Text { text: "DOWNLOAD"; color: ItSpaceTheme.download; font-size: 10.5px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        Text { text: root.download_rate_text; color: #4c8dff; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.download_rate_text; color: ItSpaceTheme.download; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
                     }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 11px;
-                    background: #2bc1a3.transparentize(0.88);
+                    background: ItSpaceTheme.teal.transparentize(0.88);
                     VerticalLayout {
                         padding: 8px;
                         spacing: 1px;
                         HorizontalLayout {
                             spacing: 4px;
                             Rectangle { horizontal-stretch: 1; }
-                            Text { text: "▲"; color: #2bc1a3; font-size: 12.5px; }
-                            Text { text: "UPLOAD"; color: #2bc1a3; font-size: 10.5px; font-weight: 700; }
+                            Text { text: "▲"; color: ItSpaceTheme.teal; font-size: 12.5px; }
+                            Text { text: "UPLOAD"; color: ItSpaceTheme.teal; font-size: 10.5px; font-weight: 700; }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        Text { text: root.upload_rate_text; color: #2bc1a3; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.upload_rate_text; color: ItSpaceTheme.teal; font-size: 19px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
                     }
                 }
             }
@@ -4365,40 +4366,40 @@ slint::slint! {
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
-                    background: Palette.alternate-background;
+                    background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: Palette.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;
-                        Text { text: root.insight_connections; color: #4c8dff; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "connections"; color: #4c8dff.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: root.insight_connections; color: ItSpaceTheme.download; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
-                    background: Palette.alternate-background;
+                    background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: Palette.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;
-                        Text { text: root.insight_threats; color: root.insight_threats == "0" ? #2bc1a3 : #f2555a; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
-                        Text { text: "threat matches"; color: root.insight_threats == "0" ? #2bc1a3.transparentize(0.28) : #f2555a.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: root.insight_threats; color: root.insight_threats == "0" ? ItSpaceTheme.teal : #f2555a; font-size: 15px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "threat matches"; color: root.insight_threats == "0" ? ItSpaceTheme.teal.transparentize(0.28) : #f2555a.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
-                    background: Palette.alternate-background;
+                    background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: Palette.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;
-                        Text { text: root.insight_volume; color: #8f74e8; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
-                        Text { text: "long-term volume"; color: #8f74e8.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: root.insight_volume; color: ItSpaceTheme.primary; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                        Text { text: "long-term volume"; color: ItSpaceTheme.primary.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
                     }
                 }
             }
@@ -4408,12 +4409,12 @@ slint::slint! {
                 VerticalLayout {
                     padding: 10px;
                     spacing: 6px;
-                    Text { text: "Traffic"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; }
+                    Text { text: "Traffic"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; }
                     Rectangle {
                         vertical-stretch: 1;
                         border-radius: 8px;
                         clip: true;
-                        background: Palette.background.transparentize(0.35);
+                        background: ItSpaceTheme.background.transparentize(0.35);
                         Image { source: root.chart_image; width: parent.width; height: parent.height; image-fit: fill; }
                     }
                 }
@@ -4426,9 +4427,9 @@ slint::slint! {
                     spacing: 4px;
                     HorizontalLayout {
                         height: 20px;
-                        Text { text: "Most active applications"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "Most active applications"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
-                        Text { text: "connections"; color: #4c8dff.transparentize(0.25); font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "connections"; color: ItSpaceTheme.download.transparentize(0.25); font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     }
                     for row in root.top_rows: VerticalLayout {
                         height: 29px;
@@ -4436,24 +4437,24 @@ slint::slint! {
                         HorizontalLayout {
                             height: 20px;
                             spacing: 8px;
-                            Text { text: row.name; color: Palette.foreground; font-size: 12.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                            Text { text: row.count; color: #4c8dff; font-size: 12.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+                            Text { text: row.name; color: ItSpaceTheme.foreground; font-size: 12.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.count; color: ItSpaceTheme.download; font-size: 12.5px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
                         }
                         Rectangle {
                             height: 5px;
                             border-radius: 2.5px;
-                            background: Palette.foreground.transparentize(0.92);
+                            background: ItSpaceTheme.foreground.transparentize(0.92);
                             Rectangle {
                                 width: max(3px, parent.width * min(1.0, row.ratio));
                                 height: 5px;
                                 border-radius: 2.5px;
-                                background: @linear-gradient(90deg, #4c8dff 0%, #2bc1a3 100%);
+                                background: @linear-gradient(90deg, ItSpaceTheme.download 0%, ItSpaceTheme.teal 100%);
                             }
                         }
                     }
                     if root.top_rows.length == 0: Text {
                         text: "No active applications yet.";
-                        color: Palette.foreground.transparentize(0.42);
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
                         font-size: 12px;
                     }
                 }
@@ -4464,16 +4465,16 @@ slint::slint! {
                 VerticalLayout {
                     padding: 8px;
                     spacing: 2px;
-                    Text { text: "Recent events"; color: Palette.foreground; font-size: 12.5px; font-weight: 700; }
+                    Text { text: "Recent events"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; }
                     for row in root.event_rows: Text {
                         text: row.time + "  " + row.text;
-                        color: row.kind == "connection" ? #4c8dff.transparentize(0.08) : (row.kind == "alert" || row.kind == "security" || row.kind == "blacklist" ? #f2555a.transparentize(0.05) : Palette.foreground.transparentize(0.18));
+                        color: row.kind == "connection" ? ItSpaceTheme.download.transparentize(0.08) : (row.kind == "alert" || row.kind == "security" || row.kind == "blacklist" ? #f2555a.transparentize(0.05) : ItSpaceTheme.foreground.transparentize(0.18));
                         font-size: 11px;
                         overflow: elide;
                     }
                     if root.event_rows.length == 0: Text {
                         text: "No alerts or lifecycle events yet.";
-                        color: Palette.foreground.transparentize(0.42);
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
                         font-size: 12px;
                     }
                 }
@@ -4497,7 +4498,7 @@ slint::slint! {
         callback clicked();
         height: 36px;
         border-radius: 8px;
-        background: touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : Palette.accent-background.transparentize(0.84)) : transparent;
+        background: touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : ItSpaceTheme.accent.transparentize(0.84)) : transparent;
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
@@ -4507,7 +4508,7 @@ slint::slint! {
             padding-right: 12px;
             Text {
                 text: root.title;
-                color: root.danger ? (touch.has-hover ? #ff7b80 : #f2555a) : Palette.foreground;
+                color: root.danger ? (touch.has-hover ? #ff7b80 : #f2555a) : ItSpaceTheme.foreground;
                 font-size: 13.5px;
                 font-weight: 600;
                 vertical-alignment: center;
@@ -4562,9 +4563,9 @@ slint::slint! {
             width: parent.width;
             height: parent.height;
             border-radius: 11px;
-            background: Palette.alternate-background;
+            background: ItSpaceTheme.surface;
             border-width: 1px;
-            border-color: Palette.foreground.transparentize(0.84);
+            border-color: ItSpaceTheme.foreground.transparentize(0.84);
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000066;
             drop-shadow-offset-y: 4px;

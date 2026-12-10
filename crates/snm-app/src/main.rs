@@ -8080,42 +8080,55 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
         ),
         7 => (
             "Firewall help",
-            "Inbound policy, service exposure, safe apply, and generated nftables rules",
+            "Overview, outbound rules, inbound services, and generated system ruleset",
             vec![
-                detail_section("Current state"),
+                detail_section("Internal sections"),
+                detail_row(
+                    "Overview",
+                    "Shows daemon and backend state and contains the enforcement switch, Refresh action, inbound policy, outbound mode, prompt timeout, daemon-down fail-open behavior, remote-access acknowledgement, and the timed Confirm apply button when a rollback is pending.",
+                ),
+                detail_row(
+                    "Rules",
+                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
+                ),
+                detail_row(
+                    "Inbound",
+                    "Controls intentional service exposure: SSH/HTTP/HTTPS/mDNS/SMB/KDE Connect/ping presets, custom services, explicit anyone-exposure confirmation, and the discovered TCP listeners/UDP endpoints that can be converted into LAN-scoped allow entries.",
+                ),
+                detail_row(
+                    "System ruleset",
+                    "Shows the read-only generated project-owned kernel objects and provides Copy for audit. Counters and live kernel state may differ from this template.",
+                ),
+                detail_section("Backend and isolation"),
                 detail_row(
                     "Daemon required",
                     "Firewall changes are applied by the privileged spacenetmond service. Install it from the protection-service prompt; the GUI itself does not modify kernel firewall state.",
                 ),
                 detail_row(
-                    "Backend",
-                    "Linux uses only the project-owned nftables table inet spacenetmon. SpaceNetMon never runs flush ruleset and does not edit other tables. A block in ufw, firewalld, Docker, or another table can still make traffic fail.",
-                ),
-                detail_row(
-                    "Ruleset view",
-                    "The read-only System ruleset section shows exactly what would be installed and can be copied for audit. Counters in the live kernel may differ from the generated template.",
+                    "Linux nftables",
+                    "Linux uses only the project-owned table inet spacenetmon. SpaceNetMon never runs flush ruleset and does not edit ufw, firewalld, Docker, or other tables. A block in one of those external tables can still make traffic fail.",
                 ),
                 detail_section("Inbound control"),
                 detail_row(
                     "Input policy",
-                    "Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, and required IPv6 ICMP remain allowed.",
+                    "The policy selector is in Overview. Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, and required IPv6 ICMP remain allowed.",
                 ),
                 detail_row(
-                    "Service presets",
-                    "SSH, HTTP, HTTPS, mDNS, SMB, KDE Connect, and ping are LAN-scoped by default and cover IPv4 plus IPv6. Enable only services you intentionally expose.",
+                    "Service scope",
+                    "Presets and quick listener rules are LAN-scoped by default and cover IPv4 plus IPv6. Keep LAN selected unless wider exposure is intentional; Anyone requires its explicit confirmation box.",
                 ),
                 detail_row(
                     "Listening endpoints",
-                    "TCP rows are exact listeners. UDP rows are open local endpoints because UDP has no kernel LISTEN state. Allow inbound creates a LAN-scoped service rule.",
+                    "TCP rows in Inbound are exact listeners. UDP rows are open local endpoints because UDP has no kernel LISTEN state. Allow inbound creates a LAN-scoped service rule.",
                 ),
+                detail_section("Outbound rules and prompts"),
                 detail_row(
-                    "Custom services",
-                    "Enter comma-separated ports or ranges, choose TCP/UDP, and keep the default LAN source unless exposure is intentional. Anyone exposure requires its explicit confirmation box.",
+                    "Outbound mode",
+                    "The mode selector is in Overview. Silent allow permits unmatched outbound traffic, Silent deny blocks it, and Ask holds new outbound TCP/UDP connections in NFQUEUE until a prompt decision or timeout.",
                 ),
-                detail_section("Connection prompts"),
                 detail_row(
                     "Timeout and queue",
-                    "Prompt timeout is configurable from 15 seconds to 5 minutes. Pending packets and prompts are bounded; overflow uses the safe fallback action and is recorded in Events.",
+                    "Prompt timeout is configurable from 15 seconds to 5 minutes in Overview. Pending packets and prompts are bounded; overflow uses the safe fallback action and is recorded in Events.",
                 ),
                 detail_row(
                     "Full-screen / do-not-disturb",
@@ -8124,11 +8137,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Safe apply"),
                 detail_row(
                     "Thirty-second rollback",
-                    "Restrictive changes are first applied with a daemon-owned rollback timer. Use Confirm apply while the countdown is visible; otherwise the previous configuration returns even if the GUI closes.",
+                    "Restrictive changes are first applied with a daemon-owned rollback timer. Use Confirm apply in Overview while the countdown is visible; otherwise the previous configuration returns even if the GUI closes.",
                 ),
                 detail_row(
                     "Remote access",
-                    "The app looks for active SSH, RDP, and VNC sessions before restrictive inbound changes. Tick the acknowledgement only after confirming an alternative management path.",
+                    "The app looks for active SSH, RDP, and VNC sessions before restrictive inbound changes. Tick the acknowledgement in Overview only after confirming an alternative management path.",
                 ),
                 detail_section("Not finished yet"),
                 detail_row(

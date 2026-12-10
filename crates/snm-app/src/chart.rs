@@ -58,21 +58,19 @@ pub fn render_chart_sized(history: &History, dark: bool, width: u32, height: u32
                 .fold(1.0_f64, f64::max)
                 * 1.08;
             let usable_h = canvas.height.saturating_sub(22) as f64;
-            draw_series(
-                &mut canvas,
-                history,
-                usable_h,
-                max_value,
-                true,
-                (76, 141, 255, 235),
-            );
+            let download = if dark {
+                (179, 200, 208, 235)
+            } else {
+                (95, 120, 148, 235)
+            };
+            draw_series(&mut canvas, history, usable_h, max_value, true, download);
             draw_series(
                 &mut canvas,
                 history,
                 usable_h,
                 max_value,
                 false,
-                (43, 193, 163, 228),
+                (0, 182, 161, 228),
             );
         }
     }

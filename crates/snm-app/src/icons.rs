@@ -567,11 +567,11 @@ fn fallback_icon(app: &str) -> Image {
         .bytes()
         .fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
     let base = [
-        (76, 141, 255),
-        (43, 193, 163),
-        (234, 182, 118),
-        (242, 85, 90),
-        (151, 116, 240),
+        (95, 120, 148),
+        (0, 182, 161),
+        (241, 207, 110),
+        (179, 200, 208),
+        (241, 234, 199),
     ][(hash as usize) % 5];
     for y in 0..size as i32 {
         for x in 0..size as i32 {
