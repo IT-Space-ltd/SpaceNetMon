@@ -1464,4 +1464,24 @@ mod tests {
         };
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
     }
+
+    #[test]
+    fn outbound_numeric_user_scope_renders_owner_match() {
+        let outbound = FirewallRule {
+            id: "owner".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            user: Some("0".into()),
+            ..Default::default()
+        };
+        let script =
+            render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&outbound)).unwrap();
+        assert!(script.contains("meta skuid 0"));
+        let inbound = FirewallRule {
+            direction: RuleDirection::Inbound,
+            ..outbound
+        };
+        assert!(render_nftables_script(LINUX_NFT_TABLE, &[inbound]).is_err());
+    }
 }
