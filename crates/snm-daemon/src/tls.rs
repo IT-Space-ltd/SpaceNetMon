@@ -4,13 +4,16 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
     GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
 };
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::sign::CertifiedKey;
 use serde::{Deserialize, Serialize};
 use snm_core::{TlsInspectionConfig, TlsInspectionStatus, tls_domain_matches};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use time::{Duration, OffsetDateTime};
 
 const CONFIG_KEY: &str = "tls_inspection_config_v1";
@@ -26,6 +29,59 @@ struct StoredTlsCa {
     expires_unix_ms: u64,
     #[serde(default)]
     name_constraints_excluded: Vec<String>,
+}
+
+struct CachedLeaf {
+    certified: Arc<CertifiedKey>,
+    expires: Instant,
+}
+
+#[derive(Clone)]
+pub struct TlsLeafIssuer {
+    ca_key_pem: String,
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    cache: Arc<Mutex<std::collections::HashMap<String, CachedLeaf>>>,
+}
+
+impl std::fmt::Debug for TlsLeafIssuer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TlsLeafIssuer").finish_non_exhaustive()
+    }
+}
+
+impl TlsLeafIssuer {
+    pub fn issue_certified_key(&self, host: &str, port: u16) -> Result<Arc<CertifiedKey>, String> {
+        let cache_key = format!("{}:{port}", snm_core::normalize_tls_domain(host));
+        if let Ok(cache) = self.cache.lock()
+            && let Some(cached) = cache.get(&cache_key)
+            && cached.expires > Instant::now()
+        {
+            return Ok(Arc::clone(&cached.certified));
+        }
+        let (cert, leaf_key) =
+            issue_leaf_material(&self.ca_key_pem, &self.config, &self.stats, host, port)?;
+        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let certified = Arc::new(
+            CertifiedKey::from_der(vec![cert.der().clone()], key_der, &provider)
+                .map_err(|e| format!("cannot load generated TLS leaf: {e}"))?,
+        );
+        if let Ok(mut cache) = self.cache.lock() {
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(
+                cache_key,
+                CachedLeaf {
+                    certified: Arc::clone(&certified),
+                    expires: Instant::now() + std::time::Duration::from_secs(3600),
+                },
+            );
+        }
+        Ok(certified)
+    }
 }
 
 pub struct TlsInspectionManager {
@@ -92,13 +148,17 @@ impl TlsInspectionManager {
             ca_created_unix_ms: created,
             ca_expires_unix_ms: expires,
             ca_days_remaining: remaining,
-            active_inspected_connections: 0,
+            active_inspected_connections: self
+                .stats
+                .active_inspected_connections
+                .load(Ordering::Relaxed)
+                .min(u32::MAX as u64) as u32,
             inspected_total: self.stats.inspected_total.load(Ordering::Relaxed),
             passed_through_total: self.stats.passed_through_total.load(Ordering::Relaxed),
             blocked_total: self.stats.blocked_total.load(Ordering::Relaxed),
             never_intercept_total: self.stats.never_intercept_total.load(Ordering::Relaxed),
             last_error: if self.last_error.is_empty() && self.proxy.is_some() {
-                "TLS interception is not implemented yet; CONNECT traffic is pass-through only"
+                "TLS interception is active; HTTP metadata inspection and transparent redirection are not implemented yet"
                     .into()
             } else {
                 self.last_error.clone()
@@ -159,6 +219,9 @@ impl TlsInspectionManager {
             "generated a new local CA",
         )
         .map_err(|e| format!("cannot write TLS CA rotation audit entry: {e}"))?;
+        if self.config.enabled {
+            self.start_proxy()?;
+        }
         Ok(())
     }
 
@@ -172,6 +235,15 @@ impl TlsInspectionManager {
         )
         .map_err(|e| format!("cannot write TLS CA deletion audit entry: {e}"))?;
         Ok(())
+    }
+
+    pub fn leaf_issuer(&self) -> Option<TlsLeafIssuer> {
+        self.ca.as_ref().map(|ca| TlsLeafIssuer {
+            ca_key_pem: ca.key_pem.clone(),
+            config: self.config.clone(),
+            stats: Arc::clone(&self.stats),
+            cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        })
     }
 
     pub fn host_in_inspection_scope(&self, host: &str, port: u16) -> bool {
@@ -198,37 +270,12 @@ impl TlsInspectionManager {
         host: &str,
         port: u16,
     ) -> Result<(String, String), String> {
-        let host = snm_core::normalize_tls_domain(host);
-        if host.is_empty() || host.contains('*') {
-            return Err("invalid TLS leaf host name".into());
-        }
-        if self.host_never_intercepted(&host) {
-            return Err("host is protected by the TLS never-intercept list".into());
-        }
-        if !self.host_in_inspection_scope(&host, port) {
-            return Err("host is outside the configured TLS inspection scope".into());
-        }
         let ca = self
             .ca
             .as_ref()
             .ok_or_else(|| "TLS inspection CA does not exist".to_string())?;
-        let issuer = issuer_from_stored(ca).map_err(|e| e.to_string())?;
-        let leaf_key = KeyPair::generate().map_err(|e| e.to_string())?;
-        let mut params = CertificateParams::new(vec![host.clone()]).map_err(|e| e.to_string())?;
-        let now = OffsetDateTime::now_utc();
-        params.not_before = now - Duration::minutes(5);
-        params.not_after = now + Duration::hours(24);
-        params.distinguished_name.push(DnType::CommonName, host);
-        params.key_usages = vec![
-            KeyUsagePurpose::DigitalSignature,
-            KeyUsagePurpose::KeyEncipherment,
-        ];
-        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        params.use_authority_key_identifier_extension = true;
-        let cert = params
-            .signed_by(&leaf_key, &issuer)
-            .map_err(|e| e.to_string())?;
-        self.stats.inspected_total.fetch_add(1, Ordering::Relaxed);
+        let (cert, leaf_key) =
+            issue_leaf_material(&ca.key_pem, &self.config, &self.stats, host, port)?;
         Ok((cert.pem(), leaf_key.serialize_pem()))
     }
 
@@ -248,7 +295,11 @@ impl TlsInspectionManager {
 
     fn start_proxy(&mut self) -> Result<(), String> {
         self.stop_proxy();
-        match start_listener(self.config.clone(), Arc::clone(&self.stats)) {
+        match start_listener(
+            self.config.clone(),
+            Arc::clone(&self.stats),
+            self.leaf_issuer(),
+        ) {
             Ok(control) => {
                 self.proxy = Some(control);
                 self.last_error.clear();
@@ -272,6 +323,60 @@ impl TlsInspectionManager {
         write_setting(CONFIG_KEY, &json)
             .map_err(|e| format!("cannot store TLS inspection configuration: {e}"))
     }
+}
+
+fn issue_leaf_material(
+    ca_key_pem: &str,
+    config: &TlsInspectionConfig,
+    stats: &TlsProxyStats,
+    host: &str,
+    port: u16,
+) -> Result<(rcgen::Certificate, KeyPair), String> {
+    let host = snm_core::normalize_tls_domain(host);
+    if host.is_empty() || host.contains('*') {
+        return Err("invalid TLS leaf host name".into());
+    }
+    if config
+        .effective_never_intercept()
+        .iter()
+        .any(|domain| tls_domain_matches(domain, &host))
+    {
+        stats.never_intercept_total.fetch_add(1, Ordering::Relaxed);
+        return Err("host is protected by the TLS never-intercept list".into());
+    }
+    let in_scope = config.scope.iter().any(|entry| {
+        entry.enabled
+            && entry.action == snm_core::TlsInspectionAction::Inspect
+            && entry.kind == snm_core::TlsInspectionScopeKind::Domain
+            && tls_domain_matches(&entry.value, &host)
+            && (entry.ports.is_empty()
+                || entry
+                    .ports
+                    .iter()
+                    .any(|range| range.start <= port && port <= range.end))
+    });
+    if !in_scope {
+        return Err("host is outside the configured TLS inspection scope".into());
+    }
+    let ca_key = KeyPair::from_pem(ca_key_pem).map_err(|e| e.to_string())?;
+    let issuer = Issuer::new(ca_params(&[]), ca_key);
+    let leaf_key = KeyPair::generate().map_err(|e| e.to_string())?;
+    let mut params = CertificateParams::new(vec![host.clone()]).map_err(|e| e.to_string())?;
+    let now = OffsetDateTime::now_utc();
+    params.not_before = now - Duration::minutes(5);
+    params.not_after = now + Duration::hours(24);
+    params.distinguished_name.push(DnType::CommonName, host);
+    params.key_usages = vec![
+        KeyUsagePurpose::DigitalSignature,
+        KeyUsagePurpose::KeyEncipherment,
+    ];
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    params.use_authority_key_identifier_extension = true;
+    let cert = params
+        .signed_by(&leaf_key, &issuer)
+        .map_err(|e| e.to_string())?;
+    stats.inspected_total.fetch_add(1, Ordering::Relaxed);
+    Ok((cert, leaf_key))
 }
 
 fn ca_path() -> PathBuf {
@@ -413,6 +518,10 @@ mod tests {
         let (cert, key) = manager.issue_leaf_for_host("www.example.com", 443).unwrap();
         assert!(cert.contains("BEGIN CERTIFICATE"));
         assert!(key.contains("BEGIN PRIVATE KEY"));
+        let issuer = manager.leaf_issuer().unwrap();
+        let first = issuer.issue_certified_key("www.example.com", 443).unwrap();
+        let second = issuer.issue_certified_key("www.example.com", 443).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
         assert!(manager.issue_leaf_for_host("other.example", 443).is_err());
         assert!(
             manager

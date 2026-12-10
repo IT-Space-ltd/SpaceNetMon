@@ -1,15 +1,23 @@
+use crate::tls::TlsLeafIssuer;
+use rustls::client::ClientConnection;
+use rustls::pki_types::ServerName;
+use rustls::server::ResolvesServerCert;
+use rustls::sign::CertifiedKey;
+use rustls::{ClientConfig, Connection, ServerConfig, ServerConnection, StreamOwned};
+use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::{
     TlsInspectionAction, TlsInspectionConfig, TlsInspectionScopeKind, tls_domain_matches,
 };
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 #[derive(Default)]
 pub struct TlsProxyStats {
+    pub active_inspected_connections: AtomicU64,
     pub inspected_total: AtomicU64,
     pub passed_through_total: AtomicU64,
     pub blocked_total: AtomicU64,
@@ -31,6 +39,7 @@ impl TlsProxyControl {
 pub fn start_listener(
     config: TlsInspectionConfig,
     stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
 ) -> Result<TlsProxyControl, String> {
     let listener = TcpListener::bind(("127.0.0.1", config.proxy_port))
         .map_err(|e| format!("cannot bind TLS inspection localhost proxy: {e}"))?;
@@ -43,7 +52,7 @@ pub fn start_listener(
         .to_string();
     let shutdown = Arc::new(AtomicBool::new(false));
     let thread_shutdown = Arc::clone(&shutdown);
-    thread::spawn(move || proxy_loop(listener, config, stats, thread_shutdown));
+    thread::spawn(move || proxy_loop(listener, config, stats, leaf_issuer, thread_shutdown));
     Ok(TlsProxyControl { endpoint, shutdown })
 }
 
@@ -51,6 +60,7 @@ fn proxy_loop(
     listener: TcpListener,
     config: TlsInspectionConfig,
     stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
     shutdown: Arc<AtomicBool>,
 ) {
     while !shutdown.load(Ordering::SeqCst) {
@@ -58,7 +68,8 @@ fn proxy_loop(
             Ok((stream, _)) => {
                 let config = config.clone();
                 let stats = Arc::clone(&stats);
-                thread::spawn(move || handle_client(stream, config, stats));
+                let leaf_issuer = leaf_issuer.clone();
+                thread::spawn(move || handle_client(stream, config, stats, leaf_issuer));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(50));
@@ -68,8 +79,14 @@ fn proxy_loop(
     }
 }
 
-fn handle_client(mut client: TcpStream, config: TlsInspectionConfig, stats: Arc<TlsProxyStats>) {
+fn handle_client(
+    mut client: TcpStream,
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
     let Ok(head) = read_head(&mut client) else {
         return;
     };
@@ -77,23 +94,53 @@ fn handle_client(mut client: TcpStream, config: TlsInspectionConfig, stats: Arc<
         let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
         return;
     };
-    if decision(&config, &host, port) == TlsInspectionAction::Block {
+    let action = decision(&config, &host, port);
+    if action == TlsInspectionAction::Block {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         return;
     }
-    if config
+    let never_intercepted = config
         .effective_never_intercept()
         .iter()
-        .any(|domain| tls_domain_matches(domain, &host))
-    {
+        .any(|domain| tls_domain_matches(domain, &host));
+    if never_intercepted {
         stats.never_intercept_total.fetch_add(1, Ordering::Relaxed);
-    } else {
-        // Until the MITM engine is enabled, all non-blocked CONNECT traffic is
-        // tunneled byte-for-byte. Nothing is decrypted, logged, or stored.
-        stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
     }
-    let Ok(server) = TcpStream::connect((host.as_str(), port)) else {
+
+    if action == TlsInspectionAction::Inspect
+        && !never_intercepted
+        && let Some(issuer) = leaf_issuer
+    {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+        if preflight_upstream_tls(&host, port).is_ok() {
+            stats
+                .active_inspected_connections
+                .fetch_add(1, Ordering::Relaxed);
+            mitm_connect(client, host, port, issuer);
+            stats
+                .active_inspected_connections
+                .fetch_sub(1, Ordering::Relaxed);
+        } else if config.fail_closed {
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+        } else {
+            stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+            pass_through(client, &host, port);
+        }
+        return;
+    }
+
+    stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+    pass_through(client, &host, port);
+}
+
+fn pass_through(mut client: TcpStream, host: &str, port: u16) {
+    let Ok(server) = TcpStream::connect((host, port)) else {
         let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
         return;
     };
@@ -126,6 +173,183 @@ fn decision(config: &TlsInspectionConfig, host: &str, port: u16) -> TlsInspectio
         selected = entry.action;
     }
     selected
+}
+
+#[derive(Debug)]
+struct DynamicResolver {
+    issuer: TlsLeafIssuer,
+    connect_host: String,
+    port: u16,
+}
+
+impl ResolvesServerCert for DynamicResolver {
+    fn resolve(&self, client_hello: rustls::server::ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let host = client_hello
+            .server_name()
+            .unwrap_or(self.connect_host.as_str())
+            .to_string();
+        self.issuer.issue_certified_key(&host, self.port).ok()
+    }
+}
+
+fn mitm_connect(client: TcpStream, host: String, port: u16, issuer: TlsLeafIssuer) {
+    let Ok((downstream_conn, downstream_sock, downstream_close)) =
+        accept_client_tls(client, &host, port, issuer)
+    else {
+        return;
+    };
+    let alpn = downstream_conn
+        .alpn_protocol()
+        .map(|protocol| protocol.to_vec());
+    let Ok((upstream_conn, upstream_sock, upstream_close)) =
+        connect_upstream_tls(&host, port, alpn)
+    else {
+        return;
+    };
+    let _ = downstream_sock.set_nonblocking(true);
+    let _ = upstream_sock.set_nonblocking(true);
+    let downstream = Arc::new(Mutex::new(TlsEndpointState {
+        conn: Connection::Server(downstream_conn),
+        sock: downstream_sock,
+    }));
+    let upstream = Arc::new(Mutex::new(TlsEndpointState {
+        conn: Connection::Client(upstream_conn),
+        sock: upstream_sock,
+    }));
+
+    let first = {
+        let downstream = Arc::clone(&downstream);
+        let upstream = Arc::clone(&upstream);
+        let downstream_close = downstream_close.try_clone().ok();
+        let upstream_close = upstream_close.try_clone().ok();
+        thread::spawn(move || {
+            copy_plaintext(downstream, upstream);
+            close_pair(downstream_close, upstream_close);
+        })
+    };
+    let second = {
+        let downstream = Arc::clone(&downstream);
+        let upstream = Arc::clone(&upstream);
+        thread::spawn(move || {
+            copy_plaintext(upstream, downstream);
+            close_pair(Some(downstream_close), Some(upstream_close));
+        })
+    };
+    let _ = first.join();
+    let _ = second.join();
+}
+
+fn accept_client_tls(
+    client: TcpStream,
+    connect_host: &str,
+    port: u16,
+    issuer: TlsLeafIssuer,
+) -> Result<(ServerConnection, TcpStream, TcpStream), String> {
+    let resolver = DynamicResolver {
+        issuer,
+        connect_host: connect_host.to_string(),
+        port,
+    };
+    let config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(resolver));
+    let conn = ServerConnection::new(Arc::new(config)).map_err(|e| e.to_string())?;
+    let mut tls = StreamOwned::new(conn, client);
+    tls.flush()
+        .map_err(|e| format!("client TLS handshake failed: {e}"))?;
+    if tls.conn.is_handshaking() {
+        return Err("client TLS handshake did not complete".into());
+    }
+    let (conn, sock) = tls.into_parts();
+    let close = sock.try_clone().map_err(|e| e.to_string())?;
+    Ok((conn, sock, close))
+}
+
+fn preflight_upstream_tls(host: &str, port: u16) -> Result<(), String> {
+    connect_upstream_tls(host, port, None).map(|_| ())
+}
+
+fn connect_upstream_tls(
+    host: &str,
+    port: u16,
+    alpn: Option<Vec<u8>>,
+) -> Result<(ClientConnection, TcpStream, TcpStream), String> {
+    let sock =
+        TcpStream::connect((host, port)).map_err(|e| format!("upstream connect failed: {e}"))?;
+    let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
+    let mut config = ClientConfig::with_platform_verifier()
+        .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
+    if let Some(alpn) = alpn {
+        config.alpn_protocols = vec![alpn];
+    }
+    let name = ServerName::try_from(host.to_string())
+        .map_err(|_| "invalid upstream TLS server name".to_string())?;
+    let conn = ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
+    let mut tls = StreamOwned::new(conn, sock);
+    tls.flush()
+        .map_err(|e| format!("upstream TLS validation failed: {e}"))?;
+    if tls.conn.is_handshaking() {
+        return Err("upstream TLS handshake did not complete".into());
+    }
+    let (conn, sock) = tls.into_parts();
+    let close = sock.try_clone().map_err(|e| e.to_string())?;
+    Ok((conn, sock, close))
+}
+
+struct TlsEndpointState {
+    conn: Connection,
+    sock: TcpStream,
+}
+
+fn copy_plaintext(src: Arc<Mutex<TlsEndpointState>>, dst: Arc<Mutex<TlsEndpointState>>) {
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let read_result = {
+            let Ok(mut src) = src.lock() else { break };
+            let TlsEndpointState { conn, sock } = &mut *src;
+            let _ = conn.complete_io(sock);
+            conn.reader().read(&mut buf)
+        };
+        let n = match read_result {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        let write_result = {
+            let Ok(mut dst) = dst.lock() else { break };
+            let TlsEndpointState { conn, sock } = &mut *dst;
+            conn.writer()
+                .write_all(&buf[..n])
+                .and_then(|()| conn.complete_io(sock).map(|_| ()))
+        };
+        if write_result.is_err() {
+            break;
+        }
+    }
+    close_notify(&dst);
+}
+
+fn close_notify(endpoint: &Arc<Mutex<TlsEndpointState>>) {
+    if let Ok(mut endpoint) = endpoint.lock() {
+        let TlsEndpointState { conn, sock } = &mut *endpoint;
+        conn.send_close_notify();
+        let _ = conn.complete_io(sock);
+    }
+}
+
+fn close_pair(first: Option<TcpStream>, second: Option<TcpStream>) {
+    if let Some(stream) = first {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+    if let Some(stream) = second {
+        let _ = stream.shutdown(Shutdown::Both);
+    }
 }
 
 fn read_head(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
@@ -199,6 +423,7 @@ mod tests {
         );
         assert!(parse_connect(b"GET / HTTP/1.1\r\n\r\n").is_none());
     }
+
     #[test]
     fn connect_tunnel_passes_bytes_without_inspection() {
         let echo = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -215,6 +440,7 @@ mod tests {
                 ..TlsInspectionConfig::default()
             },
             Arc::new(TlsProxyStats::default()),
+            None,
         )
         .unwrap();
         let mut proxy = TcpStream::connect(&control.endpoint).unwrap();
