@@ -494,6 +494,13 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::SetFirewallPromptTimeout { seconds } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_prompt_timeout_seconds(seconds, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetFirewallMode { mode } => match state.lock() {
             Ok(mut guard) => match snm_core::FirewallMode::parse(&mode)
                 .map_err(|e| e.to_string())

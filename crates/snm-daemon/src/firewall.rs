@@ -13,6 +13,14 @@ fn default_prompt_fail_open() -> bool {
     true
 }
 
+fn default_prompt_timeout_seconds() -> u32 {
+    snm_core::default_prompt_timeout_seconds()
+}
+
+fn valid_prompt_timeout_seconds(seconds: u32) -> bool {
+    (5..=300).contains(&seconds)
+}
+
 fn default_rule_groups() -> Vec<FirewallRuleGroup> {
     let mut groups = snm_core::builtin_firewall_rule_group_definitions();
     groups.push(FirewallRuleGroup {
@@ -102,6 +110,8 @@ struct FirewallConfigState {
     mode: FirewallMode,
     #[serde(default = "default_prompt_fail_open")]
     prompt_fail_open: bool,
+    #[serde(default = "default_prompt_timeout_seconds")]
+    prompt_timeout_seconds: u32,
     #[serde(default)]
     rules: Vec<FirewallRule>,
     #[serde(default = "default_rule_groups")]
@@ -119,6 +129,7 @@ impl Default for FirewallConfigState {
             input_policy: FirewallInputPolicy::AllowAll,
             mode: FirewallMode::SilentAllow,
             prompt_fail_open: true,
+            prompt_timeout_seconds: default_prompt_timeout_seconds(),
             rules: Vec::new(),
             groups: default_rule_groups(),
             boot_id: current_boot_id(),
@@ -396,6 +407,12 @@ impl FirewallManager {
                 ));
             }
         }
+        if !valid_prompt_timeout_seconds(config.prompt_timeout_seconds) {
+            return Err(format!(
+                "firewall prompt timeout must be 5-300 seconds, got {}",
+                config.prompt_timeout_seconds
+            ));
+        }
         #[cfg(target_os = "linux")]
         snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
             snm_fw::LINUX_NFT_TABLE,
@@ -428,9 +445,11 @@ impl FirewallManager {
             if self.prompt_engine.is_none() {
                 self.prompt_engine = Some(crate::firewall_prompt::FirewallPromptEngine::start(
                     self.config.prompt_fail_open,
+                    self.config.prompt_timeout_seconds,
                 )?);
             } else if let Some(engine) = &self.prompt_engine {
                 engine.set_fail_open(self.config.prompt_fail_open);
+                engine.set_timeout_seconds(self.config.prompt_timeout_seconds);
             }
         } else if let Some(mut engine) = self.prompt_engine.take() {
             engine.shutdown();
@@ -675,6 +694,17 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.prompt_fail_open = fail_open;
         self.replace_config(next, actor, "set_firewall_prompt_fail_open")
+    }
+
+    pub fn set_prompt_timeout_seconds(&mut self, seconds: u32, actor: Actor) -> Result<(), String> {
+        if !valid_prompt_timeout_seconds(seconds) {
+            return Err(format!(
+                "firewall prompt timeout must be 5-300 seconds, got {seconds}"
+            ));
+        }
+        let mut next = self.config.clone();
+        next.prompt_timeout_seconds = seconds;
+        self.replace_config(next, actor, "set_firewall_prompt_timeout")
     }
 
     pub fn set_inbound_services(
@@ -947,6 +977,14 @@ impl FirewallManager {
     }
 
     pub fn status(&self) -> FirewallDaemonStatus {
+        #[cfg(target_os = "linux")]
+        let prompt_overflow_count = self
+            .prompt_engine
+            .as_ref()
+            .map(crate::firewall_prompt::FirewallPromptEngine::overflow_count)
+            .unwrap_or(0);
+        #[cfg(not(target_os = "linux"))]
+        let prompt_overflow_count = 0;
         let remaining = self
             .pending
             .as_ref()
@@ -968,6 +1006,8 @@ impl FirewallManager {
             input_policy: self.config.input_policy.as_str().into(),
             mode: self.config.mode.as_str().into(),
             prompt_fail_open: self.config.prompt_fail_open,
+            prompt_timeout_seconds: self.config.prompt_timeout_seconds,
+            prompt_overflow_count,
             rule_count: self.config.rules.len(),
             inbound_service_count: self
                 .config
@@ -985,13 +1025,10 @@ impl FirewallManager {
                 let mut warnings = firewall_coexistence_warnings();
                 warnings.extend(firewall_rule_warnings(&self.config.rules));
                 #[cfg(target_os = "linux")]
-                if let Some(engine) = &self.prompt_engine {
-                    let overflow = engine.overflow_count();
-                    if overflow > 0 {
-                        warnings.push(format!(
-                            "{overflow} connection(s) were blocked because the firewall prompt queue was full"
-                        ));
-                    }
+                if prompt_overflow_count > 0 {
+                    warnings.push(format!(
+                        "{prompt_overflow_count} connection(s) were blocked because the firewall prompt queue was full"
+                    ));
                 }
                 warnings
             },
@@ -1070,6 +1107,28 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn prompt_timeout_is_bounded_and_defaults_to_thirty_seconds() {
+        let mut config = FirewallConfigState::default();
+        assert_eq!(config.prompt_timeout_seconds, 30);
+        FirewallManager::validate(&config).unwrap();
+        config.prompt_timeout_seconds = 4;
+        assert!(
+            FirewallManager::validate(&config)
+                .unwrap_err()
+                .contains("5-300")
+        );
+        config.prompt_timeout_seconds = 301;
+        assert!(
+            FirewallManager::validate(&config)
+                .unwrap_err()
+                .contains("5-300")
+        );
+        config.prompt_timeout_seconds = 300;
+        FirewallManager::validate(&config).unwrap();
+    }
+
     #[test]
     fn duplicate_matches_are_rejected_and_shadowing_is_warned() {
         let broad = FirewallRule {
@@ -1101,6 +1160,7 @@ mod tests {
             input_policy: FirewallInputPolicy::AllowAll,
             mode: FirewallMode::SilentAllow,
             prompt_fail_open: true,
+            prompt_timeout_seconds: default_prompt_timeout_seconds(),
             rules: vec![broad, narrow],
             groups: default_rule_groups(),
             boot_id: current_boot_id(),
@@ -1117,6 +1177,7 @@ mod tests {
             input_policy: FirewallInputPolicy::AllowAll,
             mode: FirewallMode::SilentAllow,
             prompt_fail_open: true,
+            prompt_timeout_seconds: default_prompt_timeout_seconds(),
             rules: vec![FirewallRule {
                 id: "expired".into(),
                 enabled: true,

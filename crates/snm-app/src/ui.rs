@@ -936,6 +936,8 @@ slint::slint! {
         in-out property <bool> firewall_enabled: false;
         in-out property <bool> firewall_active: false;
         in-out property <bool> firewall_prompt_fail_open: true;
+        in-out property <int> firewall_prompt_timeout_index: 1;
+        in-out property <int> firewall_prompt_overflow_count: 0;
         in-out property <int> firewall_input_policy_index: 0;
         in-out property <int> firewall_mode_index: 0;
         in-out property <bool> firewall_pending_confirmation: false;
@@ -955,6 +957,8 @@ slint::slint! {
         in-out property <string> firewall_rule_destination: "";
         in-out property <string> firewall_rule_ports: "";
         in-out property <string> firewall_rule_interface: "";
+        in-out property <int> firewall_rule_interface_index: 0;
+        in-out property <[string]> firewall_interface_model: ["Any"];
         in-out property <string> firewall_rule_group: "User rules";
         in-out property <string> firewall_rule_note: "";
         in-out property <bool> firewall_rule_priority_high: false;
@@ -1115,6 +1119,7 @@ slint::slint! {
         callback firewall_input_policy_selected(int);
         callback firewall_mode_selected(int);
         callback firewall_prompt_fail_open_toggled(bool);
+        callback firewall_prompt_timeout_selected(int);
         callback firewall_service_toggled(string, bool);
         callback firewall_confirm_apply();
         callback firewall_add_custom_service();
@@ -2828,6 +2833,7 @@ slint::slint! {
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
                         prompt_fail_open: root.firewall_prompt_fail_open;
+                        prompt_timeout_index: root.firewall_prompt_timeout_index;
                         input_policy_index: root.firewall_input_policy_index;
                         mode_index: root.firewall_mode_index;
                         pending_confirmation: root.firewall_pending_confirmation;
@@ -2847,6 +2853,8 @@ slint::slint! {
                         rule_destination <=> root.firewall_rule_destination;
                         rule_ports <=> root.firewall_rule_ports;
                         rule_interface <=> root.firewall_rule_interface;
+                        rule_interface_index <=> root.firewall_rule_interface_index;
+                        interface_model: root.firewall_interface_model;
                         rule_group <=> root.firewall_rule_group;
                         rule_note <=> root.firewall_rule_note;
                         rule_priority_high <=> root.firewall_rule_priority_high;
@@ -2865,6 +2873,7 @@ slint::slint! {
                         input_policy_selected(index) => { root.firewall_input_policy_selected(index); }
                         mode_selected(index) => { root.firewall_mode_selected(index); }
                         prompt_fail_open_toggled(enabled) => { root.firewall_prompt_fail_open_toggled(enabled); }
+                        prompt_timeout_selected(index) => { root.firewall_prompt_timeout_selected(index); }
                         service_toggled(id, enabled) => { root.firewall_service_toggled(id, enabled); }
                         confirm_apply() => { root.firewall_confirm_apply(); }
                         add_custom_service() => { root.firewall_add_custom_service(); }

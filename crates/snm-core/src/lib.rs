@@ -474,6 +474,10 @@ fn default_prompt_fail_open() -> bool {
     true
 }
 
+pub fn default_prompt_timeout_seconds() -> u32 {
+    30
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FirewallDaemonStatus {
     pub enabled: bool,
@@ -484,6 +488,10 @@ pub struct FirewallDaemonStatus {
     pub mode: String,
     #[serde(default = "default_prompt_fail_open")]
     pub prompt_fail_open: bool,
+    #[serde(default = "default_prompt_timeout_seconds")]
+    pub prompt_timeout_seconds: u32,
+    #[serde(default)]
+    pub prompt_overflow_count: usize,
     pub rule_count: usize,
     pub inbound_service_count: usize,
     #[serde(default)]

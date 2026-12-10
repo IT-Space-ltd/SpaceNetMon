@@ -1,4 +1,5 @@
 mod adblock_client;
+mod attention;
 mod capture;
 mod catalog;
 mod chart;
@@ -1893,6 +1894,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     tray_menu.set_dark_theme(dark);
     tray_menu.invoke_apply_theme();
 
+    let _ = attention::current();
     let firewall_prompt_window = Rc::new(FirewallPromptWindow::new()?);
     let active_firewall_prompt = Rc::new(RefCell::new(Option::<String>::None));
     let decided_firewall_prompts = Rc::new(RefCell::new(HashSet::<String>::new()));
@@ -4440,7 +4442,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             for message in firewall_messages {
                 match message {
                     FirewallUiMessage::Status(Ok(status)) => {
+                        let previous_overflow = app.get_firewall_prompt_overflow_count() as usize;
                         firewall_ui::apply_status(&app, &status);
+                        if status.prompt_overflow_count > previous_overflow {
+                            db.log_event(
+                                "firewall",
+                                &format!(
+                                    "{} connection(s) have used the fallback action because the firewall prompt queue is full",
+                                    status.prompt_overflow_count
+                                ),
+                            );
+                        }
                     }
                     FirewallUiMessage::ListenSockets(sockets) => {
                         firewall_ui::apply_listen_rows(&app, &sockets);
@@ -4456,11 +4468,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                         decided_firewall_prompts
                             .borrow_mut()
                             .retain(|id| live_ids.contains(id));
+                        let suppression = attention::current();
+                        let prompt_suppressed = suppression.suppressed();
+                        tray.set_attention(prompt_suppressed && !prompts.is_empty());
+                        if prompt_suppressed && !prompts.is_empty() {
+                            let message = format!(
+                                "{} connection(s) waiting for a firewall decision ({})",
+                                prompts.len(),
+                                suppression.reason()
+                            );
+                            if notifier.notify(
+                                "firewall-connection-waiting",
+                                "Space Net Monitor connection waiting",
+                                &message,
+                            ) {
+                                db.log_event("firewall", &message);
+                            }
+                        }
                         let decided = decided_firewall_prompts.borrow();
-                        let prompt = prompts
-                            .iter()
-                            .find(|prompt| !decided.contains(&prompt.id))
-                            .cloned();
+                        let prompt = if prompt_suppressed {
+                            None
+                        } else {
+                            prompts
+                                .iter()
+                                .find(|prompt| !decided.contains(&prompt.id))
+                                .cloned()
+                        };
                         drop(decided);
                         if let (Some(prompt), Some(window)) =
                             (prompt, firewall_prompt_weak.upgrade())
@@ -8078,6 +8111,15 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Custom services",
                     "Enter comma-separated ports or ranges, choose TCP/UDP, and keep the default LAN source unless exposure is intentional. Anyone exposure requires its explicit confirmation box.",
+                ),
+                detail_section("Connection prompts"),
+                detail_row(
+                    "Timeout and queue",
+                    "Prompt timeout is configurable from 15 seconds to 5 minutes. Pending packets and prompts are bounded; overflow uses the safe fallback action and is recorded in Events.",
+                ),
+                detail_row(
+                    "Full-screen / do-not-disturb",
+                    "When the desktop reports full-screen or do-not-disturb, the prompt window stays hidden, the connection remains queued, and the tray icon gains a red badge plus a waiting-decision tooltip/notification. Detection is desktop-dependent best effort; unsupported platforms fall back to the normal prompt.",
                 ),
                 detail_section("Safe apply"),
                 detail_row(

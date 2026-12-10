@@ -39,6 +39,10 @@ pub fn set_prompt_fail_open(fail_open: bool) -> Result<FirewallDaemonStatus, Str
     })?)
 }
 
+pub fn set_prompt_timeout_seconds(seconds: u32) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallPromptTimeout { seconds })?)
+}
+
 pub fn create_rule_group(name: String) -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::CreateFirewallRuleGroup { name })?)
 }

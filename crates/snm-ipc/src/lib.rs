@@ -85,6 +85,9 @@ pub enum IpcCommand {
     SetFirewallPromptFailOpen {
         fail_open: bool,
     },
+    SetFirewallPromptTimeout {
+        seconds: u32,
+    },
     ReplaceFirewallInboundServices {
         services: Vec<InboundService>,
     },

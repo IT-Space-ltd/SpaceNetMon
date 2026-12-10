@@ -36,6 +36,37 @@ pub enum TrayCommand {
     Quit,
 }
 
+fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    if width < 12 || height < 12 || rgba.len() != (width * height * 4) as usize {
+        return rgba;
+    }
+    let center_x = width as f32 - 8.0;
+    let center_y = 8.0;
+    let radius = 6.0_f32;
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 + 0.5 - center_x;
+            let dy = y as f32 + 0.5 - center_y;
+            let distance = (dx * dx + dy * dy).sqrt();
+            let color = if distance <= radius - 1.2 {
+                Some((224, 72, 82, 255))
+            } else if distance <= radius + 0.8 {
+                Some((246, 248, 252, 255))
+            } else {
+                None
+            };
+            if let Some((r, g, b, a)) = color {
+                let offset = ((y * width + x) * 4) as usize;
+                rgba[offset] = r;
+                rgba[offset + 1] = g;
+                rgba[offset + 2] = b;
+                rgba[offset + 3] = a;
+            }
+        }
+    }
+    rgba
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrayBackendPreference {
     Auto,
@@ -59,7 +90,7 @@ impl TrayBackendPreference {
 mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference,
-        TrayCommand, fmt_rate, make_tray_icon_rgba,
+        TrayCommand, add_attention_overlay, fmt_rate, make_tray_icon_rgba,
     };
     use crate::tray_x11::LegacyTray;
     use ksni::blocking::TrayMethods;
@@ -169,6 +200,7 @@ mod platform {
     pub struct AppTray {
         backend: Option<LinuxBackend>,
         last_signature: RefCell<Option<u64>>,
+        attention: RefCell<bool>,
     }
 
     impl AppTray {
@@ -199,14 +231,27 @@ mod platform {
             Self {
                 backend,
                 last_signature: RefCell::new(None),
+                attention: RefCell::new(false),
+            }
+        }
+
+        pub fn set_attention(&self, attention: bool) {
+            if self.attention.replace(attention) != attention {
+                self.last_signature.replace(None);
             }
         }
 
         pub fn update(&self, history: &History) {
             let Some(backend) = &self.backend else { return };
             let latest = history.back().copied().unwrap_or_default();
-            let tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
-            let (rgba, width, height) = make_tray_icon_rgba(history);
+            let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
+            if *self.attention.borrow() {
+                tooltip.push_str(" · firewall decision waiting");
+            }
+            let (mut rgba, width, height) = make_tray_icon_rgba(history);
+            if *self.attention.borrow() {
+                rgba = add_attention_overlay(rgba, width, height);
+            }
             let mut hasher = DefaultHasher::new();
             rgba.hash(&mut hasher);
             tooltip.hash(&mut hasher);
@@ -278,8 +323,8 @@ mod platform {
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use super::{
-        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, fmt_rate,
-        make_tray_icon_rgba,
+        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand,
+        add_attention_overlay, fmt_rate, make_tray_icon_rgba,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -293,6 +338,7 @@ mod platform {
     pub struct AppTray {
         tray: Rc<RefCell<Option<TrayIcon>>>,
         last_signature: RefCell<Option<u64>>,
+        attention: RefCell<bool>,
     }
 
     impl AppTray {
@@ -342,13 +388,26 @@ mod platform {
             Self {
                 tray: tray_slot,
                 last_signature: RefCell::new(None),
+                attention: RefCell::new(false),
+            }
+        }
+
+        pub fn set_attention(&self, attention: bool) {
+            if self.attention.replace(attention) != attention {
+                self.last_signature.replace(None);
             }
         }
 
         pub fn update(&self, history: &History) {
             let latest = history.back().copied().unwrap_or_default();
-            let tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
-            let (rgba, width, height) = make_tray_icon_rgba(history);
+            let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
+            if *self.attention.borrow() {
+                tooltip.push_str(" · firewall decision waiting");
+            }
+            let (mut rgba, width, height) = make_tray_icon_rgba(history);
+            if *self.attention.borrow() {
+                rgba = add_attention_overlay(rgba, width, height);
+            }
             let mut hasher = DefaultHasher::new();
             rgba.hash(&mut hasher);
             tooltip.hash(&mut hasher);
@@ -487,6 +546,19 @@ mod platform {
                 }
             }
         })));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_attention_overlay;
+
+    #[test]
+    fn attention_overlay_marks_top_right() {
+        let rgba = add_attention_overlay(vec![0; 32 * 32 * 4], 32, 32);
+        let center = ((8 * 32 + 24) * 4) as usize;
+        assert_eq!(&rgba[center..center + 4], &[224, 72, 82, 255]);
+        assert_eq!(rgba.len(), 32 * 32 * 4);
     }
 }
 

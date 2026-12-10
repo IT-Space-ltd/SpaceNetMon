@@ -39,6 +39,29 @@ export struct FirewallRuleRow {
     priority_high: bool,
 }
 
+component FirewallNavButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked();
+    height: 34px;
+    border-radius: 7px;
+    background: selected ? Palette.accent-background.transparentize(0.72) : (touch.has-hover ? Palette.foreground.transparentize(0.93) : transparent);
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        x: 11px;
+        width: parent.width - 22px;
+        height: parent.height;
+        text: root.label;
+        color: root.selected ? Palette.foreground : Palette.foreground.transparentize(0.24);
+        font-size: 12.5px;
+        font-weight: root.selected ? 700 : 500;
+        vertical-alignment: center;
+    }
+}
+
 export component FirewallTab inherits Rectangle {
     in-out property <string> status_text: "Daemon not connected";
     in-out property <string> backend_text: "unknown";
@@ -46,6 +69,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> enabled: false;
     in-out property <bool> active: false;
     in-out property <bool> prompt_fail_open: true;
+    in-out property <int> prompt_timeout_index: 1;
     in-out property <int> input_policy_index: 0;
     in-out property <int> mode_index: 0;
     in-out property <bool> pending_confirmation: false;
@@ -65,6 +89,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> rule_destination: "";
     in-out property <string> rule_ports: "";
     in-out property <string> rule_interface: "";
+    in-out property <int> rule_interface_index: 0;
+    in-out property <[string]> interface_model: ["Any"];
     in-out property <string> rule_group: "User rules";
     in-out property <string> rule_note: "";
     in-out property <bool> rule_priority_high: false;
@@ -79,10 +105,12 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> custom_cidr: "";
     in-out property <string> custom_interface: "";
     in-out property <bool> custom_anyone_confirmed: false;
+    property <int> section: 0;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
     callback mode_selected(int);
     callback prompt_fail_open_toggled(bool);
+    callback prompt_timeout_selected(int);
     callback service_toggled(string, bool);
     callback confirm_apply();
     callback add_custom_service();
@@ -106,315 +134,335 @@ export component FirewallTab inherits Rectangle {
     callback refresh();
 
     background: transparent;
-    VerticalLayout {
+    HorizontalLayout {
         padding: 10px;
-        spacing: 9px;
+        spacing: 10px;
         Rectangle {
-            height: (root.error_text.is-empty && !root.pending_confirmation) ? 108px : 140px;
+            width: 164px;
             border-radius: 8px;
             background: Palette.alternate-background;
             VerticalLayout {
-                padding: 11px;
-                spacing: 5px;
-                HorizontalLayout {
-                    height: 42px;
-                    spacing: 12px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Text { height: 22px; text: "Firewall enforcement"; color: Palette.foreground; font-size: 18px; font-weight: 700; vertical-alignment: center; }
-                        Text { height: 17px; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? #35c46f : Palette.foreground.transparentize(0.28); font-size: 11.5px; vertical-alignment: center; }
-                    }
-                    Rectangle {
-                        width: 112px;
-                        height: 32px;
-                        CheckBox {
-                            x: 0px;
-                            y: 3px;
-                            height: 26px;
-                            text: root.enabled ? "Enabled" : "Disabled";
-                            checked: root.enabled;
-                            toggled => { root.enabled_toggled(self.checked); }
-                        }
-                    }
-                    Button {
-                        width: 76px;
-                        height: 30px;
-                        text: "Refresh";
-                        clicked => { root.refresh(); }
-                    }
-                }
-                HorizontalLayout {
-                    height: 31px;
-                    spacing: 8px;
-                    Text { width: 92px; text: "Inbound policy"; color: Palette.foreground; vertical-alignment: center; font-size: 12px; }
-                    ComboBox {
-                        width: 150px;
-                        height: 29px;
-                        model: ["Allow all", "Block (drop)", "Reject"];
-                        current-index: root.input_policy_index;
-                        selected(_) => { root.input_policy_selected(self.current-index); }
-                    }
-                    Text { width: 58px; text: "Outbound"; color: Palette.foreground; vertical-alignment: center; font-size: 12px; }
-                    ComboBox {
-                        width: 112px;
-                        height: 29px;
-                        model: ["Silent allow", "Silent deny", "Ask"];
-                        current-index: root.mode_index;
-                        selected(_) => { root.mode_selected(self.current-index); }
-                    }
-                    Rectangle {
-                        width: 196px;
-                        height: 29px;
-                        CheckBox {
-                            x: 0px;
-                            y: 2px;
-                            height: 25px;
-                            text: "Remote-access risk accepted";
-                            checked <=> root.risk_acknowledged;
-                        }
-                    }
-                    Rectangle {
-                        width: 150px;
-                        height: 29px;
-                        CheckBox {
-                            x: 0px;
-                            y: 2px;
-                            height: 25px;
-                            text: "Daemon-down: fail open";
-                            checked: root.prompt_fail_open;
-                            toggled => { root.prompt_fail_open_toggled(self.checked); }
-                        }
-                    }
-                    if root.pending_confirmation: Button {
-                        height: 29px;
-                        text: "Confirm apply (" + root.pending_text + ")";
-                        clicked => { root.confirm_apply(); }
-                    }
-                }
-                if !root.error_text.is-empty: Text {
-                    height: 24px;
-                    text: root.error_text;
-                    color: #e06c75;
-                    font-size: 11.5px;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                }
-                if root.error_text.is-empty && root.pending_confirmation: Text {
-                    height: 24px;
-                    text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";
-                    color: #e5c07b;
-                    font-size: 11.5px;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                }
+                padding: 10px;
+                spacing: 6px;
+                Text { height: 28px; text: "Firewall"; color: Palette.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                FirewallNavButton { label: "Overview"; selected: root.section == 0; clicked => { root.section = 0; } }
+                FirewallNavButton { label: "Rules"; selected: root.section == 1; clicked => { root.section = 1; } }
+                FirewallNavButton { label: "Inbound"; selected: root.section == 2; clicked => { root.section = 2; } }
+                FirewallNavButton { label: "System ruleset"; selected: root.section == 3; clicked => { root.section = 3; } }
+                Rectangle { vertical-stretch: 1; }
+                Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? #35c46f : #e5c07b; font-size: 11px; wrap: word-wrap; }
             }
         }
 
         Rectangle {
-            vertical-stretch: 1;
+            horizontal-stretch: 1;
             border-radius: 8px;
             background: Palette.alternate-background;
-            VerticalLayout {
-                padding: 14px;
-                spacing: 8px;
-                Text { text: "Rules and inbound services"; color: Palette.foreground; font-size: 16px; font-weight: 700; }
-                Text {
-                    text: "Service defaults are LAN-only. Restrictive input policies use the daemon's thirty-second safe-apply rollback. Remote-access warning: before blocking inbound traffic, make sure the active SSH/RDP/VNC service is allowed if this machine is managed remotely.";
-                    color: Palette.foreground.transparentize(0.36);
-                    font-size: 11.5px;
-                    wrap: word-wrap;
-                }
-                Rectangle {
-                    height: 78px;
-                    border-radius: 6px;
-                    background: Palette.background;
-                    VerticalLayout {
-                        padding: 8px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 6px;
-                            LineEdit { width: 155px; placeholder-text: "Service name"; text <=> root.custom_name; }
-                            LineEdit { width: 100px; placeholder-text: "ports 80,8000-8010"; text <=> root.custom_ports; }
-                            ComboBox { width: 88px; model: ["TCP", "UDP", "TCP+UDP"]; current-index <=> root.custom_protocol_index; }
-                            ComboBox { width: 100px; model: ["LAN", "Anyone", "CIDR"]; current-index <=> root.custom_source_index; }
-                            LineEdit { width: 122px; placeholder-text: "CIDR if selected"; text <=> root.custom_cidr; }
-                            LineEdit { width: 78px; placeholder-text: "interface"; text <=> root.custom_interface; }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            CheckBox { text: "Confirm anyone exposure"; checked <=> root.custom_anyone_confirmed; }
-                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: #e5c07b; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                            Button { text: "Add service"; clicked => { root.add_custom_service(); } }
+            clip: true;
+
+            if root.section == 0: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 9px;
+                    Text { text: "Firewall overview"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Rectangle {
+                        height: 132px;
+                        border-radius: 7px;
+                        background: Palette.background;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 12px;
+                                Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? #35c46f : Palette.foreground.transparentize(0.24); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
+                                CheckBox { width: 104px; text: root.enabled ? "Enabled" : "Disabled"; checked: root.enabled; toggled => { root.enabled_toggled(self.checked); } }
+                                Button { width: 76px; text: "Refresh"; clicked => { root.refresh(); } }
+                            }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 9px;
+                                Text { width: 88px; text: "Inbound policy"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                ComboBox { width: 178px; model: ["Allow all", "Block (drop)", "Reject"]; current-index: root.input_policy_index; selected(_) => { root.input_policy_selected(self.current-index); } }
+                                Text { width: 62px; text: "Outbound"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                ComboBox { width: 158px; model: ["Silent allow", "Silent deny", "Ask"]; current-index: root.mode_index; selected(_) => { root.mode_selected(self.current-index); } }
+                            }
+                            HorizontalLayout {
+                                height: 27px;
+                                spacing: 14px;
+                                Text { width: 86px; text: "Prompt timeout"; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                                ComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
+                                CheckBox { width: 202px; text: "Remote-access risk accepted"; checked <=> root.risk_acknowledged; }
+                                CheckBox { width: 178px; text: "Daemon-down: fail open"; checked: root.prompt_fail_open; toggled => { root.prompt_fail_open_toggled(self.checked); } }
+                                if root.pending_confirmation: Button { text: "Confirm apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
+                            }
                         }
                     }
+                    if !root.error_text.is-empty: Rectangle {
+                        height: 58px;
+                        border-radius: 7px;
+                        background: #5a3036;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: root.error_text; color: #ffb4bd; font-size: 11.5px; vertical-alignment: center; wrap: word-wrap; }
+                    }
+                    if root.pending_confirmation: Text {
+                        text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";
+                        color: #e5c07b;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Outbound rules and prompts are managed in Rules. Inbound service exposure, safe apply and listening endpoints are managed in Inbound. The generated kernel objects are available in System ruleset.";
+                        color: Palette.foreground.transparentize(0.36);
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
                 }
-                ScrollView {
-                    vertical-stretch: 1;
-                    VerticalLayout {
-                        spacing: 5px;
-                        Text { text: "Firewall rules"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
-                        Text {
-                            text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Ask mode holds new outbound connections in NFQUEUE; hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
-                            color: Palette.foreground.transparentize(0.38);
-                            font-size: 11px;
-                            wrap: word-wrap;
-                        }
+            }
+
+            if root.section == 1: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 7px;
+                    Text { text: "Firewall rules"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Text {
+                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Ask mode holds new outbound connections in NFQUEUE; hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
+                        color: Palette.foreground.transparentize(0.38);
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        height: 31px;
+                        spacing: 7px;
+                        LineEdit { horizontal-stretch: 1; placeholder-text: "new or renamed group name"; text <=> root.group_name_text; }
+                        Button { width: 100px; text: "Create group"; clicked => { root.create_group(); } }
+                        Button { width: 100px; text: "Import group"; clicked => { root.import_group(); } }
+                    }
+                    if !root.group_import_preview.is-empty: Rectangle {
+                        height: 54px;
+                        border-radius: 6px;
+                        background: #584d22;
                         HorizontalLayout {
-                            height: 31px;
-                            spacing: 7px;
-                            LineEdit { horizontal-stretch: 1; placeholder-text: "new or renamed group name"; text <=> root.group_name_text; }
-                            Button { width: 96px; text: "Create group"; clicked => { root.create_group(); } }
-                            Button { width: 96px; text: "Import group"; clicked => { root.import_group(); } }
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text { text: root.group_import_preview; color: #ffe2a8; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            Button { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
+                            Button { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
                         }
-                        if !root.group_import_preview.is-empty: Rectangle {
-                            height: 54px;
-                            border-radius: 6px;
-                            background: #584d22;
+                    }
+                    HorizontalLayout {
+                        height: 31px;
+                        spacing: 7px;
+                        LineEdit { horizontal-stretch: 1; placeholder-text: "search rules by destination, group, note, action"; text <=> root.rule_filter; }
+                        ComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
+                    }
+                    Rectangle {
+                        height: 142px;
+                        border-radius: 6px;
+                        background: Palette.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
                             HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 8px;
-                                Text { text: root.group_import_preview; color: #ffe2a8; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
-                                Button { width: 76px; text: "Confirm"; clicked => { root.confirm_group_import(); } }
-                                Button { width: 70px; text: "Cancel"; clicked => { root.cancel_group_import(); } }
+                                height: 30px;
+                                spacing: 7px;
+                                ComboBox { width: 108px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
+                                ComboBox { width: 126px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
+                                ComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "destination/source IP, CIDR, or any"; text <=> root.rule_destination; }
+                                LineEdit { width: 122px; placeholder-text: "ports optional"; text <=> root.rule_ports; }
                             }
-                        }
-                        HorizontalLayout {
-                            height: 30px;
-                            spacing: 7px;
-                            LineEdit { horizontal-stretch: 1; placeholder-text: "search rules by destination, group, note, action"; text <=> root.rule_filter; }
-                            ComboBox { width: 118px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
-                        }
-                        Rectangle {
-                            height: 108px;
-                            border-radius: 6px;
-                            background: Palette.background;
-                            VerticalLayout {
-                                padding: 8px;
-                                spacing: 6px;
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    ComboBox { width: 82px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
-                                    ComboBox { width: 90px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
-                                    ComboBox { width: 76px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
-                                    LineEdit { horizontal-stretch: 1; placeholder-text: "destination/source IP, CIDR, or any"; text <=> root.rule_destination; }
-                                    LineEdit { width: 100px; placeholder-text: "ports optional"; text <=> root.rule_ports; }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                ComboBox {
+                                    width: 148px;
+                                    model: root.interface_model;
+                                    current-index <=> root.rule_interface_index;
+                                    selected(_) => {
+                                        root.rule_interface = self.current-index == 0 ? "" : self.current-value;
+                                    }
                                 }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    LineEdit { width: 82px; placeholder-text: "interface"; text <=> root.rule_interface; }
-                                    LineEdit { width: 108px; placeholder-text: "group"; text <=> root.rule_group; }
-                                    CheckBox { width: 96px; text: "High priority"; checked <=> root.rule_priority_high; }
-                                    ComboBox { width: 102px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
-                                    LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
-                                    Button { text: "Clear"; clicked => { root.clear_rule_form(); } }
-                                    Button { text: root.rule_edit_id.is-empty ? "Add rule" : "Save rule"; clicked => { root.save_rule(); } }
-                                }
+                                LineEdit { width: 128px; placeholder-text: "group"; text <=> root.rule_group; }
+                                CheckBox { width: 104px; text: "High priority"; checked <=> root.rule_priority_high; }
+                                ComboBox { width: 142px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
                                 Text {
-                                    text: root.rule_edit_id.is-empty ? "Rules are validated by the privileged daemon before kernel application." : "Editing " + root.rule_edit_id + " · the existing hit statistics are preserved.";
+                                    horizontal-stretch: 1;
+                                    text: root.rule_edit_id.is-empty ? "Rules are validated by the privileged daemon before kernel application." : "Editing " + root.rule_edit_id + " · hit statistics are preserved.";
                                     color: Palette.foreground.transparentize(0.45);
                                     font-size: 10.5px;
+                                    vertical-alignment: center;
                                 }
+                                Button { width: 70px; text: "Clear"; clicked => { root.clear_rule_form(); } }
+                                Button { width: 92px; text: root.rule_edit_id.is-empty ? "Add rule" : "Save rule"; clicked => { root.save_rule(); } }
                             }
                         }
-                        for group in root.rule_group_rows: Rectangle {
-                            height: 36px;
-                            border-radius: 6px;
-                            background: Palette.background;
+                    }
+                    Text { text: "Rule groups"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    for group in root.rule_group_rows: Rectangle {
+                        height: 44px;
+                        border-radius: 6px;
+                        background: Palette.background;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 6px;
+                            Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: #61afef; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: #e5c07b; font-size: 10px; vertical-alignment: center; }
+                            Button { width: 56px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
+                            Button { width: 60px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
+                            Button { width: 60px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
+                            Button { width: 56px; text: "Export"; clicked => { root.export_group(group.name); } }
+                            Button { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
+                        }
+                    }
+                    Text { text: "Rules"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    for row in root.rule_rows: Rectangle {
+                        height: 64px;
+                        border-radius: 6px;
+                        background: Palette.background;
+                        VerticalLayout {
+                            padding: 6px;
+                            spacing: 3px;
                             HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
+                                height: 25px;
                                 spacing: 8px;
-                                Text { width: 132px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: #61afef; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                                Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: Palette.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                if root.group_delete_confirm == group.name: Text { text: "Deletes every rule in this group"; color: #e5c07b; font-size: 10px; vertical-alignment: center; }
-                                Button { width: 58px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
-                                Button { width: 62px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }
-                                Button { width: 62px; text: "Rename"; enabled: !group.built_in; clicked => { root.rename_group(group.name); } }
-                                Button { width: 58px; text: "Export"; clicked => { root.export_group(group.name); } }
-                                Button { width: 62px; text: root.group_delete_confirm == group.name ? "Confirm" : "Delete"; enabled: !group.built_in; clicked => { root.delete_group(group.name); } }
-                            }
-                        }
-                        for row in root.rule_rows: Rectangle {
-                            height: 48px;
-                            border-radius: 6px;
-                            background: Palette.background;
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 7px;
                                 CheckBox {
-                                    width: 112px;
+                                    width: 124px;
                                     text: row.action + (row.priority_high ? " · high" : "");
                                     checked: row.enabled;
                                     toggled => { root.rule_toggled(row.id, self.checked); }
                                 }
-                                Text { width: 66px; text: row.direction; color: Palette.foreground.transparentize(0.24); font-size: 11px; vertical-alignment: center; }
-                                Text { width: 145px; text: row.destination; color: Palette.foreground; font-size: 11.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 82px; text: row.ports; color: Palette.foreground.transparentize(0.28); font-size: 11px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 50px; text: row.protocol; color: Palette.foreground.transparentize(0.28); font-size: 11px; vertical-alignment: center; }
-                                Text { width: 82px; text: row.group; color: #61afef; font-size: 11px; vertical-alignment: center; overflow: elide; }
-                                Text { text: row.note.is-empty ? row.interface : row.note; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                Button { text: "Edit"; clicked => { root.edit_rule(row.id); } }
-                                Button { text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
-                                Button { text: "Delete"; clicked => { root.remove_rule(row.id); } }
+                                Text { width: 76px; text: row.direction; color: Palette.foreground.transparentize(0.24); font-size: 11px; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: row.destination; color: Palette.foreground; font-size: 12px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                                Button { width: 58px; text: "Edit"; clicked => { root.edit_rule(row.id); } }
+                                Button { width: 58px; text: "Copy"; clicked => { root.duplicate_rule(row.id); } }
+                                Button { width: 64px; text: "Delete"; clicked => { root.remove_rule(row.id); } }
                             }
-                        }
-                        Text { text: "Inbound services"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
-                        for row in root.service_rows: Rectangle {
-                            height: 42px;
-                            border-radius: 6px;
-                            background: Palette.background;
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                spacing: 10px;
-                                CheckBox {
-                                    width: 190px;
-                                    text: row.name;
-                                    checked: row.enabled;
-                                    toggled => { root.service_toggled(row.id, self.checked); }
-                                }
-                                Text { text: row.detail; color: Palette.foreground.transparentize(0.32); font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; }
-                                if row.is_custom: Button { text: "Remove"; clicked => { root.remove_service(row.id); } }
+                                height: 22px;
+                                spacing: 9px;
+                                Text { width: 112px; text: "ports " + (row.ports.is-empty ? "any" : row.ports); color: Palette.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.protocol; color: Palette.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
+                                Text { width: 104px; text: row.group; color: #61afef; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: Palette.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { horizontal-stretch: 1; text: row.note; color: Palette.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                         }
-                        Text { text: "Listening endpoints"; color: Palette.foreground; font-size: 14px; font-weight: 700; }
-                        Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: Palette.foreground.transparentize(0.42); font-size: 11px; wrap: word-wrap; }
-                        for row in root.listen_rows: Rectangle {
-                            height: 38px;
-                            border-radius: 6px;
-                            background: Palette.background;
+                    }
+                }
+            }
+
+            if root.section == 2: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 7px;
+                    Text { text: "Inbound policy and services"; color: Palette.foreground; font-size: 17px; font-weight: 700; }
+                    Text {
+                        text: "Service defaults are LAN-only. Restrictive input policies use the daemon's thirty-second safe-apply rollback. Before blocking inbound traffic, make sure the active SSH/RDP/VNC service is allowed if this machine is managed remotely.";
+                        color: Palette.foreground.transparentize(0.36);
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 104px;
+                        border-radius: 6px;
+                        background: Palette.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                spacing: 10px;
-                                Text { width: 190px; text: row.endpoint; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
-                                Text { width: 150px; text: row.process; color: Palette.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; }
-                                Text { text: row.detail; color: Palette.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                                Button { text: "Allow inbound"; clicked => { root.listen_allow(row.key); } }
+                                height: 30px;
+                                spacing: 6px;
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "Service name"; text <=> root.custom_name; }
+                                LineEdit { width: 128px; placeholder-text: "ports 80,8000-8010"; text <=> root.custom_ports; }
+                                ComboBox { width: 104px; model: ["TCP", "UDP", "TCP+UDP"]; current-index <=> root.custom_protocol_index; }
+                                ComboBox { width: 108px; model: ["LAN", "Anyone", "CIDR"]; current-index <=> root.custom_source_index; }
                             }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 6px;
+                                LineEdit { width: 148px; placeholder-text: "CIDR if selected"; text <=> root.custom_cidr; }
+                                LineEdit { width: 116px; placeholder-text: "interface optional"; text <=> root.custom_interface; }
+                                CheckBox { horizontal-stretch: 1; text: "Confirm anyone exposure"; checked <=> root.custom_anyone_confirmed; }
+                                Button { width: 96px; text: "Add service"; clicked => { root.add_custom_service(); } }
+                            }
+                            Text { text: "Anyone exposure and remote-access cut-off changes require explicit acknowledgement."; color: #e5c07b; font-size: 10.8px; wrap: word-wrap; }
                         }
+                    }
+                    Text { text: "Inbound services"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    for row in root.service_rows: Rectangle {
+                        height: 46px;
+                        border-radius: 6px;
+                        background: Palette.background;
                         HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "System ruleset"; color: Palette.foreground; font-size: 14px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
-                            Button { text: "Copy"; clicked => { root.copy_ruleset(); } }
-                        }
-                        Rectangle {
-                            height: 150px;
-                            border-radius: 6px;
-                            background: Palette.background;
-                            TextEdit {
-                                x: 6px;
-                                y: 4px;
-                                width: parent.width - 12px;
-                                height: parent.height - 8px;
-                                text: root.ruleset_text;
-                                read-only: true;
-                                font-size: 10.5px;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            CheckBox {
+                                width: 188px;
+                                text: row.name;
+                                checked: row.enabled;
+                                toggled => { root.service_toggled(row.id, self.checked); }
                             }
+                            Text { text: row.detail; color: Palette.foreground.transparentize(0.32); font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                            if row.is_custom: Button { width: 72px; text: "Remove"; clicked => { root.remove_service(row.id); } }
                         }
+                    }
+                    Text { text: "Listening endpoints"; color: Palette.foreground; font-size: 13px; font-weight: 700; }
+                    Text { text: "TCP listeners are exact. UDP rows are open local endpoints because UDP has no kernel LISTEN state."; color: Palette.foreground.transparentize(0.42); font-size: 11px; wrap: word-wrap; }
+                    for row in root.listen_rows: Rectangle {
+                        height: 42px;
+                        border-radius: 6px;
+                        background: Palette.background;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            Text { width: 190px; text: row.endpoint; color: Palette.foreground; font-size: 12px; vertical-alignment: center; }
+                            Text { width: 150px; text: row.process; color: Palette.foreground.transparentize(0.25); font-size: 11.5px; vertical-alignment: center; overflow: elide; }
+                            Text { text: row.detail; color: Palette.foreground.transparentize(0.36); font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                            Button { width: 102px; text: "Allow inbound"; clicked => { root.listen_allow(row.key); } }
+                        }
+                    }
+                }
+            }
+
+            if root.section == 3: VerticalLayout {
+                width: parent.width;
+                height: parent.height;
+                padding: 14px;
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 30px;
+                    Text { horizontal-stretch: 1; text: "System ruleset"; color: Palette.foreground; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                    Button { width: 72px; text: "Copy"; clicked => { root.copy_ruleset(); } }
+                }
+                Text { text: "Generated project-owned objects. External firewall tables are never modified; kernel counters and live state may differ from this template."; color: Palette.foreground.transparentize(0.38); font-size: 11px; wrap: word-wrap; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 6px;
+                    background: Palette.background;
+                    TextEdit {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        height: parent.height - 12px;
+                        text: root.ruleset_text;
+                        read-only: true;
+                        font-size: 10.5px;
                     }
                 }
             }

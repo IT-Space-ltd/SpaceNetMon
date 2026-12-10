@@ -488,6 +488,40 @@ fn firewall_rule_row(rule: &snm_core::FirewallRule) -> FirewallRuleRow {
     }
 }
 
+fn firewall_interface_names() -> Vec<String> {
+    let mut names = vec!["Any".to_string()];
+    let networks = sysinfo::Networks::new()
+        .or_else(|_| sysinfo::Networks::new_with_refreshed_list())
+        .ok();
+    if let Some(networks) = networks {
+        for (name, _) in &networks {
+            let name = name.to_string_lossy().into_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+fn set_firewall_interface_choices(app: &AppWindow, selected: &str) {
+    let mut names = firewall_interface_names();
+    if !selected.is_empty() && !names.iter().any(|name| name == selected) {
+        names.push(selected.to_string());
+    }
+    let index = if selected.is_empty() {
+        0
+    } else {
+        names.iter().position(|name| name == selected).unwrap_or(0) as i32
+    };
+    let model = names
+        .into_iter()
+        .map(slint::SharedString::from)
+        .collect::<Vec<_>>();
+    app.set_firewall_interface_model(ModelRc::new(VecModel::from(model)));
+    app.set_firewall_rule_interface_index(index);
+}
+
 fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_edit_id("".into());
     app.set_firewall_rule_action_index(1);
@@ -496,6 +530,7 @@ fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_destination("".into());
     app.set_firewall_rule_ports("".into());
     app.set_firewall_rule_interface("".into());
+    set_firewall_interface_choices(app, "");
     app.set_firewall_rule_group("User rules".into());
     app.set_firewall_rule_note("".into());
     app.set_firewall_rule_priority_high(false);
@@ -615,6 +650,14 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
     app.set_firewall_active(status.active);
     app.set_firewall_backend_text(status.backend.clone().into());
     app.set_firewall_prompt_fail_open(status.prompt_fail_open);
+    app.set_firewall_prompt_overflow_count(status.prompt_overflow_count as i32);
+    app.set_firewall_prompt_timeout_index(match status.prompt_timeout_seconds {
+        0..=15 => 0,
+        16..=30 => 1,
+        31..=60 => 2,
+        61..=120 => 3,
+        _ => 4,
+    });
     app.set_firewall_ruleset_text(rendered_ruleset_text(status).into());
     let diagnostic = if status.last_error.is_empty() {
         status.warnings.join(" · ")
@@ -736,6 +779,7 @@ pub fn apply_status(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
 }
 
 pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>) {
+    set_firewall_interface_choices(app, "");
     app.on_firewall_refresh({
         let tx = firewall_tx.clone();
         move || {
@@ -793,6 +837,36 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
                     }
                 },
             );
+        }
+    });
+
+    app.on_firewall_prompt_timeout_selected({
+        let tx = firewall_tx.clone();
+        move |index| {
+            let seconds = match index {
+                0 => 15,
+                2 => 60,
+                3 => 120,
+                4 => 300,
+                _ => 30,
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                match firewall_client::set_prompt_timeout_seconds(seconds) {
+                    Ok(status) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Firewall prompt timeout set to {seconds} seconds"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Could not update firewall prompt timeout: {e}"
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                    }
+                }
+            });
         }
     });
 
@@ -1134,7 +1208,9 @@ pub fn wire(app: &AppWindow, firewall_tx: crossbeam_channel::Sender<FirewallUiMe
             });
             app.set_firewall_rule_destination(rule.remote_host.clone().unwrap_or_default().into());
             app.set_firewall_rule_ports(editable_firewall_ports_text(rule).into());
-            app.set_firewall_rule_interface(rule.interface.clone().unwrap_or_default().into());
+            let interface = rule.interface.clone().unwrap_or_default();
+            app.set_firewall_rule_interface(interface.clone().into());
+            set_firewall_interface_choices(&app, &interface);
             app.set_firewall_rule_group(rule.group.clone().into());
             app.set_firewall_rule_note(rule.note.clone().into());
             app.set_firewall_rule_priority_high(rule.priority == snm_core::RulePriority::High);

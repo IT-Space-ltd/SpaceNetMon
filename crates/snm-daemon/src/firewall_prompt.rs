@@ -1,7 +1,7 @@
 //! Linux NFQUEUE-backed outbound connection prompting.
 //!
 //! The queue is deliberately bounded. A packet is never kept longer than the
-//! user-visible thirty-second prompt timeout; duplicate or overflow packets are
+//! user-visible configured prompt timeout; duplicate or overflow packets are
 //! dropped rather than unboundedly queued. Kernel fail-open/fail-closed policy
 //! for daemon absence is configurable in the firewall ruleset.
 
@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 pub const PROMPT_QUEUE_NUM: u16 = 100;
 pub const MAX_PENDING_PROMPTS: usize = 100;
-pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
 const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
 const MAX_CACHED_DECISIONS: usize = 1024;
 
@@ -228,6 +227,7 @@ struct PromptShared {
     condvar: Condvar,
     overflow_count: AtomicUsize,
     next_id: AtomicU64,
+    timeout_seconds: AtomicU64,
 }
 
 #[derive(Clone, Debug)]
@@ -400,7 +400,7 @@ pub struct FirewallPromptEngine {
 }
 
 impl FirewallPromptEngine {
-    pub fn start(fail_open: bool) -> Result<Self, String> {
+    pub fn start(fail_open: bool, timeout_seconds: u32) -> Result<Self, String> {
         let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
         queue
             .bind(PROMPT_QUEUE_NUM)
@@ -416,6 +416,7 @@ impl FirewallPromptEngine {
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
+            timeout_seconds: AtomicU64::new(u64::from(timeout_seconds.max(1))),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let worker = {
@@ -489,6 +490,12 @@ impl FirewallPromptEngine {
 
     pub fn overflow_count(&self) -> usize {
         self.shared.overflow_count.load(Ordering::SeqCst)
+    }
+
+    pub fn set_timeout_seconds(&self, seconds: u32) {
+        self.shared
+            .timeout_seconds
+            .store(u64::from(seconds.max(1)), Ordering::SeqCst);
     }
 
     pub fn decide(
@@ -581,6 +588,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
     }
 
     let now = crate::state::now_unix_ms();
+    let prompt_timeout = Duration::from_secs(shared.timeout_seconds.load(Ordering::SeqCst));
     let id = format!("prompt-{}", shared.next_id.fetch_add(1, Ordering::SeqCst));
     let prompt = FirewallPrompt {
         id: id.clone(),
@@ -596,7 +604,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         protocol: flow.protocol_name(),
         interface: None,
         created_unix_ms: now,
-        expires_unix_ms: now + PROMPT_TIMEOUT.as_millis() as u64,
+        expires_unix_ms: now + prompt_timeout.as_millis() as u64,
         detail: "Outbound connection is held in the bounded NFQUEUE prompt queue".into(),
     };
     {
@@ -632,7 +640,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         }
         let started = Instant::now();
         let decision = loop {
-            let remaining = PROMPT_TIMEOUT.saturating_sub(started.elapsed());
+            let remaining = prompt_timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 break None;
             }
