@@ -171,6 +171,8 @@ impl ConditionStorage {
         let number = match protocol {
             "tcp" => 6u8,
             "udp" => 17u8,
+            "icmp" => 1u8,
+            "icmpv6" | "icmp6" => 58u8,
             other => return Err(format!("unsupported Windows firewall protocol {other:?}")),
         };
         let mut value = FWP_CONDITION_VALUE0::default();
@@ -239,7 +241,15 @@ impl Drop for ConditionStorage {
     }
 }
 
-fn layer_for(outbound: bool, family_v6: bool) -> GUID {
+fn layer_for(outbound: bool, family_v6: bool, protocol: &str) -> GUID {
+    if matches!(protocol, "icmp" | "icmpv6" | "icmp6") {
+        return match (outbound, family_v6) {
+            (true, false) => FWPM_LAYER_OUTBOUND_IPPACKET_V4,
+            (true, true) => FWPM_LAYER_OUTBOUND_IPPACKET_V6,
+            (false, false) => FWPM_LAYER_INBOUND_IPPACKET_V4,
+            (false, true) => FWPM_LAYER_INBOUND_IPPACKET_V6,
+        };
+    }
     match (outbound, family_v6) {
         (true, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
         (true, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
@@ -301,7 +311,8 @@ impl WindowsWfpFirewall {
         sublayer.subLayerKey = sublayer_key;
         sublayer.displayData.name = subname.as_mut_ptr();
         sublayer.displayData.description = subdescription.as_mut_ptr();
-        sublayer.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
+        let mut provider_key_for_sublayer = PROVIDER_KEY;
+        sublayer.providerKey = &mut provider_key_for_sublayer;
         sublayer.weight = u16::MAX;
         check(
             unsafe { FwpmSubLayerAdd0(self.engine, &sublayer, ptr::null_mut()) },
@@ -440,6 +451,17 @@ impl WindowsWfpFirewall {
             RuleDirection::Both => vec![true, false],
         } {
             for (ip, bits) in &addresses {
+                let protocol_lower = rule
+                    .protocol
+                    .as_deref()
+                    .unwrap_or("any")
+                    .to_ascii_lowercase();
+                if protocol_lower == "icmp" && ip.is_ipv6() {
+                    continue;
+                }
+                if matches!(protocol_lower.as_str(), "icmpv6" | "icmp6") && ip.is_ipv4() {
+                    continue;
+                }
                 for port in &ports {
                     let mut storage = ConditionStorage {
                         conditions: Vec::new(),
@@ -454,11 +476,7 @@ impl WindowsWfpFirewall {
                             IpAddr::V6(v6) => storage.push_v6(*v6, *bits),
                         }
                     }
-                    let protocol = rule
-                        .protocol
-                        .as_deref()
-                        .unwrap_or("any")
-                        .to_ascii_lowercase();
+                    let protocol = protocol_lower.clone();
                     if !matches!(protocol.as_str(), "any" | "") {
                         storage.push_protocol(&protocol)?;
                     }
@@ -480,8 +498,9 @@ impl WindowsWfpFirewall {
                     let mut filter = FWPM_FILTER0::default();
                     filter.displayData.name = name.as_mut_ptr();
                     filter.displayData.description = description.as_mut_ptr();
-                    filter.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
-                    filter.layerKey = layer_for(outbound, ip.is_ipv6());
+                    let mut provider_key_for_filter = PROVIDER_KEY;
+                    filter.providerKey = &mut provider_key_for_filter;
+                    filter.layerKey = layer_for(outbound, ip.is_ipv6(), &protocol_lower);
                     filter.subLayerKey = SUBLAYER_KEY;
                     filter.numFilterConditions = storage.conditions.len() as u32;
                     filter.filterCondition = if storage.conditions.is_empty() {
@@ -505,6 +524,12 @@ impl WindowsWfpFirewall {
     }
 
     fn add_service_filters(&mut self, service: &InboundService) -> Result<(), String> {
+        if service.interface.is_some() {
+            return Err(
+                "interface-scoped inbound services are not supported by the initial Windows WFP backend"
+                    .into(),
+            );
+        }
         let mut rule = FirewallRule {
             id: format!("inbound-service-{}", service.id),
             enabled: true,
@@ -541,8 +566,9 @@ impl WindowsWfpFirewall {
             });
             let mut filter = FWPM_FILTER0::default();
             filter.displayData.name = name.as_mut_ptr();
-            filter.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
-            filter.layerKey = layer_for(outbound, v6);
+            let mut provider_key_for_filter = PROVIDER_KEY;
+            filter.providerKey = &mut provider_key_for_filter;
+            filter.layerKey = layer_for(outbound, v6, "any");
             filter.subLayerKey = SUBLAYER_KEY;
             let mut weight_value = 0u64;
             filter.weight.r#type = FWP_UINT64;
