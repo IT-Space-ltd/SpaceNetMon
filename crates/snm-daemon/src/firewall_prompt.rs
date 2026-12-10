@@ -9,7 +9,10 @@
 
 use nfq::{Queue, Verdict};
 use sha2::{Digest, Sha256};
-use snm_core::{FirewallBlockedConnection, FirewallPrompt, FirewallPromptDecision, PromptDuration};
+use snm_core::{
+    FirewallBlockedConnection, FirewallPrompt, FirewallPromptDecision, FirewallRule,
+    PromptDuration, RuleAction,
+};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -19,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const PROMPT_QUEUE_NUM: u16 = 100;
+pub const PROGRAM_RULE_QUEUE_NUM: u16 = snm_fw::linux::PROGRAM_RULE_QUEUE_NUM;
 pub const MAX_PENDING_PROMPTS: usize = 100;
 const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
 const MAX_CACHED_DECISIONS: usize = 1024;
@@ -120,6 +124,8 @@ struct ProcessIdentity {
     parent_name: Option<String>,
     path: Option<String>,
     sha256: Option<String>,
+    script_path: Option<String>,
+    script_sha256: Option<String>,
     user: Option<String>,
 }
 
@@ -136,6 +142,75 @@ fn sha256_file(path: &str) -> Option<String> {
         hasher.update(&buffer[..read]);
     }
     Some(format!("{:x}", hasher.finalize()))
+}
+
+fn command_interpreter_script(pid: u32, executable: &str) -> Option<String> {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>();
+    if args.len() < 2 {
+        return None;
+    }
+    let runtime = std::path::Path::new(executable)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .trim_end_matches(".exe")
+        .trim_end_matches(".com")
+        .to_ascii_lowercase();
+    // Keep this list deliberately narrow and built-in. A configurable display
+    // alias or process-name match must never become a security identity.
+    if !matches!(
+        runtime.as_str(),
+        "python"
+            | "python3"
+            | "pypy"
+            | "pypy3"
+            | "node"
+            | "nodejs"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "lua"
+            | "deno"
+            | "bun"
+            | "pwsh"
+            | "powershell"
+    ) {
+        return None;
+    }
+    let mut candidate = None;
+    for arg in args.iter().skip(1) {
+        // Module and inline-command forms do not name a script file that can
+        // be pinned. Treating module text as a path would be a false and
+        // potentially bypassable identity, so leave the process unscoped.
+        if matches!(arg.as_str(), "-m" | "-c" | "-e" | "--eval") {
+            return None;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        candidate = Some(arg.clone());
+        break;
+    }
+    let candidate = candidate?;
+    let path = std::path::PathBuf::from(&candidate);
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        std::fs::read_link(format!("/proc/{pid}/cwd"))
+            .unwrap_or_else(|_| std::path::PathBuf::from("/"))
+            .join(path)
+    };
+    Some(
+        std::fs::canonicalize(&absolute)
+            .unwrap_or(absolute)
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 fn process_identity(flow: &FlowKey) -> ProcessIdentity {
@@ -175,6 +250,8 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
             parent_name: None,
             path: None,
             sha256: None,
+            script_path: None,
+            script_sha256: None,
             user: None,
         };
     };
@@ -188,7 +265,17 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
         .ok()
         .map(|path| path.to_string_lossy().into_owned())
         .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string());
-    let sha256 = path.as_deref().and_then(sha256_file);
+    // Hash through the procfs executable link rather than the canonical path.
+    // If a package manager replaced the file after the process started, this
+    // still hashes the inode that is actually executing instead of the new
+    // file that merely occupies the same pathname.
+    let sha256 = (pid != 0)
+        .then(|| sha256_file(&format!("/proc/{pid}/exe")))
+        .flatten();
+    let script_path = path
+        .as_deref()
+        .and_then(|executable| command_interpreter_script(pid, executable));
+    let script_sha256 = script_path.as_deref().and_then(sha256_file);
     let parent_pid = std::fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
         .and_then(|status| {
@@ -211,6 +298,8 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
         parent_name,
         path,
         sha256,
+        script_path,
+        script_sha256,
         user: Some(format!("uid {}", socket.uid)),
     }
 }
@@ -226,6 +315,7 @@ struct PromptShared {
     decisions: Mutex<Vec<CachedDecision>>,
     blocked_events: Mutex<Vec<FirewallBlockedConnection>>,
     blocked_logged: Mutex<HashMap<String, Instant>>,
+    program_rules: Mutex<HashMap<u32, FirewallRule>>,
     condvar: Condvar,
     overflow_count: AtomicUsize,
     next_id: AtomicU64,
@@ -298,6 +388,7 @@ impl PromptShared {
     fn record_blocked(
         &self,
         prompt: Option<&FirewallPrompt>,
+        rule_id: Option<String>,
         flow: &FlowKey,
         reason: &str,
         decision_source: &str,
@@ -331,7 +422,7 @@ impl PromptShared {
             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
             protocol: flow.protocol_name(),
             direction: "outbound".into(),
-            rule_id: None,
+            rule_id,
             reason: reason.into(),
             decision_source: decision_source.into(),
             count: 1,
@@ -447,6 +538,7 @@ impl PromptShared {
 pub struct FirewallPromptEngine {
     shared: Arc<PromptShared>,
     queue: Arc<Mutex<Queue>>,
+    program_queue_bound: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -467,6 +559,7 @@ impl FirewallPromptEngine {
             decisions: Mutex::new(Vec::new()),
             blocked_events: Mutex::new(Vec::new()),
             blocked_logged: Mutex::new(HashMap::new()),
+            program_rules: Mutex::new(HashMap::new()),
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -491,7 +584,20 @@ impl FirewallPromptEngine {
                         };
                         match received {
                             Ok(message) => {
-                                handle_packet(message, Arc::clone(&queue), Arc::clone(&shared))
+                                if message.get_queue_num() == PROGRAM_RULE_QUEUE_NUM {
+                                    handle_program_packet(
+                                        message,
+                                        Arc::clone(&queue),
+                                        Arc::clone(&shared),
+                                    );
+                                } else {
+                                    handle_packet(
+                                        message,
+                                        Arc::clone(&queue),
+                                        Arc::clone(&shared),
+                                        None,
+                                    );
+                                }
                             }
                             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                                 std::thread::sleep(Duration::from_millis(5));
@@ -508,14 +614,47 @@ impl FirewallPromptEngine {
         Ok(Self {
             shared,
             queue,
+            program_queue_bound: Arc::new(AtomicBool::new(false)),
             stop,
             worker: Some(worker),
         })
     }
 
+    pub fn update_program_rules(
+        &self,
+        rules: HashMap<u32, FirewallRule>,
+        fail_open: bool,
+    ) -> Result<(), String> {
+        let needed = !rules.is_empty();
+        if let Ok(mut current) = self.shared.program_rules.lock() {
+            *current = rules;
+        }
+        let mut queue = self
+            .queue
+            .lock()
+            .map_err(|_| "firewall NFQUEUE lock is poisoned".to_string())?;
+        if needed {
+            if !self.program_queue_bound.load(Ordering::SeqCst) {
+                queue
+                    .bind(PROGRAM_RULE_QUEUE_NUM)
+                    .map_err(|e| format!("cannot bind NFQUEUE {PROGRAM_RULE_QUEUE_NUM}: {e}"))?;
+                self.program_queue_bound.store(true, Ordering::SeqCst);
+            }
+            let _ = queue.set_fail_open(PROGRAM_RULE_QUEUE_NUM, fail_open);
+            let _ = queue.set_queue_max_len(PROGRAM_RULE_QUEUE_NUM, MAX_PENDING_PROMPTS as u32);
+            let _ = queue.set_recv_uid_gid(PROGRAM_RULE_QUEUE_NUM, true);
+        } else if self.program_queue_bound.swap(false, Ordering::SeqCst) {
+            let _ = queue.unbind(PROGRAM_RULE_QUEUE_NUM);
+        }
+        Ok(())
+    }
+
     pub fn set_fail_open(&self, fail_open: bool) {
         if let Ok(mut queue) = self.queue.lock() {
             let _ = queue.set_fail_open(PROMPT_QUEUE_NUM, fail_open);
+            if self.program_queue_bound.load(Ordering::SeqCst) {
+                let _ = queue.set_fail_open(PROGRAM_RULE_QUEUE_NUM, fail_open);
+            }
         }
     }
 
@@ -591,6 +730,9 @@ impl FirewallPromptEngine {
             let _ = worker.join();
         }
         if let Ok(mut queue) = self.queue.lock() {
+            if self.program_queue_bound.swap(false, Ordering::SeqCst) {
+                let _ = queue.unbind(PROGRAM_RULE_QUEUE_NUM);
+            }
             let _ = queue.unbind(PROMPT_QUEUE_NUM);
         }
     }
@@ -611,7 +753,175 @@ fn verdict_message(queue: &Arc<Mutex<Queue>>, mut message: nfq::Message, verdict
     }
 }
 
-fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<PromptShared>) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProgramRuleRelation {
+    Matches,
+    ExecutableChanged,
+    DoesNotMatch,
+}
+
+fn program_rule_relation(rule: &FirewallRule, identity: &ProcessIdentity) -> ProgramRuleRelation {
+    let Some(expected_path) = rule.program.as_deref() else {
+        return ProgramRuleRelation::DoesNotMatch;
+    };
+    let Some(actual_path) = identity.path.as_deref() else {
+        return ProgramRuleRelation::DoesNotMatch;
+    };
+    if expected_path != actual_path {
+        return ProgramRuleRelation::DoesNotMatch;
+    }
+    if let Some(expected_hash) = rule.program_sha256.as_deref()
+        && !identity
+            .sha256
+            .as_deref()
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(expected_hash))
+    {
+        return ProgramRuleRelation::ExecutableChanged;
+    }
+    match (
+        rule.program_script.as_deref(),
+        identity.script_path.as_deref(),
+    ) {
+        (None, None) => ProgramRuleRelation::Matches,
+        // An interpreter path alone is not a sufficient security identity:
+        // python.exe or node.exe can run unrelated scripts. Interpreted
+        // programs must match both the interpreter and the script.
+        (None, Some(_)) | (Some(_), None) => ProgramRuleRelation::DoesNotMatch,
+        (Some(expected_script), Some(actual_script)) if expected_script != actual_script => {
+            ProgramRuleRelation::DoesNotMatch
+        }
+        (Some(_), Some(_)) => {
+            if let Some(expected_hash) = rule.program_script_sha256.as_deref()
+                && !identity
+                    .script_sha256
+                    .as_deref()
+                    .is_some_and(|actual| actual.eq_ignore_ascii_case(expected_hash))
+            {
+                ProgramRuleRelation::ExecutableChanged
+            } else {
+                ProgramRuleRelation::Matches
+            }
+        }
+    }
+}
+
+fn program_facts_prompt(
+    flow: &FlowKey,
+    identity: &ProcessIdentity,
+    rule: &FirewallRule,
+    id: String,
+) -> FirewallPrompt {
+    let now = crate::state::now_unix_ms();
+    FirewallPrompt {
+        id,
+        flow_key: flow.text(),
+        process_name: identity.name.clone(),
+        pid: identity.pid,
+        parent_name: identity.parent_name.clone(),
+        process_path: identity.path.clone(),
+        process_sha256: identity.sha256.clone(),
+        process_script_path: identity.script_path.clone(),
+        process_script_sha256: identity.script_sha256.clone(),
+        user: identity.user.clone(),
+        destination: flow.destination.to_string(),
+        destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
+        protocol: flow.protocol_name(),
+        interface: None,
+        created_unix_ms: now,
+        expires_unix_ms: now,
+        detail: format!(
+            "Connection matched per-application firewall rule {}",
+            rule.id
+        ),
+    }
+}
+
+fn handle_program_packet(
+    message: nfq::Message,
+    queue: Arc<Mutex<Queue>>,
+    shared: Arc<PromptShared>,
+) {
+    let Some(flow) = parse_flow(message.get_payload()) else {
+        // Program rules are only rendered for TCP/UDP. If a malformed packet
+        // still reaches the queue, repeat it rather than accidentally allowing
+        // it past the remaining user rules.
+        verdict_message(&queue, message, Verdict::Repeat);
+        return;
+    };
+    let mark = message.get_nfmark();
+    let rule = shared
+        .program_rules
+        .lock()
+        .ok()
+        .and_then(|rules| rules.get(&mark).cloned());
+    let Some(rule) = rule else {
+        verdict_message(&queue, message, Verdict::Repeat);
+        return;
+    };
+    let identity = process_identity(&flow);
+    match program_rule_relation(&rule, &identity) {
+        ProgramRuleRelation::DoesNotMatch => {
+            verdict_message(&queue, message, Verdict::Repeat);
+        }
+        ProgramRuleRelation::ExecutableChanged => {
+            handle_packet(
+                message,
+                queue,
+                shared,
+                Some(format!(
+                    "Program changed since firewall rule {} was pinned. Review it again instead of silently inheriting the old executable identity.",
+                    rule.id
+                )),
+            );
+        }
+        ProgramRuleRelation::Matches => match rule.action {
+            RuleAction::Allow => verdict_message(&queue, message, Verdict::Accept),
+            RuleAction::Prompt => handle_packet(
+                message,
+                queue,
+                shared,
+                Some(format!(
+                    "Outbound connection is held by per-application Ask rule {}",
+                    rule.id
+                )),
+            ),
+            RuleAction::Block | RuleAction::Reject => {
+                let prompt = program_facts_prompt(
+                    &flow,
+                    &identity,
+                    &rule,
+                    format!(
+                        "program-block-{}",
+                        shared.next_blocked_id.load(Ordering::SeqCst)
+                    ),
+                );
+                let action = if matches!(rule.action, RuleAction::Reject) {
+                    "rejected"
+                } else {
+                    "blocked"
+                };
+                shared.record_blocked(
+                    Some(&prompt),
+                    Some(rule.id.clone()),
+                    &flow,
+                    &format!(
+                        "Outbound connection {action} by per-application firewall rule {}",
+                        rule.id
+                    ),
+                    "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",
+                );
+                verdict_message(&queue, message, Verdict::Drop);
+            }
+        },
+    }
+}
+
+fn handle_packet(
+    message: nfq::Message,
+    queue: Arc<Mutex<Queue>>,
+    shared: Arc<PromptShared>,
+    forced_detail: Option<String>,
+) {
     let Some(flow) = parse_flow(message.get_payload()) else {
         verdict_message(&queue, message, Verdict::Accept);
         return;
@@ -646,6 +956,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
             shared.overflow_count.fetch_add(1, Ordering::SeqCst);
             shared.record_blocked(
                 None,
+                None,
                 &flow,
                 "Blocked because the bounded firewall prompt queue was full",
                 "NFQUEUE overflow fallback (deny once)",
@@ -667,6 +978,8 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         parent_name: None,
         process_path: None,
         process_sha256: None,
+        process_script_path: None,
+        process_script_sha256: None,
         user: None,
         destination: flow.destination.to_string(),
         destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
@@ -674,7 +987,9 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         interface: None,
         created_unix_ms: now,
         expires_unix_ms: now + prompt_timeout.as_millis() as u64,
-        detail: "Outbound connection is held in the bounded NFQUEUE prompt queue".into(),
+        detail: forced_detail.unwrap_or_else(|| {
+            "Outbound connection is held in the bounded NFQUEUE prompt queue".into()
+        }),
     };
     {
         let Ok(mut pending) = shared.pending.lock() else {
@@ -702,6 +1017,8 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
             entry.prompt.parent_name = identity.parent_name;
             entry.prompt.process_path = identity.path;
             entry.prompt.process_sha256 = identity.sha256;
+            entry.prompt.process_script_path = identity.script_path;
+            entry.prompt.process_script_sha256 = identity.script_sha256;
             entry.prompt.user = identity.user;
             if program_changed {
                 entry.prompt.detail = "Program changed since a previous scoped decision. Review it again instead of silently inheriting the old decision.".into();
@@ -758,7 +1075,7 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
                     ),
                 )
             };
-            shared.record_blocked(final_prompt.as_ref(), &flow, &reason, &source);
+            shared.record_blocked(final_prompt.as_ref(), None, &flow, &reason, &source);
         }
         verdict_message(
             &queue,
@@ -912,6 +1229,97 @@ impl Drop for FirewallBlockLogEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_rule_identity_and_hash_pin_are_distinguished() {
+        let identity = ProcessIdentity {
+            name: "test".into(),
+            pid: Some(42),
+            parent_name: None,
+            path: Some("/usr/bin/test".into()),
+            sha256: Some("a".repeat(64)),
+            script_path: None,
+            script_sha256: None,
+            user: None,
+        };
+        let mut rule = FirewallRule {
+            id: "program".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: snm_core::RuleDirection::Outbound,
+            program: Some("/usr/bin/test".into()),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::Matches
+        );
+        rule.program_sha256 = Some("a".repeat(64));
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::Matches
+        );
+        rule.program_sha256 = Some("b".repeat(64));
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::ExecutableChanged
+        );
+        rule.program = Some("/usr/bin/other".into());
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::DoesNotMatch
+        );
+    }
+
+    #[test]
+    fn interpreted_programs_require_interpreter_and_script_identity() {
+        let identity = ProcessIdentity {
+            name: "python3".into(),
+            pid: Some(42),
+            parent_name: None,
+            path: Some("/usr/bin/python3.12".into()),
+            sha256: Some("a".repeat(64)),
+            script_path: Some("/opt/app/main.py".into()),
+            script_sha256: Some("c".repeat(64)),
+            user: None,
+        };
+        let mut rule = FirewallRule {
+            id: "script".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: snm_core::RuleDirection::Outbound,
+            program: Some("/usr/bin/python3.12".into()),
+            program_sha256: Some("a".repeat(64)),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::DoesNotMatch,
+            "an interpreter-only rule must not cover unrelated scripts"
+        );
+        rule.program_script = Some("/opt/app/main.py".into());
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::Matches
+        );
+        rule.program_script_sha256 = Some("c".repeat(64));
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::Matches
+        );
+        rule.program_script_sha256 = Some("d".repeat(64));
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::ExecutableChanged
+        );
+        rule.program_script = Some("/opt/app/other.py".into());
+        assert_eq!(
+            program_rule_relation(&rule, &identity),
+            ProgramRuleRelation::DoesNotMatch
+        );
+    }
 
     #[test]
     fn ipv4_tcp_flows_are_parsed() {

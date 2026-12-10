@@ -497,6 +497,13 @@ pub struct FirewallPrompt {
     pub parent_name: Option<String>,
     pub process_path: Option<String>,
     pub process_sha256: Option<String>,
+    /// Script path when the executable is a supported interpreter. Rules must
+    /// match both the interpreter executable and this script identity; a
+    /// display alias is never a security identity.
+    #[serde(default)]
+    pub process_script_path: Option<String>,
+    #[serde(default)]
+    pub process_script_sha256: Option<String>,
     pub user: Option<String>,
     pub destination: String,
     pub destination_port: Option<u16>,
@@ -698,6 +705,12 @@ pub struct FirewallRule {
     pub program: Option<String>,
     #[serde(default)]
     pub program_sha256: Option<String>,
+    /// Script path for interpreter-run programs. When present, enforcement
+    /// requires both the interpreter executable and this script to match.
+    #[serde(default)]
+    pub program_script: Option<String>,
+    #[serde(default)]
+    pub program_script_sha256: Option<String>,
     /// Any, IP, CIDR, hostname/domain, LAN, localhost, or a catalog-service
     /// reference. Backends reject forms they cannot enforce yet.
     pub remote_host: Option<String>,

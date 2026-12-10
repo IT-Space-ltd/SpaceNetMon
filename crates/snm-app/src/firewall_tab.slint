@@ -36,6 +36,8 @@ export struct FirewallRuleRow {
     interface: string,
     group: string,
     note: string,
+    program: string,
+    program_pinned: bool,
     enabled: bool,
     priority_high: bool,
 }
@@ -135,6 +137,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <int> rule_protocol_index: 1;
     in-out property <string> rule_destination: "";
     in-out property <string> rule_ports: "";
+    in-out property <string> rule_program: "";
+    in-out property <bool> rule_program_pinned: true;
     in-out property <string> rule_interface: "";
     in-out property <int> rule_interface_index: 0;
     in-out property <[string]> interface_model: ["Any"];
@@ -165,6 +169,7 @@ export component FirewallTab inherits Rectangle {
     callback listen_allow(string);
     callback copy_ruleset();
     callback save_rule();
+    callback browse_rule_program();
     callback edit_rule(string);
     callback duplicate_rule(string);
     callback clear_rule_form();
@@ -312,7 +317,7 @@ export component FirewallTab inherits Rectangle {
                         ComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
                     }
                     Rectangle {
-                        height: 142px;
+                        height: 174px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -342,6 +347,14 @@ export component FirewallTab inherits Rectangle {
                                 CheckBox { width: 104px; text: "High priority"; checked <=> root.rule_priority_high; }
                                 ComboBox { width: 142px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "application executable path optional"; text <=> root.rule_program; }
+                                FirewallActionButton { width: 68px; text: "Browse"; clicked => { root.browse_rule_program(); } }
+                                CheckBox { width: 112px; text: "Pin SHA-256"; checked <=> root.rule_program_pinned; }
+                                Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
@@ -407,6 +420,7 @@ export component FirewallTab inherits Rectangle {
                                 Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                 Text { width: 104px; text: row.group; color: ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 158px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                         }

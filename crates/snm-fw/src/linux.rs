@@ -313,8 +313,8 @@ fn ordered_render_rules<'a>(rules: &'a [FirewallRule]) -> Vec<&'a FirewallRule> 
         (
             usize::from(rule.priority != RulePriority::High),
             usize::from(destination.0 == 5),
-            destination,
             usize::from(rule.program.is_none()),
+            destination,
             port_extent(rule),
             usize::from(rule.protocol.is_none()),
             action_tie_rank(rule),
@@ -331,14 +331,32 @@ pub fn block_rule_log_marks(rules: &[FirewallRule]) -> std::collections::HashMap
     // or editing an unrelated rule therefore does not renumber every active
     // rule while the kernel and userspace logger are updated. Collisions are
     // resolved deterministically in lexical id order.
+    stable_rule_marks(
+        rules,
+        |rule| matches!(rule.action, RuleAction::Block),
+        FIREWALL_RULE_LOG_MARK_BASE,
+        FIREWALL_RULE_LOG_MARK_LIMIT,
+    )
+}
+
+pub const PROGRAM_RULE_MARK_BASE: u32 = 0x534f_0000;
+pub const PROGRAM_RULE_MARK_LIMIT: usize = 0x1_0000;
+pub const PROGRAM_RULE_QUEUE_NUM: u16 = 103;
+
+fn stable_rule_marks(
+    rules: &[FirewallRule],
+    include: impl Fn(&FirewallRule) -> bool,
+    base: u32,
+    limit: usize,
+) -> std::collections::HashMap<String, u32> {
     let ids = rules
         .iter()
-        .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
+        .filter(|rule| rule.enabled && include(rule))
         .map(|rule| rule.id.clone())
         .collect::<std::collections::BTreeSet<_>>();
     let mut used = std::collections::HashSet::new();
     let mut assigned = std::collections::HashMap::new();
-    for id in ids.into_iter().take(FIREWALL_RULE_LOG_MARK_LIMIT) {
+    for id in ids.into_iter().take(limit) {
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for byte in id.as_bytes() {
             hash ^= u64::from(*byte);
@@ -346,15 +364,34 @@ pub fn block_rule_log_marks(rules: &[FirewallRule]) -> std::collections::HashMap
         }
         let mut offset = u32::from(hash as u16);
         loop {
-            let mark = FIREWALL_RULE_LOG_MARK_BASE + offset;
+            let mark = base + offset;
             if used.insert(mark) {
                 assigned.insert(id.clone(), mark);
                 break;
             }
-            offset = (offset + 1) % FIREWALL_RULE_LOG_MARK_LIMIT as u32;
+            offset = (offset + 1) % limit as u32;
         }
     }
     assigned
+}
+
+/// Stable packet marks for outbound rules whose executable identity must be
+/// evaluated in userspace. nftables cannot match a process by executable path;
+/// these rules therefore queue only the first packet of candidate flows. The
+/// daemon either applies the rule or returns NF_REPEAT so ordinary rules
+/// continue to be evaluated.
+pub fn program_rule_marks(rules: &[FirewallRule]) -> std::collections::HashMap<String, u32> {
+    stable_rule_marks(
+        rules,
+        |rule| {
+            rule.program.is_some()
+                || rule.program_sha256.is_some()
+                || rule.program_script.is_some()
+                || rule.program_script_sha256.is_some()
+        },
+        PROGRAM_RULE_MARK_BASE,
+        PROGRAM_RULE_MARK_LIMIT,
+    )
 }
 
 fn rule_line(
@@ -362,6 +399,7 @@ fn rule_line(
     chain: &str,
     prompt_fail_open: bool,
     log_mark: Option<u32>,
+    program_mark: Option<u32>,
 ) -> Result<Option<String>, String> {
     if !rule.enabled {
         return Ok(None);
@@ -379,8 +417,35 @@ fn rule_line(
     if !applies {
         return Ok(None);
     }
-    if rule.program.is_some() || rule.program_sha256.is_some() {
-        return Err("per-application nftables rules need the cgroup/process backend phase".into());
+    let program_scoped = rule.program.is_some()
+        || rule.program_sha256.is_some()
+        || rule.program_script.is_some()
+        || rule.program_script_sha256.is_some();
+    if program_scoped {
+        if !outbound || matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both) {
+            return Err(
+                "per-application rules are currently enforceable for outbound TCP/UDP only".into(),
+            );
+        }
+        if rule.program.as_deref().is_none_or(str::is_empty) {
+            return Err("a pinned executable hash needs an executable path".into());
+        }
+        if matches!(rule.action, RuleAction::Reject) {
+            return Err(
+                "per-application Reject is not implemented because userspace NFQUEUE cannot yet emit a correct TCP reset/ICMP unreachable"
+                    .into(),
+            );
+        }
+        if !rule
+            .protocol
+            .as_deref()
+            .is_some_and(|protocol| matches!(protocol.to_ascii_lowercase().as_str(), "tcp" | "udp"))
+        {
+            return Err(
+                "per-application rules currently require TCP or UDP because ICMP/raw sockets cannot be attributed through socket diagnostics"
+                    .into(),
+            );
+        }
     }
     if rule.user.is_some() {
         return Err("user-scoped nftables rules need the owner/backend phase".into());
@@ -393,16 +458,24 @@ fn rule_line(
             "once and until-app-exits rule lifetimes need hit/process tracking support".into(),
         );
     }
-    let verdict = match rule.action {
-        RuleAction::Allow => "accept",
-        RuleAction::Block if outbound => "queue num 101",
-        RuleAction::Block => "queue num 102",
-        RuleAction::Reject => "reject",
-        RuleAction::Prompt => {
-            if prompt_fail_open {
-                "queue num 100 bypass"
-            } else {
-                "queue num 100"
+    let verdict = if program_scoped {
+        if prompt_fail_open {
+            format!("queue num {PROGRAM_RULE_QUEUE_NUM} bypass")
+        } else {
+            format!("queue num {PROGRAM_RULE_QUEUE_NUM}")
+        }
+    } else {
+        match rule.action {
+            RuleAction::Allow => "accept".to_string(),
+            RuleAction::Block if outbound => "queue num 101".to_string(),
+            RuleAction::Block => "queue num 102".to_string(),
+            RuleAction::Reject => "reject".to_string(),
+            RuleAction::Prompt => {
+                if prompt_fail_open {
+                    "queue num 100 bypass".to_string()
+                } else {
+                    "queue num 100".to_string()
+                }
             }
         }
     };
@@ -421,12 +494,16 @@ fn rule_line(
     } else {
         String::new()
     };
-    let prompt_state = if matches!(rule.action, RuleAction::Prompt) {
+    let prompt_state = if program_scoped || matches!(rule.action, RuleAction::Prompt) {
         " ct state new"
     } else {
         ""
     };
-    let mark_clause = if matches!(rule.action, RuleAction::Block) {
+    let mark_clause = if program_scoped {
+        program_mark
+            .map(|mark| format!(" meta mark set {mark:#x}"))
+            .unwrap_or_default()
+    } else if matches!(rule.action, RuleAction::Block) {
         log_mark
             .map(|mark| format!(" meta mark set {mark:#x}"))
             .unwrap_or_default()
@@ -693,6 +770,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
     // came from an exact hostname or a broader domain rule.
     let ordered_rules = expanded_rules.iter().collect::<Vec<_>>();
     let block_log_marks = block_rule_log_marks(&expanded_rules);
+    let program_marks = program_rule_marks(&expanded_rules);
     if ordered_rules
         .iter()
         .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
@@ -709,6 +787,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
             "input",
             prompt_fail_open,
             block_log_marks.get(&rule.id).copied(),
+            program_marks.get(&rule.id).copied(),
         )? {
             out.push_str(&line);
         }
@@ -740,6 +819,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
             "output",
             prompt_fail_open,
             block_log_marks.get(&rule.id).copied(),
+            program_marks.get(&rule.id).copied(),
         )? {
             out.push_str(&line);
         }
@@ -1176,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn unobserved_hostnames_are_dormant_and_programs_are_rejected_for_now() {
+    fn unobserved_hostnames_are_dormant_and_program_rules_use_the_userspace_queue() {
         let mut rule = FirewallRule {
             id: "1".into(),
             enabled: true,
@@ -1192,7 +1272,14 @@ mod tests {
         assert!(!dormant.contains("queue num 101"));
         rule.remote_host = None;
         rule.program = Some("/usr/bin/test".into());
-        assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
+        rule.protocol = Some("tcp".into());
+        let program_script =
+            render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap();
+        assert!(program_script.contains("ct state new"));
+        assert!(program_script.contains("meta mark set"));
+        assert!(program_script.contains("queue num 103"));
+        rule.direction = RuleDirection::Both;
+        assert!(render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).is_err());
     }
 
     #[test]

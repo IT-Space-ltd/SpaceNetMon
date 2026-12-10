@@ -7282,15 +7282,18 @@ fn prepare_firewall_rule_editor_for_connection(app: &AppWindow, conn: &Connectio
         "udp" => 2,
         _ => 0,
     });
-    // The current Linux nftables backend deliberately rejects hostname rules
-    // because kernel enforcement cannot resolve them safely. Seed the editor
-    // with the observed IP/CIDR-editable numeric destination instead.
+    // Seed the numeric destination because it is the fact directly observed
+    // for this connection. The user can deliberately broaden it to a hostname
+    // or wildcard domain in the editor; those forms are correlated through
+    // the local resolver rather than resolved independently by the firewall.
     app.set_firewall_rule_destination(conn.remote_ip.as_str().into());
     app.set_firewall_rule_ports(if conn.remote_port == 0 {
         "".into()
     } else {
         conn.remote_port.to_string().into()
     });
+    app.set_firewall_rule_program(conn.exe.as_str().into());
+    app.set_firewall_rule_program_pinned(!conn.exe.is_empty());
     app.set_firewall_rule_interface("".into());
     app.set_firewall_rule_interface_index(0);
     app.set_firewall_rule_group("User rules".into());
@@ -7360,6 +7363,121 @@ fn explain_connection_firewall_decision(
     });
 }
 
+fn interpreter_script_argument(args: &[String]) -> Option<String> {
+    if args.len() < 2 {
+        return None;
+    }
+    for arg in args.iter().skip(1) {
+        if matches!(arg.as_str(), "-m" | "-c" | "-e" | "--eval") {
+            return None;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return Some(arg.clone());
+    }
+    None
+}
+
+fn path_looks_interpreted_script(path: &str) -> bool {
+    matches!(
+        std::path::Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str()),
+        Some("py" | "pyw" | "js" | "mjs" | "cjs" | "rb" | "pl" | "php" | "lua" | "ps1")
+    )
+}
+
+struct ObservedProgramIdentity {
+    program: String,
+    program_sha256: Option<String>,
+    script: Option<String>,
+    script_sha256: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+fn observed_program_identity(pid: u32, fallback_exe: &str) -> Option<ObservedProgramIdentity> {
+    if pid == 0 {
+        return None;
+    }
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())?;
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>();
+    let runtime = std::path::Path::new(&exe)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase();
+    let script_candidate = (args.len() >= 2
+        && matches!(
+            runtime.as_str(),
+            "python"
+                | "python3"
+                | "pypy"
+                | "pypy3"
+                | "node"
+                | "nodejs"
+                | "ruby"
+                | "perl"
+                | "php"
+                | "lua"
+                | "deno"
+                | "bun"
+                | "pwsh"
+                | "powershell"
+        ))
+    .then(|| interpreter_script_argument(&args))
+    .flatten();
+    let script = script_candidate.map(|arg| {
+        let path = std::path::PathBuf::from(arg);
+        let absolute = if path.is_absolute() {
+            path
+        } else {
+            std::fs::read_link(format!("/proc/{pid}/cwd"))
+                .unwrap_or_else(|_| std::path::PathBuf::from("/"))
+                .join(path)
+        };
+        std::fs::canonicalize(&absolute)
+            .unwrap_or(absolute)
+            .to_string_lossy()
+            .into_owned()
+    });
+    use sha2::{Digest, Sha256};
+    let program_sha256 = std::fs::read(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+    let script_sha256 = script.as_deref().and_then(|path| {
+        std::fs::read(path)
+            .ok()
+            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    });
+    // If procfs is gone or does not match the row anymore, fall back to the
+    // already normalized executable only when it does not look like a script.
+    let looks_script = path_looks_interpreted_script(fallback_exe);
+    if looks_script && script.is_none() {
+        return None;
+    }
+    Some(ObservedProgramIdentity {
+        program: exe,
+        program_sha256,
+        script,
+        script_sha256,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn observed_program_identity(_pid: u32, _fallback_exe: &str) -> Option<ObservedProgramIdentity> {
+    None
+}
+
 fn spawn_firewall_rule_creation(
     conn: &Connection,
     allow: bool,
@@ -7387,13 +7505,44 @@ fn spawn_firewall_rule_creation(
             } else {
                 snm_core::RuleAction::Block
             };
+            let observed_identity = observed_program_identity(conn.pid, &conn.exe);
+            let program = observed_identity
+                .as_ref()
+                .map(|identity| identity.program.clone())
+                .or_else(|| {
+                    (!conn.exe.is_empty() && !path_looks_interpreted_script(&conn.exe)).then(|| {
+                        std::fs::canonicalize(&conn.exe)
+                            .ok()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| conn.exe.clone())
+                    })
+                });
+            let program_sha256 = observed_identity
+                .as_ref()
+                .and_then(|identity| identity.program_sha256.clone())
+                .or_else(|| {
+                    program.as_deref().and_then(|path| {
+                        use sha2::{Digest, Sha256};
+                        std::fs::read(path)
+                            .ok()
+                            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+                    })
+                });
+            let program_script = observed_identity
+                .as_ref()
+                .and_then(|identity| identity.script.clone());
+            let program_script_sha256 = observed_identity
+                .as_ref()
+                .and_then(|identity| identity.script_sha256.clone());
             status.rules.push(snm_core::FirewallRule {
                 id,
                 enabled: true,
                 action,
                 direction: snm_core::RuleDirection::Outbound,
-                program: None,
-                program_sha256: None,
+                program: program.clone(),
+                program_sha256,
+                program_script,
+                program_script_sha256,
                 remote_host: destination.clone(),
                 remote_port: None,
                 remote_ports: (!any_port && conn.remote_port != 0)
@@ -7408,8 +7557,15 @@ fn spawn_firewall_rule_creation(
                 priority: snm_core::RulePriority::Normal,
                 group: "User rules".into(),
                 note: format!(
-                    "Created from {origin} for {} to {}:{}; destination-scoped until per-application enforcement lands",
-                    conn.app, conn.remote_ip, conn.remote_port
+                    "Created from {origin} for {} to {}:{}{}",
+                    conn.app,
+                    conn.remote_ip,
+                    conn.remote_port,
+                    if program.is_some() {
+                        "; scoped to the observed executable"
+                    } else {
+                        "; application identity unavailable, so destination-scoped"
+                    }
                 ),
                 created_unix_ms: now,
                 hit_count: 0,

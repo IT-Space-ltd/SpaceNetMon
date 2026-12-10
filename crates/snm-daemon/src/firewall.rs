@@ -496,6 +496,64 @@ impl FirewallManager {
                 config.prompt_timeout_seconds
             ));
         }
+        for rule in &config.rules {
+            if let Some(program) = rule.program.as_deref() {
+                if program.is_empty()
+                    || program.len() > 4096
+                    || program.bytes().any(|byte| byte < 0x20)
+                {
+                    return Err(format!(
+                        "invalid executable path in firewall rule {:?}",
+                        rule.id
+                    ));
+                }
+            }
+            if let Some(hash) = rule.program_sha256.as_deref() {
+                if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(format!(
+                        "invalid executable SHA-256 pin in firewall rule {:?}",
+                        rule.id
+                    ));
+                }
+                if rule.program.is_none() {
+                    return Err(format!(
+                        "firewall rule {:?} has an executable hash without an executable path",
+                        rule.id
+                    ));
+                }
+            }
+            if let Some(script) = rule.program_script.as_deref() {
+                if script.is_empty()
+                    || script.len() > 4096
+                    || script.bytes().any(|byte| byte < 0x20)
+                {
+                    return Err(format!(
+                        "invalid interpreter script path in firewall rule {:?}",
+                        rule.id
+                    ));
+                }
+                if rule.program.is_none() {
+                    return Err(format!(
+                        "firewall rule {:?} has a script identity without an interpreter path",
+                        rule.id
+                    ));
+                }
+            }
+            if let Some(hash) = rule.program_script_sha256.as_deref() {
+                if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(format!(
+                        "invalid interpreter script SHA-256 pin in firewall rule {:?}",
+                        rule.id
+                    ));
+                }
+                if rule.program_script.is_none() {
+                    return Err(format!(
+                        "firewall rule {:?} has a script hash without a script path",
+                        rule.id
+                    ));
+                }
+            }
+        }
         #[cfg(target_os = "linux")]
         snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
             snm_fw::LINUX_NFT_TABLE,
@@ -518,7 +576,7 @@ impl FirewallManager {
             && (matches!(self.config.mode, FirewallMode::Ask)
                 || self.config.rules.iter().any(|rule| {
                     rule.enabled
-                        && matches!(rule.action, RuleAction::Prompt)
+                        && (matches!(rule.action, RuleAction::Prompt) || rule.program.is_some())
                         && !matches!(rule.direction, RuleDirection::Inbound)
                 }))
     }
@@ -555,6 +613,18 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn program_rule_marks(&self) -> std::collections::HashMap<u32, FirewallRule> {
+        let effective = config_with_enforceable_rules(&self.config);
+        let marks = snm_fw::linux::program_rule_marks(&effective.rules);
+        effective
+            .rules
+            .into_iter()
+            .filter(|rule| rule.program.is_some())
+            .filter_map(|rule| marks.get(&rule.id).map(|mark| (*mark, rule)))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
     fn sync_prompt_engine(&mut self) -> Result<(), String> {
         if !self.engine_support {
             return Ok(());
@@ -565,9 +635,14 @@ impl FirewallManager {
                     self.config.prompt_fail_open,
                     self.config.prompt_timeout_seconds,
                 )?);
-            } else if let Some(engine) = &self.prompt_engine {
+            }
+            if let Some(engine) = &self.prompt_engine {
                 engine.set_fail_open(self.config.prompt_fail_open);
                 engine.set_timeout_seconds(self.config.prompt_timeout_seconds);
+                engine.update_program_rules(
+                    self.program_rule_marks(),
+                    self.config.prompt_fail_open,
+                )?;
             }
         } else if let Some(mut engine) = self.prompt_engine.take() {
             engine.shutdown();
@@ -1127,8 +1202,10 @@ impl FirewallManager {
                     enabled: true,
                     action,
                     direction: RuleDirection::Outbound,
-                    program: None,
-                    program_sha256: None,
+                    program: prompt.process_path.clone(),
+                    program_sha256: prompt.process_sha256.clone(),
+                    program_script: prompt.process_script_path.clone(),
+                    program_script_sha256: prompt.process_script_sha256.clone(),
                     remote_host,
                     remote_port: None,
                     remote_ports,
@@ -1140,7 +1217,12 @@ impl FirewallManager {
                     priority: snm_core::RulePriority::Normal,
                     group: decision.group.clone(),
                     note: format!(
-                        "Created from a connection prompt for {process}; destination-scoped until per-application enforcement lands"
+                        "Created from a connection prompt for {process}{}",
+                        if prompt.process_path.is_some() {
+                            "; scoped to the pinned observed executable"
+                        } else {
+                            "; application identity unavailable, so destination-scoped"
+                        }
                     ),
                     created_unix_ms: now,
                     hit_count: 0,

@@ -723,7 +723,7 @@ slint::slint! {
                     }
                 }
                 Text {
-                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver. Connections using direct/bypassed DNS are not correlated; IP connections fall back to the observed IP. Per-application scope is not kernel-enforced yet.";
+                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Linux per-application enforcement currently covers outbound TCP/UDP.";
                     color: ItSpaceTheme.warning-text;
                     font-size: 10.5px;
                     wrap: word-wrap;
@@ -1126,6 +1126,8 @@ slint::slint! {
         in-out property <int> firewall_rule_protocol_index: 1;
         in-out property <string> firewall_rule_destination: "";
         in-out property <string> firewall_rule_ports: "";
+        in-out property <string> firewall_rule_program: "";
+        in-out property <bool> firewall_rule_program_pinned: true;
         in-out property <string> firewall_rule_interface: "";
         in-out property <int> firewall_rule_interface_index: 0;
         in-out property <[string]> firewall_interface_model: ["Any"];
@@ -1318,6 +1320,7 @@ slint::slint! {
         callback firewall_listen_allow(string);
         callback firewall_copy_ruleset();
         callback firewall_save_rule();
+        callback firewall_browse_rule_program();
         callback firewall_edit_rule(string);
         callback firewall_duplicate_rule(string);
         callback firewall_clear_rule_form();
@@ -3059,6 +3062,8 @@ slint::slint! {
                         rule_protocol_index <=> root.firewall_rule_protocol_index;
                         rule_destination <=> root.firewall_rule_destination;
                         rule_ports <=> root.firewall_rule_ports;
+                        rule_program <=> root.firewall_rule_program;
+                        rule_program_pinned <=> root.firewall_rule_program_pinned;
                         rule_interface <=> root.firewall_rule_interface;
                         rule_interface_index <=> root.firewall_rule_interface_index;
                         interface_model: root.firewall_interface_model;
@@ -3088,6 +3093,7 @@ slint::slint! {
                         listen_allow(key) => { root.firewall_listen_allow(key); }
                         copy_ruleset() => { root.firewall_copy_ruleset(); }
                         save_rule() => { root.firewall_save_rule(); }
+                        browse_rule_program() => { root.firewall_browse_rule_program(); }
                         edit_rule(id) => { root.firewall_edit_rule(id); }
                         duplicate_rule(id) => { root.firewall_duplicate_rule(id); }
                         clear_rule_form() => { root.firewall_clear_rule_form(); }

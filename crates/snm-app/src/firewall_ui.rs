@@ -453,6 +453,47 @@ fn firewall_rule_from_form(
     {
         return Err("interface names may contain letters, digits, '_', '-' and '.' only".into());
     }
+    let program_input = app.get_firewall_rule_program().trim().to_string();
+    let program = if program_input.is_empty() {
+        None
+    } else {
+        if program_input.len() > 4096 || program_input.bytes().any(|byte| byte < 0x20) {
+            return Err("invalid application executable path".into());
+        }
+        if app.get_firewall_rule_direction_index() != 0 {
+            return Err("per-application rules are currently outbound-only on Linux".into());
+        }
+        if !matches!(protocol_index, 1 | 2) {
+            return Err(
+                "per-application rules currently require TCP or UDP for reliable process attribution"
+                    .into(),
+            );
+        }
+        if app.get_firewall_rule_action_index() == 2 {
+            return Err(
+                "per-application Reject is not available until userspace TCP-reset/ICMP rejection is implemented"
+                    .into(),
+            );
+        }
+        let canonical = std::fs::canonicalize(&program_input).map_err(|e| {
+            format!("could not resolve application executable path {program_input:?}: {e}")
+        })?;
+        if !canonical.is_file() {
+            return Err("the application rule target is not a file".into());
+        }
+        Some(canonical.to_string_lossy().into_owned())
+    };
+    let program_sha256 = if let Some(path) = program.as_deref()
+        && app.get_firewall_rule_program_pinned()
+    {
+        use sha2::{Digest, Sha256};
+        let bytes = std::fs::read(path).map_err(|e| {
+            format!("could not read application executable for SHA-256 pinning: {e}")
+        })?;
+        Some(format!("{:x}", Sha256::digest(bytes)))
+    } else {
+        None
+    };
     let mut group = app.get_firewall_rule_group().trim().to_string();
     if group.is_empty() {
         group = "User rules".into();
@@ -488,8 +529,20 @@ fn firewall_rule_from_form(
             2 => snm_core::RuleDirection::Both,
             _ => snm_core::RuleDirection::Outbound,
         },
-        program: None,
-        program_sha256: None,
+        program_script: if existing.and_then(|rule| rule.program.as_deref()) == program.as_deref() {
+            existing.and_then(|rule| rule.program_script.clone())
+        } else {
+            None
+        },
+        program_script_sha256: if existing.and_then(|rule| rule.program.as_deref())
+            == program.as_deref()
+        {
+            existing.and_then(|rule| rule.program_script_sha256.clone())
+        } else {
+            None
+        },
+        program,
+        program_sha256,
         remote_host: destination,
         remote_port: None,
         remote_ports: ports,
@@ -580,6 +633,13 @@ fn firewall_rule_row(rule: &snm_core::FirewallRule) -> FirewallRuleRow {
             .into(),
         group: rule.group.clone().into(),
         note: rule.note.clone().into(),
+        program: match (&rule.program, &rule.program_script) {
+            (Some(program), Some(script)) => format!("{program} → {script}"),
+            (Some(program), None) => program.clone(),
+            _ => String::new(),
+        }
+        .into(),
+        program_pinned: rule.program_sha256.is_some(),
         enabled: rule.enabled,
         priority_high: rule.priority == snm_core::RulePriority::High,
     }
@@ -626,6 +686,8 @@ fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_protocol_index(1);
     app.set_firewall_rule_destination("".into());
     app.set_firewall_rule_ports("".into());
+    app.set_firewall_rule_program("".into());
+    app.set_firewall_rule_program_pinned(true);
     app.set_firewall_rule_interface("".into());
     set_firewall_interface_choices(app, "");
     app.set_firewall_rule_group("User rules".into());
@@ -1504,6 +1566,8 @@ pub fn wire(
             });
             app.set_firewall_rule_destination(rule.remote_host.clone().unwrap_or_default().into());
             app.set_firewall_rule_ports(editable_firewall_ports_text(rule).into());
+            app.set_firewall_rule_program(rule.program.clone().unwrap_or_default().into());
+            app.set_firewall_rule_program_pinned(rule.program_sha256.is_some());
             let interface = rule.interface.clone().unwrap_or_default();
             app.set_firewall_rule_interface(interface.clone().into());
             set_firewall_interface_choices(&app, &interface);
@@ -1562,6 +1626,20 @@ pub fn wire(
                 rules,
                 "Firewall rule duplicated disabled; edit and enable it when ready".into(),
             );
+        }
+    });
+
+    app.on_firewall_browse_rule_program({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Choose application executable")
+                .pick_file()
+            {
+                let path = std::fs::canonicalize(&path).unwrap_or(path);
+                app.set_firewall_rule_program(path.to_string_lossy().into_owned().into());
+            }
         }
     });
 
@@ -1691,6 +1769,8 @@ pub fn wire(
                 direction: snm_core::RuleDirection::Outbound,
                 program: None,
                 program_sha256: None,
+                program_script: None,
+                program_script_sha256: None,
                 remote_host: Some(event.destination.clone()),
                 remote_port: None,
                 remote_ports: ports,

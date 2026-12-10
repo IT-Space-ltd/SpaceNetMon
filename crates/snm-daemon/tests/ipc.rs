@@ -690,3 +690,138 @@ fn netns_static_block_rule_reports_exact_rule_attribution() {
         "{cleanup:?}"
     );
 }
+
+#[test]
+fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummy0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummy0"],
+        vec!["link", "set", "dummy0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let program = std::env::current_exe()
+        .expect("current test executable")
+        .to_string_lossy()
+        .into_owned();
+    let hash = {
+        use sha2::{Digest, Sha256};
+        format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&program).expect("read test executable"))
+        )
+    };
+    let mut program_rule = snm_core::FirewallRule {
+        id: "program-block".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        program: Some(program.clone()),
+        program_sha256: Some(hash),
+        remote_host: Some("192.0.2.0/24".into()),
+        remote_port: Some(80),
+        protocol: Some("tcp".into()),
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![program_rule.clone()],
+        },
+    )
+    .expect("replace program rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    std::thread::spawn(|| {
+        let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::new(192, 0, 2, 2), 80));
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut program_event = None;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            && let Some(event) = status.blocked.into_iter().find(|event| {
+                event.destination == "192.0.2.2" && event.destination_port == Some(80)
+            })
+        {
+            program_event = Some(event);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let event = program_event.expect("program rule did not produce a blocked history row");
+    assert_eq!(event.rule_id.as_deref(), Some("program-block"));
+    assert!(event.reason.contains("per-application firewall rule"));
+    assert!(event.process_path.as_deref() == Some(program.as_str()));
+
+    program_rule.program_sha256 = Some("0".repeat(64));
+    program_rule.remote_port = Some(81);
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![program_rule],
+        },
+    )
+    .expect("replace changed-pin rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    std::thread::spawn(|| {
+        let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::new(192, 0, 2, 2), 81));
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut changed_prompt = None;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallPrompts { prompts }) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallPrompts)
+            && let Some(prompt) = prompts
+                .into_iter()
+                .find(|prompt| prompt.destination_port == Some(81))
+        {
+            changed_prompt = Some(prompt);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let prompt = changed_prompt.expect("changed executable pin did not produce a review prompt");
+    assert!(prompt.detail.contains("Program changed"));
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
