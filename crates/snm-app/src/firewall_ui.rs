@@ -1233,6 +1233,10 @@ pub fn apply_status(
                     rule.group.as_str(),
                     rule.note.as_str(),
                     rule.remote_host.as_deref().unwrap_or("any"),
+                    rule.program.as_deref().unwrap_or(""),
+                    rule.program_script.as_deref().unwrap_or(""),
+                    rule.user.as_deref().unwrap_or(""),
+                    rule.interface.as_deref().unwrap_or(""),
                 ]
                 .iter()
                 .any(|text| text.to_lowercase().contains(&filter))
@@ -1358,6 +1362,68 @@ fn request_firewall_mode_update(
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
         }
     });
+}
+
+pub fn allow_inbound_listener_key(key: &str, tx: crossbeam_channel::Sender<FirewallUiMessage>) {
+    let Some((protocol, port_text)) = key.split_once(':') else {
+        return;
+    };
+    let Ok(port) = port_text.parse::<u16>() else {
+        return;
+    };
+    let protocol = protocol.to_string();
+    let Some(cached) = LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+    else {
+        return;
+    };
+    let mut services = cached.inbound_services.clone();
+    let existing = services.iter_mut().find(|service| {
+        !service.id.starts_with("custom-")
+            && service
+                .ports
+                .iter()
+                .any(|range| port >= range.start && port <= range.end)
+            && (service.protocol == protocol.as_str() || service.protocol == "tcp_udp")
+    });
+    let service_id = if let Some(service) = existing {
+        service.enabled = true;
+        service.id.clone()
+    } else {
+        let id = format!("custom-listen-{protocol}-{port}");
+        if let Some(service) = services.iter_mut().find(|service| service.id == id) {
+            service.enabled = true;
+        } else {
+            services.push(snm_core::InboundService {
+                id: id.clone(),
+                name: format!("{} {port}/{protocol}", "Listening service"),
+                enabled: true,
+                ports: vec![snm_core::PortRange::single(port)],
+                protocol: protocol.clone(),
+                source: snm_core::InboundSource::Lan,
+                interface: None,
+            });
+        }
+        id
+    };
+    std::thread::spawn(
+        move || match firewall_client::replace_inbound_services(services) {
+            Ok(status) => {
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Allowed inbound {port}/{protocol} from LAN ({service_id})"
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            }
+            Err(e) => {
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Could not allow inbound listener: {e}"
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            }
+        },
+    );
 }
 
 pub fn wire(
@@ -1768,68 +1834,7 @@ pub fn wire(
 
     app.on_firewall_listen_allow({
         let tx = firewall_tx.clone();
-        move |key| {
-            let Some((protocol, port_text)) = key.split_once(':') else {
-                return;
-            };
-            let Ok(port) = port_text.parse::<u16>() else {
-                return;
-            };
-            let protocol = protocol.to_string();
-            let Some(cached) = LAST_FIREWALL_STATUS
-                .lock()
-                .ok()
-                .and_then(|cached| cached.clone())
-            else {
-                return;
-            };
-            let mut services = cached.inbound_services.clone();
-            let existing = services.iter_mut().find(|service| {
-                !service.id.starts_with("custom-")
-                    && service
-                        .ports
-                        .iter()
-                        .any(|range| port >= range.start && port <= range.end)
-                    && (service.protocol == protocol.as_str() || service.protocol == "tcp_udp")
-            });
-            let service_id = if let Some(service) = existing {
-                service.enabled = true;
-                service.id.clone()
-            } else {
-                let id = format!("custom-listen-{protocol}-{port}");
-                if let Some(service) = services.iter_mut().find(|service| service.id == id) {
-                    service.enabled = true;
-                } else {
-                    services.push(snm_core::InboundService {
-                        id: id.clone(),
-                        name: format!("{} {port}/{protocol}", "Listening service"),
-                        enabled: true,
-                        ports: vec![snm_core::PortRange::single(port)],
-                        protocol: protocol.clone(),
-                        source: snm_core::InboundSource::Lan,
-                        interface: None,
-                    });
-                }
-                id
-            };
-            let tx = tx.clone();
-            std::thread::spawn(
-                move || match firewall_client::replace_inbound_services(services) {
-                    Ok(status) => {
-                        let _ = tx.send(FirewallUiMessage::Notice(format!(
-                            "Allowed inbound {port}/{protocol} from LAN ({service_id})"
-                        )));
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
-                    }
-                    Err(e) => {
-                        let _ = tx.send(FirewallUiMessage::Notice(format!(
-                            "Could not allow inbound listener: {e}"
-                        )));
-                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
-                    }
-                },
-            );
-        }
+        move |key| allow_inbound_listener_key(key.as_str(), tx.clone())
     });
 
     app.on_firewall_forwarding_enabled_toggled({

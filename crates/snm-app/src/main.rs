@@ -4234,9 +4234,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     app.on_open_detail_link({
+        let state = Rc::clone(&state);
         let weak = app.as_weak();
+        let firewall_tx = firewall_tx.clone();
         move |url| {
             let Some(app) = weak.upgrade() else { return };
+            if let Some(target) = url.strip_prefix("spacenetmon://firewall/") {
+                if target == "rules/destination" || target == "rules/application" {
+                    let filter = if target == "rules/destination" {
+                        selected_detail_connection(&app, &state)
+                            .map(|conn| conn.remote_ip)
+                            .unwrap_or_default()
+                    } else {
+                        let state = state.borrow();
+                        let app_name = state.selected_app.clone().unwrap_or_default();
+                        state
+                            .rows
+                            .values()
+                            .find(|conn| conn.app == app_name && !conn.exe.is_empty())
+                            .map(|conn| conn.exe.clone())
+                            .unwrap_or(app_name)
+                    };
+                    app.set_current_tab(7);
+                    app.set_firewall_section(1);
+                    app.set_firewall_rule_filter(filter.into());
+                    app.set_details_visible(false);
+                    app.set_status_text("Opened matching firewall rules".into());
+                } else if target == "inbound" {
+                    app.set_current_tab(7);
+                    app.set_firewall_section(2);
+                    app.set_details_visible(false);
+                    app.set_status_text("Opened inbound firewall settings".into());
+                } else if let Some(key) = target.strip_prefix("inbound/allow/") {
+                    firewall_ui::allow_inbound_listener_key(key, firewall_tx.clone());
+                    app.set_status_text("Allowing inbound listener…".into());
+                }
+                return;
+            }
             let opened = !url.is_empty() && webbrowser::open(&url).is_ok();
             app.set_status_text(if opened {
                 "Opened source link".into()
@@ -11113,9 +11147,10 @@ fn connection_protection_rows(
     if !listed_entries.is_empty() {
         rows.push(detail_row("Listed in", &listed_entries.join("\n")));
     }
-    rows.push(detail_row(
+    rows.push(detail_link_row(
         "Rules for this destination",
         &rule_count.to_string(),
+        "spacenetmon://firewall/rules/destination",
     ));
     rows.push(detail_row("Direction", "Outbound"));
     let blocked_text = if blocked_attempts == 0 {
@@ -11408,9 +11443,35 @@ fn app_protection_rows(conns: &[Connection]) -> (Vec<DetailRow>, String) {
             .join("\n")
     };
 
+    let inbound_allow_key = firewall.as_ref().and_then(|status| {
+        listen_sockets.iter().find_map(|socket| {
+            let (protocol, port_text) = socket.key.split_once(':')?;
+            let port = port_text.parse::<u16>().ok()?;
+            let allowed = if status.input_policy == "allow_all" {
+                true
+            } else {
+                status
+                    .inbound_services
+                    .iter()
+                    .any(|service| inbound_service_allows_port(service, port, protocol))
+            };
+            (!allowed).then(|| socket.key.clone())
+        })
+    });
+    let inbound_row = if let Some(key) = inbound_allow_key {
+        let mut row = detail_link_row(
+            "Inbound",
+            &inbound_text,
+            &format!("spacenetmon://firewall/inbound/allow/{key}"),
+        );
+        row.action_label = "allow".into();
+        row
+    } else {
+        detail_row("Inbound", &inbound_text)
+    };
     let rows = vec![
         detail_section("Protection"),
-        detail_row(
+        detail_link_row(
             "Rules",
             &if firewall.is_some() {
                 format!(
@@ -11419,8 +11480,9 @@ fn app_protection_rows(conns: &[Connection]) -> (Vec<DetailRow>, String) {
             } else {
                 "unknown; firewall daemon unavailable".into()
             },
+            "spacenetmon://firewall/rules/application",
         ),
-        detail_row("Inbound", &inbound_text),
+        inbound_row,
         detail_row("Blocked today", &blocked_today),
         detail_row("Executable pin", &executable_pin),
         detail_row("Recent decisions", &recent_decisions),
@@ -11503,7 +11565,7 @@ fn show_connection_details(
         .find(|row| !row.is_section && row.label.as_str() == "Verdict")
         .map(|row| row.value.to_string())
         .unwrap_or_default();
-    app.set_details_protection_visible(true);
+    app.set_details_protection_visible(cfg!(target_os = "linux"));
     app.set_details_protection_verdict(protection_verdict.clone().into());
     app.set_details_show_domain_action(
         !conn.remote_host.is_empty()
@@ -11934,6 +11996,7 @@ fn detail_section(label: &str) -> DetailRow {
         value: "".into(),
         lines: 1,
         action_url: "".into(),
+        action_label: "open".into(),
     }
 }
 
@@ -11951,6 +12014,7 @@ fn detail_row(label: &str, value: &str) -> DetailRow {
         value: wrapped.into(),
         lines,
         action_url: "".into(),
+        action_label: "open".into(),
     }
 }
 

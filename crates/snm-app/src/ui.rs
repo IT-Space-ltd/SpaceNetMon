@@ -103,6 +103,7 @@ slint::slint! {
         value: string,
         lines: int,
         action_url: string,
+        action_label: string,
     }
 
     export struct BlacklistRow {
@@ -643,7 +644,7 @@ slint::slint! {
                                 }
                             }
                             if row.action_url != "": Rectangle {
-                                width: 44px;
+                                width: row.action_label == "allow" ? 48px : 44px;
                                 height: 20px;
                                 border-radius: 8px;
                                 background: open_touch.has-hover ? ItSpaceTheme.download.transparentize(0.72) : ItSpaceTheme.accent.transparentize(0.78);
@@ -652,7 +653,7 @@ slint::slint! {
                                     clicked => { root.open_detail_link(row.action_url); }
                                 }
                                 Text {
-                                    text: "open";
+                                    text: row.action_label;
                                     width: parent.width;
                                     height: parent.height;
                                     horizontal-alignment: center;
