@@ -86,6 +86,37 @@ impl TlsLeafIssuer {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_leaf_issuer() -> (TlsLeafIssuer, String, String, String) {
+    let ca = generate_ca(&[]).expect("generate test TLS CA");
+    let mut config = TlsInspectionConfig::default();
+    config.enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "example".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let stats = Arc::new(TlsProxyStats::default());
+    let (leaf_cert, leaf_key) =
+        issue_leaf_material(&ca.key_pem, &config, &stats, "www.example.com", 443)
+            .expect("issue test leaf");
+    (
+        TlsLeafIssuer {
+            ca_key_pem: ca.key_pem,
+            config,
+            stats,
+            cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        },
+        ca.cert_pem,
+        leaf_cert.pem(),
+        leaf_key.serialize_pem(),
+    )
+}
+
 pub struct TlsInspectionManager {
     config: TlsInspectionConfig,
     ca: Option<StoredTlsCa>,

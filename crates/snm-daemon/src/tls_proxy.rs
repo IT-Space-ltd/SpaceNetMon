@@ -644,8 +644,14 @@ fn accept_client_tls(
         .with_cert_resolver(Arc::new(resolver));
     let conn = ServerConnection::new(Arc::new(config)).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(conn, client);
-    tls.flush()
-        .map_err(|e| format!("client TLS handshake failed: {e}"))?;
+    for _ in 0..256 {
+        if !tls.conn.is_handshaking() {
+            break;
+        }
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|e| format!("client TLS handshake failed: {e}"))?;
+    }
     if tls.conn.is_handshaking() {
         return Err("client TLS handshake did not complete".into());
     }
@@ -677,8 +683,14 @@ fn connect_upstream_tls(
         .map_err(|_| "invalid upstream TLS server name".to_string())?;
     let conn = ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(conn, sock);
-    tls.flush()
-        .map_err(|e| format!("upstream TLS validation failed: {e}"))?;
+    for _ in 0..256 {
+        if !tls.conn.is_handshaking() {
+            break;
+        }
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|e| format!("upstream TLS validation failed: {e}"))?;
+    }
     if tls.conn.is_handshaking() {
         return Err("upstream TLS handshake did not complete".into());
     }
@@ -1183,6 +1195,7 @@ fn tunnel(client: TcpStream, server: TcpStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::pki_types::pem::PemObject;
 
     fn client_hello_records(name: &str, split_at: Option<usize>) -> Vec<u8> {
         let host = name.as_bytes();
@@ -1245,6 +1258,90 @@ mod tests {
             parse_tls_client_hello_sni(&hello),
             (true, Some("example.com".into()))
         );
+    }
+
+    #[test]
+    fn mitm_server_tls_handshake_completes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            accept_client_tls(stream, "www.example.com", 443, issuer)
+                .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
+        });
+
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
+            roots.add(cert.unwrap()).unwrap();
+        }
+        let config = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = ServerName::try_from("www.example.com".to_string()).unwrap();
+        let conn = ClientConnection::new(Arc::new(config), name).unwrap();
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut tls = StreamOwned::new(conn, sock);
+        for _ in 0..256 {
+            if !tls.conn.is_handshaking() {
+                break;
+            }
+            tls.conn.complete_io(&mut tls.sock).unwrap();
+        }
+        assert!(!tls.conn.is_handshaking());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn upstream_tls_handshake_and_platform_validation_complete() {
+        let (_issuer, ca_pem, leaf_cert_pem, leaf_key_pem) = crate::tls::test_leaf_issuer();
+        let cert_file = std::env::temp_dir().join(format!(
+            "snm-test-roots-{}-{}.pem",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::write(&cert_file, ca_pem).unwrap();
+        let old_cert_file = std::env::var_os("SSL_CERT_FILE");
+        unsafe {
+            std::env::set_var("SSL_CERT_FILE", &cert_file);
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let certs = rustls::pki_types::CertificateDer::pem_slice_iter(leaf_cert_pem.as_bytes())
+                .map(|cert| cert.unwrap())
+                .collect::<Vec<_>>();
+            let key =
+                rustls::pki_types::PrivateKeyDer::from_pem_slice(leaf_key_pem.as_bytes()).unwrap();
+            let config = ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            let conn = ServerConnection::new(Arc::new(config)).unwrap();
+            let mut tls = StreamOwned::new(conn, stream);
+            for _ in 0..256 {
+                if !tls.conn.is_handshaking() {
+                    break;
+                }
+                tls.conn.complete_io(&mut tls.sock).unwrap();
+            }
+            assert!(!tls.conn.is_handshaking());
+        });
+        let result = connect_upstream_tls("www.example.com", addr.port(), None, Some(addr));
+        if let Some(old) = old_cert_file {
+            unsafe {
+                std::env::set_var("SSL_CERT_FILE", old);
+            }
+        } else {
+            unsafe {
+                std::env::remove_var("SSL_CERT_FILE");
+            }
+        }
+        let _ = std::fs::remove_file(cert_file);
+        result.unwrap_or_else(|e| panic!("upstream validation failed: {e}"));
+        server.join().unwrap();
     }
 
     #[test]
