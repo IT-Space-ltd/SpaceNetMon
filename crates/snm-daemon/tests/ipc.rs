@@ -605,6 +605,71 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     assert!(status.lists.is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn netns_quic_block_installs_without_tcp_transparent_redirect() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.quic_mode = snm_core::TlsQuicMode::Block;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set TLS QUIC-blocking config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(!status.transparent_active);
+    assert!(
+        !status.last_error.contains("unavailable"),
+        "{}",
+        status.last_error
+    );
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("list TLS nft table");
+    assert!(
+        output.status.success(),
+        "nft list failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let table = String::from_utf8_lossy(&output.stdout);
+    assert!(table.contains("chain quic_output"), "{table}");
+    assert!(table.contains("udp dport 443"), "{table}");
+    assert!(!table.contains("redirect to"), "{table}");
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable TLS QUIC-blocking config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("check TLS nft table cleanup");
+    assert!(!output.status.success(), "TLS nft table was not removed");
+}
+
 #[test]
 fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {

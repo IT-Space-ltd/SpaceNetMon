@@ -912,7 +912,9 @@ pub enum TlsQuicMode {
     /// Do not interfere with QUIC/HTTP3. Such traffic is not inspected.
     #[default]
     PassThrough,
-    /// Block QUIC for in-scope endpoints so clients may fall back to TCP TLS.
+    /// Block QUIC/HTTP3 on UDP/443 so clients may fall back to TCP TLS. The
+    /// initial Linux implementation is local-machine wide rather than scoped
+    /// per domain because nftables cannot dynamically evaluate TLS scope names.
     Block,
 }
 

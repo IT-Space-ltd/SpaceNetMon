@@ -183,6 +183,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> tls_consent: false;
     in-out property <bool> tls_fail_closed: false;
     in-out property <bool> tls_transparent_enabled: false;
+    in-out property <bool> tls_quic_block: false;
     in-out property <string> tls_proxy_port_text: "18080";
     in-out property <string> tls_scope_text: "";
     in-out property <string> tls_never_intercept_text: "";
@@ -886,8 +887,9 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 8px;
-                                CheckBox { width: 266px; text: "Transparent IPv4 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
-                                Text { horizontal-stretch: 1; text: "Experimental: selected TCP ports are redirected for local clients. Daemon upstream sockets are excluded by packet mark."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
+                                CheckBox { width: 238px; text: "Transparent IPv4 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
+                                CheckBox { width: 178px; text: "Block QUIC/HTTP3 (all UDP 443)"; checked <=> root.tls_quic_block; }
+                                Text { horizontal-stretch: 1; text: "Experimental. QUIC blocking is local-machine wide for UDP/443 and helps clients fall back to inspectable TCP TLS; custom QUIC ports are not covered."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }

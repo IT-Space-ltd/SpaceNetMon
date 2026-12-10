@@ -1,5 +1,5 @@
 use crate::state::state_dir;
-use snm_core::{PortRange, TlsInspectionConfig, TlsInspectionScopeKind};
+use snm_core::{PortRange, TlsInspectionConfig, TlsInspectionScopeKind, TlsQuicMode};
 use std::fmt::Write as _;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,6 +51,8 @@ pub fn render_linux_redirect_script(
     table: &str,
     proxy_port: u16,
     ranges: &[PortRange],
+    redirect_tcp: bool,
+    block_quic: bool,
 ) -> Result<String, String> {
     if table.is_empty()
         || table.len() > 64
@@ -60,7 +62,10 @@ pub fn render_linux_redirect_script(
     {
         return Err("unsafe nftables table name for TLS redirection".into());
     }
-    if proxy_port == 0 || ranges.is_empty() || ranges.len() > 64 {
+    if !redirect_tcp && !block_quic {
+        return Err("TLS redirection table would contain no rules".into());
+    }
+    if redirect_tcp && (proxy_port == 0 || ranges.is_empty() || ranges.len() > 64) {
         return Err("invalid TLS redirection proxy port or port ranges".into());
     }
     let ports = ranges
@@ -77,23 +82,38 @@ pub fn render_linux_redirect_script(
     let mut out = String::new();
     let _ = writeln!(out, "destroy table inet {table}");
     let _ = writeln!(out, "table inet {table} {{");
-    let _ = writeln!(out, "  chain output {{");
-    let _ = writeln!(
-        out,
-        "    type nat hook output priority -100; policy accept;"
-    );
-    // Marked upstream sockets opened by the privileged daemon must not be
-    // redirected back into the proxy. Client connections do not carry this
-    // mark, regardless of whether they run as root.
-    let _ = writeln!(
-        out,
-        "    meta nfproto ipv4 meta mark 0x{TLS_UPSTREAM_MARK:08x} accept"
-    );
-    let _ = writeln!(
-        out,
-        "    meta nfproto ipv4 tcp dport {{ {ports} }} redirect to :{proxy_port}"
-    );
-    let _ = writeln!(out, "  }}");
+    if redirect_tcp {
+        let _ = writeln!(out, "  chain output {{");
+        let _ = writeln!(
+            out,
+            "    type nat hook output priority -100; policy accept;"
+        );
+        // Marked upstream sockets opened by the privileged daemon must not be
+        // redirected back into the proxy. Client connections do not carry this
+        // mark, regardless of whether they run as root.
+        let _ = writeln!(
+            out,
+            "    meta nfproto ipv4 meta mark 0x{TLS_UPSTREAM_MARK:08x} accept"
+        );
+        let _ = writeln!(
+            out,
+            "    meta nfproto ipv4 tcp dport {{ {ports} }} redirect to :{proxy_port}"
+        );
+        let _ = writeln!(out, "  }}");
+    }
+    if block_quic {
+        let _ = writeln!(out, "  chain quic_output {{");
+        let _ = writeln!(
+            out,
+            "    type filter hook output priority 0; policy accept;"
+        );
+        // QUIC/HTTP3 cannot be intercepted by the initial TCP proxy. Blocking
+        // UDP/443 lets clients fall back to TCP TLS; custom QUIC ports remain
+        // outside this conservative first boundary.
+        let _ = writeln!(out, "    meta nfproto ipv4 udp dport 443 reject");
+        let _ = writeln!(out, "    meta nfproto ipv6 udp dport 443 reject");
+        let _ = writeln!(out, "  }}");
+    }
     let _ = writeln!(out, "}}");
     Ok(out)
 }
@@ -117,8 +137,20 @@ fn run_nft(args: &[&str]) -> Result<String, String> {
 
 #[cfg(target_os = "linux")]
 pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result<(), String> {
-    let ranges = port_ranges_for_redirect(config)?;
-    let script = render_linux_redirect_script(TLS_REDIRECT_TABLE, proxy_port, &ranges)?;
+    let redirect_tcp = config.transparent_enabled;
+    let block_quic = config.quic_mode == TlsQuicMode::Block;
+    let ranges = if redirect_tcp {
+        port_ranges_for_redirect(config)?
+    } else {
+        Vec::new()
+    };
+    let script = render_linux_redirect_script(
+        TLS_REDIRECT_TABLE,
+        proxy_port,
+        &ranges,
+        redirect_tcp,
+        block_quic,
+    )?;
     let path = state_dir().join("tls-redirect.nft");
     std::fs::write(&path, script)
         .map_err(|e| format!("cannot write TLS redirection nftables script: {e}"))?;
@@ -170,6 +202,8 @@ mod tests {
                     end: 8444,
                 },
             ],
+            true,
+            false,
         )
         .unwrap();
         assert!(script.contains("table inet spacenetmon_tls"));
@@ -177,6 +211,15 @@ mod tests {
         assert!(!script.contains("skuid"));
         assert!(script.contains("tcp dport { 443, 8443-8444 } redirect to :18080"));
         assert!(!script.contains("ip6"));
+    }
+
+    #[test]
+    fn quic_block_can_render_without_tcp_redirect() {
+        let script = render_linux_redirect_script(TLS_REDIRECT_TABLE, 0, &[], false, true).unwrap();
+        assert!(script.contains("chain quic_output"));
+        assert!(script.contains("meta nfproto ipv4 udp dport 443 reject"));
+        assert!(script.contains("meta nfproto ipv6 udp dport 443 reject"));
+        assert!(!script.contains("redirect to"));
     }
 
     #[test]

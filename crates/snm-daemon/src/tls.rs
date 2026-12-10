@@ -170,13 +170,13 @@ impl TlsInspectionManager {
             recent_http: self.stats.recent_http_entries(),
             last_error: if self.last_error.is_empty() && self.proxy.is_some() {
                 if self.config.transparent_enabled && self.redirect_active {
-                    "Transparent IPv4 redirection is active; HTTP/2 cleartext metadata inspection is outside the initial enforcement boundary"
+                    "Transparent IPv4 redirection is active; HTTP/2 cleartext metadata inspection and per-domain/custom-port QUIC selection are outside the initial enforcement boundary"
                         .into()
                 } else if self.config.transparent_enabled {
                     "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
                         .into()
                 } else {
-                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled and HTTP/2 cleartext metadata inspection is not implemented"
+                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled and HTTP/2 cleartext metadata inspection is not implemented. QUIC blocking is local-machine wide and applies only to UDP/443."
                         .into()
                 }
             } else {
@@ -298,7 +298,8 @@ impl TlsInspectionManager {
             self.filter_runtime.clone(),
         ) {
             Ok(control) => {
-                if self.config.transparent_enabled {
+                let quic_block = self.config.quic_mode == snm_core::TlsQuicMode::Block;
+                if self.config.transparent_enabled || quic_block {
                     let proxy_port = control
                         .endpoint
                         .rsplit_once(':')
@@ -306,13 +307,19 @@ impl TlsInspectionManager {
                         .unwrap_or(0);
                     match tls_redirect::install_redirect(&self.config, proxy_port) {
                         Ok(()) => {
-                            self.redirect_active = true;
+                            self.redirect_active = self.config.transparent_enabled;
                             self.last_error.clear();
                         }
                         Err(e) => {
-                            let message = format!(
-                                "transparent TLS redirection is unavailable: {e}; explicit CONNECT proxying is still active"
-                            );
+                            let message = if self.config.transparent_enabled {
+                                format!(
+                                    "transparent TLS redirection/QUIC controls are unavailable: {e}; explicit CONNECT proxying is still active"
+                                )
+                            } else {
+                                format!(
+                                    "QUIC/HTTP3 blocking is unavailable: {e}; explicit CONNECT proxying is still active"
+                                )
+                            };
                             if self.config.fail_closed {
                                 control.stop();
                                 self.last_error = message.clone();
@@ -341,9 +348,10 @@ impl TlsInspectionManager {
             proxy.stop();
         }
         if let Err(e) = clear_result
-            && self.config.transparent_enabled
+            && (self.config.transparent_enabled
+                || self.config.quic_mode == snm_core::TlsQuicMode::Block)
         {
-            self.last_error = format!("could not remove transparent TLS redirection: {e}");
+            self.last_error = format!("could not remove TLS redirection/QUIC controls: {e}");
         }
     }
 
