@@ -1,0 +1,598 @@
+#![cfg(target_os = "windows")]
+
+use snm_core::{FirewallMode, FirewallRule, InboundService, RuleAction, RuleDirection};
+use std::net::IpAddr;
+use std::ptr;
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
+use windows_sys::core::GUID;
+
+pub const PROVIDER_KEY: GUID = GUID::from_u128(0x8f9b3a51_8f7f_4d52_9d25_1ab6f7f36201);
+pub const SUBLAYER_KEY: GUID = GUID::from_u128(0x5f753f60_b2fb_4d67_8d7e_2ce37fd0a102);
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn check(result: u32, operation: &str) -> Result<(), String> {
+    if result == ERROR_SUCCESS || result == ERROR_ALREADY_EXISTS {
+        Ok(())
+    } else {
+        Err(format!("{operation} failed with Windows error {result}"))
+    }
+}
+
+fn guid_text(guid: &GUID) -> String {
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        guid.data1,
+        guid.data2,
+        guid.data3,
+        guid.data4[0],
+        guid.data4[1],
+        guid.data4[2],
+        guid.data4[3],
+        guid.data4[4],
+        guid.data4[5],
+        guid.data4[6],
+        guid.data4[7]
+    )
+}
+
+fn host_addresses(
+    rule: &FirewallRule,
+    dns: &snm_core::DnsAnswerSnapshot,
+) -> Result<Vec<(IpAddr, u8)>, String> {
+    let Some(host) = rule.remote_host.as_deref().map(str::trim) else {
+        return Ok(Vec::new());
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("any") {
+        return Ok(Vec::new());
+    }
+    let parse_cidr = |value: &str| -> Result<Vec<(IpAddr, u8)>, String> {
+        if let Ok(ip) = value.parse::<IpAddr>() {
+            return Ok(vec![(ip, if ip.is_ipv4() { 32 } else { 128 })]);
+        }
+        let Some((prefix, bits)) = value.split_once('/') else {
+            return Err(format!(
+                "unsupported Windows firewall destination {value:?}"
+            ));
+        };
+        let ip = prefix
+            .parse::<IpAddr>()
+            .map_err(|_| format!("unsupported destination {value:?}"))?;
+        let bits = bits
+            .parse::<u8>()
+            .map_err(|_| format!("invalid CIDR {value:?}"))?;
+        if (ip.is_ipv4() && bits > 32) || (ip.is_ipv6() && bits > 128) {
+            return Err(format!("invalid CIDR length in {value:?}"));
+        }
+        Ok(vec![(ip, bits)])
+    };
+    if host.contains('/') || host.parse::<IpAddr>().is_ok() {
+        return parse_cidr(host);
+    }
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "lan" {
+        return [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "169.254.0.0/16",
+            "fc00::/7",
+            "fe80::/10",
+        ]
+        .into_iter()
+        .map(parse_cidr)
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| v.into_iter().flatten().collect());
+    }
+    if lower == "localhost" {
+        return Ok(vec![
+            ("127.0.0.1".parse().unwrap(), 32),
+            ("::1".parse().unwrap(), 128),
+        ]);
+    }
+    let (name, suffix) = if let Some(rest) = lower.strip_prefix("*.") {
+        (rest, true)
+    } else {
+        (lower.as_str(), false)
+    };
+    let mut out = Vec::new();
+    for (answer, addresses) in dns {
+        let matches = if suffix {
+            answer == name || answer.strip_suffix(name).is_some_and(|p| p.ends_with('.'))
+        } else {
+            answer == name
+        };
+        if matches {
+            out.extend(
+                addresses
+                    .iter()
+                    .map(|ip| (*ip, if ip.is_ipv4() { 32 } else { 128 })),
+            );
+        }
+    }
+    if out.len() > 256 {
+        return Err(format!(
+            "hostname rule {host:?} expands to too many addresses"
+        ));
+    }
+    Ok(out)
+}
+
+struct ConditionStorage {
+    conditions: Vec<FWPM_FILTER_CONDITION0>,
+    v4: Vec<FWP_V4_ADDR_AND_MASK>,
+    v6: Vec<FWP_V6_ADDR_AND_MASK>,
+    ranges: Vec<FWP_RANGE0>,
+    blobs: Vec<*mut FWP_BYTE_BLOB>,
+}
+
+impl ConditionStorage {
+    fn push_v4(&mut self, ip: std::net::Ipv4Addr, bits: u8) {
+        let mask = if bits == 0 {
+            0
+        } else {
+            u32::MAX << (32 - bits)
+        };
+        self.v4.push(FWP_V4_ADDR_AND_MASK {
+            addr: u32::from_be_bytes(ip.octets()),
+            mask,
+        });
+        let ptr = self.v4.last_mut().unwrap() as *mut _;
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_V4_ADDR_MASK;
+        value.Anonymous.v4AddrMask = ptr;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+    }
+
+    fn push_v6(&mut self, ip: std::net::Ipv6Addr, bits: u8) {
+        self.v6.push(FWP_V6_ADDR_AND_MASK {
+            addr: ip.octets(),
+            prefixLength: bits,
+        });
+        let ptr = self.v6.last_mut().unwrap() as *mut _;
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_V6_ADDR_MASK;
+        value.Anonymous.v6AddrMask = ptr;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+    }
+
+    fn push_protocol(&mut self, protocol: &str) -> Result<(), String> {
+        let number = match protocol {
+            "tcp" => 6u8,
+            "udp" => 17u8,
+            other => return Err(format!("unsupported Windows firewall protocol {other:?}")),
+        };
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_UINT8;
+        value.Anonymous.uint8 = number;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_IP_PROTOCOL,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+        Ok(())
+    }
+
+    fn push_port_range(&mut self, port_field: GUID, range: snm_core::PortRange) {
+        let mut low = FWP_VALUE0::default();
+        low.r#type = FWP_UINT16;
+        low.Anonymous.uint16 = range.start;
+        let mut high = FWP_VALUE0::default();
+        high.r#type = FWP_UINT16;
+        high.Anonymous.uint16 = range.end;
+        self.ranges.push(FWP_RANGE0 {
+            valueLow: low,
+            valueHigh: high,
+        });
+        let ptr = self.ranges.last_mut().unwrap() as *mut _;
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_RANGE_TYPE;
+        value.Anonymous.rangeValue = ptr;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: port_field,
+            matchType: FWP_MATCH_RANGE,
+            conditionValue: value,
+        });
+    }
+
+    fn push_app_id(&mut self, program: &str) -> Result<(), String> {
+        let filename = wide(program);
+        let mut app_id = ptr::null_mut();
+        let result = unsafe { FwpmGetAppIdFromFileName0(filename.as_ptr(), &mut app_id) };
+        if result != ERROR_SUCCESS || app_id.is_null() {
+            return Err(format!(
+                "cannot derive Windows application identity for {program:?}: error {result}"
+            ));
+        }
+        self.blobs.push(app_id);
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_BYTE_BLOB_TYPE;
+        value.Anonymous.byteBlob = app_id;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_ALE_APP_ID,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+        Ok(())
+    }
+}
+
+impl Drop for ConditionStorage {
+    fn drop(&mut self) {
+        for blob in self.blobs.drain(..) {
+            let mut memory = blob.cast::<core::ffi::c_void>();
+            unsafe {
+                FwpmFreeMemory0(&mut memory);
+            }
+        }
+    }
+}
+
+fn layer_for(outbound: bool, family_v6: bool) -> GUID {
+    match (outbound, family_v6) {
+        (true, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        (true, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+        (false, false) => FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+        (false, true) => FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+    }
+}
+
+pub struct WindowsWfpFirewall {
+    engine: HANDLE,
+    filters: Vec<u64>,
+    active: bool,
+}
+
+impl Default for WindowsWfpFirewall {
+    fn default() -> Self {
+        Self {
+            engine: ptr::null_mut(),
+            filters: Vec::new(),
+            active: false,
+        }
+    }
+}
+
+impl WindowsWfpFirewall {
+    fn open_engine() -> Result<HANDLE, String> {
+        let mut name = wide("SpaceNetMon WFP session");
+        let mut session = FWPM_SESSION0::default();
+        session.displayData.name = name.as_mut_ptr();
+        session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+        let mut engine = ptr::null_mut();
+        let result = unsafe { FwpmEngineOpen0(ptr::null(), 0, ptr::null(), &session, &mut engine) };
+        if result == ERROR_SUCCESS && !engine.is_null() {
+            Ok(engine)
+        } else {
+            Err(format!(
+                "cannot open Windows Filtering Platform engine: error {result}"
+            ))
+        }
+    }
+
+    fn install_provider(&self) -> Result<(), String> {
+        let mut name = wide("Space Net Monitor");
+        let mut description = wide("Space Net Monitor firewall provider");
+        let provider_key = PROVIDER_KEY;
+        let mut provider = FWPM_PROVIDER0::default();
+        provider.providerKey = provider_key;
+        provider.displayData.name = name.as_mut_ptr();
+        provider.displayData.description = description.as_mut_ptr();
+        check(
+            unsafe { FwpmProviderAdd0(self.engine, &provider, ptr::null_mut()) },
+            "add WFP provider",
+        )?;
+
+        let mut subname = wide("Space Net Monitor rules");
+        let mut subdescription = wide("Rules owned by Space Net Monitor");
+        let sublayer_key = SUBLAYER_KEY;
+        let mut sublayer = FWPM_SUBLAYER0::default();
+        sublayer.subLayerKey = sublayer_key;
+        sublayer.displayData.name = subname.as_mut_ptr();
+        sublayer.displayData.description = subdescription.as_mut_ptr();
+        sublayer.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
+        sublayer.weight = u16::MAX;
+        check(
+            unsafe { FwpmSubLayerAdd0(self.engine, &sublayer, ptr::null_mut()) },
+            "add WFP sublayer",
+        )
+    }
+
+    fn add_filter(&mut self, filter: &FWPM_FILTER0) -> Result<(), String> {
+        let mut id = 0u64;
+        let result = unsafe { FwpmFilterAdd0(self.engine, filter, ptr::null_mut(), &mut id) };
+        if result == ERROR_SUCCESS {
+            self.filters.push(id);
+            Ok(())
+        } else {
+            Err(format!("add WFP filter failed with Windows error {result}"))
+        }
+    }
+
+    pub fn apply_config(
+        &mut self,
+        rules: &[FirewallRule],
+        inbound_services: &[InboundService],
+        input_drop: bool,
+        mode: FirewallMode,
+        dns: &snm_core::DnsAnswerSnapshot,
+    ) -> Result<(), String> {
+        if matches!(mode, FirewallMode::Ask) {
+            return Err(
+                "Windows Ask mode requires drop-event monitoring and is not implemented yet".into(),
+            );
+        }
+        self.clear_all().ok();
+        self.engine = Self::open_engine()?;
+        check(
+            unsafe { FwpmTransactionBegin0(self.engine, 0) },
+            "begin WFP transaction",
+        )?;
+        let outcome =
+            self.apply_config_inside_transaction(rules, inbound_services, input_drop, mode, dns);
+        if outcome.is_ok() {
+            check(
+                unsafe { FwpmTransactionCommit0(self.engine) },
+                "commit WFP transaction",
+            )?;
+            self.active = true;
+        } else {
+            let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+        }
+        outcome
+    }
+
+    fn apply_config_inside_transaction(
+        &mut self,
+        rules: &[FirewallRule],
+        inbound_services: &[InboundService],
+        input_drop: bool,
+        mode: FirewallMode,
+        dns: &snm_core::DnsAnswerSnapshot,
+    ) -> Result<(), String> {
+        self.install_provider()?;
+        for rule in rules.iter().filter(|rule| rule.enabled) {
+            self.add_rule_filters(rule, dns)?;
+        }
+        for service in inbound_services.iter().filter(|service| service.enabled) {
+            self.add_service_filters(service)?;
+        }
+        if input_drop {
+            self.add_default_block(false)?;
+        }
+        if matches!(mode, FirewallMode::SilentDeny) {
+            self.add_default_block(true)?;
+        }
+        Ok(())
+    }
+
+    fn add_rule_filters(
+        &mut self,
+        rule: &FirewallRule,
+        dns: &snm_core::DnsAnswerSnapshot,
+    ) -> Result<(), String> {
+        if matches!(rule.action, RuleAction::Prompt) {
+            return Err("Windows prompt rules are not implemented yet".into());
+        }
+        if rule.program_script.is_some() || rule.user.is_some() || rule.interface.is_some() {
+            return Err(
+                "script, user, and interface scoped Windows WFP rules are not implemented yet"
+                    .into(),
+            );
+        }
+        if matches!(rule.action, RuleAction::Reject) {
+            return Err(
+                "WFP cannot emit TCP resets/ICMP rejects at ALE layers; Reject rules are unsupported on Windows"
+                    .into(),
+            );
+        }
+        let action = match rule.action {
+            RuleAction::Allow => FWP_ACTION_PERMIT,
+            RuleAction::Block => FWP_ACTION_BLOCK,
+            RuleAction::Reject | RuleAction::Prompt => unreachable!(),
+        };
+        let symbolic_destination = rule
+            .remote_host
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|host| {
+                !host.is_empty()
+                    && !host.eq_ignore_ascii_case("any")
+                    && !host.eq_ignore_ascii_case("lan")
+                    && !host.eq_ignore_ascii_case("localhost")
+                    && host.parse::<IpAddr>().is_err()
+                    && !host.contains('/')
+            });
+        let mut addresses = host_addresses(rule, dns)?;
+        if addresses.is_empty() {
+            if symbolic_destination {
+                return Ok(());
+            }
+            addresses.push(("0.0.0.0".parse().unwrap(), 0));
+            addresses.push(("::".parse().unwrap(), 0));
+        }
+        let mut ports = rule.remote_ports.clone();
+        if let Some(port) = rule.remote_port
+            && !ports.iter().any(|r| r.start == port && r.end == port)
+        {
+            ports.push(snm_core::PortRange::single(port));
+        }
+        if ports.is_empty() {
+            ports.push(snm_core::PortRange {
+                start: 1,
+                end: 65535,
+            });
+        }
+        for outbound in match rule.direction {
+            RuleDirection::Outbound => vec![true],
+            RuleDirection::Inbound => vec![false],
+            RuleDirection::Both => vec![true, false],
+        } {
+            for (ip, bits) in &addresses {
+                for port in &ports {
+                    let mut storage = ConditionStorage {
+                        conditions: Vec::new(),
+                        v4: Vec::with_capacity(1),
+                        v6: Vec::with_capacity(1),
+                        ranges: Vec::with_capacity(1),
+                        blobs: Vec::with_capacity(1),
+                    };
+                    if !matches!((ip, *bits), (IpAddr::V4(_), 0) | (IpAddr::V6(_), 0)) {
+                        match ip {
+                            IpAddr::V4(v4) => storage.push_v4(*v4, *bits),
+                            IpAddr::V6(v6) => storage.push_v6(*v6, *bits),
+                        }
+                    }
+                    let protocol = rule
+                        .protocol
+                        .as_deref()
+                        .unwrap_or("any")
+                        .to_ascii_lowercase();
+                    if !matches!(protocol.as_str(), "any" | "") {
+                        storage.push_protocol(&protocol)?;
+                    }
+                    if !(port.start == 1 && port.end == 65535) {
+                        storage.push_port_range(
+                            if outbound {
+                                FWPM_CONDITION_IP_REMOTE_PORT
+                            } else {
+                                FWPM_CONDITION_IP_LOCAL_PORT
+                            },
+                            *port,
+                        );
+                    }
+                    if let Some(program) = rule.program.as_deref() {
+                        storage.push_app_id(program)?;
+                    }
+                    let mut name = wide(&format!("SpaceNetMon {}", rule.id));
+                    let mut description = wide(&rule.note);
+                    let mut filter = FWPM_FILTER0::default();
+                    filter.displayData.name = name.as_mut_ptr();
+                    filter.displayData.description = description.as_mut_ptr();
+                    filter.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
+                    filter.layerKey = layer_for(outbound, ip.is_ipv6());
+                    filter.subLayerKey = SUBLAYER_KEY;
+                    filter.numFilterConditions = storage.conditions.len() as u32;
+                    filter.filterCondition = if storage.conditions.is_empty() {
+                        ptr::null_mut()
+                    } else {
+                        storage.conditions.as_mut_ptr()
+                    };
+                    filter.action.r#type = action;
+                    let mut weight_value: u64 = if rule.priority == snm_core::RulePriority::High {
+                        200
+                    } else {
+                        100
+                    };
+                    filter.weight.r#type = FWP_UINT64;
+                    filter.weight.Anonymous.uint64 = &mut weight_value;
+                    self.add_filter(&filter)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add_service_filters(&mut self, service: &InboundService) -> Result<(), String> {
+        let mut rule = FirewallRule {
+            id: format!("inbound-service-{}", service.id),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Inbound,
+            remote_host: match &service.source {
+                snm_core::InboundSource::Anyone => None,
+                snm_core::InboundSource::Lan => Some("lan".into()),
+                snm_core::InboundSource::Cidr { cidr } => Some(cidr.clone()),
+            },
+            remote_ports: service.ports.clone(),
+            protocol: Some(match service.protocol.as_str() {
+                "tcp_udp" => "tcp".into(),
+                other => other.into(),
+            }),
+            ..Default::default()
+        };
+        if service.protocol == "tcp_udp" {
+            rule.protocol = Some("tcp".into());
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())?;
+            rule.protocol = Some("udp".into());
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())
+        } else {
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())
+        }
+    }
+
+    fn add_default_block(&mut self, outbound: bool) -> Result<(), String> {
+        for v6 in [false, true] {
+            let mut name = wide(if outbound {
+                "SpaceNetMon default outbound block"
+            } else {
+                "SpaceNetMon default inbound block"
+            });
+            let mut filter = FWPM_FILTER0::default();
+            filter.displayData.name = name.as_mut_ptr();
+            filter.providerKey = (&PROVIDER_KEY) as *const GUID as *mut GUID;
+            filter.layerKey = layer_for(outbound, v6);
+            filter.subLayerKey = SUBLAYER_KEY;
+            let mut weight_value = 0u64;
+            filter.weight.r#type = FWP_UINT64;
+            filter.weight.Anonymous.uint64 = &mut weight_value;
+            filter.action.r#type = FWP_ACTION_BLOCK;
+            self.add_filter(&filter)?;
+        }
+        Ok(())
+    }
+
+    pub fn clear_all(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
+        if !self.engine.is_null() {
+            for id in self.filters.drain(..) {
+                let result = unsafe { FwpmFilterDeleteById0(self.engine, id) };
+                if result != ERROR_SUCCESS {
+                    errors.push(format!("delete WFP filter {id}: error {result}"));
+                }
+            }
+            for (kind, key) in [("sublayer", SUBLAYER_KEY), ("provider", PROVIDER_KEY)] {
+                let result = if kind == "sublayer" {
+                    unsafe { FwpmSubLayerDeleteByKey0(self.engine, &key) }
+                } else {
+                    unsafe { FwpmProviderDeleteByKey0(self.engine, &key) }
+                };
+                if result != ERROR_SUCCESS {
+                    errors.push(format!(
+                        "delete WFP {kind} {}: error {result}",
+                        guid_text(&key)
+                    ));
+                }
+            }
+            unsafe { FwpmEngineClose0(self.engine) };
+            self.engine = ptr::null_mut();
+        }
+        self.active = false;
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl Drop for WindowsWfpFirewall {
+    fn drop(&mut self) {
+        let _ = self.clear_all();
+    }
+}

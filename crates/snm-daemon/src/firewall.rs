@@ -354,7 +354,11 @@ trait FirewallExecutor: Send {
     fn clear(&mut self) -> Result<(), String>;
 }
 
-struct PlatformFirewallExecutor;
+#[derive(Default)]
+struct PlatformFirewallExecutor {
+    #[cfg(target_os = "windows")]
+    windows: snm_fw::windows::WindowsWfpFirewall,
+}
 
 impl FirewallExecutor for PlatformFirewallExecutor {
     fn apply(
@@ -394,7 +398,23 @@ impl FirewallExecutor for PlatformFirewallExecutor {
             )?;
             snm_fw::macos::MacosPfFirewall::default().apply_anchor(&anchor)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(target_os = "windows")]
+        {
+            if config.forwarding.enabled {
+                return Err(
+                    "Windows forwarding rules are not supported by the initial WFP backend yet"
+                        .into(),
+                );
+            }
+            self.windows.apply_config(
+                &config_with_enforceable_rules(config).rules,
+                &config.services,
+                !matches!(config.input_policy, FirewallInputPolicy::AllowAll),
+                config.mode,
+                dns_answers,
+            )
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         {
             let _ = config;
             Err("firewall enforcement is not implemented on this platform yet".into())
@@ -406,7 +426,9 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
         #[cfg(target_os = "macos")]
         return snm_fw::macos::MacosPfFirewall::default().clear_anchor();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(target_os = "windows")]
+        return self.windows.clear_all();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         Ok(())
     }
 }
@@ -652,7 +674,7 @@ fn record_firewall_rule_hit(
 
 impl FirewallManager {
     pub fn load() -> Self {
-        Self::load_with_executor(Box::new(PlatformFirewallExecutor))
+        Self::load_with_executor(Box::new(PlatformFirewallExecutor::default()))
     }
 
     fn load_with_executor(executor: Box<dyn FirewallExecutor>) -> Self {
