@@ -24,6 +24,8 @@ struct StoredTlsCa {
     key_pem: String,
     created_unix_ms: u64,
     expires_unix_ms: u64,
+    #[serde(default)]
+    name_constraints_excluded: Vec<String>,
 }
 
 pub struct TlsInspectionManager {
@@ -116,7 +118,12 @@ impl TlsInspectionManager {
         let was_enabled = self.config.enabled;
         self.config = config;
         self.persist_config()?;
-        if self.config.enabled && self.ca.is_none() {
+        let wanted_exclusions = self.config.effective_never_intercept();
+        let ca_constraints_stale = self
+            .ca
+            .as_ref()
+            .is_none_or(|ca| ca.name_constraints_excluded != wanted_exclusions);
+        if self.config.enabled && ca_constraints_stale {
             self.rotate_ca(actor.clone())?;
         } else if was_enabled && !self.config.enabled {
             self.delete_ca(actor.clone())?;
@@ -141,7 +148,8 @@ impl TlsInspectionManager {
     }
 
     pub fn rotate_ca(&mut self, actor: Actor) -> Result<(), String> {
-        let ca = generate_ca().map_err(|e| format!("cannot generate TLS inspection CA: {e}"))?;
+        let ca = generate_ca(&self.config.effective_never_intercept())
+            .map_err(|e| format!("cannot generate TLS inspection CA: {e}"))?;
         write_ca_file(&ca)?;
         self.ca = Some(ca);
         self.last_error.clear();
@@ -300,9 +308,9 @@ fn delete_ca_file() -> Result<(), String> {
     }
 }
 
-fn generate_ca() -> Result<StoredTlsCa, rcgen::Error> {
+fn generate_ca(excluded_names: &[String]) -> Result<StoredTlsCa, rcgen::Error> {
     let key = KeyPair::generate()?;
-    let params = ca_params();
+    let params = ca_params(excluded_names);
     let cert = params.self_signed(&key)?;
     let now = OffsetDateTime::now_utc();
     let expires = now + Duration::days(CA_LIFETIME_DAYS);
@@ -312,10 +320,11 @@ fn generate_ca() -> Result<StoredTlsCa, rcgen::Error> {
         key_pem: key.serialize_pem(),
         created_unix_ms: now.unix_timestamp().max(0) as u64 * 1000,
         expires_unix_ms: expires.unix_timestamp().max(0) as u64 * 1000,
+        name_constraints_excluded: excluded_names.to_vec(),
     })
 }
 
-fn ca_params() -> CertificateParams {
+fn ca_params(excluded_names: &[String]) -> CertificateParams {
     let now = OffsetDateTime::now_utc();
     let mut distinguished_name = DistinguishedName::new();
     distinguished_name.push(DnType::CommonName, CA_SUBJECT);
@@ -335,9 +344,9 @@ fn ca_params() -> CertificateParams {
     // bypassed name-constraint implementation is not the sole control.
     params.name_constraints = Some(NameConstraints {
         permitted_subtrees: vec![GeneralSubtree::DnsName(String::new())],
-        excluded_subtrees: snm_core::builtin_tls_never_intercept_domains()
+        excluded_subtrees: excluded_names
             .iter()
-            .map(|domain| GeneralSubtree::DnsName((*domain).to_string()))
+            .map(|domain| GeneralSubtree::DnsName(domain.clone()))
             .collect(),
     });
     params.use_authority_key_identifier_extension = true;
@@ -346,7 +355,7 @@ fn ca_params() -> CertificateParams {
 
 fn issuer_from_stored(ca: &StoredTlsCa) -> Result<Issuer<'static, KeyPair>, rcgen::Error> {
     let key = KeyPair::from_pem(&ca.key_pem)?;
-    Ok(Issuer::new(ca_params(), key))
+    Ok(Issuer::new(ca_params(&[]), key))
 }
 
 #[cfg(test)]
@@ -355,7 +364,13 @@ mod tests {
 
     #[test]
     fn generated_ca_has_expected_identity_and_constraints() {
-        let ca = generate_ca().unwrap();
+        let ca = generate_ca(
+            &snm_core::builtin_tls_never_intercept_domains()
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
         assert!(ca.cert_pem.contains("BEGIN CERTIFICATE"));
         assert!(ca.key_pem.contains("BEGIN PRIVATE KEY"));
         assert!(ca.expires_unix_ms > ca.created_unix_ms);
@@ -369,7 +384,11 @@ mod tests {
     }
     #[test]
     fn leaf_signing_enforces_scope_and_never_intercept_list() {
-        let ca = generate_ca().unwrap();
+        let excluded = snm_core::builtin_tls_never_intercept_domains()
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>();
+        let ca = generate_ca(&excluded).unwrap();
         let mut config = TlsInspectionConfig::default();
         config.enabled = true;
         config.scope.push(snm_core::TlsInspectionScopeEntry {
