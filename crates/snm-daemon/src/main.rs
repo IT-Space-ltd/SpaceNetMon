@@ -7,6 +7,7 @@ mod service;
 mod state;
 mod tls;
 mod tls_proxy;
+mod tls_redirect;
 #[cfg(windows)]
 mod win_service;
 
@@ -173,6 +174,13 @@ fn disable_all_command() -> Result<(), String> {
                     false
                 }
             };
+            let tls_redirect_removed = match tls_redirect::clear_redirect() {
+                Ok(()) => true,
+                Err(e) => {
+                    warnings.push(format!("TLS redirection cleanup failed: {e}"));
+                    false
+                }
+            };
             let firewall_removed = match snm_fw::remove_owned_kernel_objects() {
                 Ok(mut cleanup_warnings) => {
                     warnings.append(&mut cleanup_warnings);
@@ -198,7 +206,7 @@ fn disable_all_command() -> Result<(), String> {
             let report = snm_core::DisableReport {
                 dns_removed,
                 firewall_removed,
-                kernel_objects_removed: dns_removed && firewall_removed,
+                kernel_objects_removed: dns_removed && firewall_removed && tls_redirect_removed,
                 warnings,
             };
             println!(

@@ -182,6 +182,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> tls_enabled: false;
     in-out property <bool> tls_consent: false;
     in-out property <bool> tls_fail_closed: false;
+    in-out property <bool> tls_transparent_enabled: false;
     in-out property <string> tls_proxy_port_text: "18080";
     in-out property <string> tls_scope_text: "";
     in-out property <string> tls_never_intercept_text: "";
@@ -851,7 +852,7 @@ export component FirewallTab inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection and HTTP/3/QUIC interception are not implemented; explicit loopback CONNECT proxying is used.";
+                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4 TCP; HTTP/2 cleartext metadata and HTTP/3/QUIC interception are not implemented.";
                                 color: #ffd7dc.transparentize(0.12);
                                 font-size: 10.5px;
                                 wrap: word-wrap;
@@ -859,7 +860,7 @@ export component FirewallTab inherits Rectangle {
                         }
                     }
                     Rectangle {
-                        height: 128px;
+                        height: 160px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -881,6 +882,12 @@ export component FirewallTab inherits Rectangle {
                                 LineEdit { width: 82px; text <=> root.tls_proxy_port_text; }
                                 CheckBox { width: 236px; text: "Fail closed when inspection is unavailable"; checked <=> root.tls_fail_closed; }
                                 Text { horizontal-stretch: 1; text: "Default is fail-open/pass-through."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                CheckBox { width: 266px; text: "Transparent IPv4 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
+                                Text { horizontal-stretch: 1; text: "Experimental: selected TCP ports are redirected for local clients. Daemon upstream sockets are excluded by packet mark."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }

@@ -1164,6 +1164,7 @@ slint::slint! {
         in-out property <bool> tls_enabled: false;
         in-out property <bool> tls_consent: false;
         in-out property <bool> tls_fail_closed: false;
+        in-out property <bool> tls_transparent_enabled: false;
         in-out property <string> tls_proxy_port_text: "18080";
         in-out property <string> tls_scope_text: "";
         in-out property <string> tls_never_intercept_text: "";
@@ -3146,6 +3147,7 @@ slint::slint! {
                         tls_enabled <=> root.tls_enabled;
                         tls_consent <=> root.tls_consent;
                         tls_fail_closed <=> root.tls_fail_closed;
+                        tls_transparent_enabled <=> root.tls_transparent_enabled;
                         tls_proxy_port_text <=> root.tls_proxy_port_text;
                         tls_scope_text <=> root.tls_scope_text;
                         tls_never_intercept_text <=> root.tls_never_intercept_text;

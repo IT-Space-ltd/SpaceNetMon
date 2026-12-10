@@ -1,4 +1,5 @@
 use crate::tls::TlsLeafIssuer;
+use crate::tls_redirect;
 use rustls::client::ClientConnection;
 use rustls::pki_types::ServerName;
 use rustls::server::ResolvesServerCert;
@@ -13,7 +14,7 @@ use snm_core::{
 use snm_dns::resolver::FilterRuntime;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -52,12 +53,18 @@ impl TlsProxyStats {
 pub struct TlsProxyControl {
     pub endpoint: String,
     shutdown: Arc<AtomicBool>,
+    thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl TlsProxyControl {
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(&self.endpoint);
+        if let Ok(mut thread) = self.thread.lock()
+            && let Some(thread) = thread.take()
+        {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -78,7 +85,7 @@ pub fn start_listener(
         .to_string();
     let shutdown = Arc::new(AtomicBool::new(false));
     let thread_shutdown = Arc::clone(&shutdown);
-    thread::spawn(move || {
+    let thread = thread::spawn(move || {
         proxy_loop(
             listener,
             config,
@@ -88,7 +95,11 @@ pub fn start_listener(
             thread_shutdown,
         )
     });
-    Ok(TlsProxyControl { endpoint, shutdown })
+    Ok(TlsProxyControl {
+        endpoint,
+        shutdown,
+        thread: Mutex::new(Some(thread)),
+    })
 }
 
 fn proxy_loop(
@@ -127,6 +138,15 @@ fn handle_client(
 ) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
+    let mut first = [0u8; 1];
+    match client.peek(&mut first) {
+        Ok(1) if first[0] == 0x16 => {
+            handle_transparent_client(client, config, stats, leaf_issuer, filter_runtime);
+            return;
+        }
+        Ok(1) => {}
+        _ => return,
+    }
     let Ok(head) = read_head(&mut client) else {
         return;
     };
@@ -167,34 +187,37 @@ fn handle_client(
         && !never_intercepted
         && let Some(issuer) = leaf_issuer
     {
+        if preflight_upstream_tls(&host, port).is_err() {
+            if config.fail_closed {
+                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+            } else {
+                stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+                pass_through(client, &host, port);
+            }
+            return;
+        }
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .is_err()
         {
             return;
         }
-        if preflight_upstream_tls(&host, port).is_ok() {
-            stats
-                .active_inspected_connections
-                .fetch_add(1, Ordering::Relaxed);
-            mitm_connect(
-                client,
-                host,
-                port,
-                issuer,
-                filter_runtime,
-                config.store_headers,
-                Arc::clone(&stats),
-            );
-            stats
-                .active_inspected_connections
-                .fetch_sub(1, Ordering::Relaxed);
-        } else if config.fail_closed {
-            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
-        } else {
-            stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-            pass_through(client, &host, port);
-        }
+        stats
+            .active_inspected_connections
+            .fetch_add(1, Ordering::Relaxed);
+        mitm_connect(
+            client,
+            host,
+            port,
+            issuer,
+            filter_runtime,
+            config.store_headers,
+            Arc::clone(&stats),
+            None,
+        );
+        stats
+            .active_inspected_connections
+            .fetch_sub(1, Ordering::Relaxed);
         return;
     }
 
@@ -202,8 +225,299 @@ fn handle_client(
     pass_through(client, &host, port);
 }
 
+#[cfg(target_os = "linux")]
+fn connect_socket_addr(addr: SocketAddr) -> std::io::Result<TcpStream> {
+    let domain = if addr.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+    if let Err(e) = socket.set_mark(tls_redirect::TLS_UPSTREAM_MARK)
+        && tls_redirect::redirect_active()
+    {
+        return Err(e);
+    }
+    socket.connect(&socket2::SockAddr::from(addr))?;
+    Ok(socket.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn connect_socket_addr(addr: SocketAddr) -> std::io::Result<TcpStream> {
+    TcpStream::connect(addr)
+}
+
+fn connect_tcp(host: &str, port: u16, dial_addr: Option<SocketAddr>) -> std::io::Result<TcpStream> {
+    let addresses: Vec<SocketAddr> = if let Some(addr) = dial_addr {
+        vec![addr]
+    } else {
+        use std::net::ToSocketAddrs;
+        (host, port).to_socket_addrs()?.collect()
+    };
+    let mut last_error = None;
+    for addr in addresses {
+        match connect_socket_addr(addr) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_error = Some(e),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no upstream addresses resolved",
+        )
+    }))
+}
+
+fn clear_socket_timeouts(stream: &TcpStream) {
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+}
+
+#[cfg(target_os = "linux")]
+fn original_destination(stream: &TcpStream) -> Result<SocketAddr, String> {
+    use std::os::unix::io::AsRawFd;
+    const SO_ORIGINAL_DST: libc::c_int = 80;
+
+    let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut len = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_IP,
+            SO_ORIGINAL_DST,
+            (&mut addr as *mut libc::sockaddr_in).cast(),
+            &mut len,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    if i32::from(addr.sin_family) != libc::AF_INET {
+        return Err(format!(
+            "unsupported original destination family {}",
+            addr.sin_family
+        ));
+    }
+    let ip = std::net::Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes());
+    Ok(SocketAddr::new(ip.into(), u16::from_be(addr.sin_port)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn original_destination(_stream: &TcpStream) -> Result<SocketAddr, String> {
+    Err("transparent TLS redirection is currently implemented only on Linux nftables".into())
+}
+
+/// Parse the first TLS ClientHello without consuming bytes from the socket.
+/// The parser reassembles handshake fragments across TLS records, but it is
+/// intentionally limited to the first handshake message and never trusts the
+/// SNI as a network fact beyond proxy policy selection.
+fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
+    let mut record_pos = 0usize;
+    let mut handshake = Vec::new();
+    let mut wanted_handshake_len = None::<usize>;
+    loop {
+        if data.len() < record_pos + 5 {
+            return (false, None);
+        }
+        if data[record_pos] != 22 {
+            return (true, None);
+        }
+        let record_len = usize::from(u16::from_be_bytes([
+            data[record_pos + 3],
+            data[record_pos + 4],
+        ]));
+        if record_len == 0 || record_len > 18_432 {
+            return (true, None);
+        }
+        let record_end = record_pos + 5 + record_len;
+        if data.len() < record_end {
+            return (false, None);
+        }
+        handshake.extend_from_slice(&data[record_pos + 5..record_end]);
+        if handshake.len() > 64 * 1024 {
+            return (true, None);
+        }
+        if handshake.len() >= 4 {
+            if handshake[0] != 1 {
+                return (true, None);
+            }
+            let body_len = ((handshake[1] as usize) << 16)
+                | ((handshake[2] as usize) << 8)
+                | handshake[3] as usize;
+            let total = 4 + body_len;
+            if total > 64 * 1024 {
+                return (true, None);
+            }
+            wanted_handshake_len = Some(total);
+            if handshake.len() >= total {
+                handshake.truncate(total);
+                break;
+            }
+        }
+        record_pos = record_end;
+        if wanted_handshake_len.is_none() && record_pos >= data.len() {
+            return (false, None);
+        }
+    }
+
+    let body = &handshake[4..];
+    let mut pos = 2 + 32;
+    if body.len() < pos + 1 {
+        return (true, None);
+    }
+    let session_len = usize::from(body[pos]);
+    pos += 1 + session_len;
+    if body.len() < pos + 2 {
+        return (true, None);
+    }
+    let cipher_len = usize::from(u16::from_be_bytes([body[pos], body[pos + 1]]));
+    pos += 2 + cipher_len;
+    if body.len() < pos + 1 {
+        return (true, None);
+    }
+    let compression_len = usize::from(body[pos]);
+    pos += 1 + compression_len;
+    if body.len() < pos + 2 {
+        return (true, None);
+    }
+    let extensions_len = usize::from(u16::from_be_bytes([body[pos], body[pos + 1]]));
+    pos += 2;
+    if body.len() < pos + extensions_len {
+        return (true, None);
+    }
+    let extensions_end = pos + extensions_len;
+    while pos + 4 <= extensions_end {
+        let kind = u16::from_be_bytes([body[pos], body[pos + 1]]);
+        let len = usize::from(u16::from_be_bytes([body[pos + 2], body[pos + 3]]));
+        pos += 4;
+        if pos + len > extensions_end {
+            return (true, None);
+        }
+        let extension = &body[pos..pos + len];
+        pos += len;
+        if kind != 0 || extension.len() < 5 {
+            continue;
+        }
+        let list_len = usize::from(u16::from_be_bytes([extension[0], extension[1]]));
+        if list_len + 2 != extension.len() || extension[2] != 0 {
+            continue;
+        }
+        let name_len = usize::from(u16::from_be_bytes([extension[3], extension[4]]));
+        if extension.len() < 5 + name_len {
+            continue;
+        }
+        let Ok(name) = std::str::from_utf8(&extension[5..5 + name_len]) else {
+            return (true, None);
+        };
+        let normalized = snm_core::normalize_tls_domain(name);
+        if !normalized.is_empty() {
+            return (true, Some(normalized));
+        }
+    }
+    (true, None)
+}
+
+fn peek_client_hello_sni(stream: &TcpStream) -> Option<String> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let mut buf = [0u8; 32 * 1024];
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        match stream.peek(&mut buf) {
+            Ok(0) => return None,
+            Ok(n) => {
+                let (complete, sni) = parse_tls_client_hello_sni(&buf[..n]);
+                if sni.is_some() || complete || n >= buf.len() {
+                    return sni;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+    }
+}
+
+fn handle_transparent_client(
+    client: TcpStream,
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+    filter_runtime: FilterRuntime,
+) {
+    let Ok(original) = original_destination(&client) else {
+        return;
+    };
+    let sni = peek_client_hello_sni(&client);
+    clear_socket_timeouts(&client);
+    let host = sni.unwrap_or_else(|| original.ip().to_string());
+    let port = original.port();
+    let action = decision(&config, &host, port);
+    let block_reason = if action == TlsInspectionAction::Block {
+        Some("blocked by TLS inspection scope".to_string())
+    } else {
+        adblock_block_reason(&filter_runtime, &host)
+    };
+    if let Some(reason) = block_reason {
+        stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+        stats.record_http(TlsHttpMetadataEntry {
+            time_unix_ms: now_unix_ms(),
+            connect_host: host.clone(),
+            method: "CONNECT".into(),
+            host: host.clone(),
+            target: format!("{host}:{port}"),
+            decision: "blocked".into(),
+            detail: reason,
+            headers: String::new(),
+        });
+        return;
+    }
+    let never_intercepted = config
+        .effective_never_intercept()
+        .iter()
+        .any(|domain| tls_domain_matches(domain, &host));
+    if never_intercepted {
+        stats.never_intercept_total.fetch_add(1, Ordering::Relaxed);
+    }
+    if action == TlsInspectionAction::Inspect
+        && !never_intercepted
+        && let Some(issuer) = leaf_issuer
+    {
+        stats
+            .active_inspected_connections
+            .fetch_add(1, Ordering::Relaxed);
+        mitm_connect(
+            client,
+            host,
+            port,
+            issuer,
+            filter_runtime,
+            config.store_headers,
+            Arc::clone(&stats),
+            Some(original),
+        );
+        stats
+            .active_inspected_connections
+            .fetch_sub(1, Ordering::Relaxed);
+        return;
+    }
+    stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+    pass_through_direct(client, original);
+}
+
+fn pass_through_direct(client: TcpStream, upstream: SocketAddr) {
+    clear_socket_timeouts(&client);
+    let Ok(server) = connect_tcp("", 0, Some(upstream)) else {
+        return;
+    };
+    tunnel(client, server);
+}
+
 fn pass_through(mut client: TcpStream, host: &str, port: u16) {
-    let Ok(server) = TcpStream::connect((host, port)) else {
+    clear_socket_timeouts(&client);
+    let Ok(server) = connect_tcp(host, port, None) else {
         let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
         return;
     };
@@ -263,7 +577,9 @@ fn mitm_connect(
     filter_runtime: FilterRuntime,
     store_headers: bool,
     stats: Arc<TlsProxyStats>,
+    upstream_addr: Option<SocketAddr>,
 ) {
+    clear_socket_timeouts(&client);
     let Ok((downstream_conn, downstream_sock, downstream_close)) =
         accept_client_tls(client, &host, port, issuer)
     else {
@@ -273,7 +589,7 @@ fn mitm_connect(
         .alpn_protocol()
         .map(|protocol| protocol.to_vec());
     let Ok((upstream_conn, upstream_sock, upstream_close)) =
-        connect_upstream_tls(&host, port, alpn)
+        connect_upstream_tls(&host, port, alpn, upstream_addr)
     else {
         return;
     };
@@ -339,16 +655,17 @@ fn accept_client_tls(
 }
 
 fn preflight_upstream_tls(host: &str, port: u16) -> Result<(), String> {
-    connect_upstream_tls(host, port, None).map(|_| ())
+    connect_upstream_tls(host, port, None, None).map(|_| ())
 }
 
 fn connect_upstream_tls(
     host: &str,
     port: u16,
     alpn: Option<Vec<u8>>,
+    dial_addr: Option<SocketAddr>,
 ) -> Result<(ClientConnection, TcpStream, TcpStream), String> {
     let sock =
-        TcpStream::connect((host, port)).map_err(|e| format!("upstream connect failed: {e}"))?;
+        connect_tcp(host, port, dial_addr).map_err(|e| format!("upstream connect failed: {e}"))?;
     let _ = sock.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
     let mut config = ClientConfig::with_platform_verifier()
@@ -867,6 +1184,69 @@ fn tunnel(client: TcpStream, server: TcpStream) {
 mod tests {
     use super::*;
 
+    fn client_hello_records(name: &str, split_at: Option<usize>) -> Vec<u8> {
+        let host = name.as_bytes();
+        let mut entry = vec![0u8];
+        entry.extend_from_slice(&(host.len() as u16).to_be_bytes());
+        entry.extend_from_slice(host);
+        let mut sni_ext_data = (entry.len() as u16).to_be_bytes().to_vec();
+        sni_ext_data.extend_from_slice(&entry);
+        let mut extension = 0u16.to_be_bytes().to_vec();
+        extension.extend_from_slice(&(sni_ext_data.len() as u16).to_be_bytes());
+        extension.extend_from_slice(&sni_ext_data);
+        let mut body = vec![0x03, 0x03];
+        body.extend_from_slice(&[7u8; 32]);
+        body.push(0);
+        body.extend_from_slice(&2u16.to_be_bytes());
+        body.extend_from_slice(&[0x13, 0x01]);
+        body.push(1);
+        body.push(0);
+        body.extend_from_slice(&(extension.len() as u16).to_be_bytes());
+        body.extend_from_slice(&extension);
+        let mut handshake = vec![1u8];
+        let len = body.len();
+        handshake.extend_from_slice(&[
+            ((len >> 16) & 0xff) as u8,
+            ((len >> 8) & 0xff) as u8,
+            (len & 0xff) as u8,
+        ]);
+        handshake.extend_from_slice(&body);
+        let parts = if let Some(split) = split_at {
+            vec![handshake[..split].to_vec(), handshake[split..].to_vec()]
+        } else {
+            vec![handshake]
+        };
+        let mut out = Vec::new();
+        for part in parts {
+            out.extend_from_slice(&[0x16, 0x03, 0x01]);
+            out.extend_from_slice(&(part.len() as u16).to_be_bytes());
+            out.extend_from_slice(&part);
+        }
+        out
+    }
+
+    #[test]
+    fn tls_client_hello_sni_is_extracted_without_consuming_stream_bytes() {
+        let hello = client_hello_records("WWW.Example.com.", None);
+        assert_eq!(
+            parse_tls_client_hello_sni(&hello),
+            (true, Some("www.example.com".into()))
+        );
+        assert_eq!(
+            parse_tls_client_hello_sni(&hello[..hello.len() - 1]),
+            (false, None)
+        );
+    }
+
+    #[test]
+    fn tls_client_hello_sni_survives_tls_record_fragmentation() {
+        let hello = client_hello_records("example.com", Some(9));
+        assert_eq!(
+            parse_tls_client_hello_sni(&hello),
+            (true, Some("example.com".into()))
+        );
+    }
+
     #[test]
     fn parses_connect_authorities() {
         assert_eq!(
@@ -948,6 +1328,34 @@ mod tests {
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
         assert!(entries[0].detail.contains("adblock rule"));
+    }
+
+    #[test]
+    fn proxy_stop_waits_for_listener_release() {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let make_config = || TlsInspectionConfig {
+            proxy_port: port,
+            ..TlsInspectionConfig::default()
+        };
+        let first = start_listener(
+            make_config(),
+            Arc::new(TlsProxyStats::default()),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        first.stop();
+        let second = start_listener(
+            make_config(),
+            Arc::new(TlsProxyStats::default()),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        assert_eq!(second.endpoint, format!("127.0.0.1:{port}"));
+        second.stop();
     }
 
     #[test]

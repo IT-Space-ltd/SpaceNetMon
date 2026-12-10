@@ -99,6 +99,7 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
     }
     if let Ok(mut guard) = state.lock() {
         guard.adblock.shutdown();
+        guard.tls.shutdown();
     }
     let _ = maintenance.join();
     let _ = shutdown_waker.join();

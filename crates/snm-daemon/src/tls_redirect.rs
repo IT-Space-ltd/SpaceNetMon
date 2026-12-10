@@ -1,0 +1,194 @@
+use crate::state::state_dir;
+use snm_core::{PortRange, TlsInspectionConfig, TlsInspectionScopeKind};
+use std::fmt::Write as _;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub const TLS_REDIRECT_TABLE: &str = "spacenetmon_tls";
+pub const TLS_UPSTREAM_MARK: u32 = 0x534e_544c;
+static REDIRECT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn redirect_active() -> bool {
+    REDIRECT_ACTIVE.load(Ordering::SeqCst)
+}
+
+fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRange>, String> {
+    let mut ranges = Vec::<PortRange>::new();
+    for entry in &config.scope {
+        if !entry.enabled || entry.kind != TlsInspectionScopeKind::Domain {
+            continue;
+        }
+        if entry.ports.is_empty() {
+            return Err(format!(
+                "TLS scope {:?} applies to all ports; transparent redirection requires explicit TCP port ranges",
+                entry.id
+            ));
+        }
+        for range in &entry.ports {
+            if range.start == 0 || range.start > range.end {
+                return Err(format!(
+                    "TLS scope {:?} has an invalid transparent redirection port range",
+                    entry.id
+                ));
+            }
+            if !ranges.contains(range) {
+                ranges.push(*range);
+            }
+        }
+    }
+    ranges.sort_by_key(|range| (range.start, range.end));
+    ranges.dedup();
+    if ranges.is_empty() {
+        return Err("transparent TLS redirection needs at least one enabled domain scope".into());
+    }
+    if ranges.len() > 64 {
+        return Err("transparent TLS redirection supports at most 64 distinct port ranges".into());
+    }
+    Ok(ranges)
+}
+
+pub fn render_linux_redirect_script(
+    table: &str,
+    proxy_port: u16,
+    ranges: &[PortRange],
+) -> Result<String, String> {
+    if table.is_empty()
+        || table.len() > 64
+        || !table
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    {
+        return Err("unsafe nftables table name for TLS redirection".into());
+    }
+    if proxy_port == 0 || ranges.is_empty() || ranges.len() > 64 {
+        return Err("invalid TLS redirection proxy port or port ranges".into());
+    }
+    let ports = ranges
+        .iter()
+        .map(|range| {
+            if range.start == range.end {
+                range.start.to_string()
+            } else {
+                format!("{}-{}", range.start, range.end)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = String::new();
+    let _ = writeln!(out, "destroy table inet {table}");
+    let _ = writeln!(out, "table inet {table} {{");
+    let _ = writeln!(out, "  chain output {{");
+    let _ = writeln!(
+        out,
+        "    type nat hook output priority -100; policy accept;"
+    );
+    // Marked upstream sockets opened by the privileged daemon must not be
+    // redirected back into the proxy. Client connections do not carry this
+    // mark, regardless of whether they run as root.
+    let _ = writeln!(
+        out,
+        "    meta nfproto ipv4 meta mark 0x{TLS_UPSTREAM_MARK:08x} accept"
+    );
+    let _ = writeln!(
+        out,
+        "    meta nfproto ipv4 tcp dport {{ {ports} }} redirect to :{proxy_port}"
+    );
+    let _ = writeln!(out, "  }}");
+    let _ = writeln!(out, "}}");
+    Ok(out)
+}
+
+#[cfg(target_os = "linux")]
+fn run_nft(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("nft")
+        .args(args)
+        .output()
+        .map_err(|e| format!("cannot run nft: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        Err(format!(
+            "nft {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result<(), String> {
+    let ranges = port_ranges_for_redirect(config)?;
+    let script = render_linux_redirect_script(TLS_REDIRECT_TABLE, proxy_port, &ranges)?;
+    let path = state_dir().join("tls-redirect.nft");
+    std::fs::write(&path, script)
+        .map_err(|e| format!("cannot write TLS redirection nftables script: {e}"))?;
+    let path = path.to_string_lossy().to_string();
+    run_nft(&["-c", "-f", &path]).map_err(|e| format!("invalid TLS redirection rules: {e}"))?;
+    run_nft(&["-f", &path])
+        .map(|_| ())
+        .map_err(|e| format!("cannot install TLS redirection rules: {e}"))?;
+    REDIRECT_ACTIVE.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn install_redirect(_config: &TlsInspectionConfig, _proxy_port: u16) -> Result<(), String> {
+    Err("transparent TLS redirection is currently implemented only on Linux nftables".into())
+}
+
+#[cfg(target_os = "linux")]
+pub fn clear_redirect() -> Result<(), String> {
+    let result = match run_nft(&["delete", "table", "inet", TLS_REDIRECT_TABLE]) {
+        Ok(_) => Ok(()),
+        Err(e) if e.contains("No such file") || e.contains("does not exist") => Ok(()),
+        Err(e) => Err(e),
+    };
+    if result.is_ok() {
+        REDIRECT_ACTIVE.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn clear_redirect() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_script_is_ipv4_scoped_and_excludes_marked_upstream() {
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            18080,
+            &[
+                PortRange::single(443),
+                PortRange {
+                    start: 8443,
+                    end: 8444,
+                },
+            ],
+        )
+        .unwrap();
+        assert!(script.contains("table inet spacenetmon_tls"));
+        assert!(script.contains("meta nfproto ipv4 meta mark 0x534e544c accept"));
+        assert!(!script.contains("skuid"));
+        assert!(script.contains("tcp dport { 443, 8443-8444 } redirect to :18080"));
+        assert!(!script.contains("ip6"));
+    }
+
+    #[test]
+    fn transparent_redirect_rejects_unbounded_ports() {
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "all".into(),
+            enabled: true,
+            kind: TlsInspectionScopeKind::Domain,
+            value: "example.com".into(),
+            ..Default::default()
+        });
+        assert!(port_ranges_for_redirect(&config).is_err());
+    }
+}

@@ -1,5 +1,6 @@
 use crate::state::{Actor, append_audit, now_unix_ms, read_setting, state_dir, write_setting};
 use crate::tls_proxy::{TlsProxyControl, TlsProxyStats, start_listener};
+use crate::tls_redirect;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
     GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
@@ -91,6 +92,7 @@ pub struct TlsInspectionManager {
     stats: Arc<TlsProxyStats>,
     filter_runtime: FilterRuntime,
     proxy: Option<TlsProxyControl>,
+    redirect_active: bool,
     last_error: String,
 }
 
@@ -109,6 +111,7 @@ impl TlsInspectionManager {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime,
             proxy: None,
+            redirect_active: false,
             last_error: String::new(),
         };
         if manager.config.enabled {
@@ -147,6 +150,7 @@ impl TlsInspectionManager {
                 .as_ref()
                 .map(|proxy| proxy.endpoint.clone())
                 .unwrap_or_default(),
+            transparent_active: self.redirect_active,
             ca_present,
             ca_subject,
             ca_created_unix_ms: created,
@@ -165,8 +169,16 @@ impl TlsInspectionManager {
             http_blocked_total: self.stats.http_blocked_total.load(Ordering::Relaxed),
             recent_http: self.stats.recent_http_entries(),
             last_error: if self.last_error.is_empty() && self.proxy.is_some() {
-                "TLS interception is active; transparent redirection and HTTP/2 cleartext metadata inspection are not implemented yet"
-                    .into()
+                if self.config.transparent_enabled && self.redirect_active {
+                    "Transparent IPv4 redirection is active; HTTP/2 cleartext metadata inspection is outside the initial enforcement boundary"
+                        .into()
+                } else if self.config.transparent_enabled {
+                    "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
+                        .into()
+                } else {
+                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled and HTTP/2 cleartext metadata inspection is not implemented"
+                        .into()
+                }
             } else {
                 self.last_error.clone()
             },
@@ -190,13 +202,17 @@ impl TlsInspectionManager {
             .ca
             .as_ref()
             .is_none_or(|ca| ca.name_constraints_excluded != wanted_exclusions);
+        let mut proxy_already_restarted = false;
         if self.config.enabled && ca_constraints_stale {
             self.rotate_ca(actor.clone())?;
+            proxy_already_restarted = true;
         } else if was_enabled && !self.config.enabled {
             self.delete_ca(actor.clone())?;
         }
         if self.config.enabled {
-            self.start_proxy()?;
+            if !proxy_already_restarted {
+                self.start_proxy()?;
+            }
         } else {
             self.stop_proxy();
         }
@@ -309,8 +325,33 @@ impl TlsInspectionManager {
             self.filter_runtime.clone(),
         ) {
             Ok(control) => {
+                if self.config.transparent_enabled {
+                    let proxy_port = control
+                        .endpoint
+                        .rsplit_once(':')
+                        .and_then(|(_, port)| port.parse::<u16>().ok())
+                        .unwrap_or(0);
+                    match tls_redirect::install_redirect(&self.config, proxy_port) {
+                        Ok(()) => {
+                            self.redirect_active = true;
+                            self.last_error.clear();
+                        }
+                        Err(e) => {
+                            let message = format!(
+                                "transparent TLS redirection is unavailable: {e}; explicit CONNECT proxying is still active"
+                            );
+                            if self.config.fail_closed {
+                                control.stop();
+                                self.last_error = message.clone();
+                                return Err(message);
+                            }
+                            self.last_error = message;
+                        }
+                    }
+                } else {
+                    self.last_error.clear();
+                }
                 self.proxy = Some(control);
-                self.last_error.clear();
                 Ok(())
             }
             Err(e) => {
@@ -321,9 +362,20 @@ impl TlsInspectionManager {
     }
 
     fn stop_proxy(&mut self) {
+        let clear_result = tls_redirect::clear_redirect();
+        self.redirect_active = false;
         if let Some(proxy) = self.proxy.take() {
             proxy.stop();
         }
+        if let Err(e) = clear_result
+            && self.config.transparent_enabled
+        {
+            self.last_error = format!("could not remove transparent TLS redirection: {e}");
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop_proxy();
     }
 
     fn persist_config(&self) -> Result<(), String> {
@@ -522,6 +574,7 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            redirect_active: false,
             last_error: String::new(),
         };
         let (cert, key) = manager.issue_leaf_for_host("www.example.com", 443).unwrap();

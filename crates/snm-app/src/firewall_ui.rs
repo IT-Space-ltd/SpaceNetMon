@@ -1369,6 +1369,7 @@ fn tls_config_from_ui(
     let mut config = base.clone();
     config.enabled = app.get_tls_enabled();
     config.fail_closed = app.get_tls_fail_closed();
+    config.transparent_enabled = app.get_tls_transparent_enabled();
     let port_text = app.get_tls_proxy_port_text().trim().to_string();
     config.proxy_port = port_text.parse::<u16>().map_err(|_| {
         "TLS proxy port must be a number between 1024 and 65535 (0 is test-only)".to_string()
@@ -1413,6 +1414,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         app.set_tls_enabled(status.config.enabled);
         app.set_tls_consent(status.config.enabled);
         app.set_tls_fail_closed(status.config.fail_closed);
+        app.set_tls_transparent_enabled(status.config.transparent_enabled);
         app.set_tls_proxy_port_text(status.config.proxy_port.to_string().into());
         app.set_tls_scope_text(tls_ui_scope_text(&status.config).into());
         app.set_tls_never_intercept_text(status.config.extra_never_intercept.join(", ").into());
@@ -1421,7 +1423,15 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         }
     }
     let state = if status.enabled && status.proxy_running {
-        format!("Inspection enabled · proxy {}", status.proxy_endpoint)
+        format!(
+            "Inspection enabled · proxy {}{}",
+            status.proxy_endpoint,
+            if status.transparent_active {
+                " · transparent redirect active"
+            } else {
+                ""
+            }
+        )
     } else if status.enabled {
         "Inspection enabled, but the proxy is not running".to_string()
     } else {

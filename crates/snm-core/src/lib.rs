@@ -1010,6 +1010,10 @@ pub struct TlsInspectionConfig {
     /// ephemeral port and is primarily useful for isolated tests.
     #[serde(default = "default_tls_proxy_port")]
     pub proxy_port: u16,
+    /// Opt-in transparent packet redirection. The proxy still works as an
+    /// explicit CONNECT endpoint when this is false.
+    #[serde(default)]
+    pub transparent_enabled: bool,
     #[serde(default)]
     pub quic_mode: TlsQuicMode,
     #[serde(default)]
@@ -1034,6 +1038,7 @@ impl Default for TlsInspectionConfig {
             fail_closed: false,
             store_headers: false,
             proxy_port: default_tls_proxy_port(),
+            transparent_enabled: false,
             quic_mode: TlsQuicMode::PassThrough,
             scope: Vec::new(),
             extra_never_intercept: Vec::new(),
@@ -1065,6 +1070,32 @@ impl TlsInspectionConfig {
         }
         if self.forwarded_devices.len() > 64 {
             return Err("at most 64 forwarded TLS-inspected devices are supported".into());
+        }
+        if self.transparent_enabled {
+            let mut ranges = std::collections::BTreeSet::new();
+            for entry in self
+                .scope
+                .iter()
+                .filter(|entry| entry.enabled && entry.kind == TlsInspectionScopeKind::Domain)
+            {
+                if entry.ports.is_empty() {
+                    return Err(format!(
+                        "TLS scope {:?} needs explicit TCP ports when transparent redirection is enabled",
+                        entry.id
+                    ));
+                }
+                ranges.extend(entry.ports.iter().map(|range| (range.start, range.end)));
+            }
+            if ranges.is_empty() {
+                return Err(
+                    "transparent TLS redirection needs at least one enabled domain scope".into(),
+                );
+            }
+            if ranges.len() > 64 {
+                return Err(
+                    "transparent TLS redirection supports at most 64 distinct port ranges".into(),
+                );
+            }
         }
         Ok(())
     }
@@ -1179,6 +1210,8 @@ pub struct TlsInspectionStatus {
     pub enabled: bool,
     pub proxy_running: bool,
     pub proxy_endpoint: String,
+    #[serde(default)]
+    pub transparent_active: bool,
     pub ca_present: bool,
     pub ca_subject: String,
     pub ca_created_unix_ms: u64,
