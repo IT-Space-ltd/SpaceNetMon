@@ -324,7 +324,7 @@ export component FirewallTab inherits Rectangle {
                                 ComboBox { width: 108px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
                                 ComboBox { width: 126px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
                                 ComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
-                                LineEdit { horizontal-stretch: 1; placeholder-text: "destination/source IP, CIDR, or any"; text <=> root.rule_destination; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "host, *.domain, IP/CIDR, lan, any"; text <=> root.rule_destination; }
                                 LineEdit { width: 122px; placeholder-text: "ports optional"; text <=> root.rule_ports; }
                             }
                             HorizontalLayout {

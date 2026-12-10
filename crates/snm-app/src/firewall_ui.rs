@@ -402,7 +402,35 @@ fn firewall_rule_destination(text: &str) -> Result<Option<String>, String> {
         }
         return Ok(Some(value.into()));
     }
-    Err("hostnames need DNS-correlated firewall support in a later phase; enter an IP, CIDR, or any".into())
+    let lower = value.trim_end_matches('.').to_ascii_lowercase();
+    if matches!(lower.as_str(), "lan" | "localhost") {
+        return Ok(Some(lower));
+    }
+    let (suffix, name) = if let Some(rest) = lower.strip_prefix("*.") {
+        (true, rest)
+    } else {
+        (false, lower.as_str())
+    };
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && !name.contains(char::is_whitespace)
+        && !name.contains('/')
+        && !name.contains('*')
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        });
+    if valid {
+        return Ok(Some(if suffix {
+            format!("*.{name}")
+        } else {
+            name.to_string()
+        }));
+    }
+    Err("enter an IP, CIDR, hostname, *.domain, lan, localhost, or any".into())
 }
 
 fn firewall_rule_from_form(
@@ -2037,7 +2065,15 @@ mod tests {
         );
         assert!(firewall_rule_destination("192.0.2.0/24").is_ok());
         assert!(firewall_rule_destination("192.0.2.0/33").is_err());
-        assert!(firewall_rule_destination("example.com").is_err());
+        assert_eq!(
+            firewall_rule_destination("example.com").unwrap(),
+            Some("example.com".into())
+        );
+        assert_eq!(
+            firewall_rule_destination("*.example.com").unwrap(),
+            Some("*.example.com".into())
+        );
+        assert!(firewall_rule_destination("bad host").is_err());
         assert!(parse_optional_firewall_port_ranges("").unwrap().is_empty());
         assert_eq!(
             parse_optional_firewall_port_ranges("443,8000-8010")

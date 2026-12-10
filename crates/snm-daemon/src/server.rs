@@ -26,16 +26,22 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
         thread::spawn(move || {
             let mut dns_maintenance_ticks = 0_u32;
             loop {
-                thread::sleep(Duration::from_secs(1));
+                // Poll DNS observations and firewall timers at 100 ms rather
+                // than once per second. The first packets after a DNS answer
+                // can arrive almost immediately; a faster reapply narrows the
+                // correlation gap without doing resolver work in this loop.
+                thread::sleep(Duration::from_millis(100));
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
                 if let Ok(mut guard) = state.lock() {
                     dns_maintenance_ticks += 1;
-                    if dns_maintenance_ticks >= 30 {
+                    if dns_maintenance_ticks >= 300 {
                         dns_maintenance_ticks = 0;
                         guard.adblock.ensure_system_dns();
                     }
+                    let (dns_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
+                    guard.firewall.update_dns_answers(dns_revision, dns_answers);
                     guard.firewall.tick();
                 }
             }

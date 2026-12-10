@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 pub const IPC_PROTOCOL_VERSION: u16 = 3;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
+/// DNS answer correlations collected by the local resolver. Names are normalized
+/// lower-case ASCII names and values are unexpired A/AAAA answers.
+pub type DnsAnswerSnapshot = std::collections::BTreeMap<String, Vec<std::net::IpAddr>>;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum FeatureState {
     #[default]

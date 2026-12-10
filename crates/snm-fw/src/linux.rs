@@ -129,16 +129,195 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
 pub const FIREWALL_RULE_LOG_MARK_BASE: u32 = 0x534e_0000;
 pub const FIREWALL_RULE_LOG_MARK_LIMIT: usize = 0x1_0000;
 
+fn validate_hostname_rule(host: &str) -> Result<(String, bool), String> {
+    let trimmed = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (suffix, name) = if let Some(rest) = trimmed.strip_prefix("*.") {
+        (true, rest.to_string())
+    } else {
+        (false, trimmed)
+    };
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && !name.contains(char::is_whitespace)
+        && !name.contains('/')
+        && !name.contains('*')
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        });
+    if valid {
+        Ok((name, suffix))
+    } else {
+        Err(format!(
+            "unsupported firewall destination hostname {host:?}"
+        ))
+    }
+}
+
+fn hostname_answer_matches(rule_host: &str, suffix: bool, answer_name: &str) -> bool {
+    if suffix {
+        answer_name == rule_host
+            || answer_name
+                .strip_suffix(rule_host)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    } else {
+        answer_name == rule_host
+    }
+}
+
+fn clone_rule_for_destination(rule: &FirewallRule, destination: &str) -> FirewallRule {
+    let mut cloned = rule.clone();
+    cloned.remote_host = Some(destination.to_string());
+    cloned
+}
+
+/// Expands symbolic destinations into numeric/static nftables matches before
+/// rendering. DNS names are intentionally correlated only with addresses the
+/// local resolver actually observed; unobserved names are dormant rather than
+/// resolved independently or silently broadened.
+fn expand_destination_rules(
+    rules: &[&FirewallRule],
+    dns_answers: &snm_core::DnsAnswerSnapshot,
+) -> Result<Vec<FirewallRule>, String> {
+    const LAN_DESTINATIONS: &[&str] = &[
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+    ];
+    const LOCALHOST_DESTINATIONS: &[&str] = &["127.0.0.1", "::1"];
+    const MAX_DNS_EXPANDED_ADDRESSES: usize = 256;
+    let mut expanded = Vec::new();
+    for rule in rules {
+        let Some(host) = rule.remote_host.as_deref().map(str::trim) else {
+            expanded.push((*rule).clone());
+            continue;
+        };
+        if host.is_empty() || host.eq_ignore_ascii_case("any") || parse_ip_or_cidr(host).is_ok() {
+            expanded.push((*rule).clone());
+            continue;
+        }
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        if lower == "lan" {
+            expanded.extend(
+                LAN_DESTINATIONS
+                    .iter()
+                    .map(|destination| clone_rule_for_destination(*rule, destination)),
+            );
+            continue;
+        }
+        if lower == "localhost" {
+            expanded.extend(
+                LOCALHOST_DESTINATIONS
+                    .iter()
+                    .map(|destination| clone_rule_for_destination(*rule, destination)),
+            );
+            continue;
+        }
+        let (hostname, suffix) = validate_hostname_rule(host)?;
+        let mut addresses = std::collections::BTreeSet::new();
+        for (answer_name, answer_addresses) in dns_answers {
+            if hostname_answer_matches(&hostname, suffix, answer_name) {
+                addresses.extend(answer_addresses.iter().copied());
+            }
+        }
+        if addresses.len() > MAX_DNS_EXPANDED_ADDRESSES {
+            return Err(format!(
+                "hostname rule {host:?} expands to more than {MAX_DNS_EXPANDED_ADDRESSES} observed addresses"
+            ));
+        }
+        // A hostname with no observed answer is intentionally dormant. The
+        // daemon reapplies the ruleset when resolver answers arrive or expire.
+        expanded.extend(
+            addresses
+                .into_iter()
+                .map(|address| clone_rule_for_destination(*rule, &address.to_string())),
+        );
+    }
+    Ok(expanded)
+}
+
 fn ordered_render_rules<'a>(rules: &'a [FirewallRule]) -> Vec<&'a FirewallRule> {
+    fn cidr_prefix_len(host: &str) -> Option<(u8, u8)> {
+        let (address, bits) = host.split_once('/')?;
+        let address = address.parse::<IpAddr>().ok()?;
+        let bits = bits.parse::<u8>().ok()?;
+        let maximum = if address.is_ipv4() { 32 } else { 128 };
+        (bits <= maximum).then_some((bits, maximum))
+    }
+
+    fn destination_rank(rule: &FirewallRule) -> (u8, u16) {
+        let Some(raw) = rule.remote_host.as_deref().map(str::trim) else {
+            return (5, 0);
+        };
+        if raw.is_empty() || raw.eq_ignore_ascii_case("any") {
+            return (5, 0);
+        }
+        let host = raw.trim_end_matches('.').to_ascii_lowercase();
+        if host.parse::<IpAddr>().is_ok() {
+            return (0, 0);
+        }
+        if let Some((bits, maximum)) = cidr_prefix_len(&host) {
+            // Longer prefixes are more specific. Exact-address CIDRs sort with
+            // exact IPs, followed by /31, /30 and so on.
+            return (1, u16::from(maximum - bits));
+        }
+        if matches!(host.as_str(), "lan" | "localhost") {
+            return (2, 500);
+        }
+        if host.starts_with("*.") {
+            return (4, u16::try_from(host.len()).unwrap_or(u16::MAX));
+        }
+        // Hostnames are less specific than numeric addresses/CIDRs, but more
+        // specific than a wildcard/domain-with-subdomains rule.
+        (3, u16::try_from(host.len()).unwrap_or(u16::MAX))
+    }
+
+    fn port_extent(rule: &FirewallRule) -> u64 {
+        let mut extent = 0_u64;
+        for range in &rule.remote_ports {
+            extent = extent.saturating_add(u64::from(range.end.saturating_sub(range.start)) + 1);
+        }
+        if let Some(port) = rule.remote_port
+            && !rule
+                .remote_ports
+                .iter()
+                .any(|range| range.start <= port && port <= range.end)
+        {
+            extent = extent.saturating_add(1);
+        }
+        if extent == 0 { u64::MAX } else { extent }
+    }
+
+    fn action_tie_rank(rule: &FirewallRule) -> u8 {
+        match rule.action {
+            RuleAction::Block => 0,
+            RuleAction::Prompt => 1,
+            RuleAction::Reject => 2,
+            RuleAction::Allow => 3,
+        }
+    }
+
     let mut ordered_rules = rules.iter().collect::<Vec<_>>();
-    // Concrete verdicts must precede prompt fallback rules. Otherwise a broad
-    // Ask rule would queue a flow again even after the user permanently allowed
-    // or blocked a narrower destination. The sort is stable, preserving the
-    // daemon/user ordering inside each class.
+    // Stable sorting preserves administrator/rule-list order inside an exact
+    // tie. The keys implement the documented precedence: high priority,
+    // destination specificity, application specificity, narrower port sets,
+    // protocol specificity, then deny before less restrictive outcomes.
     ordered_rules.sort_by_key(|rule| {
+        let destination = destination_rank(rule);
         (
             usize::from(rule.priority != RulePriority::High),
-            usize::from(matches!(rule.action, RuleAction::Prompt)),
+            usize::from(destination.0 == 5),
+            destination,
+            usize::from(rule.program.is_none()),
+            port_extent(rule),
+            usize::from(rule.protocol.is_none()),
+            action_tie_rank(rule),
         )
     });
     ordered_rules
@@ -452,6 +631,7 @@ pub fn render_nftables_script_full_with_mode(
         prompt_fail_open,
         mode,
         &[],
+        &snm_core::DnsAnswerSnapshot::new(),
     )
 }
 
@@ -488,6 +668,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
     prompt_fail_open: bool,
     mode: FirewallMode,
     essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+    dns_answers: &snm_core::DnsAnswerSnapshot,
 ) -> Result<String, String> {
     let table_name = nft_identifier(table)?;
     // The base-chain policy stays accept because a terminal verdict is always
@@ -505,8 +686,13 @@ pub fn render_nftables_script_full_with_mode_and_dns(
          \x20   iifname \"lo\" accept\n\
          \x20   meta l4proto ipv6-icmp accept\n"
     );
-    let ordered_rules = ordered_render_rules(rules);
-    let block_log_marks = block_rule_log_marks(rules);
+    let ordered_input_rules = ordered_render_rules(rules);
+    let expanded_rules = expand_destination_rules(&ordered_input_rules, dns_answers)?;
+    // Expansion preserves the ordering of the original symbolic rules. Do not
+    // sort again here: expanded addresses would otherwise lose whether they
+    // came from an exact hostname or a broader domain rule.
+    let ordered_rules = expanded_rules.iter().collect::<Vec<_>>();
+    let block_log_marks = block_rule_log_marks(&expanded_rules);
     if ordered_rules
         .iter()
         .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
@@ -828,6 +1014,7 @@ mod tests {
             true,
             FirewallMode::SilentDeny,
             &upstreams,
+            &snm_core::DnsAnswerSnapshot::new(),
         )
         .unwrap();
         assert!(script.contains("ip daddr 1.1.1.1 tcp dport 853 counter accept"));
@@ -938,7 +1125,58 @@ mod tests {
     }
 
     #[test]
-    fn hostnames_and_programs_are_explicitly_rejected_for_now() {
+    fn documented_destination_and_deny_precedence_is_rendered() {
+        let make = |id: &str, host: Option<&str>, action: RuleAction| FirewallRule {
+            id: id.into(),
+            enabled: true,
+            action,
+            direction: RuleDirection::Outbound,
+            remote_host: host.map(str::to_string),
+            ..Default::default()
+        };
+        let rules = vec![
+            make("broad-allow", None, RuleAction::Allow),
+            make("domain", Some("*.example.com"), RuleAction::Allow),
+            make("hostname", Some("www.example.com"), RuleAction::Allow),
+            make("short-cidr", Some("192.0.2.0/24"), RuleAction::Allow),
+            make("long-cidr", Some("192.0.2.0/28"), RuleAction::Allow),
+            make("exact-ip", Some("192.0.2.10"), RuleAction::Allow),
+            make("tie-allow", Some("198.51.100.10"), RuleAction::Allow),
+            make("tie-block", Some("198.51.100.10"), RuleAction::Block),
+        ];
+        let mut answers = snm_core::DnsAnswerSnapshot::new();
+        answers.insert(
+            "www.example.com".into(),
+            vec!["203.0.113.10".parse().unwrap()],
+        );
+        answers.insert(
+            "api.example.com".into(),
+            vec!["203.0.113.20".parse().unwrap()],
+        );
+        let script = render_nftables_script_full_with_mode_and_dns(
+            LINUX_NFT_TABLE,
+            &rules,
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &answers,
+        )
+        .unwrap();
+        let pos = |needle: &str| script.find(needle).unwrap_or(usize::MAX);
+        assert!(pos("ip daddr 192.0.2.10") < pos("ip daddr 192.0.2.0/28"));
+        assert!(pos("ip daddr 192.0.2.0/28") < pos("ip daddr 192.0.2.0/24"));
+        assert!(pos("ip daddr 192.0.2.0/24") < pos("ip daddr 203.0.113.10"));
+        assert!(pos("ip daddr 203.0.113.10") < pos("ip daddr 203.0.113.20"));
+        assert!(pos("tie-block") == usize::MAX); // ids are not rendered into rules
+        let tie_allow = pos("ip daddr 198.51.100.10 counter accept");
+        let tie_block = pos("ip daddr 198.51.100.10 meta mark set");
+        assert!(tie_block < tie_allow);
+    }
+
+    #[test]
+    fn unobserved_hostnames_are_dormant_and_programs_are_rejected_for_now() {
         let mut rule = FirewallRule {
             id: "1".into(),
             enabled: true,
@@ -950,10 +1188,59 @@ mod tests {
             protocol: None,
             ..Default::default()
         };
-        assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).is_err());
+        let dormant = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
+        assert!(!dormant.contains("queue num 101"));
         rule.remote_host = None;
         rule.program = Some("/usr/bin/test".into());
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
+    }
+
+    #[test]
+    fn dns_observed_hostnames_expand_exactly_and_wildcards_include_subdomains() {
+        let mut answers = snm_core::DnsAnswerSnapshot::new();
+        answers.insert(
+            "www.example.com".into(),
+            vec![std::net::IpAddr::from([192, 0, 2, 10])],
+        );
+        answers.insert(
+            "api.example.com".into(),
+            vec![std::net::IpAddr::from([192, 0, 2, 11])],
+        );
+        let mut rule = FirewallRule {
+            id: "host".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("www.example.com".into()),
+            ..Default::default()
+        };
+        let exact = render_nftables_script_full_with_mode_and_dns(
+            LINUX_NFT_TABLE,
+            std::slice::from_ref(&rule),
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &answers,
+        )
+        .unwrap();
+        assert!(exact.contains("ip daddr 192.0.2.10"));
+        assert!(!exact.contains("ip daddr 192.0.2.11"));
+        rule.remote_host = Some("*.example.com".into());
+        let wildcard = render_nftables_script_full_with_mode_and_dns(
+            LINUX_NFT_TABLE,
+            &[rule],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &answers,
+        )
+        .unwrap();
+        assert!(wildcard.contains("ip daddr 192.0.2.10"));
+        assert!(wildcard.contains("ip daddr 192.0.2.11"));
     }
     #[test]
     fn reject_port_sets_interfaces_and_high_priority_are_rendered() {

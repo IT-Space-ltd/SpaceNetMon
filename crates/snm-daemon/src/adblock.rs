@@ -563,6 +563,10 @@ impl AdblockManager {
         Ok(())
     }
 
+    pub fn dns_answer_snapshot(&self) -> (u64, snm_dns::resolver::DnsAnswerSnapshot) {
+        self.runtime.dns_answer_snapshot()
+    }
+
     pub fn test_domain(&self, input: String) -> DomainTestResult {
         let normalized = normalize_query_name(&input);
         let Some(name) = normalized.clone() else {

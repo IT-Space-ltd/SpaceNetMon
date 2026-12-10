@@ -3822,10 +3822,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                 3 => snm_core::RuleLifetime::UntilReboot,
                 _ => snm_core::RuleLifetime::Permanent,
             };
+            let hostname_valid = !conn.remote_host.is_empty()
+                && conn.remote_host != "-"
+                && conn.remote_host.parse::<std::net::IpAddr>().is_err();
+            let destination = match app.get_details_rule_destination_scope_index() {
+                0 if hostname_valid => Some(crate::identify::normalize_domain(&conn.remote_host)),
+                1 if hostname_valid => Some(format!(
+                    "*.{}",
+                    crate::identify::normalize_domain(&registrable_domain(&conn.remote_host))
+                )),
+                3 => None,
+                _ => Some(conn.remote_ip.clone()),
+            };
             spawn_firewall_rule_creation(
                 &conn,
                 allow,
-                app.get_details_rule_destination_scope_index() == 1,
+                destination,
                 app.get_details_rule_port_scope_index() == 1,
                 lifetime,
                 "Details",
@@ -7351,7 +7363,7 @@ fn explain_connection_firewall_decision(
 fn spawn_firewall_rule_creation(
     conn: &Connection,
     allow: bool,
-    any_destination: bool,
+    destination: Option<String>,
     any_port: bool,
     lifetime: snm_core::RuleLifetime,
     origin: &str,
@@ -7361,8 +7373,8 @@ fn spawn_firewall_rule_creation(
     let origin = origin.to_string();
     std::thread::spawn(move || {
         let outcome = (|| -> Result<String, String> {
-            if !any_destination && conn.remote_ip.parse::<std::net::IpAddr>().is_err() {
-                return Err("the observed destination is not a numeric IP address".into());
+            if destination.is_none() && conn.remote_ip.is_empty() {
+                return Err("the connection has no usable observed destination".into());
             }
             let mut status = firewall_client::status()?;
             let now = epoch_millis();
@@ -7382,7 +7394,7 @@ fn spawn_firewall_rule_creation(
                 direction: snm_core::RuleDirection::Outbound,
                 program: None,
                 program_sha256: None,
-                remote_host: (!any_destination).then_some(conn.remote_ip.clone()),
+                remote_host: destination.clone(),
                 remote_port: None,
                 remote_ports: (!any_port && conn.remote_port != 0)
                     .then_some(snm_core::PortRange::single(conn.remote_port))
@@ -7408,11 +7420,10 @@ fn spawn_firewall_rule_creation(
             Ok(format!(
                 "Firewall {} rule created for {}",
                 if allow { "allow" } else { "block" },
-                if any_destination {
-                    "any destination".to_string()
-                } else {
-                    format!("{}:{}", conn.remote_ip, conn.remote_port)
-                }
+                destination
+                    .as_deref()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "any destination".to_string())
             ))
         })();
         let message = match outcome {
@@ -7431,7 +7442,7 @@ fn create_firewall_rule_from_connection(
     spawn_firewall_rule_creation(
         conn,
         allow,
-        false,
+        Some(conn.remote_ip.clone()),
         false,
         snm_core::RuleLifetime::Permanent,
         "Connections",

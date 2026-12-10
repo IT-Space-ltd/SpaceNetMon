@@ -480,7 +480,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
         action: snm_core::RuleAction::Block,
         direction: snm_core::RuleDirection::Outbound,
         program: None,
-        remote_host: Some("example.com".into()),
+        remote_host: Some("bad host".into()),
         remote_port: None,
         protocol: None,
         ..Default::default()

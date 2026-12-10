@@ -148,14 +148,22 @@ struct PendingApply {
 }
 
 trait FirewallExecutor: Send {
-    fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String>;
+    fn apply(
+        &mut self,
+        config: &FirewallConfigState,
+        dns_answers: &snm_core::DnsAnswerSnapshot,
+    ) -> Result<(), String>;
     fn clear(&mut self) -> Result<(), String>;
 }
 
 struct PlatformFirewallExecutor;
 
 impl FirewallExecutor for PlatformFirewallExecutor {
-    fn apply(&mut self, config: &FirewallConfigState) -> Result<(), String> {
+    fn apply(
+        &mut self,
+        config: &FirewallConfigState,
+        dns_answers: &snm_core::DnsAnswerSnapshot,
+    ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
             let script = snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
@@ -166,6 +174,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 config.prompt_fail_open,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
+                dns_answers,
             )?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
@@ -362,6 +371,8 @@ pub struct FirewallManager {
     last_error: String,
     blocked_history: Mutex<Vec<FirewallBlockedConnection>>,
     rollback_count: u64,
+    dns_answers: snm_core::DnsAnswerSnapshot,
+    dns_answer_revision: u64,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -411,6 +422,8 @@ impl FirewallManager {
             last_error: String::new(),
             blocked_history: Mutex::new(load_blocked_history()),
             rollback_count: 0,
+            dns_answers: snm_core::DnsAnswerSnapshot::new(),
+            dns_answer_revision: 0,
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -492,6 +505,7 @@ impl FirewallManager {
             config.prompt_fail_open,
             config.mode,
             &crate::adblock::configured_essential_dns_upstreams(),
+            &snm_core::DnsAnswerSnapshot::new(),
         )?;
         #[cfg(not(target_os = "linux"))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -599,7 +613,7 @@ impl FirewallManager {
 
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
-        match self.executor.apply(&self.config) {
+        match self.executor.apply(&self.config, &self.dns_answers) {
             Ok(()) => {
                 if let Err(e) = self.sync_prompt_engine() {
                     let _ = self.executor.clear();
@@ -1096,7 +1110,7 @@ impl FirewallManager {
                         if parts.len() > 2 {
                             parts.remove(0);
                         }
-                        Some(parts.join("."))
+                        Some(format!("*.{}", parts.join(".")))
                     }
                     _ => Some(prompt.destination.clone()),
                 };
@@ -1138,6 +1152,38 @@ impl FirewallManager {
                 return Err("firewall prompt engine is not active".into());
             };
             engine.decide(&id, decision).map(|_| ())
+        }
+    }
+
+    fn uses_dns_correlated_rules(&self) -> bool {
+        self.config.rules.iter().any(|rule| {
+            rule.enabled
+                && rule.remote_host.as_deref().is_some_and(|host| {
+                    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+                    !host.is_empty()
+                        && host != "any"
+                        && host != "lan"
+                        && host != "localhost"
+                        && host.parse::<std::net::IpAddr>().is_err()
+                        && !host.contains('/')
+                })
+        })
+    }
+
+    /// Receives fresh address correlations from the local DNS resolver. Only
+    /// hostname-backed rules trigger a kernel reapply; ordinary numeric rules
+    /// are completely unaffected by resolver traffic.
+    pub fn update_dns_answers(&mut self, revision: u64, answers: snm_core::DnsAnswerSnapshot) {
+        if revision == self.dns_answer_revision && answers == self.dns_answers {
+            return;
+        }
+        self.dns_answer_revision = revision;
+        self.dns_answers = answers;
+        if self.config.enabled
+            && self.uses_dns_correlated_rules()
+            && let Err(e) = self.apply_current()
+        {
+            self.last_error = e;
         }
     }
 
@@ -1231,7 +1277,11 @@ mod tests {
     }
 
     impl FirewallExecutor for FakeExecutor {
-        fn apply(&mut self, _config: &FirewallConfigState) -> Result<(), String> {
+        fn apply(
+            &mut self,
+            _config: &FirewallConfigState,
+            _dns_answers: &snm_core::DnsAnswerSnapshot,
+        ) -> Result<(), String> {
             self.calls.lock().unwrap().push("apply".into());
             Ok(())
         }

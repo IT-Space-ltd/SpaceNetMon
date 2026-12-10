@@ -5,7 +5,7 @@ use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
 use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch};
 use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -144,6 +144,92 @@ impl DnsStatistics {
     }
 }
 
+pub type DnsAnswerSnapshot = snm_core::DnsAnswerSnapshot;
+const MAX_DNS_ANSWER_NAMES: usize = 4096;
+
+#[derive(Default)]
+struct DnsAnswerCache {
+    entries: BTreeMap<String, BTreeMap<IpAddr, u64>>,
+    insertion_order: VecDeque<String>,
+    revision: u64,
+}
+
+impl DnsAnswerCache {
+    fn prune_expired(&mut self, now: u64) -> bool {
+        let before = self
+            .entries
+            .values()
+            .map(|addresses| addresses.len())
+            .sum::<usize>();
+        self.entries.retain(|_, addresses| {
+            addresses.retain(|_, expires| *expires > now);
+            !addresses.is_empty()
+        });
+        let after = self
+            .entries
+            .values()
+            .map(|addresses| addresses.len())
+            .sum::<usize>();
+        before != after
+    }
+
+    fn record_batch(&mut self, observations: &[(String, IpAddr, u64)]) {
+        let now = now_unix_ms();
+        if self.prune_expired(now) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        let mut changed = false;
+        for (name, address, expires) in observations {
+            if name.is_empty() || name.len() > 253 || *expires <= now {
+                continue;
+            }
+            if !self.entries.contains_key(name) {
+                while self.entries.len() >= MAX_DNS_ANSWER_NAMES {
+                    if self.prune_expired(now) {
+                        continue;
+                    }
+                    let Some(oldest) = self.insertion_order.pop_front() else {
+                        break;
+                    };
+                    self.entries.remove(&oldest);
+                }
+                if self.entries.len() >= MAX_DNS_ANSWER_NAMES {
+                    continue;
+                }
+                self.insertion_order.push_back(name.clone());
+            }
+            let addresses = self.entries.entry(name.clone()).or_default();
+            let replace = addresses
+                .get(address)
+                .is_none_or(|existing| *existing < *expires);
+            if replace {
+                addresses.insert(*address, *expires);
+                changed = true;
+            }
+        }
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn snapshot(&mut self) -> (u64, DnsAnswerSnapshot) {
+        if self.prune_expired(now_unix_ms()) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        let snapshot = self
+            .entries
+            .iter()
+            .map(|(name, addresses)| {
+                (
+                    name.clone(),
+                    addresses.keys().copied().collect::<Vec<IpAddr>>(),
+                )
+            })
+            .collect();
+        (self.revision, snapshot)
+    }
+}
+
 fn fnv1a64(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
@@ -165,6 +251,7 @@ pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     stats: Arc<Mutex<DnsStatistics>>,
     encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
+    answer_cache: Arc<Mutex<DnsAnswerCache>>,
     filtering_enabled: Arc<AtomicBool>,
     paused_until_unix_ms: Arc<AtomicU64>,
 }
@@ -181,6 +268,7 @@ impl FilterRuntime {
             index: Arc::new(RwLock::new(Arc::new(index))),
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
             encrypted_status: Arc::new(Mutex::new(EncryptedDnsRuntimeStatus::default())),
+            answer_cache: Arc::new(Mutex::new(DnsAnswerCache::default())),
             filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
         }
@@ -239,6 +327,19 @@ impl FilterRuntime {
             .lock()
             .map(|status| status.clone())
             .unwrap_or_default()
+    }
+
+    pub fn dns_answer_snapshot(&self) -> (u64, DnsAnswerSnapshot) {
+        self.answer_cache
+            .lock()
+            .map(|mut cache| cache.snapshot())
+            .unwrap_or_default()
+    }
+
+    fn record_dns_answers(&self, observations: &[(String, IpAddr, u64)]) {
+        if let Ok(mut cache) = self.answer_cache.lock() {
+            cache.record_batch(observations);
+        }
     }
 
     fn record_encrypted_success(
@@ -714,6 +815,42 @@ struct ForwardedPacket {
     cname_match: Option<(String, u32)>,
 }
 
+fn record_response_answers(
+    response_packet: &[u8],
+    normalized_query_name: &str,
+    runtime: &FilterRuntime,
+) {
+    let Ok(response) = Message::from_vec(response_packet) else {
+        return;
+    };
+    let now = now_unix_ms();
+    let mut observations = Vec::new();
+    for record in response.answers() {
+        let address = match record.data() {
+            RData::A(address) => IpAddr::V4(address.0),
+            RData::AAAA(address) => IpAddr::V6(address.0),
+            _ => continue,
+        };
+        // TTL zero means "do not cache" in DNS. Keep a one-second correlation
+        // only so the packet flow immediately following the answer can still
+        // be attributed; longer-lived zero-TTL names are intentionally not
+        // pinned in the firewall.
+        let ttl_seconds = record.ttl().max(1) as u64;
+        let expires = now.saturating_add(ttl_seconds.saturating_mul(1000));
+        if !normalized_query_name.is_empty() {
+            observations.push((normalized_query_name.to_string(), address, expires));
+        }
+        let mut owner_buf = [0u8; 254];
+        if let Some(owner) = normalized_name_into(record.name(), &mut owner_buf)
+            && !owner.is_empty()
+            && owner != normalized_query_name
+        {
+            observations.push((owner.to_string(), address, expires));
+        }
+    }
+    runtime.record_dns_answers(&observations);
+}
+
 fn forward_packet(
     packet: &[u8],
     request: &Message,
@@ -768,6 +905,7 @@ fn forward_packet(
 
     match upstream_result {
         Ok(response_packet) => {
+            record_response_answers(&response_packet, normalized_name, runtime);
             if let Some((blocked, pattern, list_id)) =
                 cname_filtered_response(&response_packet, request, runtime, config)
             {
@@ -951,6 +1089,29 @@ mod tests {
         .unwrap();
         let response = Message::from_vec(&response).unwrap();
         assert_eq!(response.response_code(), ResponseCode::NXDomain);
+    }
+
+    #[test]
+    fn successful_answers_feed_the_firewall_correlation_snapshot() {
+        let query_name = hickory_proto::rr::Name::from_ascii("www.example.test.").unwrap();
+        let mut response = Message::new();
+        response
+            .set_id(1)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NoError);
+        response.add_answer(Record::from_rdata(
+            query_name,
+            30,
+            RData::A(A::new(192, 0, 2, 10)),
+        ));
+        let runtime = FilterRuntime::default();
+        record_response_answers(&response.to_vec().unwrap(), "www.example.test", &runtime);
+        let (revision, snapshot) = runtime.dns_answer_snapshot();
+        assert!(revision > 0);
+        assert_eq!(
+            snapshot.get("www.example.test"),
+            Some(&vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))])
+        );
     }
 
     #[test]

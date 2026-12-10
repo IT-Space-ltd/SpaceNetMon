@@ -695,7 +695,7 @@ slint::slint! {
                 }
                 ComboBox {
                     height: 30px;
-                    model: ["This host/IP", "Any destination"];
+                    model: ["This host", "Whole domain", "This IP", "Any destination"];
                     current-index <=> root.rule_destination_scope_index;
                 }
                 HorizontalLayout {
@@ -723,7 +723,7 @@ slint::slint! {
                     }
                 }
                 Text {
-                    text: "Whole-domain and application scopes require the unfinished DNS-correlated and process-aware firewall backend. This rule uses the observed numeric destination.";
+                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver. Connections using direct/bypassed DNS are not correlated; IP connections fall back to the observed IP. Per-application scope is not kernel-enforced yet.";
                     color: ItSpaceTheme.warning-text;
                     font-size: 10.5px;
                     wrap: word-wrap;
