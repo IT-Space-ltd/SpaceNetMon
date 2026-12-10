@@ -406,12 +406,20 @@ slint::slint! {
         in-out property <string> custom_description;
         in property <bool> protection_visible: false;
         in property <string> protection_verdict: "";
+        in-out property <bool> rule_choice_open: false;
+        in-out property <string> rule_choice_action: "Allow";
+        in-out property <int> rule_destination_scope_index: 0;
+        in-out property <int> rule_port_scope_index: 0;
+        in-out property <int> rule_duration_index: 0;
+        in property <bool> show_domain_action: false;
         callback close_details();
         callback detail_allow();
         callback detail_block();
         callback detail_block_domain();
         callback detail_create_rule();
         callback detail_show_rules();
+        callback detail_rule_choice_confirm();
+        callback detail_rule_choice_cancel();
         callback copy_detail_row(string);
         callback open_detail_link(string);
         callback save_detail_note();
@@ -476,8 +484,8 @@ slint::slint! {
                         }
                         if root.protection_verdict != "": DetailBadge {
                             label: root.protection_verdict;
-                            badge_background: root.protection_verdict == "Blocked" ? #d94d5a.transparentize(0.78) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download.transparentize(0.8) : (root.protection_verdict == "Ask" ? ItSpaceTheme.accent.transparentize(0.78) : ItSpaceTheme.foreground.transparentize(0.9)));
-                            badge_color: root.protection_verdict == "Blocked" ? (Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download : (root.protection_verdict == "Ask" ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.26)));
+                            badge_background: root.protection_verdict == "Blocked" ? #d94d5a.transparentize(0.78) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download.transparentize(0.8) : (root.protection_verdict == "Ask" ? ItSpaceTheme.accent.transparentize(0.78) : (root.protection_verdict == "Listed" ? ItSpaceTheme.warning.transparentize(0.78) : ItSpaceTheme.foreground.transparentize(0.9))));
+                            badge_color: root.protection_verdict == "Blocked" ? (Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download : (root.protection_verdict == "Ask" ? ItSpaceTheme.info : (root.protection_verdict == "Listed" ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.26))));
                         }
                         Rectangle { horizontal-stretch: 1; }
                     }
@@ -550,7 +558,7 @@ slint::slint! {
                     action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
                     clicked => { root.detail_block(); }
                 }
-                DetailActionButton {
+                if root.show_domain_action: DetailActionButton {
                     label: "Block domain";
                     action_background: #d94d5a.transparentize(0.86);
                     action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
@@ -658,6 +666,85 @@ slint::slint! {
                 }
             }
 
+        }
+
+        if root.rule_choice_open: Rectangle {
+            x: 12px;
+            y: 142px;
+            width: parent.width - 24px;
+            height: 272px;
+            border-radius: 10px;
+            background: Palette.color-scheme == ColorScheme.dark ? #002535f2 : #e8ebedf8;
+            border-width: 1px;
+            border-color: ItSpaceTheme.accent.transparentize(0.35);
+            VerticalLayout {
+                padding: 12px;
+                spacing: 7px;
+                Text {
+                    text: root.rule_choice_action + " connection";
+                    color: ItSpaceTheme.foreground;
+                    font-size: 15px;
+                    font-weight: 800;
+                    height: 21px;
+                }
+                Text {
+                    text: "Destination scope";
+                    color: ItSpaceTheme.foreground.transparentize(0.3);
+                    font-size: 11px;
+                    height: 15px;
+                }
+                ComboBox {
+                    height: 30px;
+                    model: ["This host/IP", "Any destination"];
+                    current-index <=> root.rule_destination_scope_index;
+                }
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text { text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
+                        ComboBox {
+                            height: 28px;
+                            model: ["This port", "Any port"];
+                            current-index <=> root.rule_port_scope_index;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Text { text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
+                        ComboBox {
+                            height: 28px;
+                            model: ["Permanent", "5 minutes", "1 hour", "Until reboot"];
+                            current-index <=> root.rule_duration_index;
+                        }
+                    }
+                }
+                Text {
+                    text: "Whole-domain and application scopes require the unfinished DNS-correlated and process-aware firewall backend. This rule uses the observed numeric destination.";
+                    color: ItSpaceTheme.warning-text;
+                    font-size: 10.5px;
+                    wrap: word-wrap;
+                    height: 44px;
+                }
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 8px;
+                    Rectangle { horizontal-stretch: 1; }
+                    DetailActionButton {
+                        label: "Cancel";
+                        clicked => { root.detail_rule_choice_cancel(); }
+                    }
+                    DetailActionButton {
+                        label: root.rule_choice_action;
+                        action_background: root.rule_choice_action == "Allow" ? ItSpaceTheme.download.transparentize(0.76) : #d94d5a.transparentize(0.76);
+                        action_color: root.rule_choice_action == "Allow" ? ItSpaceTheme.download : (Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635);
+                        clicked => { root.detail_rule_choice_confirm(); }
+                    }
+                }
+            }
         }
 
         // Keep the close control outside the flowing header layout. Very long
@@ -953,6 +1040,12 @@ slint::slint! {
         in-out property <string> details_context_kind: "";
         in-out property <bool> details_protection_visible: false;
         in-out property <string> details_protection_verdict: "";
+        in-out property <bool> details_rule_choice_open: false;
+        in-out property <string> details_rule_choice_action: "Allow";
+        in-out property <int> details_rule_destination_scope_index: 0;
+        in-out property <int> details_rule_port_scope_index: 0;
+        in-out property <int> details_rule_duration_index: 0;
+        in-out property <bool> details_show_domain_action: false;
         in-out property <[ConnRow]> conn_rows: [];
         in-out property <[AppRow]> app_rows: [];
         in-out property <[FavoriteRow]> favorite_rows: [];
@@ -1168,6 +1261,8 @@ slint::slint! {
         callback detail_block_domain();
         callback detail_create_rule();
         callback detail_show_rules();
+        callback detail_rule_choice_confirm();
+        callback detail_rule_choice_cancel();
         callback copy_detail_text(string);
         callback open_detail_link(string);
         callback save_detail_note();
@@ -4162,12 +4257,20 @@ slint::slint! {
             custom_description <=> root.details_custom_description;
             protection_visible: root.details_protection_visible;
             protection_verdict: root.details_protection_verdict;
+            rule_choice_open <=> root.details_rule_choice_open;
+            rule_choice_action <=> root.details_rule_choice_action;
+            rule_destination_scope_index <=> root.details_rule_destination_scope_index;
+            rule_port_scope_index <=> root.details_rule_port_scope_index;
+            rule_duration_index <=> root.details_rule_duration_index;
+            show_domain_action: root.details_show_domain_action;
             close_details => { root.close_details(); }
             detail_allow => { root.detail_allow(); }
             detail_block => { root.detail_block(); }
             detail_block_domain => { root.detail_block_domain(); }
             detail_create_rule => { root.detail_create_rule(); }
             detail_show_rules => { root.detail_show_rules(); }
+            detail_rule_choice_confirm => { root.detail_rule_choice_confirm(); }
+            detail_rule_choice_cancel => { root.detail_rule_choice_cancel(); }
             copy_detail_row(text) => { root.copy_detail_text(text); }
             open_detail_link(url) => { root.open_detail_link(url); }
             save_detail_note => { root.save_detail_note(); }
