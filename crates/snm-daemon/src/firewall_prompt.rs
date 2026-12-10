@@ -769,6 +769,104 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
     });
 }
 
+pub const BLOCK_LOG_QUEUE_NUM: u16 = 101;
+
+pub struct FirewallBlockLogEngine {
+    events: Arc<Mutex<Vec<FirewallBlockedConnection>>>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl FirewallBlockLogEngine {
+    pub fn start() -> Result<Self, String> {
+        let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
+        queue
+            .bind(BLOCK_LOG_QUEUE_NUM)
+            .map_err(|e| format!("cannot bind NFQUEUE {BLOCK_LOG_QUEUE_NUM}: {e}"))?;
+        let _ = queue.set_queue_max_len(BLOCK_LOG_QUEUE_NUM, 256);
+        queue.set_nonblocking(true);
+        let queue = Arc::new(Mutex::new(queue));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let queue = Arc::clone(&queue);
+            let events = Arc::clone(&events);
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("snm-firewall-block-log".into())
+                .spawn(move || {
+                    let mut logged = HashMap::<String, Instant>::new();
+                    let mut next_id = 1_u64;
+                    while !stop.load(Ordering::SeqCst) {
+                        let received = match queue.lock() {
+                            Ok(mut queue) => queue.recv(),
+                            Err(_) => break,
+                        };
+                        match received {
+                            Ok(message) => {
+                                if let Some(flow) = parse_flow(message.get_payload()) {
+                                    let key = flow.text();
+                                    logged.retain(|_, at| at.elapsed() < Duration::from_secs(600));
+                                    if logged.get(&key).is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+                                        logged.insert(key, Instant::now());
+                                        let identity = process_identity(&flow);
+                                        let event = FirewallBlockedConnection {
+                                            id: format!("kernel-blocked-{}-{next_id}", crate::state::now_unix_ms()),
+                                            time_unix_ms: crate::state::now_unix_ms(),
+                                            process_name: identity.name,
+                                            pid: identity.pid,
+                                            process_path: identity.path,
+                                            destination: flow.destination.to_string(),
+                                            destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
+                                            protocol: flow.protocol_name(),
+                                            reason: "Blocked by a kernel-enforced outbound firewall rule or silent-deny mode".into(),
+                                            decision_source: "kernel nftables block observed through the bounded logging queue; exact rule attribution requires counter correlation".into(),
+                                            count: 1,
+                                        };
+                                        next_id += 1;
+                                        if let Ok(mut events) = events.lock() {
+                                            while events.len() >= 200 { events.remove(0); }
+                                            events.push(event);
+                                        }
+                                    }
+                                }
+                                verdict_message(&queue, message, Verdict::Drop);
+                            }
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                        }
+                    }
+                })
+                .map_err(|e| format!("cannot start firewall block log worker: {e}"))?
+        };
+        Ok(Self {
+            events,
+            stop,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn drain_blocked_events(&self) -> Vec<FirewallBlockedConnection> {
+        self.events
+            .lock()
+            .map(|mut events| std::mem::take(&mut *events))
+            .unwrap_or_default()
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for FirewallBlockLogEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

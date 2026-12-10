@@ -710,6 +710,63 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
+fn blocked_rule_explanation(
+    status: &snm_core::FirewallDaemonStatus,
+    event: &snm_core::FirewallBlockedConnection,
+) -> String {
+    let ip = event.destination.parse::<std::net::IpAddr>().ok();
+    let mut rules = status
+        .rules
+        .iter()
+        .filter(|rule| {
+            rule.enabled
+                && matches!(
+                    rule.action,
+                    snm_core::RuleAction::Block | snm_core::RuleAction::Reject
+                )
+                && matches!(
+                    rule.direction,
+                    snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
+                )
+        })
+        .collect::<Vec<_>>();
+    rules.sort_by_key(|rule| usize::from(rule.priority != snm_core::RulePriority::High));
+    if let Some(rule) = rules.into_iter().find(|rule| {
+        let host_matches = match (rule.remote_host.as_deref(), ip) {
+            (None, _) => true,
+            (Some(host), _) if host.eq_ignore_ascii_case("any") => true,
+            (Some(host), Some(ip)) => {
+                host == event.destination
+                    || host
+                        .parse::<ipnet::IpNet>()
+                        .is_ok_and(|network| network.contains(&ip))
+            }
+            (Some(host), None) => host == event.destination,
+        };
+        let port_matches = rule.remote_ports.is_empty()
+            || event.destination_port.is_some_and(|port| {
+                rule.remote_ports
+                    .iter()
+                    .any(|range| port >= range.start && port <= range.end)
+            })
+            || rule.remote_port == event.destination_port;
+        let protocol_matches = rule.protocol.as_deref().is_none_or(|protocol| {
+            protocol == "any" || protocol.eq_ignore_ascii_case(&event.protocol)
+        });
+        host_matches && port_matches && protocol_matches
+    }) {
+        return format!(
+            "Most likely decided by {:?} rule {:?} in group {:?}",
+            rule.action, rule.id, rule.group
+        );
+    }
+    if status.mode == "silent_deny" {
+        "No enabled allow rule matched; silent-deny outbound mode blocked the new connection".into()
+    } else {
+        event.decision_source.clone()
+    }
+}
+
 fn short_unix_time(unix_ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(unix_ms as i64)
         .map(|time| time.format("%H:%M:%S").to_string())
@@ -778,6 +835,7 @@ pub fn apply_status(
                 .process_path
                 .as_deref()
                 .unwrap_or("unknown executable path");
+            let rule_explanation = blocked_rule_explanation(status, event);
             FirewallBlockedRow {
                 id: event.id.clone().into(),
                 time: short_unix_time(event.time_unix_ms).into(),
@@ -793,7 +851,7 @@ pub fn apply_status(
                 why: format!(
                     "{}. Decided by {}. Process: {} (pid {}), path {}. Destination facts are packet addresses; reverse-DNS or catalog names are display context only.",
                     event.reason,
-                    event.decision_source,
+                    rule_explanation,
                     event.process_name,
                     event.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "unknown".into()),
                     process_path

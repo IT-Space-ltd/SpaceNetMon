@@ -502,7 +502,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 8px;
                     Text { text: "Blocked connections"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Recent user-space decisions from Ask mode are retained for 100 flows. Kernel-only nftables drops do not yet expose per-flow process details; those counters remain visible in the generated ruleset only.";
+                        text: "Recent Ask-mode decisions and kernel-enforced outbound blocks are retained for 100 flows. Kernel block rows identify the process best-effort, but exact rule attribution still requires counter correlation.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;

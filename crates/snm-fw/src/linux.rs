@@ -163,6 +163,7 @@ fn rule_line(
     }
     let verdict = match rule.action {
         RuleAction::Allow => "accept",
+        RuleAction::Block if outbound => "queue num 101",
         RuleAction::Block => "drop",
         RuleAction::Reject => "reject",
         RuleAction::Prompt => {
@@ -485,7 +486,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
     match mode {
         FirewallMode::SilentAllow => {}
         FirewallMode::SilentDeny => {
-            out.push_str("    ct state new counter drop\n");
+            out.push_str("    ct state new counter queue num 101\n");
         }
         FirewallMode::Ask => {
             out.push_str(if prompt_fail_open {
@@ -588,9 +589,9 @@ mod tests {
             ..Default::default()
         };
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
-        assert!(
-            script.contains("ip daddr 192.0.2.0/24 meta l4proto tcp tcp dport 443 counter drop")
-        );
+        assert!(script.contains(
+            "ip daddr 192.0.2.0/24 meta l4proto tcp tcp dport 443 counter queue num 101"
+        ));
     }
 
     #[test]
@@ -702,7 +703,7 @@ mod tests {
         assert!(script.contains("ip daddr 192.168.1.1 udp dport 53 counter accept"));
         assert!(
             script.find("tcp dport 853").unwrap()
-                < script.find("ct state new counter drop").unwrap()
+                < script.find("ct state new counter queue num 101").unwrap()
         );
     }
 
@@ -777,7 +778,7 @@ mod tests {
             FirewallMode::SilentDeny,
         )
         .unwrap();
-        assert!(deny.contains("ct state new counter drop"));
+        assert!(deny.contains("ct state new counter queue num 101"));
 
         let prompt = FirewallRule {
             id: "prompt".into(),

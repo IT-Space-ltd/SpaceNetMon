@@ -362,6 +362,8 @@ pub struct FirewallManager {
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     prompt_engine: Option<crate::firewall_prompt::FirewallPromptEngine>,
+    #[cfg(target_os = "linux")]
+    block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
 }
 
 impl FirewallManager {
@@ -396,6 +398,8 @@ impl FirewallManager {
             executor,
             #[cfg(target_os = "linux")]
             prompt_engine: None,
+            #[cfg(target_os = "linux")]
+            block_log_engine: None,
         };
         if manager.config.enabled
             && let Err(e) = manager.apply_current()
@@ -486,6 +490,17 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn wants_block_log_engine(&self) -> bool {
+        self.config.enabled
+            && (matches!(self.config.mode, FirewallMode::SilentDeny)
+                || self.config.rules.iter().any(|rule| {
+                    rule.enabled
+                        && matches!(rule.action, RuleAction::Block)
+                        && !matches!(rule.direction, RuleDirection::Inbound)
+                }))
+    }
+
+    #[cfg(target_os = "linux")]
     fn sync_prompt_engine(&mut self) -> Result<(), String> {
         if self.wants_prompt_engine() {
             if self.prompt_engine.is_none() {
@@ -498,6 +513,14 @@ impl FirewallManager {
                 engine.set_timeout_seconds(self.config.prompt_timeout_seconds);
             }
         } else if let Some(mut engine) = self.prompt_engine.take() {
+            engine.shutdown();
+        }
+        if self.wants_block_log_engine() {
+            if self.block_log_engine.is_none() {
+                self.block_log_engine =
+                    Some(crate::firewall_prompt::FirewallBlockLogEngine::start()?);
+            }
+        } else if let Some(mut engine) = self.block_log_engine.take() {
             engine.shutdown();
         }
         Ok(())
@@ -836,11 +859,17 @@ impl FirewallManager {
 
     fn collect_blocked_events(&self) {
         #[cfg(target_os = "linux")]
-        let events = self
+        let mut events = self
             .prompt_engine
             .as_ref()
             .map(crate::firewall_prompt::FirewallPromptEngine::drain_blocked_events)
             .unwrap_or_default();
+        events.extend(
+            self.block_log_engine
+                .as_ref()
+                .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
+                .unwrap_or_default(),
+        );
         #[cfg(not(target_os = "linux"))]
         let events = Vec::new();
         if events.is_empty() {
