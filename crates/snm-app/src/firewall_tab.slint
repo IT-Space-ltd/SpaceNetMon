@@ -159,7 +159,14 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> custom_cidr: "";
     in-out property <string> custom_interface: "";
     in-out property <bool> custom_anyone_confirmed: false;
+    in-out property <int> encrypted_dns_index: 0;
+    in-out property <string> encrypted_custom_text: "";
+    in-out property <string> encrypted_exceptions_text: "";
+    in-out property <string> encrypted_timeout_text: "1800";
+    in-out property <bool> encrypted_fallback: false;
+    in-out property <string> encrypted_status_text: "Encrypted DNS off";
     in-out property <int> section: 0;
+    in-out property <bool> disable_all_confirm: false;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
     callback mode_selected(int);
@@ -167,10 +174,16 @@ export component FirewallTab inherits Rectangle {
     callback prompt_timeout_selected(int);
     callback service_toggled(string, bool);
     callback confirm_apply();
+    callback revert_apply();
     callback add_custom_service();
     callback remove_service(string);
     callback listen_allow(string);
     callback copy_ruleset();
+    callback encrypted_dns_selected(int);
+    callback encrypted_apply_custom();
+    callback encrypted_fallback_toggled(bool);
+    callback encrypted_test();
+    callback encrypted_captive_portal();
     callback save_rule();
     callback catalog_service_selected(int);
     callback browse_rule_program();
@@ -189,6 +202,7 @@ export component FirewallTab inherits Rectangle {
     callback cancel_group_import();
     callback allow_blocked(string);
     callback refresh();
+    callback disable_all();
 
     background: transparent;
     HorizontalLayout {
@@ -206,7 +220,8 @@ export component FirewallTab inherits Rectangle {
                 FirewallNavButton { label: "Rules"; selected: root.section == 1; clicked => { root.section = 1; } }
                 FirewallNavButton { label: "Inbound"; selected: root.section == 2; clicked => { root.section = 2; } }
                 FirewallNavButton { label: "Blocked"; selected: root.section == 3; clicked => { root.section = 3; } }
-                FirewallNavButton { label: "System ruleset"; selected: root.section == 4; clicked => { root.section = 4; } }
+                FirewallNavButton { label: "Encrypted DNS"; selected: root.section == 4; clicked => { root.section = 4; } }
+                FirewallNavButton { label: "System ruleset"; selected: root.section == 5; clicked => { root.section = 5; } }
                 Rectangle { vertical-stretch: 1; }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
             }
@@ -239,6 +254,7 @@ export component FirewallTab inherits Rectangle {
                                 Text { horizontal-stretch: 1; text: root.status_text + " · Backend: " + root.backend_text; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.24); font-size: 12px; vertical-alignment: center; wrap: word-wrap; }
                                 CheckBox { width: 104px; text: root.enabled ? "Enabled" : "Disabled"; checked: root.enabled; toggled => { root.enabled_toggled(self.checked); } }
                                 FirewallActionButton { width: 76px; text: "Refresh"; clicked => { root.refresh(); } }
+                                FirewallActionButton { width: 150px; text: root.disable_all_confirm ? "Confirm disable all" : "Disable all enforcement"; clicked => { root.disable_all(); } }
                             }
                             HorizontalLayout {
                                 height: 32px;
@@ -255,7 +271,8 @@ export component FirewallTab inherits Rectangle {
                                 ComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
                                 CheckBox { width: 202px; text: "Remote-access risk accepted"; checked <=> root.risk_acknowledged; }
                                 CheckBox { width: 178px; text: "Daemon-down: fail open"; checked: root.prompt_fail_open; toggled => { root.prompt_fail_open_toggled(self.checked); } }
-                                if root.pending_confirmation: FirewallActionButton { text: "Confirm apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
+                                if root.pending_confirmation: FirewallActionButton { text: "Apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
+                                if root.pending_confirmation: FirewallActionButton { width: 66px; text: "Revert"; clicked => { root.revert_apply(); } }
                             }
                         }
                     }
@@ -579,7 +596,64 @@ export component FirewallTab inherits Rectangle {
                 }
             }
 
-            if root.section == 4: VerticalLayout {
+            if root.section == 4: ScrollView {
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 10px;
+                    alignment: start;
+                    Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                    Rectangle {
+                        height: 92px;
+                        border-radius: 7px;
+                        background: ItSpaceTheme.surface;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            Text { text: root.encrypted_status_text; color: ItSpaceTheme.info; font-size: 12px; font-weight: 700; overflow: elide; }
+                            Text { text: "The chosen upstream resolver can see DNS lookups. Certificate verification is required; plaintext fallback happens only when explicitly enabled below."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                ComboBox { width: 178px; model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom"]; current-index <=> root.encrypted_dns_index; selected(_) => { root.encrypted_dns_selected(self.current-index); } }
+                                CheckBox { width: 112px; text: "Plain fallback"; checked <=> root.encrypted_fallback; toggled => { root.encrypted_fallback_toggled(self.checked); } }
+                                FirewallActionButton { width: 52px; text: "Test"; clicked => { root.encrypted_test(); } }
+                                FirewallActionButton { width: 132px; text: "Network DNS 5 min"; clicked => { root.encrypted_captive_portal(); } }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 126px;
+                        border-radius: 7px;
+                        background: ItSpaceTheme.surface;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 72px; text: "Custom"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; text <=> root.encrypted_custom_text; placeholder-text: "name | TLS host | IP:port | /dns-query; backup | …"; }
+                                FirewallActionButton { width: 102px; text: "Apply custom"; clicked => { root.encrypted_apply_custom(); } }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 72px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; text <=> root.encrypted_exceptions_text; placeholder-text: ".local, .lan, corp.example"; }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 72px; text: "Failover"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { width: 92px; text <=> root.encrypted_timeout_text; placeholder-text: "1800"; input-type: number; }
+                                Text { text: "milliseconds before using the secondary resolver"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            Text { text: "Exceptions use discovered network DNS without counting as encrypted-DNS fallback. DNS-over-QUIC is not implemented yet."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; overflow: elide; }
+                        }
+                    }
+                }
+            }
+            if root.section == 5: VerticalLayout {
                 width: parent.width;
                 height: parent.height;
                 padding: 14px;

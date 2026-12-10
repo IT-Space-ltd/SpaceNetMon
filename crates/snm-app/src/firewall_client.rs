@@ -84,6 +84,18 @@ pub fn confirm_apply() -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::ConfirmFirewallApply)?)
 }
 
+pub fn rollback_apply() -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::RollbackFirewallApply)?)
+}
+
+pub fn disable_all() -> Result<snm_core::DisableReport, String> {
+    match request(IpcCommand::DisableAll)? {
+        IpcResult::DisableReport(report) => Ok(*report),
+        IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
+}
+
 pub fn prompts() -> Result<Vec<FirewallPrompt>, String> {
     match request(IpcCommand::FirewallPrompts)? {
         IpcResult::FirewallPrompts { prompts } => Ok(prompts),

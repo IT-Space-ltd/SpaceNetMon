@@ -1012,6 +1012,37 @@ impl FirewallManager {
         Ok(())
     }
 
+    pub fn rollback_apply(&mut self, actor: Actor) -> Result<(), String> {
+        let Some(pending) = self.pending.take() else {
+            return Err("no firewall safe-apply change is pending".into());
+        };
+        self.rollback_count = self.rollback_count.saturating_add(1);
+        self.config = pending.previous;
+        if self.config.enabled {
+            self.apply_current()
+                .map_err(|e| format!("firewall rollback apply failed: {e}"))?;
+        } else {
+            #[cfg(target_os = "linux")]
+            if let Some(mut engine) = self.prompt_engine.take() {
+                engine.shutdown();
+            }
+            self.active = false;
+            self.executor
+                .clear()
+                .map_err(|e| format!("firewall rollback cleanup failed: {e}"))?;
+        }
+        self.persist()
+            .map_err(|e| format!("firewall rollback persistence failed: {e}"))?;
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "rollback_firewall_apply",
+            "manual",
+        )
+        .map_err(|e| format!("could not audit firewall rollback: {e}"))?;
+        Ok(())
+    }
+
     fn collect_blocked_events(&self) {
         #[cfg(target_os = "linux")]
         let mut events = self
@@ -1417,11 +1448,22 @@ mod tests {
 
         manager.set_enabled(true, actor.clone()).unwrap();
         assert!(manager.status().pending_confirmation);
-        manager.confirm_apply(actor).unwrap();
+        manager.confirm_apply(actor.clone()).unwrap();
         assert!(!manager.status().pending_confirmation);
         assert!(manager.status().enabled);
         assert!(manager.status().active);
         assert_eq!(manager.status().rollback_count, 1);
+
+        manager
+            .set_input_policy(FirewallInputPolicy::Reject, actor.clone())
+            .unwrap();
+        assert!(manager.status().pending_confirmation);
+        manager.rollback_apply(actor).unwrap();
+        let status = manager.status();
+        assert!(!status.pending_confirmation);
+        assert_eq!(status.input_policy, "drop");
+        assert_eq!(status.rollback_count, 2);
+        assert!(status.enabled);
 
         let _ = std::fs::remove_dir_all(dir);
     }

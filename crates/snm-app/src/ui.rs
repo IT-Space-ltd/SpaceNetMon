@@ -1100,6 +1100,7 @@ slint::slint! {
         in-out property <string> firewall_status_text: "Daemon not connected";
         in-out property <string> firewall_backend_text: "unknown";
         in-out property <int> firewall_section: 0;
+        in-out property <bool> firewall_disable_all_confirm: false;
         in-out property <string> firewall_error_text: "";
         in-out property <bool> firewall_enabled: false;
         in-out property <bool> firewall_active: false;
@@ -1310,6 +1311,7 @@ slint::slint! {
         callback adblock_copy_selected();
         callback adblock_add_selected_rule(bool);
         callback firewall_refresh();
+        callback firewall_disable_all();
         callback firewall_enabled_toggled(bool);
         callback firewall_input_policy_selected(int);
         callback firewall_mode_selected(int);
@@ -1318,6 +1320,7 @@ slint::slint! {
         callback firewall_prompt_timeout_selected(int);
         callback firewall_service_toggled(string, bool);
         callback firewall_confirm_apply();
+        callback firewall_revert_apply();
         callback firewall_add_custom_service();
         callback firewall_remove_service(string);
         callback firewall_listen_allow(string);
@@ -3088,6 +3091,13 @@ slint::slint! {
                         custom_cidr <=> root.firewall_custom_cidr;
                         custom_interface <=> root.firewall_custom_interface;
                         custom_anyone_confirmed <=> root.firewall_custom_anyone_confirmed;
+                        encrypted_dns_index <=> root.adblock_encrypted_dns_index;
+                        encrypted_custom_text <=> root.adblock_encrypted_custom_text;
+                        encrypted_exceptions_text <=> root.adblock_encrypted_exceptions_text;
+                        encrypted_timeout_text <=> root.adblock_encrypted_timeout_text;
+                        encrypted_fallback <=> root.adblock_encrypted_fallback;
+                        encrypted_status_text: root.adblock_encrypted_status_text;
+                        disable_all_confirm <=> root.firewall_disable_all_confirm;
                         enabled_toggled(enabled) => { root.firewall_enabled_toggled(enabled); }
                         input_policy_selected(index) => { root.firewall_input_policy_selected(index); }
                         mode_selected(index) => { root.firewall_mode_selected(index); }
@@ -3095,10 +3105,16 @@ slint::slint! {
                         prompt_timeout_selected(index) => { root.firewall_prompt_timeout_selected(index); }
                         service_toggled(id, enabled) => { root.firewall_service_toggled(id, enabled); }
                         confirm_apply() => { root.firewall_confirm_apply(); }
+                        revert_apply() => { root.firewall_revert_apply(); }
                         add_custom_service() => { root.firewall_add_custom_service(); }
                         remove_service(id) => { root.firewall_remove_service(id); }
                         listen_allow(key) => { root.firewall_listen_allow(key); }
                         copy_ruleset() => { root.firewall_copy_ruleset(); }
+                        encrypted_dns_selected(index) => { root.adblock_encrypted_dns_selected(index); }
+                        encrypted_apply_custom() => { root.adblock_encrypted_apply_custom(); }
+                        encrypted_fallback_toggled(enabled) => { root.adblock_encrypted_fallback_toggled(enabled); }
+                        encrypted_test() => { root.adblock_encrypted_test(); }
+                        encrypted_captive_portal() => { root.adblock_captive_portal(); }
                         save_rule() => { root.firewall_save_rule(); }
                         catalog_service_selected(index) => { root.firewall_catalog_service_selected(index); }
                         browse_rule_program() => { root.firewall_browse_rule_program(); }
@@ -3117,6 +3133,7 @@ slint::slint! {
                         cancel_group_import() => { root.firewall_cancel_group_import(); }
                         allow_blocked(id) => { root.firewall_allow_blocked(id); }
                         refresh() => { root.firewall_refresh(); }
+                        disable_all() => { root.firewall_disable_all(); }
                     }
 
                     if root.current_tab == 8:                     VerticalLayout {

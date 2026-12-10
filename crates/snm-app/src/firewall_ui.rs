@@ -1241,6 +1241,40 @@ pub fn wire(
         }
     });
 
+    app.on_firewall_disable_all({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_firewall_disable_all_confirm() {
+                app.set_firewall_disable_all_confirm(true);
+                app.set_firewall_error_text(
+                    "Click Confirm disable all to turn off firewall enforcement and the local filtering resolver. Policy rules remain stored.".into(),
+                );
+                return;
+            }
+            app.set_firewall_disable_all_confirm(false);
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match firewall_client::disable_all() {
+                    Ok(report) => {
+                        let mut message = format!(
+                            "All enforcement disabled (DNS objects removed: {}, firewall objects removed: {})",
+                            report.dns_removed, report.firewall_removed
+                        );
+                        if !report.warnings.is_empty() {
+                            message.push_str(&format!(" · warnings: {}", report.warnings.join("; ")));
+                        }
+                        message
+                    }
+                    Err(e) => format!("Could not disable all enforcement: {e}"),
+                };
+                let _ = tx.send(FirewallUiMessage::Notice(message));
+                let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            });
+        }
+    });
+
     app.on_firewall_enabled_toggled({
         let tx = firewall_tx.clone();
         move |enabled| {
@@ -1449,6 +1483,27 @@ pub fn wire(
                         )));
                         let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
                     }
+                }
+            });
+        }
+    });
+
+    app.on_firewall_revert_apply({
+        let tx = firewall_tx.clone();
+        move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || match firewall_client::rollback_apply() {
+                Ok(status) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(
+                        "Firewall safe-apply change reverted".into(),
+                    ));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                }
+                Err(e) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Could not revert firewall change: {e}"
+                    )));
+                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
                 }
             });
         }

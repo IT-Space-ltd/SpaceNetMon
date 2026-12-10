@@ -544,6 +544,13 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::RollbackFirewallApply => match state.lock() {
+            Ok(mut guard) => match guard.firewall.rollback_apply(actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetAdblockPaused {
             paused_until_unix_ms,
         } => match state.lock() {

@@ -92,6 +92,7 @@ pub enum IpcCommand {
         services: Vec<InboundService>,
     },
     ConfirmFirewallApply,
+    RollbackFirewallApply,
     FirewallPrompts,
     DecideFirewallPrompt {
         id: String,

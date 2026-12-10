@@ -9490,7 +9490,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Internal sections"),
                 detail_row(
                     "Overview",
-                    "Shows daemon and backend state and contains the enforcement switch, Refresh action, inbound policy, outbound mode, prompt timeout, daemon-down fail-open behavior, remote-access acknowledgement, and the timed Confirm apply button when a rollback is pending.",
+                    "Shows daemon and backend state and contains the enforcement switch, Refresh and confirmed Disable-all actions, inbound policy, outbound mode, prompt timeout, daemon-down fail-open behavior, remote-access acknowledgement, and timed Apply/Revert buttons when a rollback is pending.",
                 ),
                 detail_row(
                     "Rules",
@@ -9499,6 +9499,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Inbound",
                     "Controls intentional service exposure: SSH/HTTP/HTTPS/mDNS/SMB/KDE Connect/ping presets, custom services, explicit anyone-exposure confirmation, and the discovered TCP listeners/UDP endpoints that can be converted into LAN-scoped allow entries.",
+                ),
+                detail_row(
+                    "Encrypted DNS",
+                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists. DNS-over-QUIC is not implemented yet.",
                 ),
                 detail_row(
                     "System ruleset",
