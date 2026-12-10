@@ -152,7 +152,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> custom_cidr: "";
     in-out property <string> custom_interface: "";
     in-out property <bool> custom_anyone_confirmed: false;
-    property <int> section: 0;
+    in-out property <int> section: 0;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
     callback mode_selected(int);

@@ -61,6 +61,7 @@ static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
 static LAST_FIREWALL_PROMPT_COUNT: AtomicUsize = AtomicUsize::new(0);
+static LAST_FIREWALL_PROMPTS: Mutex<Vec<snm_core::FirewallPrompt>> = Mutex::new(Vec::new());
 static PENDING_SUGGESTED_ADBLOCK: LazyLock<Mutex<HashSet<usize>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
@@ -3746,6 +3747,71 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_detail_allow({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let firewall_tx = firewall_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(conn) = selected_detail_connection(&app, &state) {
+                create_firewall_rule_from_connection(&conn, true, firewall_tx.clone());
+                app.set_status_text("Creating firewall allow rule…".into());
+            }
+        }
+    });
+
+    app.on_detail_block({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let firewall_tx = firewall_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(conn) = selected_detail_connection(&app, &state) {
+                create_firewall_rule_from_connection(&conn, false, firewall_tx.clone());
+                app.set_status_text("Creating firewall block rule…".into());
+            }
+        }
+    });
+
+    app.on_detail_block_domain({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let adblock_tx = adblock_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(conn) = selected_detail_connection(&app, &state) {
+                add_connection_domain_to_adblock(&conn, adblock_tx.clone());
+                app.set_status_text("Adding domain to personal blocklist…".into());
+            }
+        }
+    });
+
+    app.on_detail_create_rule({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(conn) = selected_detail_connection(&app, &state) {
+                prepare_firewall_rule_editor_for_connection(&app, &conn);
+            }
+        }
+    });
+
+    app.on_detail_show_rules({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let filter = selected_detail_connection(&app, &state)
+                .map(|conn| conn.remote_ip)
+                .unwrap_or_default();
+            app.set_current_tab(7);
+            app.set_firewall_section(1);
+            app.set_firewall_rule_filter(filter.into());
+            app.set_details_visible(false);
+        }
+    });
+
     app.on_open_detail_link({
         let weak = app.as_weak();
         move |url| {
@@ -4938,6 +5004,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::Prompts(prompts) => {
                         LAST_FIREWALL_PROMPT_COUNT.store(prompts.len(), Ordering::Relaxed);
+                        if let Ok(mut cached) = LAST_FIREWALL_PROMPTS.lock() {
+                            *cached = prompts.clone();
+                        }
                         for prompt in &prompts {
                             if prompt.detail.contains("Program changed")
                                 && notified_program_changed.insert(prompt.id.clone())
@@ -7079,6 +7148,98 @@ fn connection_firewall_rule_matches(rule: &snm_core::FirewallRule, conn: &Connec
         return false;
     }
     rule.program.is_none() && rule.program_sha256.is_none() && rule.user.is_none()
+}
+
+fn selected_detail_connection(
+    app: &AppWindow,
+    state: &Rc<RefCell<AppState>>,
+) -> Option<Connection> {
+    if app.get_details_context_kind().as_str() != "connection" {
+        return None;
+    }
+    let state = state.borrow();
+    let key = state.selected_conn_key.as_ref()?;
+    state.rows.get(key).cloned()
+}
+
+fn add_connection_domain_to_adblock(
+    conn: &Connection,
+    tx: crossbeam_channel::Sender<AdblockUiMessage>,
+) {
+    let domain = crate::identify::normalize_domain(&conn.remote_host);
+    if domain.is_empty() || domain == "-" || domain.parse::<std::net::IpAddr>().is_ok() {
+        let _ = tx.send(AdblockUiMessage::Notice(
+            "This connection does not have a DNS name suitable for domain blocking".into(),
+        ));
+        return;
+    }
+    std::thread::spawn(move || {
+        let outcome = (|| -> Result<String, String> {
+            let status = adblock_client::status()?;
+            let mut lines = status
+                .personal_block_content
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>();
+            let normalized_lines = lines
+                .iter()
+                .map(|line| crate::identify::normalize_domain(line))
+                .collect::<Vec<_>>();
+            if !normalized_lines.iter().any(|line| line == &domain) {
+                lines.push(domain.clone());
+            }
+            adblock_client::set_personal_list(false, lines.join("\n"))?;
+            Ok(format!(
+                "Added {domain} and its subdomains to the personal adblock blocklist"
+            ))
+        })();
+        let message = match outcome {
+            Ok(message) => message,
+            Err(e) => format!("Could not block domain: {e}"),
+        };
+        let _ = tx.send(AdblockUiMessage::Notice(message));
+        let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+    });
+}
+
+fn prepare_firewall_rule_editor_for_connection(app: &AppWindow, conn: &Connection) {
+    app.set_current_tab(7);
+    app.set_firewall_section(1);
+    app.set_firewall_rule_edit_id("".into());
+    app.set_firewall_rule_action_index(1);
+    app.set_firewall_rule_direction_index(0);
+    app.set_firewall_rule_protocol_index(match conn.proto.as_str() {
+        "tcp" => 1,
+        "udp" => 2,
+        _ => 0,
+    });
+    // The current Linux nftables backend deliberately rejects hostname rules
+    // because kernel enforcement cannot resolve them safely. Seed the editor
+    // with the observed IP/CIDR-editable numeric destination instead.
+    app.set_firewall_rule_destination(conn.remote_ip.as_str().into());
+    app.set_firewall_rule_ports(if conn.remote_port == 0 {
+        "".into()
+    } else {
+        conn.remote_port.to_string().into()
+    });
+    app.set_firewall_rule_interface("".into());
+    app.set_firewall_rule_interface_index(0);
+    app.set_firewall_rule_group("User rules".into());
+    app.set_firewall_rule_note(
+        format!(
+            "Created from {} connection to {}:{}",
+            conn.app, conn.remote_ip, conn.remote_port
+        )
+        .into(),
+    );
+    app.set_firewall_rule_priority_high(false);
+    app.set_firewall_rule_lifetime_index(0);
+    app.set_details_visible(false);
+    app.set_status_text(
+        "Firewall rule editor prepared; review scope, action and lifetime, then save".into(),
+    );
 }
 
 fn explain_connection_firewall_decision(
@@ -10067,9 +10228,305 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_has_match(false);
     app.set_details_has_overrides(false);
     app.set_details_context_kind("".into());
+    app.set_details_protection_visible(false);
+    app.set_details_protection_verdict("".into());
     app.set_details_kind("".into());
     app.set_details_platform("".into());
     app.set_details_edit_open(false);
+}
+
+fn connection_protection_rows(conn: &Connection) -> Vec<DetailRow> {
+    let mut rows = vec![detail_section("Protection")];
+    let firewall = firewall_ui::last_firewall_status();
+    let adblock = LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone());
+    let normalized_host = crate::identify::normalize_domain(&conn.remote_host);
+    let dns_query = adblock.as_ref().and_then(|status| {
+        if normalized_host.is_empty() || normalized_host == "-" {
+            None
+        } else {
+            status
+                .recent_queries
+                .iter()
+                .rev()
+                .find(|query| crate::identify::normalize_domain(&query.name) == normalized_host)
+        }
+    });
+    let dns_blocked = dns_query.is_some_and(|query| query.result == "blocked");
+
+    let mut verdict = "Not enforced".to_string();
+    let mut decided_by = "No enforcement decision is available".to_string();
+    let mut rule_count = 0_usize;
+    let mut blocked_attempts = 0_u64;
+    let mut last_blocked_unix_ms = 0_u64;
+
+    if let Some(status) = firewall.as_ref() {
+        blocked_attempts = status
+            .blocked
+            .iter()
+            .filter(|event| {
+                event.destination == conn.remote_ip
+                    && (conn.remote_port == 0 || event.destination_port == Some(conn.remote_port))
+            })
+            .map(|event| {
+                last_blocked_unix_ms = last_blocked_unix_ms.max(event.time_unix_ms);
+                u64::from(event.count)
+            })
+            .sum();
+        if !status.enabled {
+            verdict = "Not enforced".into();
+            decided_by = "Firewall enforcement is off".into();
+        } else {
+            let enabled_groups = status
+                .rule_groups
+                .iter()
+                .filter(|group| group.enabled)
+                .map(|group| group.name.clone())
+                .collect::<HashSet<_>>();
+            let mut rules = status
+                .rules
+                .iter()
+                .filter(|rule| enabled_groups.contains(&rule.group))
+                .filter(|rule| connection_firewall_rule_matches(rule, conn))
+                .collect::<Vec<_>>();
+            rule_count = rules.len();
+            rules.sort_by_key(|rule| {
+                (
+                    usize::from(rule.priority != snm_core::RulePriority::High),
+                    usize::from(matches!(rule.action, snm_core::RuleAction::Prompt)),
+                )
+            });
+            if let Some(rule) = rules.first() {
+                verdict = match rule.action {
+                    snm_core::RuleAction::Allow => "Allowed",
+                    snm_core::RuleAction::Block | snm_core::RuleAction::Reject => "Blocked",
+                    snm_core::RuleAction::Prompt => "Ask",
+                }
+                .into();
+                decided_by = format!(
+                    "{:?} rule {:?} in group {:?}",
+                    rule.action, rule.id, rule.group
+                );
+            } else {
+                match status.mode.as_str() {
+                    "silent_deny" => {
+                        verdict = "Blocked".into();
+                        decided_by = "No rule matches; silent-deny outbound mode applies".into();
+                    }
+                    "ask" => {
+                        verdict = "Ask".into();
+                        decided_by = "No rule matches; Ask mode applies".into();
+                    }
+                    _ => {
+                        verdict = "Allowed".into();
+                        decided_by = "No rule matches; silent-allow outbound mode applies".into();
+                    }
+                }
+            }
+        }
+    }
+
+    if dns_blocked {
+        verdict = "Blocked".into();
+        if let Some(query) = dns_query {
+            decided_by = format!(
+                "Adblock DNS block{}",
+                query
+                    .list_id
+                    .map(|id| format!(" from list {id}"))
+                    .unwrap_or_default()
+            );
+        } else {
+            decided_by = "Adblock DNS block".into();
+        }
+    }
+
+    rows.push(detail_row("Verdict", &verdict));
+    rows.push(detail_row("Path", "Local"));
+    rows.push(detail_row(
+        "TLS",
+        "Not inspected; TLS inspection is a separate unfinished opt-in feature",
+    ));
+    rows.push(detail_row("Decided by", &decided_by));
+    if let Some(query) = dns_query {
+        let listed = match (&query.matched_pattern, query.list_id) {
+            (Some(pattern), Some(list)) => format!("{pattern} in adblock list {list}"),
+            (Some(pattern), None) => format!("{pattern} in adblock data"),
+            (None, Some(list)) => format!("adblock list {list}"),
+            _ => "no adblock list match".into(),
+        };
+        rows.push(detail_row("Listed in", &listed));
+    }
+    rows.push(detail_row(
+        "Rules for this destination",
+        &rule_count.to_string(),
+    ));
+    rows.push(detail_row("Direction", "Outbound"));
+    let blocked_text = if blocked_attempts == 0 {
+        "0".into()
+    } else {
+        format!(
+            "{} · last {}",
+            blocked_attempts,
+            format_unix_time((last_blocked_unix_ms / 1000) as i64)
+        )
+    };
+    rows.push(detail_row("Blocked attempts", &blocked_text));
+    let dns_text = if let Some(query) = dns_query {
+        let upstream = adblock
+            .as_ref()
+            .map(|status| {
+                if status.encrypted_dns.enabled {
+                    format!(
+                        "; encrypted DNS {} via {}",
+                        status.encrypted_dns_status.last_protocol,
+                        if status.encrypted_dns_status.last_server.is_empty() {
+                            "configured upstream"
+                        } else {
+                            status.encrypted_dns_status.last_server.as_str()
+                        }
+                    )
+                } else {
+                    "; plaintext upstream".into()
+                }
+            })
+            .unwrap_or_default();
+        format!("{} by the local resolver{upstream}", query.result)
+    } else {
+        "No recent local resolver log entry for this name".into()
+    };
+    rows.push(detail_row("DNS", &dns_text));
+    if let Ok(prompts) = LAST_FIREWALL_PROMPTS.lock() {
+        if let Some(prompt) = prompts.iter().find(|prompt| {
+            (prompt.destination == conn.remote_ip || prompt.destination == conn.remote_host)
+                && (conn.remote_port == 0 || prompt.destination_port == Some(conn.remote_port))
+                && prompt.protocol == conn.proto
+        }) {
+            let remaining = prompt.expires_unix_ms.saturating_sub(epoch_millis()) / 1000;
+            rows.push(detail_row(
+                "Waiting",
+                &format!("firewall prompt; {remaining}s before fallback"),
+            ));
+        }
+    }
+    rows
+}
+
+fn detail_row_value(rows: &[DetailRow], label: &str) -> String {
+    rows.iter()
+        .find(|row| !row.is_section && row.label.as_str() == label)
+        .map(|row| row.value.to_string().replace('\n', " "))
+        .unwrap_or_default()
+}
+
+fn leading_u64(text: &str) -> u64 {
+    text.split_whitespace()
+        .next()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+fn app_protection_rows(conns: &[Connection]) -> (Vec<DetailRow>, String) {
+    let per_connection = conns
+        .iter()
+        .map(connection_protection_rows)
+        .collect::<Vec<_>>();
+    let mut verdict_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut decisions = Vec::<String>::new();
+    let mut listed = Vec::<String>::new();
+    let mut rule_count = 0_u64;
+    let mut blocked_attempts = 0_u64;
+    let mut dns_entries = 0_usize;
+    let mut dns_blocked = 0_usize;
+    let mut waiting = 0_usize;
+    for rows in &per_connection {
+        let verdict = detail_row_value(rows, "Verdict");
+        if !verdict.is_empty() {
+            *verdict_counts.entry(verdict).or_insert(0) += 1;
+        }
+        for (label, target) in [("Decided by", &mut decisions), ("Listed in", &mut listed)] {
+            let value = detail_row_value(rows, label);
+            if !value.is_empty() && value != "-" && !target.contains(&value) {
+                target.push(value);
+            }
+        }
+        rule_count += leading_u64(&detail_row_value(rows, "Rules for this destination"));
+        blocked_attempts += leading_u64(&detail_row_value(rows, "Blocked attempts"));
+        let dns = detail_row_value(rows, "DNS");
+        if !dns.starts_with("No recent") && !dns.is_empty() {
+            dns_entries += 1;
+            dns_blocked += usize::from(dns.starts_with("blocked"));
+        }
+        waiting += usize::from(!detail_row_value(rows, "Waiting").is_empty());
+    }
+    let badge = if verdict_counts.contains_key("Blocked") {
+        "Blocked"
+    } else if verdict_counts.contains_key("Ask") {
+        "Ask"
+    } else if verdict_counts.contains_key("Allowed") {
+        "Allowed"
+    } else {
+        "Not enforced"
+    }
+    .to_string();
+    let verdict_text = if verdict_counts.is_empty() {
+        badge.clone()
+    } else {
+        verdict_counts
+            .iter()
+            .map(|(verdict, count)| format!("{verdict} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut rows = vec![
+        detail_section("Protection"),
+        detail_row("Verdict", &verdict_text),
+        detail_row("Path", "Local"),
+        detail_row(
+            "TLS",
+            "Not inspected; TLS inspection is a separate unfinished opt-in feature",
+        ),
+        detail_row(
+            "Decided by",
+            &if decisions.is_empty() {
+                "No enforcement decision is available".into()
+            } else {
+                decisions.into_iter().take(4).collect::<Vec<_>>().join("\n")
+            },
+        ),
+    ];
+    if !listed.is_empty() {
+        rows.push(detail_row(
+            "Listed in",
+            &listed.into_iter().take(4).collect::<Vec<_>>().join("\n"),
+        ));
+    }
+    rows.push(detail_row(
+        "Rules for observed destinations",
+        &rule_count.to_string(),
+    ));
+    rows.push(detail_row("Direction", "Outbound"));
+    rows.push(detail_row(
+        "Blocked attempts",
+        &blocked_attempts.to_string(),
+    ));
+    rows.push(detail_row(
+        "DNS",
+        &if dns_entries == 0 {
+            "No recent local resolver log entries for observed names".into()
+        } else {
+            format!("{dns_entries} recent resolver entries; {dns_blocked} blocked")
+        },
+    ));
+    if waiting > 0 {
+        rows.push(detail_row(
+            "Waiting",
+            &format!("{waiting} firewall prompt(s) waiting for review"),
+        ));
+    }
+    (rows, badge)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -10140,6 +10597,22 @@ fn show_connection_details(
         ),
         detail_row("Capture minutes", &observation.active_minutes.to_string()),
     ]);
+    let protection_rows = connection_protection_rows(conn);
+    let protection_verdict = protection_rows
+        .iter()
+        .find(|row| !row.is_section && row.label.as_str() == "Verdict")
+        .map(|row| row.value.to_string())
+        .unwrap_or_default();
+    app.set_details_protection_visible(true);
+    app.set_details_protection_verdict(protection_verdict.into());
+    if let Some(position) = rows
+        .iter()
+        .position(|row| row.is_section && row.label.as_str() == "Captured network data")
+    {
+        rows.splice(position..position, protection_rows);
+    } else {
+        rows.extend(protection_rows);
+    }
     if !capture_metadata.tls_sni.is_empty()
         || !capture_metadata.http_host.is_empty()
         || !capture_metadata.user_agent.is_empty()
@@ -10329,6 +10802,8 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
         detail_section("Services"),
         detail_row("Names", &services),
     ];
+    let (app_protection_rows, app_protection_verdict) = app_protection_rows(&conns);
+    rows.extend(app_protection_rows);
     rows.push(detail_section("Captured network data"));
     rows.push(detail_row(
         "Measurement",
@@ -10460,6 +10935,7 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
     app.set_details_stat_left_value(conns.len().to_string().into());
     app.set_details_stat_right_label("Destinations".into());
     app.set_details_stat_right_value(destinations_vec.len().to_string().into());
+    app.set_details_protection_verdict(app_protection_verdict.into());
     set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);

@@ -242,6 +242,33 @@ slint::slint! {
         }
     }
 
+    component DetailActionButton inherits Rectangle {
+        in property <string> label;
+        in property <color> action_background: ItSpaceTheme.accent.transparentize(0.78);
+        in property <color> action_color: ItSpaceTheme.foreground;
+        callback clicked();
+        width: max(66px, action_text.preferred-width + 18px);
+        height: 27px;
+        border-radius: 7px;
+        background: action_touch.has-hover ? root.action_color.transparentize(0.72) : root.action_background;
+        border-width: 1px;
+        border-color: root.action_color.transparentize(0.72);
+        action_touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        action_text := Text {
+            text: root.label;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: root.action_color;
+            font-size: 11px;
+            font-weight: 700;
+        }
+    }
+
     component SecurityCard inherits Panel {
         in property <string> title;
         in property <string> value;
@@ -377,7 +404,14 @@ slint::slint! {
         in-out property <string> custom_display_name;
         in-out property <string> custom_summary;
         in-out property <string> custom_description;
+        in property <bool> protection_visible: false;
+        in property <string> protection_verdict: "";
         callback close_details();
+        callback detail_allow();
+        callback detail_block();
+        callback detail_block_domain();
+        callback detail_create_rule();
+        callback detail_show_rules();
         callback copy_detail_row(string);
         callback open_detail_link(string);
         callback save_detail_note();
@@ -440,6 +474,11 @@ slint::slint! {
                             badge_background: ItSpaceTheme.foreground.transparentize(0.9);
                             badge_color: ItSpaceTheme.foreground.transparentize(0.26);
                         }
+                        if root.protection_verdict != "": DetailBadge {
+                            label: root.protection_verdict;
+                            badge_background: root.protection_verdict == "Blocked" ? #d94d5a.transparentize(0.78) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download.transparentize(0.8) : (root.protection_verdict == "Ask" ? ItSpaceTheme.accent.transparentize(0.78) : ItSpaceTheme.foreground.transparentize(0.9)));
+                            badge_color: root.protection_verdict == "Blocked" ? (Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635) : (root.protection_verdict == "Allowed" ? ItSpaceTheme.download : (root.protection_verdict == "Ask" ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.26)));
+                        }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
@@ -494,6 +533,38 @@ slint::slint! {
                         }
                     }
                 }
+            }
+
+            if root.protection_visible: HorizontalLayout {
+                height: 29px;
+                spacing: 6px;
+                DetailActionButton {
+                    label: "Allow";
+                    action_background: ItSpaceTheme.download.transparentize(0.78);
+                    action_color: ItSpaceTheme.download;
+                    clicked => { root.detail_allow(); }
+                }
+                DetailActionButton {
+                    label: "Block";
+                    action_background: #d94d5a.transparentize(0.78);
+                    action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
+                    clicked => { root.detail_block(); }
+                }
+                DetailActionButton {
+                    label: "Block domain";
+                    action_background: #d94d5a.transparentize(0.86);
+                    action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
+                    clicked => { root.detail_block_domain(); }
+                }
+                DetailActionButton {
+                    label: "Create rule";
+                    clicked => { root.detail_create_rule(); }
+                }
+                DetailActionButton {
+                    label: "Show rules";
+                    clicked => { root.detail_show_rules(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
             }
 
             Rectangle {
@@ -880,6 +951,8 @@ slint::slint! {
         in-out property <string> details_custom_summary: "";
         in-out property <string> details_custom_description: "";
         in-out property <string> details_context_kind: "";
+        in-out property <bool> details_protection_visible: false;
+        in-out property <string> details_protection_verdict: "";
         in-out property <[ConnRow]> conn_rows: [];
         in-out property <[AppRow]> app_rows: [];
         in-out property <[FavoriteRow]> favorite_rows: [];
@@ -933,6 +1006,7 @@ slint::slint! {
         in-out property <string> adblock_encrypted_status_text: "Encrypted DNS off";
         in-out property <string> firewall_status_text: "Daemon not connected";
         in-out property <string> firewall_backend_text: "unknown";
+        in-out property <int> firewall_section: 0;
         in-out property <string> firewall_error_text: "";
         in-out property <bool> firewall_enabled: false;
         in-out property <bool> firewall_active: false;
@@ -1089,6 +1163,11 @@ slint::slint! {
         callback download_geoip();
         callback import_geoip_file();
         callback close_details();
+        callback detail_allow();
+        callback detail_block();
+        callback detail_block_domain();
+        callback detail_create_rule();
+        callback detail_show_rules();
         callback copy_detail_text(string);
         callback open_detail_link(string);
         callback save_detail_note();
@@ -2860,6 +2939,7 @@ slint::slint! {
                         horizontal-stretch: 1;
                         status_text: root.firewall_status_text;
                         backend_text: root.firewall_backend_text;
+                        section <=> root.firewall_section;
                         error_text: root.firewall_error_text;
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
@@ -4080,7 +4160,14 @@ slint::slint! {
             custom_display_name <=> root.details_custom_display_name;
             custom_summary <=> root.details_custom_summary;
             custom_description <=> root.details_custom_description;
+            protection_visible: root.details_protection_visible;
+            protection_verdict: root.details_protection_verdict;
             close_details => { root.close_details(); }
+            detail_allow => { root.detail_allow(); }
+            detail_block => { root.detail_block(); }
+            detail_block_domain => { root.detail_block_domain(); }
+            detail_create_rule => { root.detail_create_rule(); }
+            detail_show_rules => { root.detail_show_rules(); }
             copy_detail_row(text) => { root.copy_detail_text(text); }
             open_detail_link(url) => { root.open_detail_link(url); }
             save_detail_note => { root.save_detail_note(); }
