@@ -553,6 +553,10 @@ pub struct FirewallDaemonStatus {
     pub last_error: String,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Read-only host firewall rules outside the project-owned table. This is
+    /// informational only and is never modified by SpaceNetMon.
+    #[serde(default)]
+    pub other_ruleset: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]

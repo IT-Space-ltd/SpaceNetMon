@@ -863,7 +863,7 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
         let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
             return "Could not parse the daemon firewall mode".into();
         };
-        match snm_fw::linux::render_nftables_script_full_with_mode(
+        let mut text = match snm_fw::linux::render_nftables_script_full_with_mode(
             snm_fw::LINUX_NFT_TABLE,
             &enforceable_status_rules(status),
             policy,
@@ -873,7 +873,15 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
         ) {
             Ok(script) => script,
             Err(e) => format!("Could not render the nftables ruleset: {e}"),
+        };
+        text.push_str("\n\n# Other host nftables rules (read-only; SpaceNetMon never modifies them).\n# A drop in any of these tables remains final even when SpaceNetMon allows traffic.\n");
+        if status.other_ruleset.is_empty() {
+            text.push_str("# not read yet\n");
+        } else {
+            text.push_str(&status.other_ruleset);
+            text.push('\n');
         }
+        text
     } else {
         "Firewall enforcement is not implemented on this platform yet.".into()
     }

@@ -857,6 +857,46 @@ fn run_nft(args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn strip_owned_table_from_ruleset(input: &str, table: &str) -> String {
+    let owned_header = format!("table inet {table} {{");
+    let mut output = Vec::new();
+    let mut skip_depth = 0_i32;
+    for line in input.lines() {
+        if skip_depth == 0 && line.trim_start().starts_with(&owned_header) {
+            skip_depth = line.matches('{').count() as i32 - line.matches('}').count() as i32;
+            continue;
+        }
+        if skip_depth > 0 {
+            skip_depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+            continue;
+        }
+        output.push(line);
+    }
+    output.join("\n")
+}
+
+/// Read the active nftables ruleset without modifying it and remove the
+/// project-owned table from the display. The command is fixed (no user input
+/// or shell), and output is capped so an unusually large host ruleset cannot
+/// grow daemon memory without bound.
+pub fn read_unowned_nftables_ruleset() -> Result<String, String> {
+    let output = run_nft(&["list", "ruleset"])?;
+    let mut text = strip_owned_table_from_ruleset(&output, LINUX_NFT_TABLE)
+        .trim()
+        .to_string();
+    const CAP: usize = 96 * 1024;
+    if text.len() > CAP {
+        text.truncate(CAP);
+        text.push_str(
+            "\n# … truncated by SpaceNetMon; inspect the host firewall with nft list ruleset …",
+        );
+    }
+    if text.is_empty() {
+        text = "# no other nftables rules are present".into();
+    }
+    Ok(text)
+}
+
 impl LinuxNftablesFirewall {
     pub fn apply_script(&mut self, script: &str) -> Result<(), String> {
         use std::io::Write;
@@ -914,6 +954,17 @@ mod tests {
         assert!(script.contains("destroy table inet spacenetmon"));
         assert!(script.contains("table inet spacenetmon"));
         assert!(!script.contains("table inet filter"));
+    }
+
+    #[test]
+    fn unowned_ruleset_display_removes_only_the_owned_table() {
+        let input = "table inet filter {\n chain input {\n drop\n }\n}\n\ntable inet spacenetmon {\n chain output {\n accept\n }\n}\n\ntable ip nat {\n chain postrouting {\n masquerade\n }\n}\n";
+        let stripped = strip_owned_table_from_ruleset(input, LINUX_NFT_TABLE);
+        assert!(stripped.contains("table inet filter"));
+        assert!(stripped.contains("table ip nat"));
+        assert!(!stripped.contains("table inet spacenetmon"));
+        assert!(!stripped.contains("chain output"));
+        assert!(stripped.contains("masquerade"));
     }
 
     #[test]

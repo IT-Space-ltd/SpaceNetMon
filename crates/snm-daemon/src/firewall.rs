@@ -5,6 +5,7 @@ use snm_core::{
 };
 use snm_fw::FirewallBackend;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const CONFIG_KEY: &str = "firewall_config_v1";
 const PENDING_KEY: &str = "firewall_pending_apply_v1";
@@ -104,6 +105,196 @@ fn config_with_enforceable_rules(config: &FirewallConfigState) -> FirewallConfig
     effective
 }
 
+fn builtin_allow_rule(
+    id: &str,
+    group: &str,
+    destination: Option<&str>,
+    ports: &[u16],
+    protocol: &str,
+    note: &str,
+    created_unix_ms: u64,
+) -> FirewallRule {
+    FirewallRule {
+        id: id.into(),
+        enabled: true,
+        action: RuleAction::Allow,
+        direction: RuleDirection::Outbound,
+        remote_host: destination.map(str::to_string),
+        remote_ports: ports
+            .iter()
+            .copied()
+            .map(snm_core::PortRange::single)
+            .collect(),
+        protocol: Some(protocol.into()),
+        lifetime: snm_core::RuleLifetime::Permanent,
+        priority: snm_core::RulePriority::Normal,
+        group: group.into(),
+        note: note.into(),
+        created_unix_ms,
+        ..Default::default()
+    }
+}
+
+/// Built-in connectivity rules curated from catalog service entries and
+/// fixed local-network protocol endpoints. They are seeded once; users may
+/// delete individual rules or disable the non-protected groups afterward.
+fn catalog_builtin_rules(created_unix_ms: u64) -> Vec<FirewallRule> {
+    let mut rules = Vec::new();
+    let mut update = |id: &str, domain: &str, catalog_entry: &str| {
+        rules.push(builtin_allow_rule(
+            id,
+            "System updates",
+            Some(domain),
+            &[80, 443],
+            "tcp",
+            &format!("Built-in catalog service destination: {catalog_entry}"),
+            created_unix_ms,
+        ));
+    };
+    #[cfg(target_os = "linux")]
+    {
+        update(
+            "builtin-update-ubuntu-archive",
+            "*.archive.ubuntu.com",
+            "ubuntu-package-updates",
+        );
+        update(
+            "builtin-update-ubuntu-security",
+            "*.security.ubuntu.com",
+            "ubuntu-package-updates",
+        );
+        update(
+            "builtin-update-debian",
+            "*.deb.debian.org",
+            "debian-package-updates",
+        );
+        update(
+            "builtin-update-debian-security",
+            "*.security.debian.org",
+            "debian-package-updates",
+        );
+        update(
+            "builtin-update-fedora-download",
+            "*.download.fedoraproject.org",
+            "fedora-package-updates",
+        );
+        update(
+            "builtin-update-fedora-mirrors",
+            "*.mirrors.fedoraproject.org",
+            "fedora-package-updates",
+        );
+    }
+    #[cfg(target_os = "windows")]
+    {
+        update(
+            "builtin-update-windows",
+            "*.windowsupdate.com",
+            "microsoft-update",
+        );
+        update(
+            "builtin-update-microsoft",
+            "*.update.microsoft.com",
+            "microsoft-update",
+        );
+        update(
+            "builtin-update-windows-delivery",
+            "*.delivery.mp.microsoft.com",
+            "microsoft-update",
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for (index, domain) in [
+            "*.swscan.apple.com",
+            "*.swdownload.apple.com",
+            "*.swcdn.apple.com",
+            "*.updates.cdn-apple.com",
+            "*.mesu.apple.com",
+            "*.gdmf.apple.com",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            update(
+                &format!("builtin-update-apple-{index}"),
+                domain,
+                "apple-update",
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    let time_domains = [("builtin-time-ntp-pool", "*.pool.ntp.org", "system NTP pool")];
+    #[cfg(target_os = "windows")]
+    let time_domains = [("builtin-time-windows", "*.time.windows.com", "windows-time")];
+    #[cfg(target_os = "macos")]
+    let time_domains = [("builtin-time-apple", "*.time.apple.com", "apple-time")];
+    for (id, domain, catalog_entry) in time_domains {
+        rules.push(builtin_allow_rule(
+            id,
+            "Time sync",
+            Some(domain),
+            &[123],
+            "udp",
+            &format!("Built-in catalog service destination: {catalog_entry}"),
+            created_unix_ms,
+        ));
+    }
+
+    for (id, destination, port, name) in [
+        (
+            "builtin-local-mdns-ipv4",
+            "224.0.0.251",
+            5353,
+            "mDNS IPv4 multicast",
+        ),
+        (
+            "builtin-local-mdns-ipv6",
+            "ff02::fb",
+            5353,
+            "mDNS IPv6 multicast",
+        ),
+        (
+            "builtin-local-ssdp-ipv4",
+            "239.255.255.250",
+            1900,
+            "SSDP IPv4 multicast",
+        ),
+        (
+            "builtin-local-ssdp-ipv6",
+            "ff02::c",
+            1900,
+            "SSDP IPv6 multicast",
+        ),
+    ] {
+        rules.push(builtin_allow_rule(
+            id,
+            "Local network",
+            Some(destination),
+            &[port],
+            "udp",
+            name,
+            created_unix_ms,
+        ));
+    }
+    rules
+}
+
+fn migrate_builtin_catalog_rules(config: &mut FirewallConfigState) -> bool {
+    const SEED_VERSION: u32 = 1;
+    if config.builtin_rules_seed_version >= SEED_VERSION {
+        return false;
+    }
+    let now = state::now_unix_ms();
+    for rule in catalog_builtin_rules(now) {
+        if !config.rules.iter().any(|existing| existing.id == rule.id) {
+            config.rules.push(rule);
+        }
+    }
+    config.builtin_rules_seed_version = SEED_VERSION;
+    true
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct FirewallConfigState {
     enabled: bool,
@@ -121,6 +312,8 @@ struct FirewallConfigState {
     groups: Vec<FirewallRuleGroup>,
     #[serde(default = "current_boot_id")]
     boot_id: String,
+    #[serde(default)]
+    builtin_rules_seed_version: u32,
     #[serde(default = "snm_core::inbound_service_presets")]
     services: Vec<InboundService>,
 }
@@ -136,6 +329,7 @@ impl Default for FirewallConfigState {
             rules: Vec::new(),
             groups: default_rule_groups(),
             boot_id: current_boot_id(),
+            builtin_rules_seed_version: 0,
             services: snm_core::inbound_service_presets(),
         }
     }
@@ -373,6 +567,8 @@ pub struct FirewallManager {
     rollback_count: u64,
     dns_answers: snm_core::DnsAnswerSnapshot,
     dns_answer_revision: u64,
+    other_ruleset: String,
+    other_ruleset_scanned_at: Option<Instant>,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -382,6 +578,21 @@ pub struct FirewallManager {
     block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
     #[cfg(target_os = "linux")]
     inbound_block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
+}
+
+fn record_firewall_rule_hit(
+    config: &mut FirewallConfigState,
+    event: &FirewallBlockedConnection,
+) -> bool {
+    let Some(rule_id) = event.rule_id.as_deref() else {
+        return false;
+    };
+    let Some(rule) = config.rules.iter_mut().find(|rule| rule.id == rule_id) else {
+        return false;
+    };
+    rule.hit_count = rule.hit_count.saturating_add(u64::from(event.count.max(1)));
+    rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(event.time_unix_ms);
+    true
 }
 
 impl FirewallManager {
@@ -404,6 +615,7 @@ impl FirewallManager {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         config.groups = normalized_rule_groups(config.groups);
+        let builtin_rules_changed = migrate_builtin_catalog_rules(&mut config);
         let boot_id = current_boot_id();
         if !boot_id.is_empty() && config.boot_id != boot_id {
             config
@@ -424,6 +636,8 @@ impl FirewallManager {
             rollback_count: 0,
             dns_answers: snm_core::DnsAnswerSnapshot::new(),
             dns_answer_revision: 0,
+            other_ruleset: String::new(),
+            other_ruleset_scanned_at: None,
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -434,6 +648,9 @@ impl FirewallManager {
             #[cfg(target_os = "linux")]
             inbound_block_log_engine: None,
         };
+        if builtin_rules_changed && let Err(e) = manager.persist() {
+            eprintln!("spacenetmond: could not persist built-in firewall rules: {e}");
+        }
         if manager.config.enabled
             && let Err(e) = manager.apply_current()
         {
@@ -1042,7 +1259,7 @@ impl FirewallManager {
         Ok(())
     }
 
-    fn collect_blocked_events(&self) {
+    fn collect_blocked_events(&mut self) {
         #[cfg(target_os = "linux")]
         let mut events = self
             .prompt_engine
@@ -1066,6 +1283,13 @@ impl FirewallManager {
         if events.is_empty() {
             return;
         }
+        let mut rule_hits_changed = false;
+        for event in &events {
+            rule_hits_changed |= record_firewall_rule_hit(&mut self.config, event);
+        }
+        if rule_hits_changed && let Err(e) = self.persist() {
+            eprintln!("spacenetmond: could not persist firewall rule hit metadata: {e}");
+        }
         let serialized = {
             let Ok(mut history) = self.blocked_history.lock() else {
                 return;
@@ -1080,7 +1304,29 @@ impl FirewallManager {
         }
     }
 
+    fn refresh_other_ruleset(&mut self) {
+        if self
+            .other_ruleset_scanned_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+        {
+            return;
+        }
+        self.other_ruleset_scanned_at = Some(Instant::now());
+        #[cfg(target_os = "linux")]
+        {
+            self.other_ruleset = match snm_fw::linux::read_unowned_nftables_ruleset() {
+                Ok(text) => text,
+                Err(e) => format!("# other nftables tables could not be read: {e}"),
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.other_ruleset.clear();
+        }
+    }
+
     pub fn tick(&mut self) {
+        self.refresh_other_ruleset();
         self.collect_blocked_events();
         let now = state::now_unix_ms();
         let expired_rules = self
@@ -1360,6 +1606,7 @@ impl FirewallManager {
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
+            other_ruleset: self.other_ruleset.clone(),
             warnings: {
                 let mut warnings = firewall_coexistence_warnings();
                 warnings.extend(firewall_rule_warnings(&self.config.rules));
@@ -1523,10 +1770,76 @@ mod tests {
             rules: vec![broad, narrow],
             groups: default_rule_groups(),
             boot_id: current_boot_id(),
+            builtin_rules_seed_version: 1,
             services: Vec::new(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("duplicate or conflicting"));
+    }
+
+    #[test]
+    fn builtin_catalog_rules_are_seeded_once_and_renderable() {
+        let mut config = FirewallConfigState::default();
+        assert!(migrate_builtin_catalog_rules(&mut config));
+        let count = config.rules.len();
+        assert!(count > 0);
+        assert!(config.rules.iter().any(|rule| {
+            rule.group == "System updates" && rule.note.contains("catalog service")
+        }));
+        assert!(config.rules.iter().any(|rule| rule.group == "Time sync"));
+        assert!(
+            config
+                .rules
+                .iter()
+                .any(|rule| rule.group == "Local network")
+        );
+        assert!(!migrate_builtin_catalog_rules(&mut config));
+        assert_eq!(config.rules.len(), count);
+
+        let removable = config.rules[0].id.clone();
+        config.rules.retain(|rule| rule.id != removable);
+        assert!(!migrate_builtin_catalog_rules(&mut config));
+        assert!(!config.rules.iter().any(|rule| rule.id == removable));
+
+        snm_fw::linux::render_nftables_script_full_with_mode(
+            snm_fw::LINUX_NFT_TABLE,
+            &config.rules,
+            FirewallInputPolicy::AllowAll,
+            &config.services,
+            true,
+            FirewallMode::SilentAllow,
+        )
+        .expect("built-in catalog rules must render");
+    }
+
+    #[test]
+    fn exact_blocked_rule_marks_update_hit_metadata() {
+        let mut config = FirewallConfigState::default();
+        config.rules.push(FirewallRule {
+            id: "block-test".into(),
+            hit_count: 2,
+            last_hit_unix_ms: 10,
+            ..Default::default()
+        });
+        let event = FirewallBlockedConnection {
+            id: "event".into(),
+            time_unix_ms: 99,
+            process_name: "process".into(),
+            pid: None,
+            process_path: None,
+            source: "192.0.2.1".into(),
+            destination: "198.51.100.2".into(),
+            destination_port: Some(443),
+            protocol: "tcp".into(),
+            direction: "outbound".into(),
+            rule_id: Some("block-test".into()),
+            reason: "block rule".into(),
+            decision_source: "kernel".into(),
+            count: 3,
+        };
+        assert!(record_firewall_rule_hit(&mut config, &event));
+        assert_eq!(config.rules[0].hit_count, 5);
+        assert_eq!(config.rules[0].last_hit_unix_ms, 99);
     }
 
     #[test]
@@ -1548,6 +1861,7 @@ mod tests {
             }],
             groups: default_rule_groups(),
             boot_id: current_boot_id(),
+            builtin_rules_seed_version: 1,
             services: Vec::new(),
         };
         assert!(config_with_enforceable_rules(&config).rules.is_empty());
