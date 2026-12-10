@@ -431,7 +431,7 @@ mod platform {
     fn rgba_to_argb_network(mut rgba: Vec<u8>) -> Vec<u8> {
         // StatusNotifierIcon pixmaps are ARGB32 in network byte order. Slint's
         // raster buffer is RGBA, so rotating each pixel right yields A,R,G,B.
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
         rgba
@@ -449,6 +449,20 @@ mod platform {
             );
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub use platform::AppTray;
+
+#[cfg(not(target_os = "linux"))]
+pub use platform::AppTray;
+
+#[cfg(target_os = "linux")]
+pub fn new_tray(
+    command_tx: Sender<TrayCommand>,
+    preference: TrayBackendPreference,
+) -> Result<AppTray, Box<dyn Error>> {
+    Ok(AppTray::new(command_tx, preference))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -707,20 +721,6 @@ mod tests {
         assert_ne!(paused, error);
         assert!(off.iter().any(|value| *value != 0));
     }
-}
-
-#[cfg(target_os = "linux")]
-pub use platform::AppTray;
-
-#[cfg(not(target_os = "linux"))]
-pub use platform::AppTray;
-
-#[cfg(target_os = "linux")]
-pub fn new_tray(
-    command_tx: Sender<TrayCommand>,
-    preference: TrayBackendPreference,
-) -> Result<AppTray, Box<dyn Error>> {
-    Ok(AppTray::new(command_tx, preference))
 }
 
 #[cfg(not(target_os = "linux"))]

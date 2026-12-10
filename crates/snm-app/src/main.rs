@@ -1183,14 +1183,12 @@ fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) 
             // The two permissively licensed defaults ship compressed with the
             // application so first-run filtering works offline. Install them
             // exactly once; later refresh jobs replace them from upstream.
-            if !ADBLOCK_SEED_ATTEMPTED.swap(true, Ordering::SeqCst) {
-                if let Ok(existing) = &status {
-                    if let Ok(inserted) = seed_missing_bundled_adblock_lists(existing) {
-                        if inserted > 0 {
-                            status = adblock_client::status();
-                        }
-                    }
-                }
+            if !ADBLOCK_SEED_ATTEMPTED.swap(true, Ordering::SeqCst)
+                && let Ok(existing) = &status
+                && let Ok(inserted) = seed_missing_bundled_adblock_lists(existing)
+                && inserted > 0
+            {
+                status = adblock_client::status();
             }
             let _ = tx.send(AdblockUiMessage::Status(status));
             std::thread::sleep(Duration::from_secs(5));
@@ -3602,7 +3600,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    app.on_test_alert_sound(move || play_alert_sound());
+    app.on_test_alert_sound(play_alert_sound);
 
     app.on_tray_backend_selected({
         let db = Arc::clone(&db);
@@ -4360,10 +4358,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move |category| {
             let category = category.to_string();
-            if let Ok(mut groups) = COLLAPSED_ADBLOCK_GROUPS.lock() {
-                if !groups.remove(&category) {
-                    groups.insert(category);
-                }
+            if let Ok(mut groups) = COLLAPSED_ADBLOCK_GROUPS.lock()
+                && !groups.remove(&category)
+            {
+                groups.insert(category);
             }
             if let Some(app) = weak.upgrade() {
                 refresh_suggested_adblock_rows(&app);
@@ -4586,7 +4584,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let weak = app.as_weak();
         move |text| {
             let Some(app) = weak.upgrade() else { return };
-            app.set_adblock_query_filter(text.into());
+            app.set_adblock_query_filter(text);
             let status = LAST_ADBLOCK_STATUS
                 .lock()
                 .ok()
@@ -5335,11 +5333,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         } else {
                             active_firewall_prompt.borrow_mut().take();
-                            if let Some(window) = firewall_prompt_weak.upgrade() {
-                                if window.window().is_visible() {
+                            if let Some(window) = firewall_prompt_weak.upgrade()
+                                && window.window().is_visible() {
                                     let _ = window.hide();
                                 }
-                            }
                         }
                     }
                     FirewallUiMessage::Status(Err(e)) => {
@@ -10696,18 +10693,18 @@ fn connection_protection_rows(
         "No recent local resolver log entry for this name".into()
     };
     rows.push(detail_row("DNS", &dns_text));
-    if let Ok(prompts) = LAST_FIREWALL_PROMPTS.lock() {
-        if let Some(prompt) = prompts.iter().find(|prompt| {
+    if let Ok(prompts) = LAST_FIREWALL_PROMPTS.lock()
+        && let Some(prompt) = prompts.iter().find(|prompt| {
             (prompt.destination == conn.remote_ip || prompt.destination == conn.remote_host)
                 && (conn.remote_port == 0 || prompt.destination_port == Some(conn.remote_port))
                 && prompt.protocol == conn.proto
-        }) {
-            let remaining = prompt.expires_unix_ms.saturating_sub(epoch_millis()) / 1000;
-            rows.push(detail_row(
-                "Waiting",
-                &format!("firewall prompt; {remaining}s before fallback"),
-            ));
-        }
+        })
+    {
+        let remaining = prompt.expires_unix_ms.saturating_sub(epoch_millis()) / 1000;
+        rows.push(detail_row(
+            "Waiting",
+            &format!("firewall prompt; {remaining}s before fallback"),
+        ));
     }
     rows
 }

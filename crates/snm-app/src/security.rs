@@ -152,11 +152,8 @@ impl BlacklistMatcher {
                     .cmp(value_b)
                     .then_with(|| meta_a.ordinal.cmp(&meta_b.ordinal))
             });
-        self.pending_domains.dedup_by(
-            |next, previous| {
-                if next.0 == previous.0 { true } else { false }
-            },
-        );
+        self.pending_domains
+            .dedup_by(|next, previous| next.0 == previous.0);
         self.pending_domains.shrink_to_fit();
 
         self.domain_meta = Vec::with_capacity(self.pending_domains.len());

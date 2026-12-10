@@ -497,16 +497,15 @@ impl FirewallManager {
             ));
         }
         for rule in &config.rules {
-            if let Some(program) = rule.program.as_deref() {
-                if program.is_empty()
+            if let Some(program) = rule.program.as_deref()
+                && (program.is_empty()
                     || program.len() > 4096
-                    || program.bytes().any(|byte| byte < 0x20)
-                {
-                    return Err(format!(
-                        "invalid executable path in firewall rule {:?}",
-                        rule.id
-                    ));
-                }
+                    || program.bytes().any(|byte| byte < 0x20))
+            {
+                return Err(format!(
+                    "invalid executable path in firewall rule {:?}",
+                    rule.id
+                ));
             }
             if let Some(hash) = rule.program_sha256.as_deref() {
                 if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {

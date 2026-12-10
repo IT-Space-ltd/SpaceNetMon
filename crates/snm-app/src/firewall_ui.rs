@@ -161,7 +161,7 @@ fn process_scan_identity(pid: u32) -> (String, String, String) {
             .map(|path| path.to_string_lossy().into_owned())
             .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())
             .unwrap_or_default();
-        return (format!("{name} ({pid})"), name, path);
+        (format!("{name} ({pid})"), name, path)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -1401,8 +1401,8 @@ pub fn wire(
                 .lock()
                 .ok()
                 .and_then(|cached| cached.clone());
-            if let Some(status) = &cached {
-                if firewall_ssh_cutoff_risk(status, policy, &status.inbound_services)
+            if let Some(status) = &cached
+                && firewall_ssh_cutoff_risk(status, policy, &status.inbound_services)
                     && !app.get_firewall_risk_acknowledged()
                 {
                     app.set_firewall_error_text(
@@ -1411,7 +1411,6 @@ pub fn wire(
                     app.set_status_text("Firewall change blocked to prevent SSH lockout".into());
                     return;
                 }
-            }
             let tx = tx.clone();
             std::thread::spawn(move || match firewall_client::set_input_policy(policy) {
                 Ok(status) => {
@@ -1650,7 +1649,7 @@ pub fn wire(
                         name: format!("{} {port}/{protocol}", "Listening service"),
                         enabled: true,
                         ports: vec![snm_core::PortRange::single(port)],
-                        protocol: protocol.clone().into(),
+                        protocol: protocol.clone(),
                         source: snm_core::InboundSource::Lan,
                         interface: None,
                     });

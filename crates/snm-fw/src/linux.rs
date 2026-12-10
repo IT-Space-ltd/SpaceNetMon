@@ -207,7 +207,7 @@ fn expand_destination_rules(
             expanded.extend(
                 LAN_DESTINATIONS
                     .iter()
-                    .map(|destination| clone_rule_for_destination(*rule, destination)),
+                    .map(|destination| clone_rule_for_destination(rule, destination)),
             );
             continue;
         }
@@ -215,7 +215,7 @@ fn expand_destination_rules(
             expanded.extend(
                 LOCALHOST_DESTINATIONS
                     .iter()
-                    .map(|destination| clone_rule_for_destination(*rule, destination)),
+                    .map(|destination| clone_rule_for_destination(rule, destination)),
             );
             continue;
         }
@@ -236,13 +236,13 @@ fn expand_destination_rules(
         expanded.extend(
             addresses
                 .into_iter()
-                .map(|address| clone_rule_for_destination(*rule, &address.to_string())),
+                .map(|address| clone_rule_for_destination(rule, &address.to_string())),
         );
     }
     Ok(expanded)
 }
 
-fn ordered_render_rules<'a>(rules: &'a [FirewallRule]) -> Vec<&'a FirewallRule> {
+fn ordered_render_rules(rules: &[FirewallRule]) -> Vec<&FirewallRule> {
     fn cidr_prefix_len(host: &str) -> Option<(u8, u8)> {
         let (address, bits) = host.split_once('/')?;
         let address = address.parse::<IpAddr>().ok()?;
