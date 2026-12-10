@@ -4678,6 +4678,7 @@ slint::slint! {
 
         VerticalLayout {
             padding: 10px;
+            padding-bottom: 48px;
             spacing: 7px;
 
             HorizontalLayout {
@@ -4898,8 +4899,18 @@ slint::slint! {
                 }
             }
 
+        }
+
+        Rectangle {
+            x: 0px;
+            y: parent.height - 40px;
+            width: parent.width;
+            height: 40px;
+            background: ItSpaceTheme.background;
             HorizontalLayout {
-                height: 30px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-bottom: 6px;
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
                 ToolbarButton { text: "Open monitor"; prominent: true; clicked => { root.open_main(); } }
