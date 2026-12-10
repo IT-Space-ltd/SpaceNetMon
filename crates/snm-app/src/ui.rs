@@ -5056,9 +5056,9 @@ slint::slint! {
             width: parent.width;
             height: parent.height;
             border-radius: 11px;
-            background: ItSpaceTheme.surface;
+            background: ItSpaceTheme.surface-opaque;
             border-width: 1px;
-            border-color: ItSpaceTheme.foreground.transparentize(0.84);
+            border-color: ItSpaceTheme.foreground.transparentize(0.74);
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000066;
             drop-shadow-offset-y: 4px;
