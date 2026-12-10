@@ -532,6 +532,15 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn block_log_rule_marks(&self) -> std::collections::HashMap<u32, String> {
+        let effective = config_with_enforceable_rules(&self.config);
+        snm_fw::linux::block_rule_log_marks(&effective.rules)
+            .into_iter()
+            .map(|(rule_id, mark)| (mark, rule_id))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
     fn sync_prompt_engine(&mut self) -> Result<(), String> {
         if !self.engine_support {
             return Ok(());
@@ -549,13 +558,18 @@ impl FirewallManager {
         } else if let Some(mut engine) = self.prompt_engine.take() {
             engine.shutdown();
         }
+        let rule_marks = self.block_log_rule_marks();
         if self.wants_block_log_engine() {
             if self.block_log_engine.is_none() {
                 self.block_log_engine =
                     Some(crate::firewall_prompt::FirewallBlockLogEngine::start(
                         crate::firewall_prompt::OUTBOUND_BLOCK_LOG_QUEUE_NUM,
                         false,
+                        rule_marks.clone(),
                     )?);
+            }
+            if let Some(engine) = &self.block_log_engine {
+                engine.update_rule_marks(rule_marks.clone());
             }
         } else if let Some(mut engine) = self.block_log_engine.take() {
             engine.shutdown();
@@ -566,7 +580,11 @@ impl FirewallManager {
                     Some(crate::firewall_prompt::FirewallBlockLogEngine::start(
                         crate::firewall_prompt::INBOUND_BLOCK_LOG_QUEUE_NUM,
                         true,
+                        rule_marks.clone(),
                     )?);
+            }
+            if let Some(engine) = &self.inbound_block_log_engine {
+                engine.update_rule_marks(rule_marks);
             }
         } else if let Some(mut engine) = self.inbound_block_log_engine.take() {
             engine.shutdown();
@@ -1381,6 +1399,7 @@ mod tests {
             destination_port: Some(443),
             protocol: "tcp".into(),
             direction: "outbound".into(),
+            rule_id: None,
             reason: "blocked".into(),
             decision_source: "test".into(),
             count,

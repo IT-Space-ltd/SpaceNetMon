@@ -331,6 +331,7 @@ impl PromptShared {
             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
             protocol: flow.protocol_name(),
             direction: "outbound".into(),
+            rule_id: None,
             reason: reason.into(),
             decision_source: decision_source.into(),
             count: 1,
@@ -776,12 +777,17 @@ pub const INBOUND_BLOCK_LOG_QUEUE_NUM: u16 = 102;
 
 pub struct FirewallBlockLogEngine {
     events: Arc<Mutex<Vec<FirewallBlockedConnection>>>,
+    rule_marks: Arc<Mutex<HashMap<u32, String>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl FirewallBlockLogEngine {
-    pub fn start(queue_num: u16, inbound: bool) -> Result<Self, String> {
+    pub fn start(
+        queue_num: u16,
+        inbound: bool,
+        rule_marks: HashMap<u32, String>,
+    ) -> Result<Self, String> {
         let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
         queue
             .bind(queue_num)
@@ -791,10 +797,12 @@ impl FirewallBlockLogEngine {
         let queue = Arc::new(Mutex::new(queue));
         let events = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let rule_marks = Arc::new(Mutex::new(rule_marks));
         let worker = {
             let queue = Arc::clone(&queue);
             let events = Arc::clone(&events);
             let stop = Arc::clone(&stop);
+            let rule_marks = Arc::clone(&rule_marks);
             std::thread::Builder::new()
                 .name("snm-firewall-block-log".into())
                 .spawn(move || {
@@ -813,6 +821,10 @@ impl FirewallBlockLogEngine {
                                     if logged.get(&key).is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                                         logged.insert(key, Instant::now());
                                         let identity = (!inbound).then(|| process_identity(&flow));
+                                        let exact_rule_id = rule_marks
+                                            .lock()
+                                            .ok()
+                                            .and_then(|marks| marks.get(&message.get_nfmark()).cloned());
                                         let event = FirewallBlockedConnection {
                                             id: format!("kernel-blocked-{}-{next_id}", crate::state::now_unix_ms()),
                                             time_unix_ms: crate::state::now_unix_ms(),
@@ -827,12 +839,23 @@ impl FirewallBlockLogEngine {
                                             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
                                             protocol: flow.protocol_name(),
                                             direction: if inbound { "inbound" } else { "outbound" }.into(),
-                                            reason: if inbound {
+                                            rule_id: exact_rule_id.clone(),
+                                            reason: if let Some(rule_id) = exact_rule_id.as_deref() {
+                                                if inbound {
+                                                    format!("Inbound connection blocked by firewall rule {rule_id}")
+                                                } else {
+                                                    format!("Outbound connection blocked by firewall rule {rule_id}")
+                                                }
+                                            } else if inbound {
                                                 "Inbound connection blocked by input policy or a firewall rule".into()
                                             } else {
-                                                "Blocked by a kernel-enforced outbound firewall rule or silent-deny mode".into()
+                                                "Blocked by silent-deny outbound mode".into()
                                             },
-                                            decision_source: "kernel nftables block observed through the bounded logging queue; exact rule attribution requires counter correlation".into(),
+                                            decision_source: if exact_rule_id.is_some() {
+                                                "exact kernel nftables rule attribution from the rule-specific packet mark observed through the bounded logging queue".into()
+                                            } else {
+                                                "kernel nftables fallback block observed through the bounded logging queue; no user rule was attributed".into()
+                                            },
                                             count: 1,
                                         };
                                         next_id += 1;
@@ -853,9 +876,16 @@ impl FirewallBlockLogEngine {
         };
         Ok(Self {
             events,
+            rule_marks,
             stop,
             worker: Some(worker),
         })
+    }
+
+    pub fn update_rule_marks(&self, marks: HashMap<u32, String>) {
+        if let Ok(mut current) = self.rule_marks.lock() {
+            *current = marks;
+        }
     }
 
     pub fn drain_blocked_events(&self) -> Vec<FirewallBlockedConnection> {

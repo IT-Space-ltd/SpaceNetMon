@@ -738,6 +738,17 @@ fn blocked_rule_explanation(
                 }
         })
         .collect::<Vec<_>>();
+    if let Some(rule_id) = event.rule_id.as_deref() {
+        if let Some(rule) = status.rules.iter().find(|rule| rule.id == rule_id) {
+            return format!(
+                "Exactly decided by {:?} rule {:?} in group {:?} using the packet mark recorded in the kernel logging queue",
+                rule.action, rule.id, rule.group
+            );
+        }
+        return format!(
+            "Exactly decided by firewall rule {rule_id:?}; the rule is no longer present in the current configuration"
+        );
+    }
     rules.sort_by_key(|rule| usize::from(rule.priority != snm_core::RulePriority::High));
     if let Some(rule) = rules.into_iter().find(|rule| {
         let host_matches = match (rule.remote_host.as_deref(), ip) {

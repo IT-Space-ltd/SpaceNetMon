@@ -126,10 +126,63 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
     Ok(out)
 }
 
+pub const FIREWALL_RULE_LOG_MARK_BASE: u32 = 0x534e_0000;
+pub const FIREWALL_RULE_LOG_MARK_LIMIT: usize = 0x1_0000;
+
+fn ordered_render_rules<'a>(rules: &'a [FirewallRule]) -> Vec<&'a FirewallRule> {
+    let mut ordered_rules = rules.iter().collect::<Vec<_>>();
+    // Concrete verdicts must precede prompt fallback rules. Otherwise a broad
+    // Ask rule would queue a flow again even after the user permanently allowed
+    // or blocked a narrower destination. The sort is stable, preserving the
+    // daemon/user ordering inside each class.
+    ordered_rules.sort_by_key(|rule| {
+        (
+            usize::from(rule.priority != RulePriority::High),
+            usize::from(matches!(rule.action, RuleAction::Prompt)),
+        )
+    });
+    ordered_rules
+}
+
+/// Deterministic packet marks used only inside the terminal logging-queue
+/// verdict. They let the daemon attribute a kernel-observed block to the exact
+/// rendered rule without sending rule text or raw nftables input over IPC.
+pub fn block_rule_log_marks(rules: &[FirewallRule]) -> std::collections::HashMap<String, u32> {
+    // Use a stable hash of the rule id rather than the row index. Reordering
+    // or editing an unrelated rule therefore does not renumber every active
+    // rule while the kernel and userspace logger are updated. Collisions are
+    // resolved deterministically in lexical id order.
+    let ids = rules
+        .iter()
+        .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
+        .map(|rule| rule.id.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut used = std::collections::HashSet::new();
+    let mut assigned = std::collections::HashMap::new();
+    for id in ids.into_iter().take(FIREWALL_RULE_LOG_MARK_LIMIT) {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in id.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut offset = u32::from(hash as u16);
+        loop {
+            let mark = FIREWALL_RULE_LOG_MARK_BASE + offset;
+            if used.insert(mark) {
+                assigned.insert(id.clone(), mark);
+                break;
+            }
+            offset = (offset + 1) % FIREWALL_RULE_LOG_MARK_LIMIT as u32;
+        }
+    }
+    assigned
+}
+
 fn rule_line(
     rule: &FirewallRule,
     chain: &str,
     prompt_fail_open: bool,
+    log_mark: Option<u32>,
 ) -> Result<Option<String>, String> {
     if !rule.enabled {
         return Ok(None);
@@ -190,16 +243,24 @@ fn rule_line(
         String::new()
     };
     let prompt_state = if matches!(rule.action, RuleAction::Prompt) {
-        "ct state new"
+        " ct state new"
     } else {
         ""
     };
+    let mark_clause = if matches!(rule.action, RuleAction::Block) {
+        log_mark
+            .map(|mark| format!(" meta mark set {mark:#x}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     Ok(Some(format!(
-        "    {}{}{}{} counter {verdict}\n",
+        "    {}{}{}{}{} counter {verdict}\n",
         interface,
         prompt_state,
         dest,
-        protocol_clause(rule)?
+        protocol_clause(rule)?,
+        mark_clause
     )))
 }
 
@@ -444,19 +505,25 @@ pub fn render_nftables_script_full_with_mode_and_dns(
          \x20   iifname \"lo\" accept\n\
          \x20   meta l4proto ipv6-icmp accept\n"
     );
-    let mut ordered_rules = rules.iter().collect::<Vec<_>>();
-    // Concrete verdicts must precede prompt fallback rules. Otherwise a broad
-    // Ask rule would queue a flow again even after the user permanently allowed
-    // or blocked a narrower destination. The sort is stable, preserving the
-    // daemon/user ordering inside each class.
-    ordered_rules.sort_by_key(|rule| {
-        (
-            usize::from(rule.priority != RulePriority::High),
-            usize::from(matches!(rule.action, RuleAction::Prompt)),
-        )
-    });
+    let ordered_rules = ordered_render_rules(rules);
+    let block_log_marks = block_rule_log_marks(rules);
+    if ordered_rules
+        .iter()
+        .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
+        .count()
+        > FIREWALL_RULE_LOG_MARK_LIMIT
+    {
+        return Err(format!(
+            "at most {FIREWALL_RULE_LOG_MARK_LIMIT} enabled block rules are supported for exact kernel attribution"
+        ));
+    }
     for rule in &ordered_rules {
-        if let Some(line) = rule_line(rule, "input", prompt_fail_open)? {
+        if let Some(line) = rule_line(
+            rule,
+            "input",
+            prompt_fail_open,
+            block_log_marks.get(&rule.id).copied(),
+        )? {
             out.push_str(&line);
         }
     }
@@ -466,7 +533,7 @@ pub fn render_nftables_script_full_with_mode_and_dns(
         }
     }
     match input_policy {
-        FirewallInputPolicy::Drop => out.push_str("    counter queue num 102\n"),
+        FirewallInputPolicy::Drop => out.push_str("    meta mark set 0 counter queue num 102\n"),
         FirewallInputPolicy::Reject => out.push_str("    counter reject\n"),
         FirewallInputPolicy::AllowAll => {}
     }
@@ -482,14 +549,19 @@ pub fn render_nftables_script_full_with_mode_and_dns(
         }
     }
     for rule in &ordered_rules {
-        if let Some(line) = rule_line(rule, "output", prompt_fail_open)? {
+        if let Some(line) = rule_line(
+            rule,
+            "output",
+            prompt_fail_open,
+            block_log_marks.get(&rule.id).copied(),
+        )? {
             out.push_str(&line);
         }
     }
     match mode {
         FirewallMode::SilentAllow => {}
         FirewallMode::SilentDeny => {
-            out.push_str("    ct state new counter queue num 101\n");
+            out.push_str("    ct state new meta mark set 0 counter queue num 101\n");
         }
         FirewallMode::Ask => {
             out.push_str(if prompt_fail_open {
@@ -591,10 +663,32 @@ mod tests {
             protocol: Some("tcp".into()),
             ..Default::default()
         };
+        let mark = block_rule_log_marks(std::slice::from_ref(&rule))["1"];
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
-        assert!(script.contains(
-            "ip daddr 192.0.2.0/24 meta l4proto tcp tcp dport 443 counter queue num 101"
-        ));
+        assert!(script.contains(&format!(
+            "ip daddr 192.0.2.0/24 meta l4proto tcp tcp dport 443 meta mark set {mark:#x} counter queue num 101"
+        )));
+    }
+
+    #[test]
+    fn block_log_marks_are_stable_across_rule_ordering() {
+        let make = |id: &str| FirewallRule {
+            id: id.into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        let first = make("first");
+        let second = make("second");
+        let forward = block_rule_log_marks(&[first.clone(), second.clone()]);
+        let reverse = block_rule_log_marks(&[second, first]);
+        assert_eq!(forward, reverse);
+        assert_ne!(forward["first"], forward["second"]);
+        assert!(forward.values().all(|mark| {
+            (*mark >= FIREWALL_RULE_LOG_MARK_BASE)
+                && (*mark < FIREWALL_RULE_LOG_MARK_BASE + FIREWALL_RULE_LOG_MARK_LIMIT as u32)
+        }));
     }
 
     #[test]
@@ -609,12 +703,11 @@ mod tests {
             protocol: Some("tcp".into()),
             ..Default::default()
         };
+        let mark = block_rule_log_marks(std::slice::from_ref(&rule))["inbound-block"];
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
-        assert!(
-            script.contains(
-                "ip saddr 192.0.2.0/24 meta l4proto tcp tcp dport 22 counter queue num 102"
-            )
-        );
+        assert!(script.contains(&format!(
+            "ip saddr 192.0.2.0/24 meta l4proto tcp tcp dport 22 meta mark set {mark:#x} counter queue num 102"
+        )));
     }
 
     #[test]
@@ -666,9 +759,24 @@ mod tests {
             .find(|service| service.id == "ssh")
             .unwrap()
             .enabled = true;
-        let rendered =
-            render_nftables_script_full(LINUX_NFT_TABLE, &[], FirewallInputPolicy::Drop, &services)
-                .unwrap();
+        let block_rule = FirewallRule {
+            id: "exact-block".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Both,
+            remote_host: Some("192.0.2.0/24".into()),
+            remote_port: Some(443),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let rendered = render_nftables_script_full(
+            LINUX_NFT_TABLE,
+            &[block_rule],
+            FirewallInputPolicy::Drop,
+            &services,
+        )
+        .unwrap();
+        assert!(rendered.contains("meta mark set 0x"));
         let baseline = "table inet filter {
   chain input {
     type filter hook input priority filter; policy accept;
@@ -727,7 +835,9 @@ mod tests {
         assert!(script.contains("ip daddr 192.168.1.1 udp dport 53 counter accept"));
         assert!(
             script.find("tcp dport 853").unwrap()
-                < script.find("ct state new counter queue num 101").unwrap()
+                < script
+                    .find("ct state new meta mark set 0 counter queue num 101")
+                    .unwrap()
         );
     }
 
@@ -802,7 +912,7 @@ mod tests {
             FirewallMode::SilentDeny,
         )
         .unwrap();
-        assert!(deny.contains("ct state new counter queue num 101"));
+        assert!(deny.contains("ct state new meta mark set 0 counter queue num 101"));
 
         let prompt = FirewallRule {
             id: "prompt".into(),

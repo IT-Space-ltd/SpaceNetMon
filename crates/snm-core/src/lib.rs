@@ -474,6 +474,8 @@ pub struct FirewallBlockedConnection {
     pub protocol: String,
     #[serde(default = "default_blocked_direction")]
     pub direction: String,
+    #[serde(default)]
+    pub rule_id: Option<String>,
     pub reason: String,
     pub decision_source: String,
     #[serde(default = "default_blocked_count")]

@@ -601,3 +601,92 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
         "{cleanup:?}"
     );
 }
+
+#[test]
+fn netns_static_block_rule_reports_exact_rule_attribution() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummy0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummy0"],
+        vec!["link", "set", "dummy0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let block_rule = snm_core::FirewallRule {
+        id: "exact-kernel-block".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        remote_host: Some("192.0.2.0/24".into()),
+        remote_port: Some(80),
+        protocol: Some("tcp".into()),
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![block_rule],
+        },
+    )
+    .expect("replace exact block rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    std::thread::spawn(|| {
+        let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::new(192, 0, 2, 2), 80));
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut exact_event = None;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            && let Some(event) = status.blocked.into_iter().find(|event| {
+                event.destination == "192.0.2.2" && event.destination_port == Some(80)
+            })
+        {
+            exact_event = Some(event);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let event = exact_event.expect("blocked SYN did not produce a kernel-blocked history row");
+    assert_eq!(event.rule_id.as_deref(), Some("exact-kernel-block"));
+    assert!(event.reason.contains("exact-kernel-block"));
+    assert!(event.decision_source.contains("exact kernel nftables"));
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
