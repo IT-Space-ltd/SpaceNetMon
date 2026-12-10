@@ -148,6 +148,19 @@ fn ports_text(rule: &FirewallRule) -> Result<String, String> {
     })
 }
 
+fn validate_pf_interface(value: &str) -> Result<String, String> {
+    let valid = !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if valid {
+        Ok(format!(" on {value}"))
+    } else {
+        Err(format!("unsafe pf interface name {value:?}"))
+    }
+}
+
 fn rule_lines(
     rule: &FirewallRule,
     dns_answers: &snm_core::DnsAnswerSnapshot,
@@ -190,12 +203,12 @@ fn rule_lines(
         RuleDirection::Inbound => &["in"],
         RuleDirection::Both => &["in", "out"],
     };
-    let interface = rule
-        .interface
-        .as_deref()
-        .filter(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("any"))
-        .map(|value| format!(" on {value}"))
-        .unwrap_or_default();
+    let interface = match rule.interface.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() && !value.eq_ignore_ascii_case("any") => {
+            validate_pf_interface(value)?
+        }
+        _ => String::new(),
+    };
     let proto = if protocol == "any" || protocol.is_empty() {
         String::new()
     } else {
@@ -208,8 +221,21 @@ fn rule_lines(
             .map(|address| format!(" to {address}"))
             .unwrap_or_default();
         for direction in directions {
+            let peer_clause = if *direction == "in" {
+                destination
+                    .as_deref()
+                    .map(|address| format!(" from {address} to any"))
+                    .unwrap_or_else(|| " from any to any".into())
+            } else {
+                format!(" from any{dest}")
+            };
+            let state = if rule.action == RuleAction::Allow {
+                " keep state"
+            } else {
+                ""
+            };
             lines.push(format!(
-                "{action} {direction} quick{interface}{proto} from any{dest}{port_text} keep state"
+                "{action} {direction} quick{interface}{proto}{peer_clause}{port_text}{state}"
             ));
         }
     }
@@ -220,10 +246,16 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
     if !service.enabled {
         return Ok(Vec::new());
     }
-    let source = match &service.source {
-        InboundSource::Lan => "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16".to_string(),
-        InboundSource::Anyone => "any".to_string(),
-        InboundSource::Cidr { cidr } => cidr.clone(),
+    let sources = match &service.source {
+        InboundSource::Lan => vec![
+            "10.0.0.0/8".to_string(),
+            "172.16.0.0/12".to_string(),
+            "192.168.0.0/16".to_string(),
+            "fc00::/7".to_string(),
+            "fe80::/10".to_string(),
+        ],
+        InboundSource::Anyone => vec!["any".to_string()],
+        InboundSource::Cidr { cidr } => vec![parse_ip_or_cidr(cidr)?],
     };
     let protocol = match service.protocol.as_str() {
         "tcp" => "tcp",
@@ -243,9 +275,14 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    Ok(vec![format!(
-        "pass in quick proto {protocol} from {{ {source} }} to any port {{ {ports} }} keep state"
-    )])
+    Ok(sources
+        .into_iter()
+        .map(|source| {
+            format!(
+                "pass in quick proto {protocol} from {source} to any port {{ {ports} }} keep state"
+            )
+        })
+        .collect())
 }
 
 /// Render only the project's pf anchor. The caller loads it with pfctl; this
@@ -317,37 +354,181 @@ fn run_pfctl(args: &[&str]) -> Result<String, String> {
     }
 }
 
+const PF_CONF_PATH: &str = "/etc/pf.conf";
+const PF_ANCHOR_DIR: &str = "/etc/pf.anchors";
+const PF_ENABLED_MARKER: &str = "/var/db/spacenetmon-pf-enabled-by-us";
+const MAIN_BLOCK_BEGIN: &str = "# spacenetmon-anchor-begin";
+const MAIN_BLOCK_END: &str = "# spacenetmon-anchor-end";
+
+fn anchor_file_path(anchor: &str) -> String {
+    format!("{PF_ANCHOR_DIR}/{anchor}.conf")
+}
+
+fn owned_main_block(anchor: &str) -> String {
+    format!(
+        "{MAIN_BLOCK_BEGIN}\nanchor \"{anchor}\"\nload anchor \"{anchor}\" from \"{}\"\n{MAIN_BLOCK_END}",
+        anchor_file_path(anchor)
+    )
+}
+
+fn upsert_owned_main_block(input: &str, anchor: &str) -> String {
+    let block = owned_main_block(anchor);
+    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN) {
+        if let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END) {
+            let end = begin + end_offset + MAIN_BLOCK_END.len();
+            let mut out = String::with_capacity(input.len() + block.len());
+            out.push_str(&input[..begin]);
+            out.push_str(&block);
+            out.push_str(&input[end..]);
+            return out;
+        }
+    }
+    format!("{}\n{}\n", input.trim_end(), block)
+}
+
+fn remove_owned_main_block(input: &str) -> String {
+    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN) {
+        if let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END) {
+            let end = begin + end_offset + MAIN_BLOCK_END.len();
+            let mut out = String::with_capacity(input.len());
+            out.push_str(input[..begin].trim_end());
+            out.push('\n');
+            out.push_str(input[end..].trim_start());
+            return out;
+        }
+    }
+    input.to_string()
+}
+
+fn validate_pf_conf_text(text: &str, description: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new()
+        .map_err(|e| format!("cannot create temporary pf configuration: {e}"))?;
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("cannot write temporary pf configuration: {e}"))?;
+    let path = file.path().to_string_lossy().to_string();
+    run_pfctl(&["-n", "-f", &path])
+        .map(|_| ())
+        .map_err(|e| format!("invalid {description}: {e}"))
+}
+
+fn install_main_anchor_reference(anchor: &str) -> Result<(), String> {
+    let existing = std::fs::read_to_string(PF_CONF_PATH).unwrap_or_default();
+    let updated = upsert_owned_main_block(&existing, anchor);
+    if updated == existing {
+        return Ok(());
+    }
+    validate_pf_conf_text(&updated, "pf.conf with SpaceNetMon anchor")?;
+    std::fs::write(PF_CONF_PATH, updated).map_err(|e| format!("cannot update {PF_CONF_PATH}: {e}"))
+}
+
+fn remove_main_anchor_reference() -> Result<bool, String> {
+    let existing = std::fs::read_to_string(PF_CONF_PATH).unwrap_or_default();
+    let updated = remove_owned_main_block(&existing);
+    if updated == existing {
+        return Ok(false);
+    }
+    validate_pf_conf_text(&updated, "pf.conf after SpaceNetMon anchor removal")?;
+    std::fs::write(PF_CONF_PATH, updated)
+        .map_err(|e| format!("cannot restore {PF_CONF_PATH}: {e}"))?;
+    Ok(true)
+}
+
+fn pf_is_enabled() -> bool {
+    run_pfctl(&["-s", "info"])
+        .map(|info| {
+            info.lines()
+                .any(|line| line.to_ascii_lowercase().contains("status: enabled"))
+        })
+        .unwrap_or(false)
+}
+
+fn write_owned_anchor_file(anchor: &str, rules: &str) -> Result<String, String> {
+    validate_pf_conf_text(rules, "SpaceNetMon pf anchor")?;
+    std::fs::create_dir_all(PF_ANCHOR_DIR)
+        .map_err(|e| format!("cannot create {PF_ANCHOR_DIR}: {e}"))?;
+    let path = anchor_file_path(anchor);
+    std::fs::write(&path, rules).map_err(|e| format!("cannot write {path}: {e}"))?;
+    Ok(path)
+}
+
 impl MacosPfFirewall {
+    /// Install or refresh the owned anchor. The main pf.conf receives only a
+    /// clearly marked two-line reference block; all filtering rules stay in
+    /// the project-owned anchor file. pf is enabled only when enforcement was
+    /// requested, with a marker allowing disable-time state restoration.
     pub fn apply_anchor(&mut self, anchor_rules: &str) -> Result<(), String> {
-        use std::io::Write;
-        let mut file = tempfile::NamedTempFile::new()
-            .map_err(|e| format!("cannot create pf anchor file: {e}"))?;
-        file.write_all(anchor_rules.as_bytes())
-            .map_err(|e| format!("cannot write pf anchor file: {e}"))?;
-        let path = file.path().to_string_lossy().to_string();
-        let anchor = format!("spacenetmon");
-        run_pfctl(&["-a", &anchor, "-f", &path])?;
+        let was_enabled = pf_is_enabled();
+        write_owned_anchor_file(&self.anchor, anchor_rules)?;
+        install_main_anchor_reference(&self.anchor)?;
+        run_pfctl(&["-f", PF_CONF_PATH])?;
+        if !was_enabled {
+            if let Some(parent) = std::path::Path::new(PF_ENABLED_MARKER).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(PF_ENABLED_MARKER, "1\n")
+                .map_err(|e| format!("cannot record prior pf state: {e}"))?;
+            run_pfctl(&["-E"])?;
+        } else {
+            let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+        }
         self.active = true;
         Ok(())
     }
 
+    /// Remove only project-owned pf objects and restore the prior pf enabled
+    /// state when this backend was the component that enabled pf.
     pub fn clear_anchor(&mut self) -> Result<(), String> {
+        let mut errors = Vec::new();
         for kind in ["rules", "nat", "states"] {
-            let anchor = "spacenetmon".to_string();
-            match run_pfctl(&["-a", &anchor, "-F", kind]) {
-                Ok(_) => {}
-                Err(e) if e.contains("No such") || e.contains("not found") => {}
-                Err(e) => return Err(e),
+            if let Err(e) = run_pfctl(&["-a", &self.anchor, "-F", kind])
+                && !e.contains("No such")
+                && !e.contains("not found")
+            {
+                errors.push(e);
             }
         }
-        self.active = false;
-        Ok(())
+        let _ = std::fs::remove_file(anchor_file_path(&self.anchor));
+        match remove_main_anchor_reference() {
+            Ok(true) => {
+                if let Err(e) = run_pfctl(&["-f", PF_CONF_PATH]) {
+                    errors.push(e);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => errors.push(e),
+        }
+        if std::path::Path::new(PF_ENABLED_MARKER).exists() {
+            if let Err(e) = run_pfctl(&["-d"]) {
+                errors.push(e);
+            }
+            let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+        }
+        self.active = errors.is_empty();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_anchor_block_is_inserted_replaced_and_removed() {
+        let original = "scrub-anchor \"com.apple/*\"\n";
+        let with_block = upsert_owned_main_block(original, "spacenetmon");
+        assert!(with_block.contains("anchor \"spacenetmon\""));
+        assert!(with_block.contains("load anchor \"spacenetmon\""));
+        let replaced = upsert_owned_main_block(&with_block, "spacenetmon");
+        assert_eq!(replaced.matches(MAIN_BLOCK_BEGIN).count(), 1);
+        let removed = remove_owned_main_block(&replaced);
+        assert!(!removed.contains("spacenetmon-anchor"));
+        assert!(removed.contains("scrub-anchor"));
+    }
 
     #[test]
     fn renders_macos_rules_and_rejects_application_scope() {
@@ -385,6 +566,52 @@ mod tests {
             .unwrap_err()
             .contains("cannot enforce")
         );
+    }
+
+    #[test]
+    fn inbound_rules_are_directional_and_include_ipv6_lan_sources() {
+        let service = InboundService {
+            id: "ssh".into(),
+            name: "SSH".into(),
+            enabled: true,
+            ports: vec![snm_core::PortRange::single(22)],
+            protocol: "tcp".into(),
+            source: InboundSource::Lan,
+            interface: None,
+        };
+        let lines = inbound_lines(&service).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("from 192.168.0.0/16"))
+        );
+        assert!(lines.iter().any(|line| line.contains("from fc00::/7")));
+        assert!(lines.iter().all(|line| line.starts_with("pass in quick")));
+    }
+
+    #[test]
+    fn rejects_interface_and_cidr_injection() {
+        let mut rule = FirewallRule {
+            id: "iface".into(),
+            enabled: true,
+            interface: Some("en0\nblock all".into()),
+            ..Default::default()
+        };
+        assert!(rule_lines(&rule, &snm_core::DnsAnswerSnapshot::new()).is_err());
+        rule.interface = Some("en0".into());
+        assert!(rule_lines(&rule, &snm_core::DnsAnswerSnapshot::new()).is_ok());
+        let service = InboundService {
+            id: "bad".into(),
+            name: "bad".into(),
+            enabled: true,
+            ports: vec![snm_core::PortRange::single(22)],
+            protocol: "tcp".into(),
+            source: InboundSource::Cidr {
+                cidr: "192.0.2.1\nblock all".into(),
+            },
+            interface: None,
+        };
+        assert!(inbound_lines(&service).is_err());
     }
 
     #[test]
