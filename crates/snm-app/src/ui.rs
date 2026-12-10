@@ -1003,6 +1003,10 @@ slint::slint! {
         in-out property <bool> notify_firewall: true;
         in-out property <bool> notify_dns: true;
         in-out property <bool> notify_protection: true;
+        in-out property <bool> notify_ads_summary: false;
+        in-out property <bool> notify_connection_timeouts: true;
+        in-out property <bool> notify_program_changed: true;
+        in-out property <bool> notify_firewall_rollback: true;
         in-out property <bool> notify_hide_names: false;
         in-out property <bool> sound_alerts: false;
         in-out property <bool> capture_enabled: false;
@@ -1167,6 +1171,10 @@ slint::slint! {
         callback notify_firewall_changed(bool);
         callback notify_dns_changed(bool);
         callback notify_protection_changed(bool);
+        callback notify_ads_summary_changed(bool);
+        callback notify_connection_timeouts_changed(bool);
+        callback notify_program_changed_changed(bool);
+        callback notify_firewall_rollback_changed(bool);
         callback notify_hide_names_changed(bool);
         callback sound_alerts_changed(bool);
         callback test_alert_sound();
@@ -3067,7 +3075,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 164px;
+                                                height: 202px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -3112,7 +3120,7 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 13px;
                                                         ToolbarSwitch {
-                                                            text: "Adblock";
+                                                            text: "Adblock state/lists";
                                                             checked: root.notify_adblock;
                                                             toggled(value) => {
                                                                 root.notify_adblock = value;
@@ -3120,7 +3128,7 @@ slint::slint! {
                                                             }
                                                         }
                                                         ToolbarSwitch {
-                                                            text: "Firewall";
+                                                            text: "Connection prompts";
                                                             checked: root.notify_firewall;
                                                             toggled(value) => {
                                                                 root.notify_firewall = value;
@@ -3149,6 +3157,42 @@ slint::slint! {
                                                             toggled(value) => {
                                                                 root.notify_hide_names = value;
                                                                 root.notify_hide_names_changed(value);
+                                                            }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 13px;
+                                                        ToolbarSwitch {
+                                                            text: "Ads/trackers daily";
+                                                            checked: root.notify_ads_summary;
+                                                            toggled(value) => {
+                                                                root.notify_ads_summary = value;
+                                                                root.notify_ads_summary_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Prompt timeouts";
+                                                            checked: root.notify_connection_timeouts;
+                                                            toggled(value) => {
+                                                                root.notify_connection_timeouts = value;
+                                                                root.notify_connection_timeouts_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Program changed";
+                                                            checked: root.notify_program_changed;
+                                                            toggled(value) => {
+                                                                root.notify_program_changed = value;
+                                                                root.notify_program_changed_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Rule rollback";
+                                                            checked: root.notify_firewall_rollback;
+                                                            toggled(value) => {
+                                                                root.notify_firewall_rollback = value;
+                                                                root.notify_firewall_rollback_changed(value);
                                                             }
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }

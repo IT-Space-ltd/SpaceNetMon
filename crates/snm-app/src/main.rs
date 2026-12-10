@@ -1909,6 +1909,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_firewall(db.get_setting("notify_firewall", "1") != "0");
     app.set_notify_dns(db.get_setting("notify_dns", "1") != "0");
     app.set_notify_protection(db.get_setting("notify_protection", "1") != "0");
+    app.set_notify_ads_summary(db.get_setting("notify_ads_summary", "0") == "1");
+    app.set_notify_connection_timeouts(db.get_setting("notify_connection_timeouts", "1") != "0");
+    app.set_notify_program_changed(db.get_setting("notify_program_changed", "1") != "0");
+    app.set_notify_firewall_rollback(db.get_setting("notify_firewall_rollback", "1") != "0");
     app.set_notify_hide_names(db.get_setting("notify_hide_names", "0") == "1");
     app.set_sound_alerts(db.get_setting("sound_alerts", "0") == "1");
     app.set_capture_enabled(capture_enabled);
@@ -3494,6 +3498,29 @@ fn main() -> Result<(), Box<dyn Error>> {
             "notify_protection",
         ),
         (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_ads_summary_changed(f))
+                as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_ads_summary",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_connection_timeouts_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_connection_timeouts",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_program_changed_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_program_changed",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_firewall_rollback_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_firewall_rollback",
+        ),
+        (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_hide_names_changed(f))
                 as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
             "notify_hide_names",
@@ -4627,6 +4654,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut adblock_personal_loaded = false;
+    let mut firewall_blocked_initialized = false;
+    let mut seen_firewall_blocked = HashSet::<String>::new();
+    let mut notified_program_changed = HashSet::<String>::new();
+    let mut firewall_rollback_initialized = false;
+    let mut last_firewall_rollback_count = 0_u64;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
         let state = Rc::clone(&state);
@@ -4720,6 +4752,57 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 );
                             }
                         }
+                        if firewall_rollback_initialized
+                            && status.rollback_count > last_firewall_rollback_count
+                        {
+                            let message = "Firewall change was not confirmed and was undone".to_string();
+                            db.log_event("firewall", &message);
+                            if db.get_setting("notify_firewall_rollback", "1") != "0" {
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!("firewall-rollback:{}", status.rollback_count),
+                                    "Space Net Monitor firewall rollback",
+                                    &message,
+                                    "A firewall change was rolled back",
+                                );
+                            }
+                        }
+                        firewall_rollback_initialized = true;
+                        last_firewall_rollback_count = status.rollback_count;
+                        let current_blocked = status
+                            .blocked
+                            .iter()
+                            .map(|event| event.id.clone())
+                            .collect::<HashSet<_>>();
+                        if firewall_blocked_initialized {
+                            for event in &status.blocked {
+                                if seen_firewall_blocked.contains(&event.id)
+                                    || !event.reason.contains("no firewall prompt answer")
+                                    || db.get_setting("notify_connection_timeouts", "1") == "0"
+                                {
+                                    continue;
+                                }
+                                let message = format!(
+                                    "{} → {}:{} blocked: no prompt answer",
+                                    event.process_name,
+                                    event.destination,
+                                    event.destination_port.unwrap_or(0)
+                                );
+                                db.log_event("firewall", &message);
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!("firewall-timeout:{}", event.id),
+                                    "Space Net Monitor connection auto-decided",
+                                    &message,
+                                    "A connection was blocked because its prompt timed out",
+                                );
+                            }
+                        } else {
+                            firewall_blocked_initialized = true;
+                        }
+                        seen_firewall_blocked = current_blocked;
                     }
                     FirewallUiMessage::ListenSockets(mut sockets) => {
                         {
@@ -4764,6 +4847,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::Prompts(prompts) => {
                         LAST_FIREWALL_PROMPT_COUNT.store(prompts.len(), Ordering::Relaxed);
+                        for prompt in &prompts {
+                            if prompt.detail.contains("Program changed")
+                                && notified_program_changed.insert(prompt.id.clone())
+                                && db.get_setting("notify_program_changed", "1") != "0"
+                            {
+                                let message = format!(
+                                    "{} changed. Review its firewall decision",
+                                    prompt.process_name
+                                );
+                                db.log_event("firewall", &message);
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!("program-changed:{}", prompt.process_name),
+                                    "Space Net Monitor program changed",
+                                    &message,
+                                    "A program changed. Review its firewall decision",
+                                );
+                            }
+                        }
+                        notified_program_changed
+                            .retain(|id| prompts.iter().any(|prompt| &prompt.id == id));
                         // Decision suppression is only meaningful while the daemon still
                         // reports that prompt. Retaining live IDs prevents this set from
                         // growing for the lifetime of the GUI.
@@ -5101,6 +5206,27 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 &format!("Encrypted DNS unreachable: {dns_error}"),
                                 "Encrypted DNS is unreachable",
                             );
+                        }
+                        if db.get_setting("notify_ads_summary", "0") == "1" {
+                            let today = chrono::Local::now().date_naive().to_string();
+                            if db.get_setting("last_ads_summary_date", "") != today
+                                && chrono::Local::now().time() >= chrono::NaiveTime::from_hms_opt(20, 0, 0).unwrap()
+                            {
+                                let message = format!(
+                                    "{} ads and trackers blocked today",
+                                    status.stats.blocked_total
+                                );
+                                if notify_private(
+                                    &db,
+                                    &notifier,
+                                    "adblock-daily-summary",
+                                    "Space Net Monitor adblock summary",
+                                    &message,
+                                    "The daily adblock summary is available",
+                                ) {
+                                    db.set_setting("last_ads_summary_date", &today);
+                                }
+                            }
                         }
                         app.set_adblock_daemon_available(true);
                         adblock_personal_loaded = true;

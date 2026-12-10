@@ -525,6 +525,8 @@ pub struct FirewallDaemonStatus {
     pub rule_groups: Vec<FirewallRuleGroup>,
     #[serde(default)]
     pub blocked: Vec<FirewallBlockedConnection>,
+    #[serde(default)]
+    pub rollback_count: u64,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,

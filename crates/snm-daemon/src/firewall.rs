@@ -359,6 +359,7 @@ pub struct FirewallManager {
     active: bool,
     last_error: String,
     blocked_history: Mutex<Vec<FirewallBlockedConnection>>,
+    rollback_count: u64,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     prompt_engine: Option<crate::firewall_prompt::FirewallPromptEngine>,
@@ -395,6 +396,7 @@ impl FirewallManager {
             active: false,
             last_error: String::new(),
             blocked_history: Mutex::new(load_blocked_history()),
+            rollback_count: 0,
             executor,
             #[cfg(target_os = "linux")]
             prompt_engine: None,
@@ -927,6 +929,7 @@ impl FirewallManager {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        self.rollback_count = self.rollback_count.saturating_add(1);
         self.config = pending.previous;
         if self.config.enabled {
             if let Err(e) = self.apply_current() {
@@ -1125,6 +1128,7 @@ impl FirewallManager {
                 .lock()
                 .map(|history| history.clone())
                 .unwrap_or_default(),
+            rollback_count: self.rollback_count,
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
@@ -1203,6 +1207,7 @@ mod tests {
         assert!(!status.enabled);
         assert!(!status.active);
         assert!(!status.pending_confirmation);
+        assert_eq!(status.rollback_count, 1);
         assert_eq!(calls.lock().unwrap().as_slice(), &["apply", "clear"]);
 
         manager.set_enabled(true, actor.clone()).unwrap();
@@ -1211,6 +1216,7 @@ mod tests {
         assert!(!manager.status().pending_confirmation);
         assert!(manager.status().enabled);
         assert!(manager.status().active);
+        assert_eq!(manager.status().rollback_count, 1);
 
         let _ = std::fs::remove_dir_all(dir);
     }
