@@ -714,6 +714,7 @@ fn blocked_rule_explanation(
     status: &snm_core::FirewallDaemonStatus,
     event: &snm_core::FirewallBlockedConnection,
 ) -> String {
+    let inbound = event.direction == "inbound";
     let ip = event.destination.parse::<std::net::IpAddr>().ok();
     let mut rules = status
         .rules
@@ -724,10 +725,17 @@ fn blocked_rule_explanation(
                     rule.action,
                     snm_core::RuleAction::Block | snm_core::RuleAction::Reject
                 )
-                && matches!(
-                    rule.direction,
-                    snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
-                )
+                && if inbound {
+                    matches!(
+                        rule.direction,
+                        snm_core::RuleDirection::Inbound | snm_core::RuleDirection::Both
+                    )
+                } else {
+                    matches!(
+                        rule.direction,
+                        snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
+                    )
+                }
         })
         .collect::<Vec<_>>();
     rules.sort_by_key(|rule| usize::from(rule.priority != snm_core::RulePriority::High));
@@ -760,7 +768,9 @@ fn blocked_rule_explanation(
             rule.action, rule.id, rule.group
         );
     }
-    if status.mode == "silent_deny" {
+    if inbound && status.input_policy == "drop" {
+        "No enabled inbound service or allow rule matched; the inbound input policy is Drop".into()
+    } else if !inbound && status.mode == "silent_deny" {
         "No enabled allow rule matched; silent-deny outbound mode blocked the new connection".into()
     } else {
         event.decision_source.clone()
@@ -840,17 +850,31 @@ pub fn apply_status(
                 id: event.id.clone().into(),
                 time: short_unix_time(event.time_unix_ms).into(),
                 process: event.process_name.clone().into(),
-                destination: format!(
-                    "{}:{}",
-                    event.destination,
-                    event.destination_port.unwrap_or(0)
-                )
+                destination: if event.direction == "inbound" {
+                    format!(
+                        "{} → {}:{}",
+                        if event.source.is_empty() {
+                            "unknown peer"
+                        } else {
+                            event.source.as_str()
+                        },
+                        event.destination,
+                        event.destination_port.unwrap_or(0)
+                    )
+                } else {
+                    format!(
+                        "{}:{}",
+                        event.destination,
+                        event.destination_port.unwrap_or(0)
+                    )
+                }
                 .into(),
                 protocol: event.protocol.clone().into(),
                 reason: event.reason.clone().into(),
                 why: format!(
-                    "{}. Decided by {}. Process: {} (pid {}), path {}. Destination facts are packet addresses; reverse-DNS or catalog names are display context only.",
+                    "{}. Direction: {}. Decided by {}. Process/peer: {} (pid {}), path {}. Packet addresses are facts; reverse-DNS or catalog names are display context only.",
                     event.reason,
+                    event.direction,
                     rule_explanation,
                     event.process_name,
                     event.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "unknown".into()),

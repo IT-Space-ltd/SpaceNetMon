@@ -1007,6 +1007,10 @@ slint::slint! {
         in-out property <bool> notify_connection_timeouts: true;
         in-out property <bool> notify_program_changed: true;
         in-out property <bool> notify_firewall_rollback: true;
+        in-out property <bool> notify_connection_waiting: true;
+        in-out property <bool> notify_inbound_blocked: false;
+        in-out property <bool> notify_list_update_failed: true;
+        in-out property <bool> notify_adblock_pause: true;
         in-out property <bool> notify_hide_names: false;
         in-out property <bool> sound_alerts: false;
         in-out property <bool> capture_enabled: false;
@@ -1175,6 +1179,10 @@ slint::slint! {
         callback notify_connection_timeouts_changed(bool);
         callback notify_program_changed_changed(bool);
         callback notify_firewall_rollback_changed(bool);
+        callback notify_connection_waiting_changed(bool);
+        callback notify_inbound_blocked_changed(bool);
+        callback notify_list_update_failed_changed(bool);
+        callback notify_adblock_pause_changed(bool);
         callback notify_hide_names_changed(bool);
         callback sound_alerts_changed(bool);
         callback test_alert_sound();
@@ -3075,132 +3083,117 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 202px;
+                                                height: 246px;
                                                 VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
+                                                    padding: 10px;
+                                                    spacing: 6px;
                                                     Text { text: "Desktop notifications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
-                                                        spacing: 15px;
+                                                        spacing: 13px;
                                                         ToolbarSwitch {
                                                             text: "Favorites";
                                                             checked: root.notify_favorites;
-                                                            toggled(value) => {
-                                                                root.notify_favorites = value;
-                                                                root.notify_favorites_changed(value);
-                                                            }
-                                                        }
-                                                        ToolbarSwitch {
-                                                            text: "Malware ports";
-                                                            checked: root.notify_malware;
-                                                            toggled(value) => {
-                                                                root.notify_malware = value;
-                                                                root.notify_malware_changed(value);
-                                                            }
+                                                            toggled(value) => { root.notify_favorites = value; root.notify_favorites_changed(value); }
                                                         }
                                                         ToolbarSwitch {
                                                             text: "Threat indicators";
                                                             checked: root.notify_blacklist;
-                                                            toggled(value) => {
-                                                                root.notify_blacklist = value;
-                                                                root.notify_blacklist_changed(value);
-                                                            }
+                                                            toggled(value) => { root.notify_blacklist = value; root.notify_blacklist_changed(value); }
                                                         }
                                                         ToolbarSwitch {
                                                             text: "Sound";
                                                             checked: root.sound_alerts;
-                                                            toggled(value) => {
-                                                                root.sound_alerts = value;
-                                                                root.sound_alerts_changed(value);
-                                                            }
+                                                            toggled(value) => { root.sound_alerts = value; root.sound_alerts_changed(value); }
                                                         }
                                                         ToolbarButton { text: "Test"; clicked => { root.test_alert_sound(); } }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     HorizontalLayout {
-                                                        spacing: 13px;
+                                                        spacing: 12px;
                                                         ToolbarSwitch {
-                                                            text: "Adblock state/lists";
-                                                            checked: root.notify_adblock;
-                                                            toggled(value) => {
-                                                                root.notify_adblock = value;
-                                                                root.notify_adblock_changed(value);
-                                                            }
+                                                            text: "Malware/phishing DNS";
+                                                            checked: root.notify_malware;
+                                                            toggled(value) => { root.notify_malware = value; root.notify_malware_changed(value); }
                                                         }
                                                         ToolbarSwitch {
-                                                            text: "Connection prompts";
-                                                            checked: root.notify_firewall;
-                                                            toggled(value) => {
-                                                                root.notify_firewall = value;
-                                                                root.notify_firewall_changed(value);
-                                                            }
+                                                            text: "Ads daily summary";
+                                                            checked: root.notify_ads_summary;
+                                                            toggled(value) => { root.notify_ads_summary = value; root.notify_ads_summary_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "List update failed";
+                                                            checked: root.notify_list_update_failed;
+                                                            toggled(value) => { root.notify_list_update_failed = value; root.notify_list_update_failed_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Adblock pause/resume";
+                                                            checked: root.notify_adblock_pause;
+                                                            toggled(value) => { root.notify_adblock_pause = value; root.notify_adblock_pause_changed(value); }
                                                         }
                                                         ToolbarSwitch {
                                                             text: "Encrypted DNS";
                                                             checked: root.notify_dns;
-                                                            toggled(value) => {
-                                                                root.notify_dns = value;
-                                                                root.notify_dns_changed(value);
-                                                            }
-                                                        }
-                                                        ToolbarSwitch {
-                                                            text: "Protection state";
-                                                            checked: root.notify_protection;
-                                                            toggled(value) => {
-                                                                root.notify_protection = value;
-                                                                root.notify_protection_changed(value);
-                                                            }
-                                                        }
-                                                        ToolbarSwitch {
-                                                            text: "Hide names";
-                                                            checked: root.notify_hide_names;
-                                                            toggled(value) => {
-                                                                root.notify_hide_names = value;
-                                                                root.notify_hide_names_changed(value);
-                                                            }
+                                                            toggled(value) => { root.notify_dns = value; root.notify_dns_changed(value); }
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     HorizontalLayout {
-                                                        spacing: 13px;
+                                                        spacing: 12px;
                                                         ToolbarSwitch {
-                                                            text: "Ads/trackers daily";
-                                                            checked: root.notify_ads_summary;
-                                                            toggled(value) => {
-                                                                root.notify_ads_summary = value;
-                                                                root.notify_ads_summary_changed(value);
-                                                            }
+                                                            text: "Connection waiting";
+                                                            checked: root.notify_connection_waiting;
+                                                            toggled(value) => { root.notify_connection_waiting = value; root.notify_connection_waiting_changed(value); }
                                                         }
                                                         ToolbarSwitch {
                                                             text: "Prompt timeouts";
                                                             checked: root.notify_connection_timeouts;
-                                                            toggled(value) => {
-                                                                root.notify_connection_timeouts = value;
-                                                                root.notify_connection_timeouts_changed(value);
-                                                            }
+                                                            toggled(value) => { root.notify_connection_timeouts = value; root.notify_connection_timeouts_changed(value); }
                                                         }
                                                         ToolbarSwitch {
-                                                            text: "Program changed";
-                                                            checked: root.notify_program_changed;
-                                                            toggled(value) => {
-                                                                root.notify_program_changed = value;
-                                                                root.notify_program_changed_changed(value);
-                                                            }
+                                                            text: "Inbound blocked";
+                                                            checked: root.notify_inbound_blocked;
+                                                            toggled(value) => { root.notify_inbound_blocked = value; root.notify_inbound_blocked_changed(value); }
                                                         }
                                                         ToolbarSwitch {
                                                             text: "Rule rollback";
                                                             checked: root.notify_firewall_rollback;
-                                                            toggled(value) => {
-                                                                root.notify_firewall_rollback = value;
-                                                                root.notify_firewall_rollback_changed(value);
-                                                            }
+                                                            toggled(value) => { root.notify_firewall_rollback = value; root.notify_firewall_rollback_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Program changed";
+                                                            checked: root.notify_program_changed;
+                                                            toggled(value) => { root.notify_program_changed = value; root.notify_program_changed_changed(value); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 12px;
+                                                        ToolbarSwitch {
+                                                            text: "Firewall extras";
+                                                            checked: root.notify_firewall;
+                                                            toggled(value) => { root.notify_firewall = value; root.notify_firewall_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Adblock extras";
+                                                            checked: root.notify_adblock;
+                                                            toggled(value) => { root.notify_adblock = value; root.notify_adblock_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Protection state";
+                                                            checked: root.notify_protection;
+                                                            toggled(value) => { root.notify_protection = value; root.notify_protection_changed(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Hide names";
+                                                            checked: root.notify_hide_names;
+                                                            toggled(value) => { root.notify_hide_names = value; root.notify_hide_names_changed(value); }
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: "Alerts are always written to Events; these switches control desktop notification categories, privacy and optional alert sound. Hide names removes application, host and endpoint names from notification text. Sound uses the operating-system audio player when available.";
+                                                        text: "Alerts are always written to Events; switches control desktop notification categories, privacy and optional sound. Hide names removes application, host and endpoint names. Sound uses the operating-system audio player when available.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 14px;
+                                                        font-size: 13px;
                                                         wrap: word-wrap;
                                                     }
                                                 }

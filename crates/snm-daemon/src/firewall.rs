@@ -314,7 +314,9 @@ fn firewall_rule_warnings(rules: &[FirewallRule]) -> Vec<String> {
 
 fn blocked_history_key(event: &FirewallBlockedConnection) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        event.direction,
+        event.source,
         event.process_path.as_deref().unwrap_or(&event.process_name),
         event.destination,
         event.destination_port.unwrap_or(0),
@@ -362,9 +364,13 @@ pub struct FirewallManager {
     rollback_count: u64,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
+    engine_support: bool,
+    #[cfg(target_os = "linux")]
     prompt_engine: Option<crate::firewall_prompt::FirewallPromptEngine>,
     #[cfg(target_os = "linux")]
     block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
+    #[cfg(target_os = "linux")]
+    inbound_block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
 }
 
 impl FirewallManager {
@@ -373,6 +379,14 @@ impl FirewallManager {
     }
 
     fn load_with_executor(executor: Box<dyn FirewallExecutor>) -> Self {
+        Self::load_with_executor_and_engine_support(executor, true)
+    }
+
+    fn load_with_executor_and_engine_support(
+        executor: Box<dyn FirewallExecutor>,
+        #[cfg(target_os = "linux")] engine_support: bool,
+        #[cfg(not(target_os = "linux"))] _engine_support: bool,
+    ) -> Self {
         let mut config: FirewallConfigState = state::read_setting(CONFIG_KEY)
             .ok()
             .flatten()
@@ -399,9 +413,13 @@ impl FirewallManager {
             rollback_count: 0,
             executor,
             #[cfg(target_os = "linux")]
+            engine_support,
+            #[cfg(target_os = "linux")]
             prompt_engine: None,
             #[cfg(target_os = "linux")]
             block_log_engine: None,
+            #[cfg(target_os = "linux")]
+            inbound_block_log_engine: None,
         };
         if manager.config.enabled
             && let Err(e) = manager.apply_current()
@@ -503,7 +521,21 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn wants_inbound_block_log_engine(&self) -> bool {
+        self.config.enabled
+            && (matches!(self.config.input_policy, FirewallInputPolicy::Drop)
+                || self.config.rules.iter().any(|rule| {
+                    rule.enabled
+                        && matches!(rule.action, RuleAction::Block)
+                        && matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both)
+                }))
+    }
+
+    #[cfg(target_os = "linux")]
     fn sync_prompt_engine(&mut self) -> Result<(), String> {
+        if !self.engine_support {
+            return Ok(());
+        }
         if self.wants_prompt_engine() {
             if self.prompt_engine.is_none() {
                 self.prompt_engine = Some(crate::firewall_prompt::FirewallPromptEngine::start(
@@ -520,9 +552,23 @@ impl FirewallManager {
         if self.wants_block_log_engine() {
             if self.block_log_engine.is_none() {
                 self.block_log_engine =
-                    Some(crate::firewall_prompt::FirewallBlockLogEngine::start()?);
+                    Some(crate::firewall_prompt::FirewallBlockLogEngine::start(
+                        crate::firewall_prompt::OUTBOUND_BLOCK_LOG_QUEUE_NUM,
+                        false,
+                    )?);
             }
         } else if let Some(mut engine) = self.block_log_engine.take() {
+            engine.shutdown();
+        }
+        if self.wants_inbound_block_log_engine() {
+            if self.inbound_block_log_engine.is_none() {
+                self.inbound_block_log_engine =
+                    Some(crate::firewall_prompt::FirewallBlockLogEngine::start(
+                        crate::firewall_prompt::INBOUND_BLOCK_LOG_QUEUE_NUM,
+                        true,
+                    )?);
+            }
+        } else if let Some(mut engine) = self.inbound_block_log_engine.take() {
             engine.shutdown();
         }
         Ok(())
@@ -872,6 +918,12 @@ impl FirewallManager {
                 .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
                 .unwrap_or_default(),
         );
+        events.extend(
+            self.inbound_block_log_engine
+                .as_ref()
+                .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
+                .unwrap_or_default(),
+        );
         #[cfg(not(target_os = "linux"))]
         let events = Vec::new();
         if events.is_empty() {
@@ -1181,9 +1233,12 @@ mod tests {
         ));
         unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let mut manager = FirewallManager::load_with_executor(Box::new(FakeExecutor {
-            calls: Arc::clone(&calls),
-        }));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+            }),
+            false,
+        );
         let actor = state::local_cli_actor();
 
         manager
@@ -1321,9 +1376,11 @@ mod tests {
             process_name: "example".into(),
             pid: Some(10),
             process_path: Some("/usr/bin/example".into()),
+            source: "192.0.2.1".into(),
             destination: "192.0.2.10".into(),
             destination_port: Some(443),
             protocol: "tcp".into(),
+            direction: "outbound".into(),
             reason: "blocked".into(),
             decision_source: "test".into(),
             count,
@@ -1337,6 +1394,10 @@ mod tests {
         append_blocked_history(&mut history, vec![blocked_event("two", 2)]);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].count, 3);
+        let mut inbound = blocked_event("three", 1);
+        inbound.direction = "inbound".into();
+        append_blocked_history(&mut history, vec![inbound]);
+        assert_eq!(history.len(), 2);
         for index in 0..150 {
             let mut event = blocked_event(&format!("event-{index}"), 1);
             event.destination = format!("192.0.2.{index}");

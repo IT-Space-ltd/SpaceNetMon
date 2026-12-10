@@ -326,9 +326,11 @@ impl PromptShared {
                 .unwrap_or_else(|| "unknown process".into()),
             pid: prompt.and_then(|prompt| prompt.pid),
             process_path: prompt.and_then(|prompt| prompt.process_path.clone()),
+            source: flow.source.to_string(),
             destination: flow.destination.to_string(),
             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
             protocol: flow.protocol_name(),
+            direction: "outbound".into(),
             reason: reason.into(),
             decision_source: decision_source.into(),
             count: 1,
@@ -769,7 +771,8 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
     });
 }
 
-pub const BLOCK_LOG_QUEUE_NUM: u16 = 101;
+pub const OUTBOUND_BLOCK_LOG_QUEUE_NUM: u16 = 101;
+pub const INBOUND_BLOCK_LOG_QUEUE_NUM: u16 = 102;
 
 pub struct FirewallBlockLogEngine {
     events: Arc<Mutex<Vec<FirewallBlockedConnection>>>,
@@ -778,12 +781,12 @@ pub struct FirewallBlockLogEngine {
 }
 
 impl FirewallBlockLogEngine {
-    pub fn start() -> Result<Self, String> {
+    pub fn start(queue_num: u16, inbound: bool) -> Result<Self, String> {
         let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
         queue
-            .bind(BLOCK_LOG_QUEUE_NUM)
-            .map_err(|e| format!("cannot bind NFQUEUE {BLOCK_LOG_QUEUE_NUM}: {e}"))?;
-        let _ = queue.set_queue_max_len(BLOCK_LOG_QUEUE_NUM, 256);
+            .bind(queue_num)
+            .map_err(|e| format!("cannot bind NFQUEUE {queue_num}: {e}"))?;
+        let _ = queue.set_queue_max_len(queue_num, 256);
         queue.set_nonblocking(true);
         let queue = Arc::new(Mutex::new(queue));
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -809,17 +812,26 @@ impl FirewallBlockLogEngine {
                                     logged.retain(|_, at| at.elapsed() < Duration::from_secs(600));
                                     if logged.get(&key).is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                                         logged.insert(key, Instant::now());
-                                        let identity = process_identity(&flow);
+                                        let identity = (!inbound).then(|| process_identity(&flow));
                                         let event = FirewallBlockedConnection {
                                             id: format!("kernel-blocked-{}-{next_id}", crate::state::now_unix_ms()),
                                             time_unix_ms: crate::state::now_unix_ms(),
-                                            process_name: identity.name,
-                                            pid: identity.pid,
-                                            process_path: identity.path,
+                                            process_name: identity
+                                                .as_ref()
+                                                .map(|identity| identity.name.clone())
+                                                .unwrap_or_else(|| "inbound network peer".into()),
+                                            pid: identity.as_ref().and_then(|identity| identity.pid),
+                                            process_path: identity.as_ref().and_then(|identity| identity.path.clone()),
+                                            source: flow.source.to_string(),
                                             destination: flow.destination.to_string(),
                                             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
                                             protocol: flow.protocol_name(),
-                                            reason: "Blocked by a kernel-enforced outbound firewall rule or silent-deny mode".into(),
+                                            direction: if inbound { "inbound" } else { "outbound" }.into(),
+                                            reason: if inbound {
+                                                "Inbound connection blocked by input policy or a firewall rule".into()
+                                            } else {
+                                                "Blocked by a kernel-enforced outbound firewall rule or silent-deny mode".into()
+                                            },
                                             decision_source: "kernel nftables block observed through the bounded logging queue; exact rule attribution requires counter correlation".into(),
                                             count: 1,
                                         };

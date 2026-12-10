@@ -577,6 +577,7 @@ enum AdblockUiMessage {
     Test(Result<snm_core::DomainTestResult, String>),
     PersonalImported(bool, String),
     Notice(String),
+    ListUpdateFailed(String, String),
     UpdatesFinished(bool),
 }
 
@@ -1194,7 +1195,7 @@ fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) 
     });
 }
 
-fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
+fn update_all_adblock_lists(db: &Db) -> Result<(String, Vec<(String, String)>), String> {
     let status = adblock_client::status()?;
     struct Job {
         list_id: u32,
@@ -1227,7 +1228,7 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
         }
     }
     if jobs.is_empty() {
-        return Ok("No remote adblock lists are configured".into());
+        return Ok(("No remote adblock lists are configured".into(), Vec::new()));
     }
     let mut updated = 0usize;
     let mut unchanged = 0usize;
@@ -1250,20 +1251,26 @@ fn update_all_adblock_lists(db: &Db) -> Result<String, String> {
         match result {
             Ok(true) => updated += 1,
             Ok(false) => unchanged += 1,
-            Err(e) => errors.push(format!("{}: {e}", job.name)),
+            Err(e) => errors.push((job.name.clone(), e)),
         }
     }
+    let failure_text = errors
+        .iter()
+        .map(|(name, error)| format!("{name}: {error}"))
+        .collect::<Vec<_>>()
+        .join("; ");
     if errors.is_empty() {
-        Ok(format!(
-            "Updated {updated} adblock lists; {unchanged} unchanged"
+        Ok((
+            format!("Updated {updated} adblock lists; {unchanged} unchanged"),
+            errors,
         ))
     } else if updated > 0 {
-        Ok(format!(
-            "Updated {updated} adblock lists; {}",
-            errors.join("; ")
+        Ok((
+            format!("Updated {updated} adblock lists; {failure_text}"),
+            errors,
         ))
     } else {
-        Err(errors.join("; "))
+        Err(failure_text)
     }
 }
 
@@ -1275,11 +1282,18 @@ fn start_adblock_list_updates(
         return false;
     }
     std::thread::spawn(move || {
-        let (succeeded, message) = match update_all_adblock_lists(&db) {
-            Ok(message) => (true, message),
-            Err(e) => (false, format!("Adblock list update failed: {e}")),
+        let (succeeded, message, failures) = match update_all_adblock_lists(&db) {
+            Ok((message, failures)) => (failures.is_empty(), message, failures),
+            Err(e) => (
+                false,
+                format!("Adblock list update failed: {e}"),
+                vec![("adblock lists".into(), e)],
+            ),
         };
         let _ = tx.send(AdblockUiMessage::Notice(message));
+        for (name, error) in failures {
+            let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
+        }
         let _ = tx.send(AdblockUiMessage::UpdatesFinished(succeeded));
         let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
         ADBLOCK_UPDATE_RUNNING.store(false, Ordering::SeqCst);
@@ -1913,6 +1927,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_connection_timeouts(db.get_setting("notify_connection_timeouts", "1") != "0");
     app.set_notify_program_changed(db.get_setting("notify_program_changed", "1") != "0");
     app.set_notify_firewall_rollback(db.get_setting("notify_firewall_rollback", "1") != "0");
+    app.set_notify_connection_waiting(db.get_setting("notify_connection_waiting", "1") != "0");
+    app.set_notify_inbound_blocked(db.get_setting("notify_inbound_blocked", "0") != "0");
+    app.set_notify_list_update_failed(db.get_setting("notify_list_update_failed", "1") != "0");
+    app.set_notify_adblock_pause(db.get_setting("notify_adblock_pause", "1") != "0");
     app.set_notify_hide_names(db.get_setting("notify_hide_names", "0") == "1");
     app.set_sound_alerts(db.get_setting("sound_alerts", "0") == "1");
     app.set_capture_enabled(capture_enabled);
@@ -3521,6 +3539,29 @@ fn main() -> Result<(), Box<dyn Error>> {
             "notify_firewall_rollback",
         ),
         (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_connection_waiting_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_connection_waiting",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_inbound_blocked_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_inbound_blocked",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_list_update_failed_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_list_update_failed",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_adblock_pause_changed(f))
+                as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_adblock_pause",
+        ),
+        (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_hide_names_changed(f))
                 as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
             "notify_hide_names",
@@ -4659,6 +4700,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut notified_program_changed = HashSet::<String>::new();
     let mut firewall_rollback_initialized = false;
     let mut last_firewall_rollback_count = 0_u64;
+    let mut adblock_queries_initialized = false;
+    let mut seen_adblock_queries = HashSet::<String>::new();
+    let mut encrypted_dns_outage_notified = false;
+    let mut protection_states_initialized = false;
+    let mut last_firewall_enabled = false;
+    let mut last_adblock_enabled = false;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
         let state = Rc::clone(&state);
@@ -4769,6 +4816,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         firewall_rollback_initialized = true;
+                        if protection_states_initialized
+                            && last_firewall_enabled
+                            && !status.enabled
+                            && db.get_setting("notify_protection", "1") != "0"
+                            && notify_private(
+                                &db,
+                                &notifier,
+                                "protection-firewall-off",
+                                "Space Net Monitor protection is not running",
+                                "Firewall protection is off",
+                                "Firewall protection is off",
+                            )
+                        {
+                            db.log_event("firewall", "Firewall protection is off");
+                        }
+                        last_firewall_enabled = status.enabled;
                         last_firewall_rollback_count = status.rollback_count;
                         let current_blocked = status
                             .blocked
@@ -4777,8 +4840,35 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .collect::<HashSet<_>>();
                         if firewall_blocked_initialized {
                             for event in &status.blocked {
-                                if seen_firewall_blocked.contains(&event.id)
-                                    || !event.reason.contains("no firewall prompt answer")
+                                if seen_firewall_blocked.contains(&event.id) {
+                                    continue;
+                                }
+                                if event.direction == "inbound" {
+                                    if db.get_setting("notify_inbound_blocked", "0") == "0" {
+                                        continue;
+                                    }
+                                    let port = event.destination_port.unwrap_or(0);
+                                    let message = format!(
+                                        "Blocked inbound connection on port {port} from {}",
+                                        if event.source.is_empty() {
+                                            "unknown peer"
+                                        } else {
+                                            event.source.as_str()
+                                        }
+                                    );
+                                    if notify_private(
+                                        &db,
+                                        &notifier,
+                                        &format!("inbound-blocked:{port}"),
+                                        "Space Net Monitor inbound connection blocked",
+                                        &message,
+                                        "An inbound connection was blocked",
+                                    ) {
+                                        db.log_event("firewall", &message);
+                                    }
+                                    continue;
+                                }
+                                if !event.reason.contains("no firewall prompt answer")
                                     || db.get_setting("notify_connection_timeouts", "1") == "0"
                                 {
                                     continue;
@@ -4789,15 +4879,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     event.destination,
                                     event.destination_port.unwrap_or(0)
                                 );
-                                db.log_event("firewall", &message);
-                                notify_private(
+                                if notify_private(
                                     &db,
                                     &notifier,
-                                    &format!("firewall-timeout:{}", event.id),
+                                    &format!("firewall-timeout:{}", event.process_name),
                                     "Space Net Monitor connection auto-decided",
                                     &message,
                                     "A connection was blocked because its prompt timed out",
-                                );
+                                ) {
+                                    db.log_event("firewall", &message);
+                                }
                             }
                         } else {
                             firewall_blocked_initialized = true;
@@ -4919,7 +5010,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 suppression.reason(),
                                 app_label
                             );
-                            if db.get_setting("notify_firewall", "1") != "0"
+                            if db.get_setting("notify_connection_waiting", "1") != "0"
                                 && notify_private(
                                     &db,
                                     &notifier,
@@ -5181,32 +5272,90 @@ fn main() -> Result<(), Box<dyn Error>> {
             for message in adblock_messages {
                 match message {
                     AdblockUiMessage::Status(Ok(status)) => {
-                        let previous_dns_error = LAST_ADBLOCK_STATUS
-                            .lock()
-                            .ok()
-                            .and_then(|cached| {
-                                cached
-                                    .as_ref()
-                                    .map(|status| status.encrypted_dns_status.last_error.clone())
-                            })
-                            .unwrap_or_default();
                         let load_personal = !adblock_personal_loaded;
                         apply_adblock_status(&app, &status, load_personal);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
-                        if status.encrypted_dns.enabled
-                            && !dns_error.is_empty()
-                            && dns_error != previous_dns_error
-                            && db.get_setting("notify_dns", "1") != "0"
-                        {
-                            notify_private(
-                                &db,
-                                &notifier,
-                                &format!("encrypted-dns:{dns_error}"),
-                                "Space Net Monitor encrypted DNS",
-                                &format!("Encrypted DNS unreachable: {dns_error}"),
-                                "Encrypted DNS is unreachable",
-                            );
+                        if status.encrypted_dns.enabled && !dns_error.is_empty() {
+                            if !encrypted_dns_outage_notified
+                                && db.get_setting("notify_dns", "1") != "0"
+                                && notify_private(
+                                    &db,
+                                    &notifier,
+                                    "encrypted-dns-outage",
+                                    "Space Net Monitor encrypted DNS",
+                                    &format!("Encrypted DNS unreachable: {dns_error}"),
+                                    "Encrypted DNS is unreachable",
+                                )
+                            {
+                                db.log_event(
+                                    "adblock",
+                                    &format!("Encrypted DNS unreachable: {dns_error}"),
+                                );
+                                encrypted_dns_outage_notified = true;
+                            }
+                        } else {
+                            encrypted_dns_outage_notified = false;
                         }
+                        let current_queries = status
+                            .recent_queries
+                            .iter()
+                            .map(|query| {
+                                format!(
+                                    "{}:{}:{}",
+                                    query.time_unix_ms, query.name, query.query_type
+                                )
+                            })
+                            .collect::<HashSet<_>>();
+                        if adblock_queries_initialized {
+                            for query in &status.recent_queries {
+                                let query_key = format!(
+                                    "{}:{}:{}",
+                                    query.time_unix_ms, query.name, query.query_type
+                                );
+                                if seen_adblock_queries.contains(&query_key)
+                                    || query.result != "blocked"
+                                    || db.get_setting("notify_malware", "1") == "0"
+                                {
+                                    continue;
+                                }
+                                let list = query
+                                    .list_id
+                                    .and_then(|id| status.lists.iter().find(|list| list.list_id == id));
+                                let classification = list
+                                    .map(|list| {
+                                        format!("{} {}", list.name, list.category).to_lowercase()
+                                    })
+                                    .unwrap_or_default();
+                                let harmful = ["malware", "phishing", "scam", "c2", "security", "threat"]
+                                    .iter()
+                                    .any(|term| classification.contains(term));
+                                if !harmful {
+                                    continue;
+                                }
+                                let kind = if classification.contains("phishing") {
+                                    "phishing"
+                                } else {
+                                    "malware"
+                                };
+                                let message = format!(
+                                    "Blocked {kind} domain {} requested by this machine",
+                                    query.name
+                                );
+                                if notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!("adblock-harmful-domain:{}", query.name),
+                                    "Space Net Monitor malware or phishing block",
+                                    &message,
+                                    "A malware or phishing domain was blocked",
+                                ) {
+                                    db.log_event("adblock", &message);
+                                }
+                            }
+                        } else {
+                            adblock_queries_initialized = true;
+                        }
+                        seen_adblock_queries = current_queries;
                         if db.get_setting("notify_ads_summary", "0") == "1" {
                             let today = chrono::Local::now().date_naive().to_string();
                             if db.get_setting("last_ads_summary_date", "") != today
@@ -5224,10 +5373,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     &message,
                                     "The daily adblock summary is available",
                                 ) {
+                                    db.log_event("adblock", &message);
                                     db.set_setting("last_ads_summary_date", &today);
                                 }
                             }
                         }
+                        if protection_states_initialized
+                            && last_adblock_enabled
+                            && !status.enabled
+                            && db.get_setting("notify_protection", "1") != "0"
+                            && notify_private(
+                                &db,
+                                &notifier,
+                                "protection-adblock-off",
+                                "Space Net Monitor protection is not running",
+                                "Adblock protection is off",
+                                "Adblock protection is off",
+                            )
+                        {
+                            db.log_event("adblock", "Adblock protection is off");
+                        }
+                        last_adblock_enabled = status.enabled;
+                        protection_states_initialized = true;
                         app.set_adblock_daemon_available(true);
                         adblock_personal_loaded = true;
                         app.set_status_text("Adblock daemon status updated".into());
@@ -5268,21 +5435,60 @@ fn main() -> Result<(), Box<dyn Error>> {
                             app.set_adblock_block_text(content.into());
                         }
                     }
+                    AdblockUiMessage::ListUpdateFailed(name, error) => {
+                        let message = format!(
+                            "{name} could not update. Previous version in use. {error}"
+                        );
+                        db.log_event("adblock", &message);
+                        if db.get_setting("notify_list_update_failed", "1") != "0" {
+                            notify_private(
+                                &db,
+                                &notifier,
+                                &format!("adblock-list-update-failed:{name}"),
+                                "Space Net Monitor list update failed",
+                                &message,
+                                "An adblock list could not update; the previous version remains in use",
+                            );
+                        }
+                    }
                     AdblockUiMessage::Notice(message) => {
                         db.log_event("adblock", &message);
                         let lower = message.to_lowercase();
-                        let adblock_event = lower.contains("paused")
-                            || lower.contains("resumed")
-                            || lower.contains("could not update")
-                            || lower.contains("update failed");
-                        if adblock_event && db.get_setting("notify_adblock", "1") != "0" {
+                        let pause_resume = lower.contains("paused") || lower.contains("resumed");
+                        let update_failed = lower.contains("could not update adblock list");
+                        let (enabled, title, private) = if pause_resume {
+                            (
+                                db.get_setting("notify_adblock_pause", "1") != "0",
+                                "Space Net Monitor adblock state",
+                                "Adblock pause state changed",
+                            )
+                        } else if update_failed {
+                            (
+                                db.get_setting("notify_list_update_failed", "1") != "0",
+                                "Space Net Monitor list update failed",
+                                "An adblock list could not update; the previous version remains in use",
+                            )
+                        } else {
+                            (
+                                db.get_setting("notify_adblock", "1") != "0"
+                                    && (lower.contains("could not update") || lower.contains("update failed")),
+                                "Space Net Monitor adblock",
+                                "An adblock protection event occurred",
+                            )
+                        };
+                        if enabled {
+                            let notification_message = if update_failed {
+                                format!("{message}. Previous version remains in use")
+                            } else {
+                                message.clone()
+                            };
                             notify_private(
                                 &db,
                                 &notifier,
                                 &format!("adblock-notice:{message}"),
-                                "Space Net Monitor adblock",
-                                &message,
-                                "An adblock protection event occurred",
+                                title,
+                                &notification_message,
+                                private,
                             );
                         }
                         app.set_adblock_notice_text(message.clone().into());
@@ -5319,17 +5525,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.log_event("anomaly", &anomaly);
                     if db.get_setting("notify_malware", "1") != "0" {
                         let key = format!("anomaly:{anomaly}");
-                        if notify_private(
+                        let _ = notify_private(
                             &db,
                             &notifier,
                             &key,
                             "Space Net Monitor anomaly",
                             &anomaly,
                             "A network anomaly was detected",
-                        ) && db.get_setting("sound_alerts", "0") == "1"
-                        {
-                            play_alert_sound();
-                        }
+                        );
                     }
                 }
                 update_connection_activity(&mut state, &rows);
@@ -5447,7 +5650,11 @@ fn notify_private(
     } else {
         strip_urls(message)
     };
-    notifier.notify(key, title, &body)
+    let shown = notifier.notify(key, title, &body);
+    if shown && db.get_setting("sound_alerts", "0") == "1" {
+        play_alert_sound();
+    }
+    shown
 }
 
 fn play_alert_sound() {
@@ -6732,18 +6939,15 @@ fn detect_events(
             } else {
                 "A favorite network destination was detected"
             };
-            if notify
-                && notify_private(
+            if notify {
+                let _ = notify_private(
                     db,
                     notifier,
                     &key,
                     "Space Net Monitor alert",
                     &text,
                     hidden_text,
-                )
-                && db.get_setting("sound_alerts", "0") == "1"
-            {
-                play_alert_sound();
+                );
             }
         }
     }

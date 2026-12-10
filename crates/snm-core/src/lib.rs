@@ -453,6 +453,10 @@ fn default_blocked_count() -> u32 {
     1
 }
 
+fn default_blocked_direction() -> String {
+    "outbound".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FirewallBlockedConnection {
     pub id: String,
@@ -462,10 +466,14 @@ pub struct FirewallBlockedConnection {
     pub pid: Option<u32>,
     #[serde(default)]
     pub process_path: Option<String>,
+    #[serde(default)]
+    pub source: String,
     pub destination: String,
     #[serde(default)]
     pub destination_port: Option<u16>,
     pub protocol: String,
+    #[serde(default = "default_blocked_direction")]
+    pub direction: String,
     pub reason: String,
     pub decision_source: String,
     #[serde(default = "default_blocked_count")]
