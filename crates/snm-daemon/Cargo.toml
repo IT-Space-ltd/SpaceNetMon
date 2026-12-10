@@ -19,6 +19,8 @@ serde_json = "1.0.157"
 interprocess = "=2.4.11"
 redb = "=5.0.0"
 signal-hook = "0.3.18"
+rcgen = "=0.14.10"
+time = "0.3.44"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"

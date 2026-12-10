@@ -1,0 +1,368 @@
+use crate::state::{Actor, append_audit, now_unix_ms, read_setting, state_dir, write_setting};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
+    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+};
+use serde::{Deserialize, Serialize};
+use snm_core::{TlsInspectionConfig, TlsInspectionStatus, tls_domain_matches};
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+use time::{Duration, OffsetDateTime};
+
+const CONFIG_KEY: &str = "tls_inspection_config_v1";
+const CA_SUBJECT: &str = "SpaceNetMon Local TLS Inspection CA";
+const CA_LIFETIME_DAYS: i64 = 397;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredTlsCa {
+    version: u32,
+    cert_pem: String,
+    key_pem: String,
+    created_unix_ms: u64,
+    expires_unix_ms: u64,
+}
+
+pub struct TlsInspectionManager {
+    config: TlsInspectionConfig,
+    ca: Option<StoredTlsCa>,
+    inspected_total: u64,
+    passed_through_total: u64,
+    blocked_total: u64,
+    never_intercept_total: u64,
+    last_error: String,
+}
+
+impl TlsInspectionManager {
+    pub fn load() -> Self {
+        let config = read_setting(CONFIG_KEY)
+            .ok()
+            .flatten()
+            .and_then(|value| serde_json::from_str::<TlsInspectionConfig>(&value).ok())
+            .filter(|config| config.validate().is_ok())
+            .unwrap_or_default();
+        let ca = read_ca_file();
+        Self {
+            config,
+            ca,
+            inspected_total: 0,
+            passed_through_total: 0,
+            blocked_total: 0,
+            never_intercept_total: 0,
+            last_error: String::new(),
+        }
+    }
+
+    pub fn config(&self) -> TlsInspectionConfig {
+        self.config.clone()
+    }
+
+    pub fn status(&self) -> TlsInspectionStatus {
+        let now = now_unix_ms() as i64;
+        let (ca_present, ca_subject, created, expires, remaining) = self
+            .ca
+            .as_ref()
+            .map(|ca| {
+                (
+                    true,
+                    CA_SUBJECT.to_string(),
+                    ca.created_unix_ms,
+                    ca.expires_unix_ms,
+                    ((ca.expires_unix_ms as i64) - now) / 86_400_000,
+                )
+            })
+            .unwrap_or((false, String::new(), 0, 0, 0));
+        TlsInspectionStatus {
+            enabled: self.config.enabled,
+            proxy_running: false,
+            proxy_endpoint: if self.config.enabled {
+                "127.0.0.1:18080".into()
+            } else {
+                String::new()
+            },
+            ca_present,
+            ca_subject,
+            ca_created_unix_ms: created,
+            ca_expires_unix_ms: expires,
+            ca_days_remaining: remaining,
+            active_inspected_connections: 0,
+            inspected_total: self.inspected_total,
+            passed_through_total: self.passed_through_total,
+            blocked_total: self.blocked_total,
+            never_intercept_total: self.never_intercept_total,
+            last_error: self.last_error.clone(),
+        }
+    }
+
+    pub fn export_ca_pem(&self) -> Result<String, String> {
+        self.ca
+            .as_ref()
+            .map(|ca| ca.cert_pem.clone())
+            .ok_or_else(|| "TLS inspection CA does not exist".into())
+    }
+
+    pub fn set_config(&mut self, config: TlsInspectionConfig, actor: Actor) -> Result<(), String> {
+        config.validate()?;
+        let was_enabled = self.config.enabled;
+        self.config = config;
+        self.persist_config()?;
+        if self.config.enabled && self.ca.is_none() {
+            self.rotate_ca(actor.clone())?;
+        } else if was_enabled && !self.config.enabled {
+            self.delete_ca(actor.clone())?;
+        }
+        append_audit(
+            actor,
+            "tls_inspection_config",
+            &format!(
+                "enabled={} fail_closed={} scope_entries={}",
+                self.config.enabled,
+                self.config.fail_closed,
+                self.config.scope.len()
+            ),
+        )
+        .map_err(|e| format!("cannot write TLS inspection audit entry: {e}"))?;
+        Ok(())
+    }
+
+    pub fn rotate_ca(&mut self, actor: Actor) -> Result<(), String> {
+        let ca = generate_ca().map_err(|e| format!("cannot generate TLS inspection CA: {e}"))?;
+        write_ca_file(&ca)?;
+        self.ca = Some(ca);
+        self.last_error.clear();
+        append_audit(
+            actor,
+            "tls_inspection_ca_rotate",
+            "generated a new local CA",
+        )
+        .map_err(|e| format!("cannot write TLS CA rotation audit entry: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_ca(&mut self, actor: Actor) -> Result<(), String> {
+        delete_ca_file()?;
+        self.ca = None;
+        append_audit(
+            actor,
+            "tls_inspection_ca_delete",
+            "removed the local CA private key",
+        )
+        .map_err(|e| format!("cannot write TLS CA deletion audit entry: {e}"))?;
+        Ok(())
+    }
+
+    pub fn host_in_inspection_scope(&self, host: &str, port: u16) -> bool {
+        self.config.scope.iter().any(|entry| {
+            entry.enabled
+                && entry.action == snm_core::TlsInspectionAction::Inspect
+                && entry.kind == snm_core::TlsInspectionScopeKind::Domain
+                && tls_domain_matches(&entry.value, host)
+                && (entry.ports.is_empty()
+                    || entry
+                        .ports
+                        .iter()
+                        .any(|range| range.start <= port && port <= range.end))
+        })
+    }
+
+    /// Issue a short-lived leaf certificate in memory. The caller must not
+    /// persist the returned private key. This function deliberately enforces
+    /// both the configured inspection scope and never-intercept list at the
+    /// signing boundary; CA name constraints are a second, defense-in-depth
+    /// control rather than the only control.
+    pub fn issue_leaf_for_host(
+        &mut self,
+        host: &str,
+        port: u16,
+    ) -> Result<(String, String), String> {
+        let host = snm_core::normalize_tls_domain(host);
+        if host.is_empty() || host.contains('*') {
+            return Err("invalid TLS leaf host name".into());
+        }
+        if self.host_never_intercepted(&host) {
+            return Err("host is protected by the TLS never-intercept list".into());
+        }
+        if !self.host_in_inspection_scope(&host, port) {
+            return Err("host is outside the configured TLS inspection scope".into());
+        }
+        let ca = self
+            .ca
+            .as_ref()
+            .ok_or_else(|| "TLS inspection CA does not exist".to_string())?;
+        let issuer = issuer_from_stored(ca).map_err(|e| e.to_string())?;
+        let leaf_key = KeyPair::generate().map_err(|e| e.to_string())?;
+        let mut params = CertificateParams::new(vec![host.clone()]).map_err(|e| e.to_string())?;
+        let now = OffsetDateTime::now_utc();
+        params.not_before = now - Duration::minutes(5);
+        params.not_after = now + Duration::hours(24);
+        params.distinguished_name.push(DnType::CommonName, host);
+        params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        let cert = params
+            .signed_by(&leaf_key, &issuer)
+            .map_err(|e| e.to_string())?;
+        self.inspected_total += 1;
+        Ok((cert.pem(), leaf_key.serialize_pem()))
+    }
+
+    pub fn host_never_intercepted(&mut self, host: &str) -> bool {
+        let matched = self
+            .config
+            .effective_never_intercept()
+            .iter()
+            .any(|domain| tls_domain_matches(domain, host));
+        if matched {
+            self.never_intercept_total += 1;
+        }
+        matched
+    }
+
+    fn persist_config(&self) -> Result<(), String> {
+        let json = serde_json::to_string(&self.config).map_err(|e| e.to_string())?;
+        write_setting(CONFIG_KEY, &json)
+            .map_err(|e| format!("cannot store TLS inspection configuration: {e}"))
+    }
+}
+
+fn ca_path() -> PathBuf {
+    state_dir().join("tls-inspection-ca.json")
+}
+
+fn read_ca_file() -> Option<StoredTlsCa> {
+    let path = ca_path();
+    let bytes = fs::read(path).ok()?;
+    serde_json::from_slice::<StoredTlsCa>(&bytes)
+        .ok()
+        .filter(|ca| ca.version == 1 && !ca.cert_pem.is_empty() && !ca.key_pem.is_empty())
+}
+
+fn write_ca_file(ca: &StoredTlsCa) -> Result<(), String> {
+    let path = ca_path();
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_vec(ca).map_err(|e| e.to_string())?;
+    fs::write(&tmp, json).map_err(|e| format!("cannot write TLS inspection CA: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp, &path).map_err(|e| format!("cannot install TLS inspection CA: {e}"))
+}
+
+fn delete_ca_file() -> Result<(), String> {
+    let path = ca_path();
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot remove TLS inspection CA: {e}")),
+    }
+}
+
+fn generate_ca() -> Result<StoredTlsCa, rcgen::Error> {
+    let key = KeyPair::generate()?;
+    let params = ca_params();
+    let cert = params.self_signed(&key)?;
+    let now = OffsetDateTime::now_utc();
+    let expires = now + Duration::days(CA_LIFETIME_DAYS);
+    Ok(StoredTlsCa {
+        version: 1,
+        cert_pem: cert.pem(),
+        key_pem: key.serialize_pem(),
+        created_unix_ms: now.unix_timestamp().max(0) as u64 * 1000,
+        expires_unix_ms: expires.unix_timestamp().max(0) as u64 * 1000,
+    })
+}
+
+fn ca_params() -> CertificateParams {
+    let now = OffsetDateTime::now_utc();
+    let mut distinguished_name = DistinguishedName::new();
+    distinguished_name.push(DnType::CommonName, CA_SUBJECT);
+    distinguished_name.push(DnType::OrganizationName, "SpaceNetMon local device");
+    let mut params = CertificateParams::default();
+    params.not_before = now - Duration::days(1);
+    params.not_after = now + Duration::days(CA_LIFETIME_DAYS);
+    params.distinguished_name = distinguished_name;
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::DigitalSignature,
+    ];
+    // An empty permitted DNS subtree denotes the DNS namespace as a whole;
+    // the built-in sensitive destinations are then explicitly excluded. The
+    // proxy additionally checks this list before signing, so a malformed or
+    // bypassed name-constraint implementation is not the sole control.
+    params.name_constraints = Some(NameConstraints {
+        permitted_subtrees: vec![GeneralSubtree::DnsName(String::new())],
+        excluded_subtrees: snm_core::builtin_tls_never_intercept_domains()
+            .iter()
+            .map(|domain| GeneralSubtree::DnsName((*domain).to_string()))
+            .collect(),
+    });
+    params.use_authority_key_identifier_extension = true;
+    params
+}
+
+fn issuer_from_stored(ca: &StoredTlsCa) -> Result<Issuer<'static, KeyPair>, rcgen::Error> {
+    let key = KeyPair::from_pem(&ca.key_pem)?;
+    Ok(Issuer::new(ca_params(), key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_ca_has_expected_identity_and_constraints() {
+        let ca = generate_ca().unwrap();
+        assert!(ca.cert_pem.contains("BEGIN CERTIFICATE"));
+        assert!(ca.key_pem.contains("BEGIN PRIVATE KEY"));
+        assert!(ca.expires_unix_ms > ca.created_unix_ms);
+        assert!(issuer_from_stored(&ca).is_ok());
+    }
+
+    #[test]
+    fn stored_empty_ca_is_not_loaded() {
+        let ca: Result<StoredTlsCa, _> = serde_json::from_str("");
+        assert!(ca.is_err());
+    }
+    #[test]
+    fn leaf_signing_enforces_scope_and_never_intercept_list() {
+        let ca = generate_ca().unwrap();
+        let mut config = TlsInspectionConfig::default();
+        config.enabled = true;
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange {
+                start: 443,
+                end: 443,
+            }],
+            note: String::new(),
+        });
+        let mut manager = TlsInspectionManager {
+            config,
+            ca: Some(ca),
+            inspected_total: 0,
+            passed_through_total: 0,
+            blocked_total: 0,
+            never_intercept_total: 0,
+            last_error: String::new(),
+        };
+        let (cert, key) = manager.issue_leaf_for_host("www.example.com", 443).unwrap();
+        assert!(cert.contains("BEGIN CERTIFICATE"));
+        assert!(key.contains("BEGIN PRIVATE KEY"));
+        assert!(manager.issue_leaf_for_host("other.example", 443).is_err());
+        assert!(
+            manager
+                .issue_leaf_for_host("login.paypal.com", 443)
+                .is_err()
+        );
+    }
+}

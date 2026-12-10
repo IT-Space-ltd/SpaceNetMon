@@ -531,6 +531,31 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::TlsInspectionStatus => match state.lock() {
+            Ok(guard) => IpcResult::TlsInspectionStatus(Box::new(guard.tls.status())),
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetTlsInspectionConfig { config } => match state.lock() {
+            Ok(mut guard) => match guard.tls.set_config(config, actor) {
+                Ok(()) => IpcResult::TlsInspectionStatus(Box::new(guard.tls.status())),
+                Err(e) => error_result("tls_inspection_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::ExportTlsInspectionCa => match state.lock() {
+            Ok(guard) => match guard.tls.export_ca_pem() {
+                Ok(pem) => IpcResult::TlsInspectionCa { pem },
+                Err(e) => error_result("tls_inspection_ca_missing", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::RotateTlsInspectionCa => match state.lock() {
+            Ok(mut guard) => match guard.tls.rotate_ca(actor) {
+                Ok(()) => IpcResult::TlsInspectionStatus(Box::new(guard.tls.status())),
+                Err(e) => error_result("tls_inspection_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::FirewallPrompts => match state.lock() {
             Ok(guard) => IpcResult::FirewallPrompts {
                 prompts: guard.firewall.prompts(),
@@ -667,6 +692,11 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
         }
         if let Err(e) = guard.firewall.recovery_disable() {
             warnings.push(format!("could not disable firewall policy: {e}"));
+        }
+        let mut tls_config = guard.tls.config();
+        tls_config.enabled = false;
+        if let Err(e) = guard.tls.set_config(tls_config, actor.clone()) {
+            warnings.push(format!("could not disable TLS inspection: {e}"));
         }
         let mut next_config = guard.config.clone();
         next_config.protection_enabled = false;

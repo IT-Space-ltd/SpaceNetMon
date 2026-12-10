@@ -144,6 +144,78 @@ fn daemon_serves_versioned_typed_ipc_and_rejects_wrong_version() {
 }
 
 #[test]
+fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange {
+            start: 443,
+            end: 443,
+        }],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.enabled);
+    assert!(status.ca_present);
+    assert!(!status.proxy_running);
+    assert!(daemon.state_dir.join("tls-inspection-ca.json").exists());
+
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::ExportTlsInspectionCa)
+        .expect("export TLS CA");
+    let IpcResult::TlsInspectionCa { pem } = result else {
+        panic!("unexpected TLS CA response: {result:?}")
+    };
+    assert!(pem.contains("BEGIN CERTIFICATE"));
+    assert!(!pem.contains("PRIVATE KEY"));
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+    assert!(!daemon.state_dir.join("tls-inspection-ca.json").exists());
+
+    let policy_db = daemon.state_dir.join("policy.redb");
+    let db = redb::Database::open(policy_db).expect("open policy database");
+    const AUDIT: redb::TableDefinition<u64, &str> = redb::TableDefinition::new("audit");
+    let read = db.begin_read().expect("read policy database");
+    let audit_table = read.open_table(AUDIT).expect("open audit table");
+    let entries: Vec<String> = audit_table
+        .iter()
+        .expect("scan audit table")
+        .flatten()
+        .map(|(_, value)| value.value().to_string())
+        .collect();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.contains("tls_inspection_ca_rotate"))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.contains("tls_inspection_ca_delete"))
+    );
+}
+
+#[test]
 fn disable_all_flag_is_available_without_a_running_daemon() {
     let unique = format!(
         "snm-offline-{}-{}",

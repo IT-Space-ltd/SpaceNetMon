@@ -20,6 +20,7 @@ pub struct DaemonState {
     pub started_unix_ms: u64,
     pub adblock: crate::adblock::AdblockManager,
     pub firewall: crate::firewall::FirewallManager,
+    pub tls: crate::tls::TlsInspectionManager,
 }
 
 impl DaemonState {
@@ -33,6 +34,7 @@ impl DaemonState {
             started_unix_ms: now_unix_ms(),
             adblock: crate::adblock::AdblockManager::load(),
             firewall: crate::firewall::FirewallManager::load(),
+            tls: crate::tls::TlsInspectionManager::load(),
         }
     }
 }
@@ -249,6 +251,19 @@ fn write_config_locked(
     }
     txn.commit()
         .map_err(|e| io_db_error("cannot commit daemon policy database", e))
+}
+
+pub fn append_audit(actor: Actor, action: &str, detail: &str) -> io::Result<()> {
+    let _serialization = DB_OPERATION_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("daemon policy database lock is poisoned"))?;
+    let db = open_database()?;
+    let txn = db
+        .begin_write()
+        .map_err(|e| io_db_error("cannot write daemon audit database", e))?;
+    insert_audit_in_transaction(&txn, actor, action, detail)?;
+    txn.commit()
+        .map_err(|e| io_db_error("cannot commit daemon audit entry", e))
 }
 
 pub fn read_setting(key: &str) -> io::Result<Option<String>> {

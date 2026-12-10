@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 4;
+pub const IPC_PROTOCOL_VERSION: u16 = 5;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -889,9 +889,289 @@ pub struct FirewallRule {
     pub last_hit_unix_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsInspectionScopeKind {
+    #[default]
+    Domain,
+    Application,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsInspectionAction {
+    #[default]
+    Inspect,
+    PassThrough,
+    Block,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsQuicMode {
+    /// Do not interfere with QUIC/HTTP3. Such traffic is not inspected.
+    #[default]
+    PassThrough,
+    /// Block QUIC for in-scope endpoints so clients may fall back to TCP TLS.
+    Block,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsInspectionScopeEntry {
+    pub id: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub kind: TlsInspectionScopeKind,
+    #[serde(default)]
+    pub action: TlsInspectionAction,
+    /// Domain name for domain scope, or executable path for application scope.
+    pub value: String,
+    #[serde(default)]
+    pub ports: Vec<PortRange>,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl TlsInspectionScopeEntry {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.id.len() > 96 {
+            return Err("TLS scope entries need a non-empty id of at most 96 characters".into());
+        }
+        if self
+            .ports
+            .iter()
+            .any(|range| range.start == 0 || range.start > range.end)
+        {
+            return Err(format!(
+                "TLS scope entry {:?} has an invalid port range",
+                self.id
+            ));
+        }
+        match self.kind {
+            TlsInspectionScopeKind::Domain => validate_tls_domain_name(&self.value),
+            TlsInspectionScopeKind::Application => {
+                if self.value.trim().is_empty()
+                    || self.value.len() > 1024
+                    || self.value.contains('\0')
+                {
+                    Err(format!(
+                        "TLS application scope {:?} has an invalid executable path",
+                        self.id
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+fn validate_tls_domain_name(value: &str) -> Result<(), String> {
+    let name = value
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches("*.")
+        .to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && !name.contains(char::is_whitespace)
+        && !name.contains('/')
+        && !name.contains('*')
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        });
+    if valid {
+        Ok(())
+    } else {
+        Err(format!("invalid TLS inspection domain {value:?}"))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsInspectionConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Fail closed removes connectivity for in-scope flows when the proxy is
+    /// unavailable. The safe default is pass-through/fail open.
+    #[serde(default)]
+    pub fail_closed: bool,
+    #[serde(default)]
+    pub store_headers: bool,
+    #[serde(default)]
+    pub quic_mode: TlsQuicMode,
+    #[serde(default)]
+    pub scope: Vec<TlsInspectionScopeEntry>,
+    #[serde(default)]
+    pub extra_never_intercept: Vec<String>,
+    /// Expert-only escape hatch. The UI must display a strong warning before
+    /// setting this; when false, entries in removed_default_never_intercept
+    /// are ignored.
+    #[serde(default)]
+    pub expert_never_intercept_override: bool,
+    #[serde(default)]
+    pub removed_default_never_intercept: Vec<String>,
+    #[serde(default)]
+    pub forwarded_devices: Vec<String>,
+}
+
+impl Default for TlsInspectionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            fail_closed: false,
+            store_headers: false,
+            quic_mode: TlsQuicMode::PassThrough,
+            scope: Vec::new(),
+            extra_never_intercept: Vec::new(),
+            expert_never_intercept_override: false,
+            removed_default_never_intercept: Vec::new(),
+            forwarded_devices: Vec::new(),
+        }
+    }
+}
+
+impl TlsInspectionConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.scope.len() > 256 {
+            return Err("at most 256 TLS inspection scope entries are supported".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for entry in &self.scope {
+            entry.validate()?;
+            if !ids.insert(entry.id.to_ascii_lowercase()) {
+                return Err(format!("duplicate TLS inspection scope id {:?}", entry.id));
+            }
+        }
+        for domain in self
+            .extra_never_intercept
+            .iter()
+            .chain(self.removed_default_never_intercept.iter())
+        {
+            validate_tls_domain_name(domain)?;
+        }
+        if self.forwarded_devices.len() > 64 {
+            return Err("at most 64 forwarded TLS-inspected devices are supported".into());
+        }
+        Ok(())
+    }
+
+    pub fn effective_never_intercept(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for domain in builtin_tls_never_intercept_domains() {
+            let normalized = normalize_tls_domain(domain);
+            if self.expert_never_intercept_override
+                && self
+                    .removed_default_never_intercept
+                    .iter()
+                    .map(|v| normalize_tls_domain(v))
+                    .any(|removed| removed == normalized)
+            {
+                continue;
+            }
+            out.push(normalized);
+        }
+        for domain in &self.extra_never_intercept {
+            let normalized = normalize_tls_domain(domain);
+            if !out.contains(&normalized) {
+                out.push(normalized);
+            }
+        }
+        out
+    }
+}
+
+pub fn normalize_tls_domain(value: &str) -> String {
+    value
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches("*.")
+        .to_ascii_lowercase()
+}
+
+/// Conservative built-in sensitive destinations. Exact matching also covers
+/// subdomains. This list is intentionally compiled in and is always enforced
+/// unless the explicit expert override is used.
+pub fn builtin_tls_never_intercept_domains() -> &'static [&'static str] {
+    &[
+        "1password.com",
+        "appleid.apple.com",
+        "bankofamerica.com",
+        "barclays.co.uk",
+        "bitwarden.com",
+        "chase.com",
+        "citibank.com",
+        "dashlane.com",
+        "europa.eu",
+        "gov",
+        "gov.uk",
+        "healthcare.gov",
+        "lastpass.com",
+        "mastercard.com",
+        "medicare.gov",
+        "nhs.uk",
+        "paypal.com",
+        "proton.me",
+        "stripe.com",
+        "swedbank.se",
+        "visa.com",
+        "wellsfargo.com",
+        "wise.com",
+        "ocsp.apple.com",
+        "ocsp.microsoft.com",
+        "swscan.apple.com",
+        "windowsupdate.com",
+        "security.ubuntu.com",
+        "github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+    ]
+}
+
+pub fn tls_domain_matches(rule: &str, host: &str) -> bool {
+    let rule = normalize_tls_domain(rule);
+    let host = normalize_tls_domain(host);
+    !rule.is_empty()
+        && (host == rule
+            || host
+                .strip_suffix(&rule)
+                .is_some_and(|prefix| prefix.ends_with('.')))
+}
+
+pub fn tls_never_intercept_matches(host: &str, never_intercept: &[String]) -> bool {
+    never_intercept
+        .iter()
+        .any(|domain| tls_domain_matches(domain, host))
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TlsInspectionStatus {
+    pub enabled: bool,
+    pub proxy_running: bool,
+    pub proxy_endpoint: String,
+    pub ca_present: bool,
+    pub ca_subject: String,
+    pub ca_created_unix_ms: u64,
+    pub ca_expires_unix_ms: u64,
+    pub ca_days_remaining: i64,
+    pub active_inspected_connections: u32,
+    pub inspected_total: u64,
+    pub passed_through_total: u64,
+    pub blocked_total: u64,
+    pub never_intercept_total: u64,
+    pub last_error: String,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FirewallForwardingConfig, ForwardingPolicy, ForwardingZone};
+    use super::{
+        FirewallForwardingConfig, ForwardingPolicy, ForwardingZone, TlsInspectionConfig,
+        TlsInspectionScopeEntry, tls_never_intercept_matches,
+    };
 
     fn zone(id: &str, interfaces: &[&str], enabled: bool) -> ForwardingZone {
         ForwardingZone {
@@ -942,5 +1222,24 @@ mod tests {
             zones: vec![first, second],
         };
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn tls_config_validation_and_never_intercept_matching() {
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            value: "example.com".into(),
+            ..Default::default()
+        });
+        assert!(config.validate().is_ok());
+        config.scope[0].value = "not a domain/".into();
+        assert!(config.validate().is_err());
+        config.scope[0].value = "example.com".into();
+        assert!(config.validate().is_ok());
+        let never = config.effective_never_intercept();
+        assert!(tls_never_intercept_matches("login.paypal.com", &never));
+        assert!(!tls_never_intercept_matches("example.com", &never));
     }
 }

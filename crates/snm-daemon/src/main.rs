@@ -5,6 +5,7 @@ mod firewall_prompt;
 mod server;
 mod service;
 mod state;
+mod tls;
 #[cfg(windows)]
 mod win_service;
 
