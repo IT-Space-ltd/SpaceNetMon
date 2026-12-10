@@ -1,4 +1,5 @@
 use crate::state::{Actor, append_audit, now_unix_ms, read_setting, state_dir, write_setting};
+use crate::tls_proxy::{TlsProxyControl, TlsProxyStats, start_listener};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
     GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
@@ -8,6 +9,8 @@ use snm_core::{TlsInspectionConfig, TlsInspectionStatus, tls_domain_matches};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use time::{Duration, OffsetDateTime};
 
 const CONFIG_KEY: &str = "tls_inspection_config_v1";
@@ -26,10 +29,8 @@ struct StoredTlsCa {
 pub struct TlsInspectionManager {
     config: TlsInspectionConfig,
     ca: Option<StoredTlsCa>,
-    inspected_total: u64,
-    passed_through_total: u64,
-    blocked_total: u64,
-    never_intercept_total: u64,
+    stats: Arc<TlsProxyStats>,
+    proxy: Option<TlsProxyControl>,
     last_error: String,
 }
 
@@ -42,15 +43,19 @@ impl TlsInspectionManager {
             .filter(|config| config.validate().is_ok())
             .unwrap_or_default();
         let ca = read_ca_file();
-        Self {
+        let mut manager = Self {
             config,
             ca,
-            inspected_total: 0,
-            passed_through_total: 0,
-            blocked_total: 0,
-            never_intercept_total: 0,
+            stats: Arc::new(TlsProxyStats::default()),
+            proxy: None,
             last_error: String::new(),
+        };
+        if manager.config.enabled {
+            if let Err(e) = manager.start_proxy() {
+                manager.last_error = e;
+            }
         }
+        manager
     }
 
     pub fn config(&self) -> TlsInspectionConfig {
@@ -74,23 +79,28 @@ impl TlsInspectionManager {
             .unwrap_or((false, String::new(), 0, 0, 0));
         TlsInspectionStatus {
             enabled: self.config.enabled,
-            proxy_running: false,
-            proxy_endpoint: if self.config.enabled {
-                "127.0.0.1:18080".into()
-            } else {
-                String::new()
-            },
+            proxy_running: self.proxy.is_some(),
+            proxy_endpoint: self
+                .proxy
+                .as_ref()
+                .map(|proxy| proxy.endpoint.clone())
+                .unwrap_or_default(),
             ca_present,
             ca_subject,
             ca_created_unix_ms: created,
             ca_expires_unix_ms: expires,
             ca_days_remaining: remaining,
             active_inspected_connections: 0,
-            inspected_total: self.inspected_total,
-            passed_through_total: self.passed_through_total,
-            blocked_total: self.blocked_total,
-            never_intercept_total: self.never_intercept_total,
-            last_error: self.last_error.clone(),
+            inspected_total: self.stats.inspected_total.load(Ordering::Relaxed),
+            passed_through_total: self.stats.passed_through_total.load(Ordering::Relaxed),
+            blocked_total: self.stats.blocked_total.load(Ordering::Relaxed),
+            never_intercept_total: self.stats.never_intercept_total.load(Ordering::Relaxed),
+            last_error: if self.last_error.is_empty() && self.proxy.is_some() {
+                "TLS interception is not implemented yet; CONNECT traffic is pass-through only"
+                    .into()
+            } else {
+                self.last_error.clone()
+            },
         }
     }
 
@@ -110,6 +120,11 @@ impl TlsInspectionManager {
             self.rotate_ca(actor.clone())?;
         } else if was_enabled && !self.config.enabled {
             self.delete_ca(actor.clone())?;
+        }
+        if self.config.enabled {
+            self.start_proxy()?;
+        } else {
+            self.stop_proxy();
         }
         append_audit(
             actor,
@@ -205,7 +220,7 @@ impl TlsInspectionManager {
         let cert = params
             .signed_by(&leaf_key, &issuer)
             .map_err(|e| e.to_string())?;
-        self.inspected_total += 1;
+        self.stats.inspected_total.fetch_add(1, Ordering::Relaxed);
         Ok((cert.pem(), leaf_key.serialize_pem()))
     }
 
@@ -216,9 +231,32 @@ impl TlsInspectionManager {
             .iter()
             .any(|domain| tls_domain_matches(domain, host));
         if matched {
-            self.never_intercept_total += 1;
+            self.stats
+                .never_intercept_total
+                .fetch_add(1, Ordering::Relaxed);
         }
         matched
+    }
+
+    fn start_proxy(&mut self) -> Result<(), String> {
+        self.stop_proxy();
+        match start_listener(self.config.clone(), Arc::clone(&self.stats)) {
+            Ok(control) => {
+                self.proxy = Some(control);
+                self.last_error.clear();
+                Ok(())
+            }
+            Err(e) => {
+                self.last_error = e.clone();
+                Err(e)
+            }
+        }
+    }
+
+    fn stop_proxy(&mut self) {
+        if let Some(proxy) = self.proxy.take() {
+            proxy.stop();
+        }
     }
 
     fn persist_config(&self) -> Result<(), String> {
@@ -349,10 +387,8 @@ mod tests {
         let mut manager = TlsInspectionManager {
             config,
             ca: Some(ca),
-            inspected_total: 0,
-            passed_through_total: 0,
-            blocked_total: 0,
-            never_intercept_total: 0,
+            stats: Arc::new(TlsProxyStats::default()),
+            proxy: None,
             last_error: String::new(),
         };
         let (cert, key) = manager.issue_leaf_for_host("www.example.com", 443).unwrap();

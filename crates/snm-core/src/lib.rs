@@ -992,6 +992,10 @@ fn validate_tls_domain_name(value: &str) -> Result<(), String> {
     }
 }
 
+pub fn default_tls_proxy_port() -> u16 {
+    18080
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TlsInspectionConfig {
     #[serde(default)]
@@ -1002,6 +1006,10 @@ pub struct TlsInspectionConfig {
     pub fail_closed: bool,
     #[serde(default)]
     pub store_headers: bool,
+    /// Loopback TCP port for the explicit proxy endpoint. Zero selects an
+    /// ephemeral port and is primarily useful for isolated tests.
+    #[serde(default = "default_tls_proxy_port")]
+    pub proxy_port: u16,
     #[serde(default)]
     pub quic_mode: TlsQuicMode,
     #[serde(default)]
@@ -1025,6 +1033,7 @@ impl Default for TlsInspectionConfig {
             enabled: false,
             fail_closed: false,
             store_headers: false,
+            proxy_port: default_tls_proxy_port(),
             quic_mode: TlsQuicMode::PassThrough,
             scope: Vec::new(),
             extra_never_intercept: Vec::new(),

@@ -6,6 +6,7 @@ mod server;
 mod service;
 mod state;
 mod tls;
+mod tls_proxy;
 #[cfg(windows)]
 mod win_service;
 

@@ -150,6 +150,7 @@ fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
 
     let mut config = snm_core::TlsInspectionConfig::default();
     config.enabled = true;
+    config.proxy_port = 0;
     config.scope.push(snm_core::TlsInspectionScopeEntry {
         id: "docs".into(),
         enabled: true,
@@ -174,7 +175,8 @@ fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
     };
     assert!(status.enabled);
     assert!(status.ca_present);
-    assert!(!status.proxy_running);
+    assert!(status.proxy_running);
+    assert!(!status.proxy_endpoint.is_empty());
     assert!(daemon.state_dir.join("tls-inspection-ca.json").exists());
 
     let result = snm_ipc::request_with_namespace(namespace, IpcCommand::ExportTlsInspectionCa)
