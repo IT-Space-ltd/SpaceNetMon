@@ -269,25 +269,12 @@ impl TlsInspectionManager {
         })
     }
 
-    pub fn host_in_inspection_scope(&self, host: &str, port: u16) -> bool {
-        self.config.scope.iter().any(|entry| {
-            entry.enabled
-                && entry.action == snm_core::TlsInspectionAction::Inspect
-                && entry.kind == snm_core::TlsInspectionScopeKind::Domain
-                && tls_domain_matches(&entry.value, host)
-                && (entry.ports.is_empty()
-                    || entry
-                        .ports
-                        .iter()
-                        .any(|range| range.start <= port && port <= range.end))
-        })
-    }
-
     /// Issue a short-lived leaf certificate in memory. The caller must not
     /// persist the returned private key. This function deliberately enforces
     /// both the configured inspection scope and never-intercept list at the
     /// signing boundary; CA name constraints are a second, defense-in-depth
     /// control rather than the only control.
+    #[cfg(test)]
     pub fn issue_leaf_for_host(
         &mut self,
         host: &str,
@@ -300,20 +287,6 @@ impl TlsInspectionManager {
         let (cert, leaf_key) =
             issue_leaf_material(&ca.key_pem, &self.config, &self.stats, host, port)?;
         Ok((cert.pem(), leaf_key.serialize_pem()))
-    }
-
-    pub fn host_never_intercepted(&mut self, host: &str) -> bool {
-        let matched = self
-            .config
-            .effective_never_intercept()
-            .iter()
-            .any(|domain| tls_domain_matches(domain, host));
-        if matched {
-            self.stats
-                .never_intercept_total
-                .fetch_add(1, Ordering::Relaxed);
-        }
-        matched
     }
 
     fn start_proxy(&mut self) -> Result<(), String> {
@@ -518,6 +491,7 @@ fn ca_params(excluded_names: &[String]) -> CertificateParams {
     params
 }
 
+#[cfg(test)]
 fn issuer_from_stored(ca: &StoredTlsCa) -> Result<Issuer<'static, KeyPair>, rcgen::Error> {
     let key = KeyPair::from_pem(&ca.key_pem)?;
     Ok(Issuer::new(ca_params(&[]), key))

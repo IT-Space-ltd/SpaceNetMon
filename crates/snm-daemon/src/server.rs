@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+#[cfg(not(unix))]
 pub fn run_server() -> io::Result<()> {
     run_server_with_shutdown(None)
 }

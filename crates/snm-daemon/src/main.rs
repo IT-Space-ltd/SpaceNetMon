@@ -14,6 +14,8 @@ mod win_service;
 use snm_ipc::{IpcCommand, IpcResult};
 use std::env;
 use std::process::ExitCode;
+#[cfg(unix)]
+use std::sync::{Arc, atomic::AtomicBool};
 
 fn usage() {
     eprintln!(
@@ -113,7 +115,17 @@ fn main() -> ExitCode {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn run_daemon() -> std::io::Result<()> {
+    let shutdown = Arc::new(AtomicBool::new(false));
+    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        signal_hook::flag::register(signal, Arc::clone(&shutdown))
+            .map_err(std::io::Error::other)?;
+    }
+    server::run_server_with_shutdown(Some(shutdown))
+}
+
+#[cfg(not(any(unix, windows)))]
 fn run_daemon() -> std::io::Result<()> {
     server::run_server()
 }
