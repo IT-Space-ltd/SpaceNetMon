@@ -33,6 +33,18 @@ pub enum TrayCommand {
     },
     HideMenu,
     HidePanel,
+    OpenMain,
+    OpenAdblockTab,
+    OpenFirewallTab,
+    ToggleAdblock,
+    PauseAdblock,
+    UpdateLists,
+    ToggleFirewall,
+    CycleFirewallMode,
+    CycleInputPolicy,
+    ReviewPending,
+    ToggleEncryptedDns,
+    QuitStopProtection,
     Quit,
 }
 
@@ -294,6 +306,14 @@ mod platform {
         }
 
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            let item = |label: &str, command: TrayCommand| -> ksni::MenuItem<Self> {
+                ksni::menu::StandardItem {
+                    label: label.into(),
+                    activate: Box::new(move |tray: &mut Self| tray.send_command(command.clone())),
+                    ..Default::default()
+                }
+                .into()
+            };
             vec![
                 ksni::menu::StandardItem {
                     label: "Open quick activity".into(),
@@ -302,13 +322,19 @@ mod platform {
                     ..Default::default()
                 }
                 .into(),
-                ksni::menu::StandardItem {
-                    label: "Quit Space Net Monitor".into(),
-                    icon_name: "application-exit".into(),
-                    activate: Box::new(|tray: &mut Self| tray.send_command(TrayCommand::Quit)),
-                    ..Default::default()
-                }
-                .into(),
+                item("Open Space Net Monitor", TrayCommand::OpenMain),
+                item("Adblock on/off", TrayCommand::ToggleAdblock),
+                item("Pause/resume Adblock", TrayCommand::PauseAdblock),
+                item("Update lists now", TrayCommand::UpdateLists),
+                item("Firewall on/off", TrayCommand::ToggleFirewall),
+                item("Firewall mode", TrayCommand::CycleFirewallMode),
+                item("Inbound policy", TrayCommand::CycleInputPolicy),
+                item("Pending connections", TrayCommand::ReviewPending),
+                item("Encrypted DNS on/off", TrayCommand::ToggleEncryptedDns),
+                item("Open Adblock tab", TrayCommand::OpenAdblockTab),
+                item("Open Firewall tab", TrayCommand::OpenFirewallTab),
+                item("Quit (protection keeps running)", TrayCommand::Quit),
+                item("Quit and stop protection", TrayCommand::QuitStopProtection),
             ]
         }
 

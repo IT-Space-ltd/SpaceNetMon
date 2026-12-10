@@ -8224,6 +8224,49 @@ fn start_tray_command_forwarder(
                         }
                     });
                 }
+                tray::TrayCommand::OpenMain
+                | tray::TrayCommand::OpenAdblockTab
+                | tray::TrayCommand::OpenFirewallTab
+                | tray::TrayCommand::ToggleAdblock
+                | tray::TrayCommand::PauseAdblock
+                | tray::TrayCommand::UpdateLists
+                | tray::TrayCommand::ToggleFirewall
+                | tray::TrayCommand::CycleFirewallMode
+                | tray::TrayCommand::CycleInputPolicy
+                | tray::TrayCommand::ReviewPending
+                | tray::TrayCommand::ToggleEncryptedDns
+                | tray::TrayCommand::QuitStopProtection => {
+                    let menu = menu.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(menu) = menu.upgrade() {
+                            match command {
+                                tray::TrayCommand::OpenMain => menu.invoke_open_main(),
+                                tray::TrayCommand::OpenAdblockTab => menu.invoke_open_adblock_tab(),
+                                tray::TrayCommand::OpenFirewallTab => {
+                                    menu.invoke_open_firewall_tab()
+                                }
+                                tray::TrayCommand::ToggleAdblock => menu.invoke_toggle_adblock(),
+                                tray::TrayCommand::PauseAdblock => menu.invoke_pause_adblock(),
+                                tray::TrayCommand::UpdateLists => menu.invoke_update_lists(),
+                                tray::TrayCommand::ToggleFirewall => menu.invoke_toggle_firewall(),
+                                tray::TrayCommand::CycleFirewallMode => {
+                                    menu.invoke_cycle_firewall_mode()
+                                }
+                                tray::TrayCommand::CycleInputPolicy => {
+                                    menu.invoke_cycle_input_policy()
+                                }
+                                tray::TrayCommand::ReviewPending => menu.invoke_review_pending(),
+                                tray::TrayCommand::ToggleEncryptedDns => {
+                                    menu.invoke_toggle_encrypted_dns()
+                                }
+                                tray::TrayCommand::QuitStopProtection => {
+                                    menu.invoke_quit_stop_protection()
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                }
                 tray::TrayCommand::Quit => {
                     let app = app.clone();
                     let db = Arc::clone(&db);
