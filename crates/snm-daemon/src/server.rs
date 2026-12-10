@@ -524,6 +524,13 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::SetFirewallForwardingConfig { config } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_forwarding_config(config, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::FirewallPrompts => match state.lock() {
             Ok(guard) => IpcResult::FirewallPrompts {
                 prompts: guard.firewall.prompts(),

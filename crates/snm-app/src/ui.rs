@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallBlockedRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ItSpaceTheme } from "theme.slint";
 
     export struct ConnRow {
@@ -1117,6 +1117,15 @@ slint::slint! {
         in-out property <[FirewallRuleRow]> firewall_rule_rows: [];
         in-out property <[FirewallRuleGroupRow]> firewall_rule_group_rows: [];
         in-out property <[FirewallBlockedRow]> firewall_blocked_rows: [];
+        in-out property <bool> firewall_forwarding_detected: false;
+        in-out property <bool> firewall_forwarding_enabled: false;
+        in-out property <int> firewall_forwarding_policy_index: 0;
+        in-out property <[FirewallForwardingZoneRow]> firewall_forwarding_zone_rows: [];
+        in-out property <string> firewall_forwarding_zone_edit_id: "";
+        in-out property <string> firewall_forwarding_zone_name: "";
+        in-out property <string> firewall_forwarding_zone_interfaces: "";
+        in-out property <string> firewall_forwarding_zone_note: "";
+        in-out property <bool> firewall_forwarding_zone_enabled: true;
         in-out property <string> firewall_group_delete_confirm: "";
         in-out property <string> firewall_group_name_text: "";
         in-out property <string> firewall_group_import_preview: "";
@@ -1344,6 +1353,13 @@ slint::slint! {
         callback firewall_confirm_group_import();
         callback firewall_cancel_group_import();
         callback firewall_allow_blocked(string);
+        callback firewall_forwarding_enabled_toggled(bool);
+        callback firewall_forwarding_policy_selected(int);
+        callback firewall_save_forwarding_zone();
+        callback firewall_clear_forwarding_zone_form();
+        callback firewall_edit_forwarding_zone(string);
+        callback firewall_forwarding_zone_toggled(string, bool);
+        callback firewall_remove_forwarding_zone(string);
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -3061,6 +3077,15 @@ slint::slint! {
                         rule_rows: root.firewall_rule_rows;
                         rule_group_rows: root.firewall_rule_group_rows;
                         blocked_rows: root.firewall_blocked_rows;
+                        forwarding_detected: root.firewall_forwarding_detected;
+                        forwarding_enabled: root.firewall_forwarding_enabled;
+                        forwarding_policy_index <=> root.firewall_forwarding_policy_index;
+                        forwarding_zone_rows: root.firewall_forwarding_zone_rows;
+                        forwarding_zone_edit_id <=> root.firewall_forwarding_zone_edit_id;
+                        forwarding_zone_name <=> root.firewall_forwarding_zone_name;
+                        forwarding_zone_interfaces <=> root.firewall_forwarding_zone_interfaces;
+                        forwarding_zone_note <=> root.firewall_forwarding_zone_note;
+                        forwarding_zone_enabled <=> root.firewall_forwarding_zone_enabled;
                         group_delete_confirm <=> root.firewall_group_delete_confirm;
                         group_name_text <=> root.firewall_group_name_text;
                         group_import_preview <=> root.firewall_group_import_preview;
@@ -3136,6 +3161,13 @@ slint::slint! {
                         confirm_group_import() => { root.firewall_confirm_group_import(); }
                         cancel_group_import() => { root.firewall_cancel_group_import(); }
                         allow_blocked(id) => { root.firewall_allow_blocked(id); }
+                        forwarding_enabled_toggled(enabled) => { root.firewall_forwarding_enabled_toggled(enabled); }
+                        forwarding_policy_selected(index) => { root.firewall_forwarding_policy_selected(index); }
+                        save_forwarding_zone() => { root.firewall_save_forwarding_zone(); }
+                        clear_forwarding_zone_form() => { root.firewall_clear_forwarding_zone_form(); }
+                        edit_forwarding_zone(id) => { root.firewall_edit_forwarding_zone(id); }
+                        forwarding_zone_toggled(id, enabled) => { root.firewall_forwarding_zone_toggled(id, enabled); }
+                        remove_forwarding_zone(id) => { root.firewall_remove_forwarding_zone(id); }
                         refresh() => { root.firewall_refresh(); }
                         disable_all() => { root.firewall_disable_all(); }
                     }

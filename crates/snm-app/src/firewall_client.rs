@@ -1,5 +1,6 @@
 use snm_core::{
-    FirewallDaemonStatus, FirewallPrompt, FirewallPromptDecision, FirewallRule, InboundService,
+    FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt, FirewallPromptDecision,
+    FirewallRule, InboundService,
 };
 use snm_ipc::{IpcCommand, IpcResult};
 
@@ -78,6 +79,12 @@ pub fn replace_inbound_services(
 
 pub fn replace_rules(rules: Vec<FirewallRule>) -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::ReplaceFirewallRules { rules })?)
+}
+
+pub fn set_forwarding_config(
+    config: FirewallForwardingConfig,
+) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallForwardingConfig { config })?)
 }
 
 pub fn confirm_apply() -> Result<FirewallDaemonStatus, String> {

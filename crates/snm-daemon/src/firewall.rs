@@ -1,7 +1,8 @@
 use crate::state::{self, Actor};
 use snm_core::{
-    FirewallBlockedConnection, FirewallDaemonStatus, FirewallInputPolicy, FirewallMode,
-    FirewallRule, FirewallRuleGroup, InboundService, RuleAction, RuleDirection,
+    FirewallBlockedConnection, FirewallDaemonStatus, FirewallForwardingConfig, FirewallInputPolicy,
+    FirewallMode, FirewallRule, FirewallRuleGroup, ForwardingPolicy, InboundService, RuleAction,
+    RuleDirection,
 };
 use snm_fw::FirewallBackend;
 use std::sync::Mutex;
@@ -316,6 +317,8 @@ struct FirewallConfigState {
     builtin_rules_seed_version: u32,
     #[serde(default = "snm_core::inbound_service_presets")]
     services: Vec<InboundService>,
+    #[serde(default)]
+    forwarding: FirewallForwardingConfig,
 }
 
 impl Default for FirewallConfigState {
@@ -331,6 +334,7 @@ impl Default for FirewallConfigState {
             boot_id: current_boot_id(),
             builtin_rules_seed_version: 0,
             services: snm_core::inbound_service_presets(),
+            forwarding: FirewallForwardingConfig::default(),
         }
     }
 }
@@ -360,7 +364,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let script = snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
+            let script = snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
                 snm_fw::LINUX_NFT_TABLE,
                 &config_with_enforceable_rules(config).rules,
                 config.input_policy,
@@ -369,6 +373,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
+                &config.forwarding,
             )?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
@@ -580,6 +585,37 @@ pub struct FirewallManager {
     inbound_block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
 }
 
+fn forwarding_detected() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        for path in [
+            "/proc/sys/net/ipv4/conf/all/forwarding",
+            "/proc/sys/net/ipv6/conf/all/forwarding",
+        ] {
+            if std::fs::read_to_string(path)
+                .map(|value| value.trim() == "1")
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("sysctl")
+            .args(["-n", "net.inet.ip.forwarding"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1"
+            })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
 fn record_firewall_rule_hit(
     config: &mut FirewallConfigState,
     event: &FirewallBlockedConnection,
@@ -770,8 +806,9 @@ impl FirewallManager {
                 }
             }
         }
+        config.forwarding.validate()?;
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
+        snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
             snm_fw::LINUX_NFT_TABLE,
             &config_with_enforceable_rules(config).rules,
             config.input_policy,
@@ -780,6 +817,7 @@ impl FirewallManager {
             config.mode,
             &crate::adblock::configured_essential_dns_upstreams(),
             &snm_core::DnsAnswerSnapshot::new(),
+            &config.forwarding,
         )?;
         #[cfg(not(target_os = "linux"))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -942,6 +980,8 @@ impl FirewallManager {
     fn requires_safe_apply(config: &FirewallConfigState) -> bool {
         config.input_policy != FirewallInputPolicy::AllowAll
             || !matches!(config.mode, FirewallMode::SilentAllow)
+            || (config.forwarding.enabled
+                && !matches!(config.forwarding.policy, ForwardingPolicy::Accept))
             || config.rules.iter().any(|rule| {
                 rule.enabled
                     && ((matches!(rule.action, RuleAction::Block | RuleAction::Reject)
@@ -1128,6 +1168,17 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.mode = mode;
         self.replace_config(next, actor, "set_firewall_mode")
+    }
+
+    pub fn set_forwarding_config(
+        &mut self,
+        forwarding: FirewallForwardingConfig,
+        actor: Actor,
+    ) -> Result<(), String> {
+        forwarding.validate()?;
+        let mut next = self.config.clone();
+        next.forwarding = forwarding;
+        self.replace_config(next, actor, "set_firewall_forwarding")
     }
 
     pub fn set_prompt_fail_open(&mut self, fail_open: bool, actor: Actor) -> Result<(), String> {
@@ -1605,6 +1656,8 @@ impl FirewallManager {
             rollback_count: self.rollback_count,
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
+            forwarding_detected: forwarding_detected(),
+            forwarding: self.config.forwarding.clone(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
             warnings: {
@@ -1772,6 +1825,7 @@ mod tests {
             boot_id: current_boot_id(),
             builtin_rules_seed_version: 1,
             services: Vec::new(),
+            forwarding: FirewallForwardingConfig::default(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("duplicate or conflicting"));
@@ -1863,6 +1917,7 @@ mod tests {
             boot_id: current_boot_id(),
             builtin_rules_seed_version: 1,
             services: Vec::new(),
+            forwarding: FirewallForwardingConfig::default(),
         };
         assert!(config_with_enforceable_rules(&config).rules.is_empty());
         config

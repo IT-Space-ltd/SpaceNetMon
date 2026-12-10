@@ -1,7 +1,7 @@
 use crate::firewall_client;
 use crate::ui::{
-    AppWindow, FirewallBlockedRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow,
-    FirewallServiceRow,
+    AppWindow, FirewallBlockedRow, FirewallForwardingZoneRow, FirewallListenRow,
+    FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -29,6 +29,7 @@ pub enum FirewallUiMessage {
     Notice(String),
     CustomServiceAdded,
     RuleSaved,
+    ForwardingZoneSaved,
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
@@ -935,13 +936,16 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
         let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
             return "Could not parse the daemon firewall mode".into();
         };
-        let mut text = match snm_fw::linux::render_nftables_script_full_with_mode(
+        let mut text = match snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
             snm_fw::LINUX_NFT_TABLE,
             &enforceable_status_rules(status),
             policy,
             &status.inbound_services,
             status.prompt_fail_open,
             mode,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &status.forwarding,
         ) {
             Ok(script) => script,
             Err(e) => format!("Could not render the nftables ruleset: {e}"),
@@ -1043,6 +1047,61 @@ fn short_unix_time(unix_ms: u64) -> String {
         .unwrap_or_default()
 }
 
+fn forwarding_policy_index(policy: snm_core::ForwardingPolicy) -> i32 {
+    match policy {
+        snm_core::ForwardingPolicy::Drop => 1,
+        snm_core::ForwardingPolicy::Reject => 2,
+        snm_core::ForwardingPolicy::Accept => 0,
+    }
+}
+
+fn forwarding_policy_from_index(index: i32) -> snm_core::ForwardingPolicy {
+    match index {
+        1 => snm_core::ForwardingPolicy::Drop,
+        2 => snm_core::ForwardingPolicy::Reject,
+        _ => snm_core::ForwardingPolicy::Accept,
+    }
+}
+
+fn parse_forwarding_interfaces(text: &str) -> Vec<String> {
+    let mut interfaces = Vec::<String>::new();
+    for interface in text
+        .split(',')
+        .map(str::trim)
+        .filter(|interface| !interface.is_empty())
+    {
+        if !interfaces.iter().any(|existing| existing == interface) {
+            interfaces.push(interface.to_string());
+        }
+    }
+    interfaces
+}
+
+fn send_forwarding_config_async(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    config: snm_core::FirewallForwardingConfig,
+    success: String,
+    zone_saved: bool,
+) {
+    std::thread::spawn(
+        move || match firewall_client::set_forwarding_config(config) {
+            Ok(status) => {
+                let _ = tx.send(FirewallUiMessage::Notice(success));
+                if zone_saved {
+                    let _ = tx.send(FirewallUiMessage::ForwardingZoneSaved);
+                }
+                let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            }
+            Err(e) => {
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Could not update forwarding zones: {e}"
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            }
+        },
+    );
+}
+
 pub fn apply_status(
     app: &AppWindow,
     status: &snm_core::FirewallDaemonStatus,
@@ -1056,6 +1115,23 @@ pub fn apply_status(
     app.set_firewall_backend_text(status.backend.clone().into());
     app.set_firewall_prompt_fail_open(status.prompt_fail_open);
     app.set_firewall_prompt_overflow_count(status.prompt_overflow_count as i32);
+    app.set_firewall_forwarding_detected(status.forwarding_detected);
+    app.set_firewall_forwarding_enabled(status.forwarding.enabled);
+    app.set_firewall_forwarding_policy_index(forwarding_policy_index(status.forwarding.policy));
+    app.set_firewall_forwarding_zone_rows(ModelRc::new(VecModel::from(
+        status
+            .forwarding
+            .zones
+            .iter()
+            .map(|zone| FirewallForwardingZoneRow {
+                id: zone.id.clone().into(),
+                name: zone.name.clone().into(),
+                interfaces: zone.interfaces.join(", ").into(),
+                note: zone.note.clone().into(),
+                enabled: zone.enabled,
+            })
+            .collect::<Vec<_>>(),
+    )));
     app.set_firewall_prompt_timeout_index(match status.prompt_timeout_seconds {
         0..=15 => 0,
         16..=30 => 1,
@@ -1752,6 +1828,231 @@ pub fn wire(
                         let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
                     }
                 },
+            );
+        }
+    });
+
+    app.on_firewall_forwarding_enabled_toggled({
+        let tx = firewall_tx.clone();
+        move |enabled| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut config = cached.forwarding.clone();
+            if config.enabled == enabled {
+                return;
+            }
+            config.enabled = enabled;
+            send_forwarding_config_async(
+                tx.clone(),
+                config,
+                format!(
+                    "Forwarding filter {}; confirm safe apply if prompted",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_forwarding_policy_selected({
+        let tx = firewall_tx.clone();
+        move |index| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut config = cached.forwarding.clone();
+            let policy = forwarding_policy_from_index(index);
+            if config.policy == policy {
+                return;
+            }
+            config.policy = policy;
+            send_forwarding_config_async(
+                tx.clone(),
+                config,
+                "Forwarding default policy updated; confirm safe apply if prompted".into(),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_clear_forwarding_zone_form({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_firewall_forwarding_zone_edit_id("".into());
+            app.set_firewall_forwarding_zone_name("".into());
+            app.set_firewall_forwarding_zone_interfaces("".into());
+            app.set_firewall_forwarding_zone_note("".into());
+            app.set_firewall_forwarding_zone_enabled(true);
+        }
+    });
+
+    app.on_firewall_save_forwarding_zone({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            let name = app.get_firewall_forwarding_zone_name().trim().to_string();
+            let interfaces =
+                parse_forwarding_interfaces(&app.get_firewall_forwarding_zone_interfaces());
+            if interfaces.is_empty() && app.get_firewall_forwarding_zone_enabled() {
+                app.set_firewall_error_text(
+                    "an enabled forwarding zone needs at least one interface".into(),
+                );
+                return;
+            }
+            let edit_id = app.get_firewall_forwarding_zone_edit_id().to_string();
+            let existing = cached
+                .forwarding
+                .zones
+                .iter()
+                .find(|zone| zone.id == edit_id);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            let mut id = if edit_id.is_empty() {
+                format!("zone-{now:x}")
+            } else {
+                edit_id.clone()
+            };
+            while cached
+                .forwarding
+                .zones
+                .iter()
+                .any(|zone| zone.id == id && zone.id != edit_id)
+            {
+                id.push('x');
+            }
+            let zone = snm_core::ForwardingZone {
+                id,
+                name,
+                enabled: app.get_firewall_forwarding_zone_enabled(),
+                interfaces,
+                note: app.get_firewall_forwarding_zone_note().trim().to_string(),
+            };
+            if let Err(e) = zone.validate() {
+                app.set_firewall_error_text(e.into());
+                return;
+            }
+            let mut config = cached.forwarding.clone();
+            if let Some(index) = config
+                .zones
+                .iter()
+                .position(|existing_zone| existing_zone.id == edit_id)
+            {
+                config.zones[index] = zone;
+            } else if existing.is_none() && !edit_id.is_empty() {
+                app.set_firewall_error_text("the edited forwarding zone no longer exists".into());
+                return;
+            } else {
+                config.zones.push(zone);
+            }
+            if let Err(e) = config.validate() {
+                app.set_firewall_error_text(e.into());
+                return;
+            }
+            send_forwarding_config_async(
+                tx.clone(),
+                config,
+                "Forwarding zone saved; confirm safe apply if prompted".into(),
+                true,
+            );
+        }
+    });
+
+    app.on_firewall_edit_forwarding_zone({
+        let weak = app.as_weak();
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let Some(zone) = cached
+                .forwarding
+                .zones
+                .iter()
+                .find(|zone| zone.id == id.as_str())
+            else {
+                return;
+            };
+            app.set_firewall_forwarding_zone_edit_id(zone.id.clone().into());
+            app.set_firewall_forwarding_zone_name(zone.name.clone().into());
+            app.set_firewall_forwarding_zone_interfaces(zone.interfaces.join(", ").into());
+            app.set_firewall_forwarding_zone_note(zone.note.clone().into());
+            app.set_firewall_forwarding_zone_enabled(zone.enabled);
+        }
+    });
+
+    app.on_firewall_forwarding_zone_toggled({
+        let tx = firewall_tx.clone();
+        move |id, enabled| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut config = cached.forwarding.clone();
+            let Some(zone) = config.zones.iter_mut().find(|zone| zone.id == id.as_str()) else {
+                return;
+            };
+            if zone.enabled == enabled {
+                return;
+            }
+            zone.enabled = enabled;
+            send_forwarding_config_async(
+                tx.clone(),
+                config,
+                "Forwarding zone state updated; confirm safe apply if prompted".into(),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_remove_forwarding_zone({
+        let tx = firewall_tx.clone();
+        move |id| {
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut config = cached.forwarding.clone();
+            let old_len = config.zones.len();
+            config.zones.retain(|zone| zone.id != id.as_str());
+            if config.zones.len() == old_len {
+                return;
+            }
+            send_forwarding_config_async(
+                tx.clone(),
+                config,
+                "Forwarding zone removed; confirm safe apply if prompted".into(),
+                true,
             );
         }
     });

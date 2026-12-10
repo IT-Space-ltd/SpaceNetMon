@@ -550,6 +550,10 @@ pub struct FirewallDaemonStatus {
     pub rollback_count: u64,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
+    #[serde(default)]
+    pub forwarding_detected: bool,
+    #[serde(default)]
+    pub forwarding: FirewallForwardingConfig,
     pub last_error: String,
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -564,6 +568,148 @@ pub struct EssentialDnsUpstream {
     pub address: std::net::SocketAddr,
     /// `tcp`, `udp`, or `tcp_udp`.
     pub protocol: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardingPolicy {
+    #[default]
+    Accept,
+    Drop,
+    Reject,
+}
+
+impl ForwardingPolicy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Drop => "drop",
+            Self::Reject => "reject",
+        }
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "accept" | "allow" | "allow_all" => Ok(Self::Accept),
+            "drop" | "block" => Ok(Self::Drop),
+            "reject" => Ok(Self::Reject),
+            _ => Err(format!("unsupported forwarding policy {value:?}")),
+        }
+    }
+}
+
+/// A named interface group used by router/forward-chain rules. Zone membership
+/// is explicit interface names; host network discovery is a GUI concern and is
+/// never required by the daemon hot path.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardingZone {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub interfaces: Vec<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+fn valid_forwarding_interface_name(interface: &str) -> bool {
+    !interface.is_empty()
+        && interface.len() <= 32
+        && interface
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+impl ForwardingZone {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.id.len() > 64 {
+            return Err(format!("invalid forwarding zone id {:?}", self.id));
+        }
+        if self.name.trim().len() < 2 || self.name.len() > 64 {
+            return Err(format!(
+                "forwarding zone names must be 2-64 characters, got {:?}",
+                self.name
+            ));
+        }
+        if self.note.len() > 240 {
+            return Err(format!(
+                "forwarding zone {:?} has a note longer than 240 characters",
+                self.name
+            ));
+        }
+        if self.interfaces.len() > 32 {
+            return Err(format!(
+                "forwarding zone {:?} has more than 32 interfaces",
+                self.name
+            ));
+        }
+        if self.enabled && self.interfaces.is_empty() {
+            return Err(format!(
+                "enabled forwarding zone {:?} needs at least one interface",
+                self.name
+            ));
+        }
+        let mut interfaces = std::collections::HashSet::new();
+        for interface in &self.interfaces {
+            if !valid_forwarding_interface_name(interface) {
+                return Err(format!(
+                    "unsafe or unsupported interface name {interface:?} in forwarding zone {:?}",
+                    self.name
+                ));
+            }
+            if !interfaces.insert(interface.clone()) {
+                return Err(format!(
+                    "interface {interface:?} is repeated in forwarding zone {:?}",
+                    self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallForwardingConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub policy: ForwardingPolicy,
+    #[serde(default)]
+    pub zones: Vec<ForwardingZone>,
+}
+
+impl FirewallForwardingConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.zones.len() > 64 {
+            return Err("at most 64 forwarding zones are supported".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        let mut interface_owner = std::collections::HashMap::<String, String>::new();
+        for zone in &self.zones {
+            zone.validate()?;
+            if !ids.insert(zone.id.clone()) {
+                return Err(format!("duplicate forwarding zone id {:?}", zone.id));
+            }
+            if !names.insert(zone.name.clone()) {
+                return Err(format!("duplicate forwarding zone name {:?}", zone.name));
+            }
+            if zone.enabled {
+                for interface in &zone.interfaces {
+                    if let Some(owner) =
+                        interface_owner.insert(interface.clone(), zone.name.clone())
+                    {
+                        return Err(format!(
+                            "interface {interface:?} belongs to both forwarding zones {owner:?} and {:?}",
+                            zone.name
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -741,4 +887,60 @@ pub struct FirewallRule {
     pub hit_count: u64,
     #[serde(default)]
     pub last_hit_unix_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FirewallForwardingConfig, ForwardingPolicy, ForwardingZone};
+
+    fn zone(id: &str, interfaces: &[&str], enabled: bool) -> ForwardingZone {
+        ForwardingZone {
+            id: id.into(),
+            name: format!("Zone {id}"),
+            enabled,
+            interfaces: interfaces
+                .iter()
+                .map(|interface| interface.to_string())
+                .collect(),
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn forwarding_zone_validation_rejects_empty_enabled_zone_and_duplicate_interfaces() {
+        assert!(zone("lan", &[], true).validate().is_err());
+        assert!(zone("lan", &["eth0"], true).validate().is_ok());
+
+        let config = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![zone("lan", &["eth0"], true), zone("guest", &["eth0"], true)],
+        };
+        assert!(config.validate().is_err());
+
+        let config = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![
+                zone("lan", &["eth0"], true),
+                zone("guest", &["eth0"], false),
+            ],
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn forwarding_zone_validation_rejects_bad_names_and_duplicate_names() {
+        assert!(zone("bad", &["bad interface"], true).validate().is_err());
+        let mut first = zone("one", &["eth0"], true);
+        let mut second = zone("two", &["eth1"], true);
+        first.name = "LAN".into();
+        second.name = "LAN".into();
+        let config = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Drop,
+            zones: vec![first, second],
+        };
+        assert!(config.validate().is_err());
+    }
 }

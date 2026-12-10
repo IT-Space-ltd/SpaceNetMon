@@ -1,7 +1,7 @@
 use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
 use snm_core::{
-    FirewallInputPolicy, FirewallMode, FirewallRule, InboundService, InboundSource, RuleAction,
-    RuleDirection, RuleLifetime, RulePriority,
+    FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
+    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, RulePriority,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -780,6 +780,93 @@ pub fn render_nftables_script_full_with_mode_and_dns(
     essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
     dns_answers: &snm_core::DnsAnswerSnapshot,
 ) -> Result<String, String> {
+    render_nftables_script_full_with_mode_dns_and_forwarding(
+        table,
+        rules,
+        input_policy,
+        inbound_services,
+        prompt_fail_open,
+        mode,
+        essential_dns_upstreams,
+        dns_answers,
+        &FirewallForwardingConfig::default(),
+    )
+}
+
+fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String, String> {
+    if zone.interfaces.is_empty() {
+        return Err(format!(
+            "enabled forwarding zone {:?} needs at least one interface",
+            zone.name
+        ));
+    }
+    for interface in &zone.interfaces {
+        validate_interface(interface)?;
+    }
+    if zone.interfaces.len() == 1 {
+        Ok(format!("\"{}\"", zone.interfaces[0]))
+    } else {
+        Ok(format!(
+            "{{ {} }}",
+            zone.interfaces
+                .iter()
+                .map(|interface| format!("\"{interface}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+}
+
+fn append_forwarding_chain(
+    out: &mut String,
+    forwarding: &FirewallForwardingConfig,
+) -> Result<(), String> {
+    if !forwarding.enabled {
+        return Ok(());
+    }
+    forwarding.validate()?;
+    out.push_str(
+        "  chain forward {
+    type filter hook forward priority filter - 1; policy accept;
+    ct state established,related accept
+    meta l4proto ipv6-icmp accept
+",
+    );
+    for zone in forwarding.zones.iter().filter(|zone| zone.enabled) {
+        let interfaces = forwarding_interface_match(zone)?;
+        let _ = writeln!(out, "    iifname {interfaces} counter");
+        let _ = writeln!(out, "    oifname {interfaces} counter");
+    }
+    match forwarding.policy {
+        ForwardingPolicy::Accept => {}
+        ForwardingPolicy::Drop => out.push_str(
+            "    counter drop
+",
+        ),
+        ForwardingPolicy::Reject => out.push_str(
+            "    counter reject
+",
+        ),
+    }
+    out.push_str(
+        "  }
+",
+    );
+    Ok(())
+}
+
+pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    prompt_fail_open: bool,
+    mode: FirewallMode,
+    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+    dns_answers: &snm_core::DnsAnswerSnapshot,
+    forwarding: &FirewallForwardingConfig,
+) -> Result<String, String> {
+    forwarding.validate()?;
     let table_name = nft_identifier(table)?;
     // The base-chain policy stays accept because a terminal verdict is always
     // rendered for Drop/Reject. For Drop that verdict is a non-bypassing
@@ -870,7 +957,9 @@ pub fn render_nftables_script_full_with_mode_and_dns(
             });
         }
     }
-    out.push_str("  }\n}\n");
+    out.push_str("  }\n");
+    append_forwarding_chain(&mut out, forwarding)?;
+    out.push_str("}\n");
     Ok(out)
 }
 
@@ -1483,5 +1572,64 @@ mod tests {
             ..outbound
         };
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[inbound]).is_err());
+    }
+    #[test]
+    fn forwarding_zones_render_locked_established_icmpv6_and_default_policy() {
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Drop,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["eth0".into(), "wlan0".into()],
+                note: String::new(),
+            }],
+        };
+        let script = render_nftables_script_full_with_mode_dns_and_forwarding(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &forwarding,
+        )
+        .unwrap();
+        assert!(script.contains("chain forward"));
+        assert!(script.contains("type filter hook forward priority filter - 1"));
+        assert!(script.contains("ct state established,related accept"));
+        assert!(script.contains("meta l4proto ipv6-icmp accept"));
+        assert!(script.contains("iifname { \"eth0\", \"wlan0\" } counter"));
+        assert!(script.contains("oifname { \"eth0\", \"wlan0\" } counter"));
+        assert!(script.contains("counter drop"));
+
+        forwarding.validate().unwrap();
+        let empty = FirewallForwardingConfig {
+            zones: vec![snm_core::ForwardingZone {
+                id: "empty".into(),
+                name: "Empty".into(),
+                enabled: true,
+                interfaces: vec![],
+                note: String::new(),
+            }],
+            ..Default::default()
+        };
+        assert!(
+            render_nftables_script_full_with_mode_dns_and_forwarding(
+                LINUX_NFT_TABLE,
+                &[],
+                FirewallInputPolicy::AllowAll,
+                &[],
+                true,
+                FirewallMode::SilentAllow,
+                &[],
+                &snm_core::DnsAnswerSnapshot::new(),
+                &empty,
+            )
+            .is_err()
+        );
     }
 }

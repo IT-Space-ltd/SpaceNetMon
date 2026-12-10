@@ -43,6 +43,14 @@ export struct FirewallRuleRow {
     priority_high: bool,
 }
 
+export struct FirewallForwardingZoneRow {
+    id: string,
+    name: string,
+    interfaces: string,
+    note: string,
+    enabled: bool,
+}
+
 export struct FirewallBlockedRow {
     id: string,
     time: string,
@@ -127,6 +135,15 @@ export component FirewallTab inherits Rectangle {
     in-out property <[FirewallRuleRow]> rule_rows: [];
     in-out property <[FirewallRuleGroupRow]> rule_group_rows: [];
     in-out property <[FirewallBlockedRow]> blocked_rows: [];
+    in-out property <bool> forwarding_detected: false;
+    in-out property <bool> forwarding_enabled: false;
+    in-out property <int> forwarding_policy_index: 0;
+    in-out property <[FirewallForwardingZoneRow]> forwarding_zone_rows: [];
+    in-out property <string> forwarding_zone_edit_id: "";
+    in-out property <string> forwarding_zone_name: "";
+    in-out property <string> forwarding_zone_interfaces: "";
+    in-out property <string> forwarding_zone_note: "";
+    in-out property <bool> forwarding_zone_enabled: true;
     property <string> blocked_detail_id: "";
     in-out property <string> group_delete_confirm: "";
     in-out property <string> group_name_text: "";
@@ -204,6 +221,13 @@ export component FirewallTab inherits Rectangle {
     callback confirm_group_import();
     callback cancel_group_import();
     callback allow_blocked(string);
+    callback forwarding_enabled_toggled(bool);
+    callback forwarding_policy_selected(int);
+    callback save_forwarding_zone();
+    callback clear_forwarding_zone_form();
+    callback edit_forwarding_zone(string);
+    callback forwarding_zone_toggled(string, bool);
+    callback remove_forwarding_zone(string);
     callback refresh();
     callback disable_all();
 
@@ -225,6 +249,7 @@ export component FirewallTab inherits Rectangle {
                 FirewallNavButton { label: "Blocked"; selected: root.section == 3; clicked => { root.section = 3; } }
                 FirewallNavButton { label: "Encrypted DNS"; selected: root.section == 4; clicked => { root.section = 4; } }
                 FirewallNavButton { label: "System ruleset"; selected: root.section == 5; clicked => { root.section = 5; } }
+                FirewallNavButton { label: "Forwarding"; selected: root.section == 6; clicked => { root.section = 6; } }
                 Rectangle { vertical-stretch: 1; }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
             }
@@ -688,6 +713,104 @@ export component FirewallTab inherits Rectangle {
                         text: root.ruleset_text;
                         read-only: true;
                         font-size: 10.5px;
+                    }
+                }
+            }
+
+
+            if root.section == 6: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    alignment: LayoutAlignment.start;
+                    padding: 14px;
+                    spacing: 8px;
+                    Text { text: "Forwarding zones"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
+                    Text {
+                        text: "Forwarding is separate from normal outbound protection and is off by default. Zones group interfaces such as LAN, Guest or WAN so forwarded traffic can be counted and, in later rule work, matched without repeating interface names.";
+                        color: ItSpaceTheme.foreground.transparentize(0.38);
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 112px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                CheckBox { width: 156px; text: "Enable forwarding"; checked: root.forwarding_enabled; toggled => { root.forwarding_enabled_toggled(self.checked); } }
+                                Text { width: 90px; text: "Default policy"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                ComboBox { width: 142px; model: ["Accept", "Drop", "Reject"]; current-index <=> root.forwarding_policy_index; selected(_) => { root.forwarding_policy_selected(self.current-index); } }
+                                Text { horizontal-stretch: 1; text: root.forwarding_detected ? "System forwarding detected" : "System forwarding is currently off"; color: root.forwarding_detected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                            }
+                            Text {
+                                text: "A Drop or Reject default can cut off devices using this machine as a router and always uses daemon safe-apply rollback. Established traffic and required IPv6 neighbour-discovery traffic are accepted before the default.";
+                                color: ItSpaceTheme.warning-text;
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Linux renders these zones in the project-owned nftables forward chain. NAT, Docker/libvirt rules and flow-offload interactions are shown as external context in System ruleset and are not edited.";
+                                color: ItSpaceTheme.foreground.transparentize(0.42);
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 116px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                LineEdit { width: 158px; placeholder-text: "zone name (LAN)"; text <=> root.forwarding_zone_name; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "interfaces, comma separated (eth0, wlan0)"; text <=> root.forwarding_zone_interfaces; }
+                                CheckBox { width: 82px; text: "Enabled"; checked <=> root.forwarding_zone_enabled; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.forwarding_zone_note; }
+                                FirewallActionButton { width: 70px; text: "Clear"; clicked => { root.clear_forwarding_zone_form(); } }
+                                FirewallActionButton { width: 92px; text: root.forwarding_zone_edit_id.is-empty ? "Add zone" : "Save zone"; clicked => { root.save_forwarding_zone(); } }
+                            }
+                            Text {
+                                text: root.forwarding_zone_edit_id.is-empty ? "Enabled zones need at least one interface. An interface may belong to only one enabled zone." : "Editing " + root.forwarding_zone_edit_id;
+                                color: ItSpaceTheme.foreground.transparentize(0.45);
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    Text { text: "Zones"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    if root.forwarding_zone_rows.length == 0: Rectangle {
+                        height: 48px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarding zones configured yet."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11.5px; vertical-alignment: center; }
+                    }
+                    for row in root.forwarding_zone_rows: Rectangle {
+                        height: 54px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 8px;
+                            CheckBox { width: 128px; text: row.name; checked: row.enabled; toggled => { root.forwarding_zone_toggled(row.id, self.checked); } }
+                            Text { width: 178px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.4); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                            FirewallActionButton { width: 54px; text: "Edit"; clicked => { root.edit_forwarding_zone(row.id); } }
+                            FirewallActionButton { width: 64px; text: "Delete"; clicked => { root.remove_forwarding_zone(row.id); } }
+                        }
                     }
                 }
             }

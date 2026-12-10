@@ -5743,6 +5743,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_firewall_custom_interface("".into());
                         app.set_firewall_custom_anyone_confirmed(false);
                     }
+                    FirewallUiMessage::ForwardingZoneSaved => {
+                        app.set_firewall_forwarding_zone_edit_id("".into());
+                        app.set_firewall_forwarding_zone_name("".into());
+                        app.set_firewall_forwarding_zone_interfaces("".into());
+                        app.set_firewall_forwarding_zone_note("".into());
+                        app.set_firewall_forwarding_zone_enabled(true);
+                    }
                     FirewallUiMessage::RuleSaved => {
                         app.set_firewall_rule_edit_id("".into());
                         app.set_firewall_rule_action_index(1);
