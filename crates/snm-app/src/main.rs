@@ -580,6 +580,7 @@ enum AdblockUiMessage {
     Test(Result<snm_core::DomainTestResult, String>),
     PersonalImported(bool, String),
     Notice(String),
+    ListUpdateSummary(String),
     ListUpdateFailed(String, String),
     UpdatesFinished(bool),
 }
@@ -1435,7 +1436,7 @@ fn start_adblock_list_updates(
                 vec![("adblock lists".into(), e)],
             ),
         };
-        let _ = tx.send(AdblockUiMessage::Notice(message));
+        let _ = tx.send(AdblockUiMessage::ListUpdateSummary(message));
         for (name, error) in failures {
             let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
         }
@@ -4864,36 +4865,51 @@ fn main() -> Result<(), Box<dyn Error>> {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let list_id = list_id as u32;
-                let message: Result<String, String> = (|| {
-                    let status = adblock_client::status()?;
+                let outcome: Result<String, (String, String)> = (|| {
+                    let status =
+                        adblock_client::status().map_err(|e| ("adblock list".to_string(), e))?;
                     let list = status
                         .lists
                         .iter()
                         .find(|list| list.list_id == list_id)
                         .cloned()
-                        .ok_or_else(|| format!("list {list_id} is not installed"))?;
-                    let url = list
-                        .url
-                        .clone()
-                        .ok_or_else(|| format!("{} has no remote URL", list.name))?;
-                    let Some(content) = download_text_capped(&url, &db)? else {
-                        return Ok(format!("{} is unchanged", list.name));
+                        .ok_or_else(|| {
+                            (
+                                format!("list {list_id}"),
+                                format!("list {list_id} is not installed"),
+                            )
+                        })?;
+                    let url = list.url.clone().ok_or_else(|| {
+                        (
+                            list.name.clone(),
+                            format!("{} has no remote URL", list.name),
+                        )
+                    })?;
+                    let content = match download_text_capped(&url, &db) {
+                        Ok(Some(content)) => content,
+                        Ok(None) => return Ok(format!("{} is unchanged", list.name)),
+                        Err(e) => return Err((list.name.clone(), e)),
                     };
-                    adblock_client::replace_list(
+                    if let Err(e) = adblock_client::replace_list(
                         list_id,
                         &list.name,
                         &list.license,
                         &list.category,
                         Some(url),
                         content,
-                    )?;
+                    ) {
+                        return Err((list.name.clone(), e));
+                    }
                     Ok(format!("Updated adblock list {}", list.name))
                 })();
-                let message = match message {
-                    Ok(message) => message,
-                    Err(e) => format!("Could not update adblock list: {e}"),
-                };
-                let _ = tx.send(AdblockUiMessage::Notice(message));
+                match outcome {
+                    Ok(message) => {
+                        let _ = tx.send(AdblockUiMessage::Notice(message));
+                    }
+                    Err((name, error)) => {
+                        let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
+                    }
+                }
                 let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
             });
         }
@@ -4930,7 +4946,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let message = match adblock_client::set_paused_until(until) {
                     Ok(()) if until == 0 => "Adblock filtering resumed".into(),
                     Ok(()) => {
-                        "Adblock filtering paused; DNS continues through the local resolver".into()
+                        if until == u64::MAX {
+                            "Adblock filtering paused until restart; DNS continues through the local resolver".into()
+                        } else {
+                            let minutes = until
+                                .saturating_sub(epoch_millis())
+                                .saturating_add(59_999)
+                                / 60_000;
+                            format!(
+                                "Adblock filtering paused; resumes in about {minutes} minute(s); DNS continues through the local resolver"
+                            )
+                        }
                     }
                     Err(e) => format!("Could not change adblock pause state: {e}"),
                 };
@@ -5191,6 +5217,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut adblock_queries_initialized = false;
     let mut seen_adblock_queries = HashSet::<String>::new();
     let mut encrypted_dns_outage_notified = false;
+    let mut firewall_daemon_outage_notified = false;
+    let mut adblock_daemon_outage_notified = false;
     let mut protection_states_initialized = false;
     let mut last_firewall_enabled = false;
     let mut last_adblock_enabled = false;
@@ -5255,6 +5283,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         db.set_setting(firewall_ui::ASK_MODE_WIZARD_KEY, "1");
                     }
                     FirewallUiMessage::Status(Ok(mut status)) => {
+                        firewall_daemon_outage_notified = false;
                         let previous_overflow = app.get_firewall_prompt_overflow_count() as usize;
                         {
                             let state = state.borrow();
@@ -5700,15 +5729,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     FirewallUiMessage::Status(Err(e)) => {
-                        if db.get_setting("notify_protection", "1") != "0" {
-                            notify_private(
-                                &db,
-                                &notifier,
-                                "firewall-daemon-unavailable",
-                                "Space Net Monitor protection is not running",
-                                &format!("Firewall daemon unavailable: {e}"),
-                                "Firewall protection is not running",
-                            );
+                        if !firewall_daemon_outage_notified {
+                            firewall_daemon_outage_notified = true;
+                            let message = format!("Firewall daemon unavailable: {e}");
+                            db.log_event("firewall", &message);
+                            if db.get_setting("notify_protection", "1") != "0" {
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    "firewall-daemon-unavailable",
+                                    "Space Net Monitor protection is not running",
+                                    &message,
+                                    "Firewall protection is not running",
+                                );
+                            }
                         }
                         app.set_firewall_status_text("Daemon unavailable".into());
                         app.set_firewall_backend_text("unknown".into());
@@ -5772,26 +5806,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             for message in adblock_messages {
                 match message {
                     AdblockUiMessage::Status(Ok(status)) => {
+                        adblock_daemon_outage_notified = false;
                         let load_personal = !adblock_personal_loaded;
                         apply_adblock_status(&app, &status, load_personal);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
                         if status.encrypted_dns.enabled && !dns_error.is_empty() {
-                            if !encrypted_dns_outage_notified
-                                && db.get_setting("notify_dns", "1") != "0"
-                                && notify_private(
-                                    &db,
-                                    &notifier,
-                                    "encrypted-dns-outage",
-                                    "Space Net Monitor encrypted DNS",
-                                    &format!("Encrypted DNS unreachable: {dns_error}"),
-                                    "Encrypted DNS is unreachable",
-                                )
-                            {
-                                db.log_event(
-                                    "adblock",
-                                    &format!("Encrypted DNS unreachable: {dns_error}"),
-                                );
+                            if !encrypted_dns_outage_notified {
                                 encrypted_dns_outage_notified = true;
+                                let message = format!("Encrypted DNS unreachable: {dns_error}");
+                                db.log_event("adblock", &message);
+                                if db.get_setting("notify_dns", "1") != "0" {
+                                    notify_private(
+                                        &db,
+                                        &notifier,
+                                        "encrypted-dns-outage",
+                                        "Space Net Monitor encrypted DNS",
+                                        &message,
+                                        "Encrypted DNS is unreachable",
+                                    );
+                                }
                             }
                         } else {
                             encrypted_dns_outage_notified = false;
@@ -5900,15 +5933,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_status_text("Adblock daemon status updated".into());
                     }
                     AdblockUiMessage::Status(Err(e)) => {
-                        if db.get_setting("notify_protection", "1") != "0" {
-                            notify_private(
-                                &db,
-                                &notifier,
-                                "adblock-daemon-unavailable",
-                                "Space Net Monitor protection is not running",
-                                &format!("Adblock daemon unavailable: {e}"),
-                                "Adblock protection is not running",
-                            );
+                        if !adblock_daemon_outage_notified {
+                            adblock_daemon_outage_notified = true;
+                            let message = format!("Adblock daemon unavailable: {e}");
+                            db.log_event("adblock", &message);
+                            if db.get_setting("notify_protection", "1") != "0" {
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    "adblock-daemon-unavailable",
+                                    "Space Net Monitor protection is not running",
+                                    &message,
+                                    "Adblock protection is not running",
+                                );
+                            }
                         }
                         app.set_adblock_status_text("Daemon unavailable".into());
                         app.set_adblock_error_text(e.clone().into());
@@ -5950,6 +5988,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 "An adblock list could not update; the previous version remains in use",
                             );
                         }
+                        app.set_adblock_notice_text(message.clone().into());
+                        app.set_adblock_installing(false);
+                        app.set_status_text(message.into());
+                    }
+                    AdblockUiMessage::ListUpdateSummary(message) => {
+                        db.log_event("adblock", &message);
+                        app.set_adblock_notice_text(message.clone().into());
+                        app.set_adblock_installing(false);
+                        app.set_status_text(message.into());
                     }
                     AdblockUiMessage::Notice(message) => {
                         db.log_event("adblock", &message);
@@ -6125,6 +6172,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn strip_notification_urls(text: &str) -> String {
+    text.split_whitespace()
+        .map(|word| {
+            if word.starts_with("http://") || word.starts_with("https://") {
+                "[link]"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn notify_private(
     db: &Db,
     notifier: &Notifier,
@@ -6133,22 +6193,10 @@ fn notify_private(
     message: &str,
     hidden_message: &str,
 ) -> bool {
-    let strip_urls = |text: &str| {
-        text.split_whitespace()
-            .map(|word| {
-                if word.starts_with("http://") || word.starts_with("https://") {
-                    "[link]"
-                } else {
-                    word
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     let body = if db.get_setting("notify_hide_names", "0") == "1" {
-        strip_urls(hidden_message)
+        strip_notification_urls(hidden_message)
     } else {
-        strip_urls(message)
+        strip_notification_urls(message)
     };
     let shown = notifier.notify(key, title, &body);
     if shown && db.get_setting("sound_alerts", "0") == "1" {
@@ -12344,6 +12392,17 @@ mod tests {
         assert_eq!(
             tray_protection_state_for(None, None, 30_000),
             tray::TrayProtectionState::Unknown
+        );
+    }
+    #[test]
+    fn notification_text_never_contains_full_urls() {
+        assert_eq!(
+            strip_notification_urls("list failed https://example.com/private/path?x=1; retry"),
+            "list failed [link] retry"
+        );
+        assert_eq!(
+            strip_notification_urls("plain host example.com remains"),
+            "plain host example.com remains"
         );
     }
 }

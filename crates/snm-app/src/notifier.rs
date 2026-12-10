@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+const MAX_NOTIFICATION_KEYS: usize = 4096;
+
 pub struct Notifier {
     last: Mutex<HashMap<String, Instant>>,
     cooldown: Duration,
@@ -22,6 +24,12 @@ impl Notifier {
             let mut last = self.last.lock().expect("notifier mutex poisoned");
             if last.get(key).is_some_and(|t| t.elapsed() < self.cooldown) {
                 return false;
+            }
+            if last.len() >= MAX_NOTIFICATION_KEYS {
+                last.retain(|_, instant| instant.elapsed() < self.cooldown);
+            }
+            if last.len() >= MAX_NOTIFICATION_KEYS {
+                last.clear();
             }
             last.insert(key.to_string(), Instant::now());
         }
