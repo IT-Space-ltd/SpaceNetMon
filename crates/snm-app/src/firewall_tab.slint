@@ -136,6 +136,9 @@ export component FirewallTab inherits Rectangle {
     in-out property <int> rule_direction_index: 0;
     in-out property <int> rule_protocol_index: 1;
     in-out property <string> rule_destination: "";
+    in-out property <[string]> catalog_service_model: ["Manual destination"];
+    in-out property <int> catalog_service_index: 0;
+    in-out property <string> catalog_service_expansion: "";
     in-out property <string> rule_ports: "";
     in-out property <string> rule_program: "";
     in-out property <bool> rule_program_pinned: true;
@@ -169,6 +172,7 @@ export component FirewallTab inherits Rectangle {
     callback listen_allow(string);
     callback copy_ruleset();
     callback save_rule();
+    callback catalog_service_selected(int);
     callback browse_rule_program();
     callback edit_rule(string);
     callback duplicate_rule(string);
@@ -317,7 +321,7 @@ export component FirewallTab inherits Rectangle {
                         ComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
                     }
                     Rectangle {
-                        height: 174px;
+                        height: 205px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -331,6 +335,25 @@ export component FirewallTab inherits Rectangle {
                                 ComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "host, *.domain, IP/CIDR, lan, any"; text <=> root.rule_destination; }
                                 LineEdit { width: 122px; placeholder-text: "ports optional"; text <=> root.rule_ports; }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 88px; text: "Catalog service"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 10.5px; vertical-alignment: center; }
+                                ComboBox {
+                                    width: 214px;
+                                    model: root.catalog_service_model;
+                                    current-index <=> root.catalog_service_index;
+                                    selected(_) => { root.catalog_service_selected(self.current-index); }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.catalog_service_expansion.is-empty ? "Choose a service to preview its catalog domain rules before saving." : root.catalog_service_expansion;
+                                    color: root.catalog_service_expansion.is-empty ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.info;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                             }
                             HorizontalLayout {
                                 height: 30px;

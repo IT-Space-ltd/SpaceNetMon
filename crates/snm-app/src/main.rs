@@ -4084,7 +4084,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    firewall_ui::wire(&app, firewall_tx.clone(), Arc::clone(&db));
+    let catalog_services = Rc::new(state.borrow().catalog.service_entries_with_domains());
+    firewall_ui::wire(&app, firewall_tx.clone(), Arc::clone(&db), catalog_services);
 
     app.on_adblock_install_confirmed({
         let tx = adblock_tx.clone();
@@ -9493,7 +9494,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Rules",
-                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
+                    "Creates, edits, copies, enables, disables, deletes, searches and sorts firewall rules. Rule direction can be outbound, inbound, or both; destination, catalog-service expansion, ports, protocol, interface, lifetime, priority, note and group are validated by the daemon. Rule groups are created, imported, exported, renamed and enabled or disabled here.",
                 ),
                 detail_row(
                     "Inbound",

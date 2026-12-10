@@ -73,4 +73,4 @@ Enforcement workspace crates:
 ## Firewall prompt test
 
 - The NFQUEUE integration test is environment-gated because it needs CAP_NET_ADMIN in an isolated namespace. After `cargo test -p snm-daemon --test ipc --no-run`, run the printed test binary as: `unshare -Urn env SNM_TEST_NETNS=1 target/debug/deps/ipc-<hash> netns_prompt_rule_holds_and_releases_outbound_tcp_packet --nocapture`.
-- Prompt decisions are currently exact-flow or destination+port scoped. Do not describe them as complete per-application firewall rules until the process/cgroup backend exists.
+- Linux per-application outbound TCP/UDP rules are enforced through userspace NFQUEUE attribution with executable/script inode-hash pinning. They are not pure kernel cgroup rules; per-application Reject and ICMP/raw-socket attribution remain unsupported and must be rejected explicitly rather than silently mis-enforced.

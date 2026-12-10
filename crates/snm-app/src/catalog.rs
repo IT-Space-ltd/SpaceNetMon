@@ -3,6 +3,17 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
+pub struct CatalogServiceEntry {
+    pub name: String,
+    pub display_name: String,
+    pub category: String,
+    pub summary: String,
+    /// `(domain, is_domain_suffix)` pairs. Suffix identifiers cover the named
+    /// domain and subdomains; exact domain identifiers cover only that name.
+    pub domains: Vec<(String, bool)>,
+}
+
+#[derive(Clone, Debug)]
 pub struct CatalogMatch {
     pub kind: String,
     pub platform: String,
@@ -179,6 +190,68 @@ impl Catalog {
         stmt.query_map([entry_name], |row| row.get::<_, String>(0))
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default()
+    }
+
+    pub fn service_entries_with_domains(&self) -> Vec<CatalogServiceEntry> {
+        let mut entries: Vec<CatalogServiceEntry> = Vec::new();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Ok(mut stmt) = conn.prepare(
+                "SELECT e.name,e.display_name,e.category,e.summary,
+                        group_concat(i.value || char(31) || i.id_type, char(30))
+                 FROM entry e JOIN identifier i ON i.entry_id=e.id
+                 WHERE i.id_type IN ('domain','domain_suffix')
+                 GROUP BY e.id,e.name,e.display_name,e.category,e.summary
+                 ORDER BY CASE e.source_id WHEN 'SRC-PROJECT' THEN 0 WHEN 'SRC-MSDOCS' THEN 1 ELSE 2 END, e.display_name, e.name",
+            ) else {
+                continue;
+            };
+            let Ok(rows) = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            }) else {
+                continue;
+            };
+            for (name, display, category, summary, packed) in rows.flatten() {
+                if entries.iter().any(|entry| entry.name == name) {
+                    continue;
+                }
+                let mut domains = Vec::new();
+                for record in packed.split('\u{1e}') {
+                    let Some((domain, id_type)) = record.split_once('\u{1f}') else {
+                        continue;
+                    };
+                    if !domain.is_empty()
+                        && !domains
+                            .iter()
+                            .any(|(existing, _): &(String, bool)| existing == domain)
+                    {
+                        domains.push((domain.to_string(), id_type == "domain_suffix"));
+                    }
+                }
+                if !domains.is_empty() {
+                    entries.push(CatalogServiceEntry {
+                        display_name: if display.is_empty() {
+                            name.clone()
+                        } else {
+                            display
+                        },
+                        name,
+                        category,
+                        summary,
+                        domains,
+                    });
+                }
+            }
+        }
+        entries
     }
 
     pub fn lookup_domain(&self, domain: &str) -> Option<CatalogMatch> {
@@ -527,6 +600,26 @@ mod tests {
             assert_eq!(found.name, "ubuntu-package-updates");
             assert_eq!(found.source_id, "SRC-PROJECT");
         }
+    }
+
+    #[test]
+    fn catalog_service_entries_expand_domain_identifier_types() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+        let entries = catalog.service_entries_with_domains();
+        let netflix = entries
+            .iter()
+            .find(|entry| entry.name == "netflix")
+            .expect("Netflix service entry");
+        assert!(
+            netflix
+                .domains
+                .iter()
+                .any(|(domain, suffix)| { domain == "netflix.com" && *suffix })
+        );
+        assert!(entries.iter().all(|entry| !entry.domains.is_empty()));
     }
 
     #[test]

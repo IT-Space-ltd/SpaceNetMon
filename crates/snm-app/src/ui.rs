@@ -1125,6 +1125,9 @@ slint::slint! {
         in-out property <int> firewall_rule_direction_index: 0;
         in-out property <int> firewall_rule_protocol_index: 1;
         in-out property <string> firewall_rule_destination: "";
+        in-out property <[string]> firewall_catalog_service_model: ["Manual destination"];
+        in-out property <int> firewall_catalog_service_index: 0;
+        in-out property <string> firewall_catalog_service_expansion: "";
         in-out property <string> firewall_rule_ports: "";
         in-out property <string> firewall_rule_program: "";
         in-out property <bool> firewall_rule_program_pinned: true;
@@ -1320,6 +1323,7 @@ slint::slint! {
         callback firewall_listen_allow(string);
         callback firewall_copy_ruleset();
         callback firewall_save_rule();
+        callback firewall_catalog_service_selected(int);
         callback firewall_browse_rule_program();
         callback firewall_edit_rule(string);
         callback firewall_duplicate_rule(string);
@@ -3061,6 +3065,9 @@ slint::slint! {
                         rule_direction_index <=> root.firewall_rule_direction_index;
                         rule_protocol_index <=> root.firewall_rule_protocol_index;
                         rule_destination <=> root.firewall_rule_destination;
+                        catalog_service_model: root.firewall_catalog_service_model;
+                        catalog_service_index <=> root.firewall_catalog_service_index;
+                        catalog_service_expansion <=> root.firewall_catalog_service_expansion;
                         rule_ports <=> root.firewall_rule_ports;
                         rule_program <=> root.firewall_rule_program;
                         rule_program_pinned <=> root.firewall_rule_program_pinned;
@@ -3093,6 +3100,7 @@ slint::slint! {
                         listen_allow(key) => { root.firewall_listen_allow(key); }
                         copy_ruleset() => { root.firewall_copy_ruleset(); }
                         save_rule() => { root.firewall_save_rule(); }
+                        catalog_service_selected(index) => { root.firewall_catalog_service_selected(index); }
                         browse_rule_program() => { root.firewall_browse_rule_program(); }
                         edit_rule(id) => { root.firewall_edit_rule(id); }
                         duplicate_rule(id) => { root.firewall_duplicate_rule(id); }

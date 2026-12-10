@@ -6,6 +6,7 @@ use crate::ui::{
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -433,12 +434,13 @@ fn firewall_rule_destination(text: &str) -> Result<Option<String>, String> {
     Err("enter an IP, CIDR, hostname, *.domain, lan, localhost, or any".into())
 }
 
-fn firewall_rule_from_form(
+fn firewall_rule_from_form_with_destination(
     app: &AppWindow,
     existing: Option<&snm_core::FirewallRule>,
     existing_ids: &HashSet<String>,
+    destination_text: &str,
 ) -> Result<snm_core::FirewallRule, String> {
-    let destination = firewall_rule_destination(&app.get_firewall_rule_destination())?;
+    let destination = firewall_rule_destination(destination_text)?;
     let ports = parse_optional_firewall_port_ranges(&app.get_firewall_rule_ports())?;
     let protocol_index = app.get_firewall_rule_protocol_index();
     if !ports.is_empty() && !matches!(protocol_index, 1 | 2) {
@@ -573,6 +575,19 @@ fn firewall_rule_from_form(
     })
 }
 
+fn firewall_rule_from_form(
+    app: &AppWindow,
+    existing: Option<&snm_core::FirewallRule>,
+    existing_ids: &HashSet<String>,
+) -> Result<snm_core::FirewallRule, String> {
+    firewall_rule_from_form_with_destination(
+        app,
+        existing,
+        existing_ids,
+        &app.get_firewall_rule_destination(),
+    )
+}
+
 fn firewall_rule_ports_text(rule: &snm_core::FirewallRule) -> String {
     let mut ports = rule
         .remote_ports
@@ -679,8 +694,71 @@ fn set_firewall_interface_choices(app: &AppWindow, selected: &str) {
     app.set_firewall_rule_interface_index(index);
 }
 
+fn catalog_service_expansion_text(entry: &crate::catalog::CatalogServiceEntry) -> String {
+    let rendered = entry
+        .domains
+        .iter()
+        .map(|(domain, suffix)| {
+            if *suffix {
+                format!("*.{domain}")
+            } else {
+                domain.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let shown = rendered
+        .iter()
+        .take(4)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = rendered.len().saturating_sub(4);
+    let summary = if entry.summary.is_empty() {
+        String::new()
+    } else {
+        format!("{} — ", entry.summary.chars().take(80).collect::<String>())
+    };
+    format!(
+        "{}{} expands to {} domain rule{}{}{}",
+        summary,
+        entry.display_name,
+        rendered.len(),
+        if rendered.len() == 1 { "" } else { "s" },
+        if shown.is_empty() { "" } else { ": " },
+        if more > 0 {
+            format!("{shown}, +{more} more")
+        } else {
+            shown
+        }
+    )
+}
+
+fn set_firewall_catalog_service_choices(
+    app: &AppWindow,
+    entries: &[crate::catalog::CatalogServiceEntry],
+) {
+    let mut model = vec!["Manual destination".to_string()];
+    model.extend(entries.iter().map(|entry| {
+        if entry.category.is_empty() {
+            entry.display_name.clone()
+        } else {
+            format!("{} — {}", entry.display_name, entry.category)
+        }
+    }));
+    app.set_firewall_catalog_service_model(ModelRc::new(VecModel::from(
+        model
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    app.set_firewall_catalog_service_index(0);
+    app.set_firewall_catalog_service_expansion("".into());
+}
+
 fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_edit_id("".into());
+    app.set_firewall_catalog_service_index(0);
+    app.set_firewall_catalog_service_expansion("".into());
     app.set_firewall_rule_action_index(1);
     app.set_firewall_rule_direction_index(0);
     app.set_firewall_rule_protocol_index(1);
@@ -1130,8 +1208,29 @@ pub fn wire(
     app: &AppWindow,
     firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>,
     db: Arc<crate::db::Db>,
+    catalog_services: Rc<Vec<crate::catalog::CatalogServiceEntry>>,
 ) {
     set_firewall_interface_choices(app, "");
+    set_firewall_catalog_service_choices(app, &catalog_services);
+
+    app.on_firewall_catalog_service_selected({
+        let weak = app.as_weak();
+        let services = Rc::clone(&catalog_services);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(entry) = index
+                .checked_sub(1)
+                .and_then(|entry_index| services.get(entry_index as usize))
+            else {
+                app.set_firewall_catalog_service_expansion("".into());
+                return;
+            };
+            app.set_firewall_rule_destination(format!("catalog:{}", entry.name).into());
+            app.set_firewall_catalog_service_expansion(
+                catalog_service_expansion_text(entry).into(),
+            );
+        }
+    });
     app.on_firewall_refresh({
         let tx = firewall_tx.clone();
         move || {
@@ -1646,6 +1745,7 @@ pub fn wire(
     app.on_firewall_save_rule({
         let tx = firewall_tx.clone();
         let weak = app.as_weak();
+        let catalog_services = Rc::clone(&catalog_services);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let Some(cached) = LAST_FIREWALL_STATUS
@@ -1666,14 +1766,92 @@ pub fn wire(
                 .iter()
                 .map(|rule| rule.id.clone())
                 .collect::<HashSet<_>>();
-            let rule = match firewall_rule_from_form(&app, existing.as_ref(), &existing_ids) {
-                Ok(rule) => rule,
-                Err(e) => {
-                    app.set_firewall_error_text(e.into());
+            let catalog_entry = app
+                .get_firewall_rule_destination()
+                .strip_prefix("catalog:")
+                .and_then(|name| catalog_services.iter().find(|entry| entry.name == name));
+            let mut expansion_rules = Vec::new();
+            let rule = if let Some(entry) = catalog_entry {
+                if entry.domains.len() > 128 {
+                    app.set_firewall_error_text(format!(
+                        "{} has {} catalog domains; refusing to create more than 128 rules in one operation",
+                        entry.display_name,
+                        entry.domains.len()
+                    ).into());
                     return;
                 }
+                let mut template = match firewall_rule_from_form_with_destination(
+                    &app,
+                    existing.as_ref(),
+                    &existing_ids,
+                    "",
+                ) {
+                    Ok(rule) => rule,
+                    Err(e) => {
+                        app.set_firewall_error_text(e.into());
+                        return;
+                    }
+                };
+                if !template.note.is_empty() {
+                    template.note.push_str(" · ");
+                }
+                template.note.push_str(&format!("Catalog service: {}", entry.display_name));
+                template.note = template.note.chars().take(240).collect();
+                let mut allocated_ids = existing_ids.clone();
+                if let Some(existing_rule) = existing.as_ref() {
+                    allocated_ids.remove(&existing_rule.id);
+                }
+                for (index, (domain, suffix)) in entry.domains.iter().enumerate() {
+                    let host = if *suffix {
+                        format!("*.{domain}")
+                    } else {
+                        domain.clone()
+                    };
+                    let Some(host) = (match firewall_rule_destination(&host) {
+                        Ok(host) => host,
+                        Err(e) => {
+                            app.set_firewall_error_text(format!(
+                                "catalog domain {domain:?} for {} is invalid: {e}",
+                                entry.display_name
+                            ).into());
+                            return;
+                        }
+                    }) else {
+                        continue;
+                    };
+                    let mut rule = template.clone();
+                    rule.remote_host = Some(host);
+                    if index > 0 {
+                        rule.id = format!("{}-cat{index}", template.id);
+                        while allocated_ids.contains(&rule.id) {
+                            rule.id.push('x');
+                        }
+                        rule.created_unix_ms = template.created_unix_ms;
+                        rule.hit_count = 0;
+                        rule.last_hit_unix_ms = 0;
+                    }
+                    allocated_ids.insert(rule.id.clone());
+                    expansion_rules.push(rule);
+                }
+                if expansion_rules.is_empty() {
+                    app.set_firewall_error_text(format!(
+                        "Catalog service {} has no usable domain identifiers",
+                        entry.display_name
+                    ).into());
+                    return;
+                }
+                expansion_rules[0].clone()
+            } else {
+                match firewall_rule_from_form(&app, existing.as_ref(), &existing_ids) {
+                    Ok(rule) => rule,
+                    Err(e) => {
+                        app.set_firewall_error_text(e.into());
+                        return;
+                    }
+                }
             };
-            let broad_inbound_block = matches!(rule.action, snm_core::RuleAction::Block | snm_core::RuleAction::Reject)
+            let broad_inbound_block = catalog_entry.is_none()
+                && matches!(rule.action, snm_core::RuleAction::Block | snm_core::RuleAction::Reject)
                 && matches!(rule.direction, snm_core::RuleDirection::Inbound | snm_core::RuleDirection::Both)
                 && rule.remote_host.is_none();
             if broad_inbound_block
@@ -1692,7 +1870,16 @@ pub fn wire(
                 return;
             }
             let mut rules = cached.rules.clone();
-            let success = if let Some(index) = existing_index {
+            let success = if catalog_entry.is_some() {
+                let count = expansion_rules.len();
+                if let Some(index) = existing_index {
+                    rules.splice(index..=index, expansion_rules);
+                    format!("Catalog service rule expanded into {count} domain rules")
+                } else {
+                    rules.extend(expansion_rules);
+                    format!("Catalog service expanded into {count} domain rules")
+                }
+            } else if let Some(index) = existing_index {
                 rules[index] = rule;
                 "Firewall rule updated".to_string()
             } else {
