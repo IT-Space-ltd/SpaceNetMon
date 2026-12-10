@@ -1,6 +1,7 @@
 use crate::firewall_client;
 use crate::ui::{
-    AppWindow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
+    AppWindow, FirewallBlockedRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow,
+    FirewallServiceRow,
 };
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -709,6 +710,12 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
+fn short_unix_time(unix_ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(unix_ms as i64)
+        .map(|time| time.format("%H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
 pub fn apply_status(
     app: &AppWindow,
     status: &snm_core::FirewallDaemonStatus,
@@ -763,6 +770,40 @@ pub fn apply_status(
     });
     app.set_firewall_pending_confirmation(status.pending_confirmation);
     app.set_firewall_pending_text(format!("{}s", status.pending_seconds_remaining).into());
+    let blocked_rows = status
+        .blocked
+        .iter()
+        .map(|event| {
+            let process_path = event
+                .process_path
+                .as_deref()
+                .unwrap_or("unknown executable path");
+            FirewallBlockedRow {
+                id: event.id.clone().into(),
+                time: short_unix_time(event.time_unix_ms).into(),
+                process: event.process_name.clone().into(),
+                destination: format!(
+                    "{}:{}",
+                    event.destination,
+                    event.destination_port.unwrap_or(0)
+                )
+                .into(),
+                protocol: event.protocol.clone().into(),
+                reason: event.reason.clone().into(),
+                why: format!(
+                    "{}. Decided by {}. Process: {} (pid {}), path {}. Destination facts are packet addresses; reverse-DNS or catalog names are display context only.",
+                    event.reason,
+                    event.decision_source,
+                    event.process_name,
+                    event.pid.map(|pid| pid.to_string()).unwrap_or_else(|| "unknown".into()),
+                    process_path
+                )
+                .into(),
+                count: event.count as i32,
+            }
+        })
+        .collect::<Vec<_>>();
+    app.set_firewall_blocked_rows(ModelRc::new(VecModel::from(blocked_rows)));
     let filter = app.get_firewall_rule_filter().to_lowercase();
     let mut filtered_rules = status
         .rules
@@ -1459,6 +1500,98 @@ pub fn wire(
                 "Firewall rule added".to_string()
             };
             replace_firewall_rules_async(tx.clone(), rules, success);
+        }
+    });
+
+    app.on_firewall_allow_blocked({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(cached) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            let Some(event) = cached
+                .blocked
+                .iter()
+                .find(|event| event.id == id.as_str())
+                .cloned()
+            else {
+                app.set_firewall_error_text("Blocked connection is no longer in recent history".into());
+                return;
+            };
+            if event.destination.parse::<std::net::IpAddr>().is_err() {
+                app.set_firewall_error_text(
+                    "This blocked destination is not an enforceable IP address".into(),
+                );
+                return;
+            }
+            let ports = event
+                .destination_port
+                .map(snm_core::PortRange::single)
+                .into_iter()
+                .collect::<Vec<_>>();
+            let protocol = matches!(event.protocol.as_str(), "tcp" | "udp")
+                .then(|| event.protocol.clone());
+            let exact_conflict = cached.rules.iter().any(|rule| {
+                rule.remote_host.as_deref() == Some(event.destination.as_str())
+                    && rule.remote_ports == ports
+                    && rule.protocol == protocol
+                    && matches!(
+                        rule.direction,
+                        snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
+                    )
+            });
+            if exact_conflict {
+                app.set_firewall_error_text(
+                    "An exact outbound rule already exists for this destination/port. Edit or remove it in Rules instead of adding a conflicting exception.".into(),
+                );
+                return;
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            let mut rule_id = format!("allow-blocked-{now:x}");
+            while cached.rules.iter().any(|rule| rule.id == rule_id) {
+                rule_id.push('x');
+            }
+            let mut rules = cached.rules.clone();
+            rules.push(snm_core::FirewallRule {
+                id: rule_id,
+                enabled: true,
+                action: snm_core::RuleAction::Allow,
+                direction: snm_core::RuleDirection::Outbound,
+                program: None,
+                program_sha256: None,
+                remote_host: Some(event.destination.clone()),
+                remote_port: None,
+                remote_ports: ports,
+                protocol,
+                user: None,
+                interface: None,
+                lifetime: snm_core::RuleLifetime::Permanent,
+                priority: snm_core::RulePriority::High,
+                group: "User rules".into(),
+                note: format!(
+                    "Allow after blocked prompt; observed process {} ({})",
+                    event.process_name,
+                    event.process_path.as_deref().unwrap_or("unknown path")
+                ),
+                created_unix_ms: now,
+                hit_count: 0,
+                last_hit_unix_ms: 0,
+            });
+            replace_firewall_rules_async(
+                tx.clone(),
+                rules,
+                "High-priority Allow rule created for the blocked destination".into(),
+            );
         }
     });
 

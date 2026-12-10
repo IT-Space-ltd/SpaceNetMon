@@ -449,6 +449,29 @@ impl FirewallPromptDecision {
     }
 }
 
+fn default_blocked_count() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallBlockedConnection {
+    pub id: String,
+    pub time_unix_ms: u64,
+    pub process_name: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub process_path: Option<String>,
+    pub destination: String,
+    #[serde(default)]
+    pub destination_port: Option<u16>,
+    pub protocol: String,
+    pub reason: String,
+    pub decision_source: String,
+    #[serde(default = "default_blocked_count")]
+    pub count: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FirewallPrompt {
     pub id: String,
@@ -500,6 +523,8 @@ pub struct FirewallDaemonStatus {
     pub rules: Vec<FirewallRule>,
     #[serde(default)]
     pub rule_groups: Vec<FirewallRuleGroup>,
+    #[serde(default)]
+    pub blocked: Vec<FirewallBlockedConnection>,
     pub pending_confirmation: bool,
     pub pending_seconds_remaining: u64,
     pub last_error: String,

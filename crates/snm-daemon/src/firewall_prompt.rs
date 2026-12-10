@@ -9,7 +9,7 @@
 
 use nfq::{Queue, Verdict};
 use sha2::{Digest, Sha256};
-use snm_core::{FirewallPrompt, FirewallPromptDecision, PromptDuration};
+use snm_core::{FirewallBlockedConnection, FirewallPrompt, FirewallPromptDecision, PromptDuration};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -224,9 +224,12 @@ struct PendingPrompt {
 struct PromptShared {
     pending: Mutex<HashMap<String, PendingPrompt>>,
     decisions: Mutex<Vec<CachedDecision>>,
+    blocked_events: Mutex<Vec<FirewallBlockedConnection>>,
+    blocked_logged: Mutex<HashMap<String, Instant>>,
     condvar: Condvar,
     overflow_count: AtomicUsize,
     next_id: AtomicU64,
+    next_blocked_id: AtomicU64,
     timeout_seconds: AtomicU64,
 }
 
@@ -292,6 +295,52 @@ impl CachedDecision {
 }
 
 impl PromptShared {
+    fn record_blocked(
+        &self,
+        prompt: Option<&FirewallPrompt>,
+        flow: &FlowKey,
+        reason: &str,
+        decision_source: &str,
+    ) {
+        let throttle_key = format!("{}|{reason}", flow.text());
+        let now = Instant::now();
+        if let Ok(mut logged) = self.blocked_logged.lock() {
+            logged.retain(|_, at| at.elapsed() < Duration::from_secs(10 * 60));
+            if logged
+                .get(&throttle_key)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+            {
+                return;
+            }
+            logged.insert(throttle_key, now);
+        }
+        let event = FirewallBlockedConnection {
+            id: format!(
+                "blocked-{}-{}",
+                crate::state::now_unix_ms(),
+                self.next_blocked_id.fetch_add(1, Ordering::SeqCst)
+            ),
+            time_unix_ms: crate::state::now_unix_ms(),
+            process_name: prompt
+                .map(|prompt| prompt.process_name.clone())
+                .unwrap_or_else(|| "unknown process".into()),
+            pid: prompt.and_then(|prompt| prompt.pid),
+            process_path: prompt.and_then(|prompt| prompt.process_path.clone()),
+            destination: flow.destination.to_string(),
+            destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
+            protocol: flow.protocol_name(),
+            reason: reason.into(),
+            decision_source: decision_source.into(),
+            count: 1,
+        };
+        if let Ok(mut events) = self.blocked_events.lock() {
+            while events.len() >= 200 {
+                events.remove(0);
+            }
+            events.push(event);
+        }
+    }
+
     fn cached_decision(&self, flow: &FlowKey) -> Option<bool> {
         let now = Instant::now();
         let mut decisions = self.decisions.lock().ok()?;
@@ -413,9 +462,12 @@ impl FirewallPromptEngine {
         let shared = Arc::new(PromptShared {
             pending: Mutex::new(HashMap::new()),
             decisions: Mutex::new(Vec::new()),
+            blocked_events: Mutex::new(Vec::new()),
+            blocked_logged: Mutex::new(HashMap::new()),
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
+            next_blocked_id: AtomicU64::new(1),
             timeout_seconds: AtomicU64::new(u64::from(timeout_seconds.max(1))),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -490,6 +542,14 @@ impl FirewallPromptEngine {
 
     pub fn overflow_count(&self) -> usize {
         self.shared.overflow_count.load(Ordering::SeqCst)
+    }
+
+    pub fn drain_blocked_events(&self) -> Vec<FirewallBlockedConnection> {
+        self.shared
+            .blocked_events
+            .lock()
+            .map(|mut events| std::mem::take(&mut *events))
+            .unwrap_or_default()
     }
 
     pub fn set_timeout_seconds(&self, seconds: u32) {
@@ -581,6 +641,12 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
         }
         if pending.len() >= MAX_PENDING_PROMPTS {
             shared.overflow_count.fetch_add(1, Ordering::SeqCst);
+            shared.record_blocked(
+                None,
+                &flow,
+                "Blocked because the bounded firewall prompt queue was full",
+                "NFQUEUE overflow fallback (deny once)",
+            );
             drop(pending);
             verdict_message(&queue, message, Verdict::Drop);
             return;
@@ -664,10 +730,33 @@ fn handle_packet(message: nfq::Message, queue: Arc<Mutex<Queue>>, shared: Arc<Pr
                 break Some(decision);
             }
         };
-        if let Ok(mut pending) = shared.pending.lock() {
-            pending.remove(&key);
-        }
+        let final_prompt = if let Ok(mut pending) = shared.pending.lock() {
+            pending.remove(&key).map(|entry| entry.prompt)
+        } else {
+            None
+        };
         let accept = decision.as_ref().is_some_and(|decision| decision.allow);
+        if !accept {
+            let (reason, source) = if let Some(decision) = decision.as_ref() {
+                (
+                    "Blocked after the user denied the connection".to_string(),
+                    format!(
+                        "interactive deny decision; duration {:?}, destination scope {:?}, port scope {:?}",
+                        decision.duration, decision.destination_scope, decision.port_scope
+                    ),
+                )
+            } else {
+                (
+                    "Blocked because no firewall prompt answer arrived before the timeout"
+                        .to_string(),
+                    format!(
+                        "Ask mode fallback: deny once after {} seconds; no permanent rule was created",
+                        prompt_timeout.as_secs()
+                    ),
+                )
+            };
+            shared.record_blocked(final_prompt.as_ref(), &flow, &reason, &source);
+        }
         verdict_message(
             &queue,
             message,

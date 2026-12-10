@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ItSpaceTheme } from "theme.slint";
 
     export struct ConnRow {
@@ -948,6 +948,7 @@ slint::slint! {
         in-out property <[FirewallListenRow]> firewall_listen_rows: [];
         in-out property <[FirewallRuleRow]> firewall_rule_rows: [];
         in-out property <[FirewallRuleGroupRow]> firewall_rule_group_rows: [];
+        in-out property <[FirewallBlockedRow]> firewall_blocked_rows: [];
         in-out property <string> firewall_group_delete_confirm: "";
         in-out property <string> firewall_group_name_text: "";
         in-out property <string> firewall_group_import_preview: "";
@@ -998,6 +999,11 @@ slint::slint! {
         in-out property <bool> notify_favorites: true;
         in-out property <bool> notify_malware: true;
         in-out property <bool> notify_blacklist: true;
+        in-out property <bool> notify_adblock: true;
+        in-out property <bool> notify_firewall: true;
+        in-out property <bool> notify_dns: true;
+        in-out property <bool> notify_protection: true;
+        in-out property <bool> notify_hide_names: false;
         in-out property <bool> sound_alerts: false;
         in-out property <bool> capture_enabled: false;
         in-out property <string> selected_interface_text: "All interfaces";
@@ -1143,6 +1149,7 @@ slint::slint! {
         callback firewall_import_group();
         callback firewall_confirm_group_import();
         callback firewall_cancel_group_import();
+        callback firewall_allow_blocked(string);
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -1156,6 +1163,11 @@ slint::slint! {
         callback notify_favorites_changed(bool);
         callback notify_malware_changed(bool);
         callback notify_blacklist_changed(bool);
+        callback notify_adblock_changed(bool);
+        callback notify_firewall_changed(bool);
+        callback notify_dns_changed(bool);
+        callback notify_protection_changed(bool);
+        callback notify_hide_names_changed(bool);
         callback sound_alerts_changed(bool);
         callback test_alert_sound();
         callback capture_enabled_changed(bool);
@@ -2845,6 +2857,7 @@ slint::slint! {
                         listen_rows: root.firewall_listen_rows;
                         rule_rows: root.firewall_rule_rows;
                         rule_group_rows: root.firewall_rule_group_rows;
+                        blocked_rows: root.firewall_blocked_rows;
                         group_delete_confirm <=> root.firewall_group_delete_confirm;
                         group_name_text <=> root.firewall_group_name_text;
                         group_import_preview <=> root.firewall_group_import_preview;
@@ -2897,6 +2910,7 @@ slint::slint! {
                         import_group() => { root.firewall_import_group(); }
                         confirm_group_import() => { root.firewall_confirm_group_import(); }
                         cancel_group_import() => { root.firewall_cancel_group_import(); }
+                        allow_blocked(id) => { root.firewall_allow_blocked(id); }
                         refresh() => { root.firewall_refresh(); }
                     }
 
@@ -3053,7 +3067,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 126px;
+                                                height: 164px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -3095,8 +3109,52 @@ slint::slint! {
                                                         ToolbarButton { text: "Test"; clicked => { root.test_alert_sound(); } }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
+                                                    HorizontalLayout {
+                                                        spacing: 13px;
+                                                        ToolbarSwitch {
+                                                            text: "Adblock";
+                                                            checked: root.notify_adblock;
+                                                            toggled(value) => {
+                                                                root.notify_adblock = value;
+                                                                root.notify_adblock_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Firewall";
+                                                            checked: root.notify_firewall;
+                                                            toggled(value) => {
+                                                                root.notify_firewall = value;
+                                                                root.notify_firewall_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Encrypted DNS";
+                                                            checked: root.notify_dns;
+                                                            toggled(value) => {
+                                                                root.notify_dns = value;
+                                                                root.notify_dns_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Protection state";
+                                                            checked: root.notify_protection;
+                                                            toggled(value) => {
+                                                                root.notify_protection = value;
+                                                                root.notify_protection_changed(value);
+                                                            }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Hide names";
+                                                            checked: root.notify_hide_names;
+                                                            toggled(value) => {
+                                                                root.notify_hide_names = value;
+                                                                root.notify_hide_names_changed(value);
+                                                            }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
                                                     Text {
-                                                        text: "Alerts are always written to Events; these switches control desktop notifications and optional alert sound. Sound uses the operating-system audio player when available.";
+                                                        text: "Alerts are always written to Events; these switches control desktop notification categories, privacy and optional alert sound. Hide names removes application, host and endpoint names from notification text. Sound uses the operating-system audio player when available.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -4498,7 +4556,7 @@ slint::slint! {
                     }
                     if root.protection_block_rows.length == 0: Text {
                         height: 11px;
-                        text: "No blocked DNS entries in the current daemon day.";
+                        text: "No blocked DNS/firewall entries recorded yet.";
                         color: ItSpaceTheme.foreground.transparentize(0.46);
                         font-size: 10px;
                         overflow: elide;

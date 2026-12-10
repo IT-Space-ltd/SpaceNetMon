@@ -1,12 +1,15 @@
 use crate::state::{self, Actor};
 use snm_core::{
-    FirewallDaemonStatus, FirewallInputPolicy, FirewallMode, FirewallRule, FirewallRuleGroup,
-    InboundService, RuleAction, RuleDirection,
+    FirewallBlockedConnection, FirewallDaemonStatus, FirewallInputPolicy, FirewallMode,
+    FirewallRule, FirewallRuleGroup, InboundService, RuleAction, RuleDirection,
 };
 use snm_fw::FirewallBackend;
+use std::sync::Mutex;
 
 const CONFIG_KEY: &str = "firewall_config_v1";
 const PENDING_KEY: &str = "firewall_pending_apply_v1";
+const BLOCKED_HISTORY_KEY: &str = "firewall_blocked_history_v1";
+const MAX_BLOCKED_HISTORY: usize = 100;
 const SAFE_APPLY_MS: u64 = 30_000;
 
 fn default_prompt_fail_open() -> bool {
@@ -309,11 +312,53 @@ fn firewall_rule_warnings(rules: &[FirewallRule]) -> Vec<String> {
     warnings
 }
 
+fn blocked_history_key(event: &FirewallBlockedConnection) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        event.process_path.as_deref().unwrap_or(&event.process_name),
+        event.destination,
+        event.destination_port.unwrap_or(0),
+        event.protocol,
+        event.reason,
+        event.decision_source
+    )
+}
+
+fn append_blocked_history(
+    history: &mut Vec<FirewallBlockedConnection>,
+    events: Vec<FirewallBlockedConnection>,
+) {
+    for event in events {
+        let key = blocked_history_key(&event);
+        if let Some(index) = history
+            .iter()
+            .position(|existing| blocked_history_key(existing) == key)
+        {
+            let mut existing = history.remove(index);
+            existing.count = existing.count.saturating_add(event.count);
+            existing.time_unix_ms = existing.time_unix_ms.max(event.time_unix_ms);
+            history.insert(0, existing);
+        } else {
+            history.insert(0, event);
+        }
+    }
+    history.truncate(MAX_BLOCKED_HISTORY);
+}
+
+fn load_blocked_history() -> Vec<FirewallBlockedConnection> {
+    state::read_setting(BLOCKED_HISTORY_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
 pub struct FirewallManager {
     config: FirewallConfigState,
     pending: Option<PendingApply>,
     active: bool,
     last_error: String,
+    blocked_history: Mutex<Vec<FirewallBlockedConnection>>,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     prompt_engine: Option<crate::firewall_prompt::FirewallPromptEngine>,
@@ -347,6 +392,7 @@ impl FirewallManager {
             pending,
             active: false,
             last_error: String::new(),
+            blocked_history: Mutex::new(load_blocked_history()),
             executor,
             #[cfg(target_os = "linux")]
             prompt_engine: None,
@@ -788,7 +834,34 @@ impl FirewallManager {
         Ok(())
     }
 
+    fn collect_blocked_events(&self) {
+        #[cfg(target_os = "linux")]
+        let events = self
+            .prompt_engine
+            .as_ref()
+            .map(crate::firewall_prompt::FirewallPromptEngine::drain_blocked_events)
+            .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let events = Vec::new();
+        if events.is_empty() {
+            return;
+        }
+        let serialized = {
+            let Ok(mut history) = self.blocked_history.lock() else {
+                return;
+            };
+            append_blocked_history(&mut history, events);
+            serde_json::to_string(&*history).ok()
+        };
+        if let Some(serialized) = serialized
+            && let Err(e) = state::write_setting(BLOCKED_HISTORY_KEY, &serialized)
+        {
+            eprintln!("spacenetmond: could not persist blocked firewall history: {e}");
+        }
+    }
+
     pub fn tick(&mut self) {
+        self.collect_blocked_events();
         let now = state::now_unix_ms();
         let expired_rules = self
             .config
@@ -1018,6 +1091,11 @@ impl FirewallManager {
             inbound_services: self.config.services.clone(),
             rules: self.config.rules.clone(),
             rule_groups: self.config.groups.clone(),
+            blocked: self
+                .blocked_history
+                .lock()
+                .map(|history| history.clone())
+                .unwrap_or_default(),
             pending_confirmation: self.pending.is_some(),
             pending_seconds_remaining: remaining,
             last_error: self.last_error.clone(),
@@ -1200,5 +1278,36 @@ mod tests {
             .enabled = false;
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("protected"));
+    }
+    fn blocked_event(id: &str, count: u32) -> FirewallBlockedConnection {
+        FirewallBlockedConnection {
+            id: id.into(),
+            time_unix_ms: 1_000,
+            process_name: "example".into(),
+            pid: Some(10),
+            process_path: Some("/usr/bin/example".into()),
+            destination: "192.0.2.10".into(),
+            destination_port: Some(443),
+            protocol: "tcp".into(),
+            reason: "blocked".into(),
+            decision_source: "test".into(),
+            count,
+        }
+    }
+
+    #[test]
+    fn blocked_history_aggregates_repeated_flows_and_stays_bounded() {
+        let mut history = Vec::new();
+        append_blocked_history(&mut history, vec![blocked_event("one", 1)]);
+        append_blocked_history(&mut history, vec![blocked_event("two", 2)]);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].count, 3);
+        for index in 0..150 {
+            let mut event = blocked_event(&format!("event-{index}"), 1);
+            event.destination = format!("192.0.2.{index}");
+            append_blocked_history(&mut history, vec![event]);
+        }
+        assert_eq!(history.len(), MAX_BLOCKED_HISTORY);
+        assert_eq!(history[0].destination, "192.0.2.149");
     }
 }
