@@ -5015,6 +5015,63 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_adblock_query_details({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let rows = app.get_adblock_query_rows();
+            let Some(row) = rows.row_data(index as usize) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let wanted = crate::identify::normalize_domain(row.name.as_str());
+            let Some(conn) = state
+                .rows
+                .values()
+                .filter(|conn| {
+                    let host = crate::identify::normalize_domain(&conn.remote_host);
+                    host == wanted
+                        || host
+                            .strip_suffix(&wanted)
+                            .is_some_and(|prefix| prefix.ends_with('.'))
+                })
+                .next()
+                .cloned()
+            else {
+                app.set_status_text(
+                    "No matching monitored connection is currently available for this DNS name"
+                        .into(),
+                );
+                return;
+            };
+            let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+            let geo = state.geo.lookup(&conn.remote_ip);
+            let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
+            let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
+            show_connection_details(
+                &app,
+                &conn,
+                icon,
+                geo,
+                capture_bytes,
+                capture_metadata,
+                connection_observation(&state, &conn),
+                catalog_detail_rows(
+                    &state,
+                    &conn.app,
+                    &conn.exe,
+                    conn.pid,
+                    &conn.remote_host,
+                    &observed_hosts_for_conn(&state, &conn),
+                    conn.remote_port,
+                    &conn.proto,
+                ),
+                state.blacklist_matcher.match_entry(&conn),
+            );
+        }
+    });
+
     app.on_adblock_copy_selected({
         let weak = app.as_weak();
         move || {
@@ -11565,7 +11622,7 @@ fn show_connection_details(
         .find(|row| !row.is_section && row.label.as_str() == "Verdict")
         .map(|row| row.value.to_string())
         .unwrap_or_default();
-    app.set_details_protection_visible(cfg!(target_os = "linux"));
+    app.set_details_protection_visible(cfg!(any(target_os = "linux", target_os = "windows")));
     app.set_details_protection_verdict(protection_verdict.clone().into());
     app.set_details_show_domain_action(
         !conn.remote_host.is_empty()

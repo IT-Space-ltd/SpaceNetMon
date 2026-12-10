@@ -724,7 +724,7 @@ slint::slint! {
                     }
                 }
                 Text {
-                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Linux per-application enforcement currently covers outbound TCP/UDP.";
+                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
                     color: ItSpaceTheme.warning-text;
                     font-size: 10.5px;
                     wrap: word-wrap;
@@ -1320,6 +1320,7 @@ slint::slint! {
         callback adblock_captive_portal();
         callback adblock_pause_selected(int);
         callback adblock_query_filter_edited(string);
+        callback adblock_query_details(int);
         callback adblock_copy_selected();
         callback adblock_add_selected_rule(bool);
         callback firewall_refresh();
@@ -3009,12 +3010,12 @@ slint::slint! {
                                         HeaderText { text: "Type"; width: 58px; }
                                         HeaderText { text: "Result"; width: 82px; }
                                         HeaderText { text: "Matching rule"; width: 188px; }
-                                        HeaderText { text: "Actions"; width: 58px; }
+                                        HeaderText { text: "Actions"; width: 94px; }
                                     }
                                 }
                                 ListView {
                                     vertical-stretch: 1;
-                                    for row in root.adblock_query_rows: Rectangle {
+                                    for row[i] in root.adblock_query_rows: Rectangle {
                                         height: 29px;
                                         clip: true;
                                         HorizontalLayout {
@@ -3025,13 +3026,21 @@ slint::slint! {
                                             RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : ItSpaceTheme.success; }
                                             SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.2); }
                                             Rectangle {
-                                                width: 58px;
+                                                width: 94px;
                                                 ToolbarButton {
                                                     text: "…";
-                                                    width: 44px;
+                                                    width: 40px;
                                                     height: 24px;
                                                     y: 2px;
                                                     clicked => { root.adblock_selected_domain = row.name; }
+                                                }
+                                                ToolbarButton {
+                                                    text: "info";
+                                                    width: 46px;
+                                                    height: 24px;
+                                                    x: 44px;
+                                                    y: 2px;
+                                                    clicked => { root.adblock_query_details(i); }
                                                 }
                                             }
                                         }
