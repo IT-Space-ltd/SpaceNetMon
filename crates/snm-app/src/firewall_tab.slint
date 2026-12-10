@@ -38,6 +38,7 @@ export struct FirewallRuleRow {
     note: string,
     program: string,
     program_pinned: bool,
+    user: string,
     enabled: bool,
     priority_high: bool,
 }
@@ -142,6 +143,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> rule_ports: "";
     in-out property <string> rule_program: "";
     in-out property <bool> rule_program_pinned: true;
+    in-out property <int> rule_user_index: 0;
+    in-out property <string> rule_user_text: "";
     in-out property <string> rule_interface: "";
     in-out property <int> rule_interface_index: 0;
     in-out property <[string]> interface_model: ["Any"];
@@ -338,7 +341,7 @@ export component FirewallTab inherits Rectangle {
                         ComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
                     }
                     Rectangle {
-                        height: 205px;
+                        height: 238px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -395,6 +398,14 @@ export component FirewallTab inherits Rectangle {
                                 FirewallActionButton { width: 68px; text: "Browse"; clicked => { root.browse_rule_program(); } }
                                 CheckBox { width: 112px; text: "Pin SHA-256"; checked <=> root.rule_program_pinned; }
                                 Text { width: 220px; text: "Linux: outbound TCP/UDP only; changed pinned programs ask again."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                Text { width: 88px; text: "User"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 10.5px; vertical-alignment: center; }
+                                ComboBox { width: 132px; model: ["Any", "Current user", "System/root", "Specific user"]; current-index <=> root.rule_user_index; }
+                                LineEdit { width: 176px; placeholder-text: "name or numeric uid"; text <=> root.rule_user_text; enabled: root.rule_user_index == 3; }
+                                Text { horizontal-stretch: 1; text: "User scope is outbound-only and matched against the operating-system account that owns the socket."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
                             }
                             HorizontalLayout {
                                 height: 30px;
@@ -460,7 +471,8 @@ export component FirewallTab inherits Rectangle {
                                 Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                 Text { width: 104px; text: row.group; color: ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 158px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 146px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 86px; text: row.user.is-empty ? "any user" : row.user; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                         }

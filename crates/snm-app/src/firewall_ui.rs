@@ -434,6 +434,74 @@ fn firewall_rule_destination(text: &str) -> Result<Option<String>, String> {
     Err("enter an IP, CIDR, hostname, *.domain, lan, localhost, or any".into())
 }
 
+fn firewall_user_name_valid(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 64
+        && user
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+}
+
+fn firewall_current_account_name() -> Result<String, String> {
+    for key in ["USER", "LOGNAME", "USERNAME"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim();
+            if firewall_user_name_valid(value) {
+                return Ok(value.to_string());
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        let output = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .map_err(|e| format!("could not determine the current user name: {e}"))?;
+        if output.status.success() {
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if firewall_user_name_valid(&value) {
+                return Ok(value);
+            }
+        }
+    }
+    Err("could not determine a valid current user name; choose Specific user".into())
+}
+
+fn firewall_system_account_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "SYSTEM"
+    } else {
+        "root"
+    }
+}
+
+fn firewall_rule_user_from_form(app: &AppWindow) -> Result<Option<String>, String> {
+    let user = match app.get_firewall_rule_user_index() {
+        0 => None,
+        1 => Some(firewall_current_account_name()?),
+        2 => Some(firewall_system_account_name().to_string()),
+        _ => {
+            let value = app.get_firewall_rule_user_text().trim().to_string();
+            if value.is_empty() {
+                return Err(
+                    "enter the account name or numeric uid for a specific-user rule".into(),
+                );
+            }
+            if !firewall_user_name_valid(&value) {
+                return Err(
+                    "firewall user names may contain ASCII letters, digits, '_', '-' and '.' only"
+                        .into(),
+                );
+            }
+            Some(value)
+        }
+    };
+    if user.is_some() && app.get_firewall_rule_direction_index() != 0 {
+        return Err("user-scoped firewall rules are outbound-only".into());
+    }
+    Ok(user)
+}
+
 fn firewall_rule_from_form_with_destination(
     app: &AppWindow,
     existing: Option<&snm_core::FirewallRule>,
@@ -455,6 +523,7 @@ fn firewall_rule_from_form_with_destination(
     {
         return Err("interface names may contain letters, digits, '_', '-' and '.' only".into());
     }
+    let user = firewall_rule_user_from_form(app)?;
     let program_input = app.get_firewall_rule_program().trim().to_string();
     let program = if program_input.is_empty() {
         None
@@ -554,7 +623,7 @@ fn firewall_rule_from_form_with_destination(
             3 => Some("icmp".into()),
             _ => None,
         },
-        user: None,
+        user,
         interface: (!interface.is_empty()).then_some(interface),
         lifetime: match app.get_firewall_rule_lifetime_index() {
             1 => snm_core::RuleLifetime::Timed { seconds: 5 * 60 },
@@ -655,6 +724,7 @@ fn firewall_rule_row(rule: &snm_core::FirewallRule) -> FirewallRuleRow {
         }
         .into(),
         program_pinned: rule.program_sha256.is_some(),
+        user: rule.user.clone().unwrap_or_default().into(),
         enabled: rule.enabled,
         priority_high: rule.priority == snm_core::RulePriority::High,
     }
@@ -766,6 +836,8 @@ fn clear_firewall_rule_form(app: &AppWindow) {
     app.set_firewall_rule_ports("".into());
     app.set_firewall_rule_program("".into());
     app.set_firewall_rule_program_pinned(true);
+    app.set_firewall_rule_user_index(0);
+    app.set_firewall_rule_user_text("".into());
     app.set_firewall_rule_interface("".into());
     set_firewall_interface_choices(app, "");
     app.set_firewall_rule_group("User rules".into());
@@ -1729,6 +1801,22 @@ pub fn wire(
             app.set_firewall_rule_ports(editable_firewall_ports_text(rule).into());
             app.set_firewall_rule_program(rule.program.clone().unwrap_or_default().into());
             app.set_firewall_rule_program_pinned(rule.program_sha256.is_some());
+            if let Some(user) = rule.user.as_deref() {
+                let current = firewall_current_account_name().unwrap_or_default();
+                if user == firewall_system_account_name() {
+                    app.set_firewall_rule_user_index(2);
+                    app.set_firewall_rule_user_text("".into());
+                } else if !current.is_empty() && user == current {
+                    app.set_firewall_rule_user_index(1);
+                    app.set_firewall_rule_user_text("".into());
+                } else {
+                    app.set_firewall_rule_user_index(3);
+                    app.set_firewall_rule_user_text(user.into());
+                }
+            } else {
+                app.set_firewall_rule_user_index(0);
+                app.set_firewall_rule_user_text("".into());
+            }
             let interface = rule.interface.clone().unwrap_or_default();
             app.set_firewall_rule_interface(interface.clone().into());
             set_firewall_interface_choices(&app, &interface);
@@ -2411,5 +2499,16 @@ mod tests {
             2
         );
         assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
+    }
+
+    #[test]
+    fn firewall_user_names_are_validated() {
+        assert!(firewall_user_name_valid("root"));
+        assert!(firewall_user_name_valid("1000"));
+        assert!(firewall_user_name_valid("service-account_1"));
+        assert!(!firewall_user_name_valid(""));
+        assert!(!firewall_user_name_valid("two words"));
+        assert!(!firewall_user_name_valid("domain\\user"));
+        assert!(!firewall_user_name_valid(&"x".repeat(65)));
     }
 }

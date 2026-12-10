@@ -1132,6 +1132,8 @@ slint::slint! {
         in-out property <string> firewall_rule_ports: "";
         in-out property <string> firewall_rule_program: "";
         in-out property <bool> firewall_rule_program_pinned: true;
+        in-out property <int> firewall_rule_user_index: 0;
+        in-out property <string> firewall_rule_user_text: "";
         in-out property <string> firewall_rule_interface: "";
         in-out property <int> firewall_rule_interface_index: 0;
         in-out property <[string]> firewall_interface_model: ["Any"];
@@ -3074,6 +3076,8 @@ slint::slint! {
                         rule_ports <=> root.firewall_rule_ports;
                         rule_program <=> root.firewall_rule_program;
                         rule_program_pinned <=> root.firewall_rule_program_pinned;
+                        rule_user_index <=> root.firewall_rule_user_index;
+                        rule_user_text <=> root.firewall_rule_user_text;
                         rule_interface <=> root.firewall_rule_interface;
                         rule_interface_index <=> root.firewall_rule_interface_index;
                         interface_model: root.firewall_interface_model;
