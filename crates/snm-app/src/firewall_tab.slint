@@ -187,6 +187,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> tls_never_intercept_text: "";
     in-out property <string> tls_status_text: "TLS inspection disabled";
     in-out property <string> tls_stats_text: "";
+    in-out property <string> tls_recent_text: "";
     in-out property <string> tls_error_text: "";
     in-out property <int> encrypted_dns_index: 0;
     in-out property <string> encrypted_custom_text: "";
@@ -897,6 +898,22 @@ export component FirewallTab inherits Rectangle {
                             Text {
                                 text: "Entries match exact names and subdomains. Application-scoped, per-port, expert built-in exclusions, and forwarded-device policies are preserved in daemon configuration but are not editable in this first UI.";
                                 color: ItSpaceTheme.foreground.transparentize(0.44);
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 116px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 4px;
+                            Text { text: "Recent inspected HTTP/1 metadata (memory only)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            Text {
+                                text: root.tls_recent_text.is-empty ? "No inspected HTTP metadata yet. HTTP/2 cleartext is not decoded; response bodies are never stored." : root.tls_recent_text;
+                                color: ItSpaceTheme.foreground.transparentize(0.24);
                                 font-size: 10px;
                                 wrap: word-wrap;
                             }

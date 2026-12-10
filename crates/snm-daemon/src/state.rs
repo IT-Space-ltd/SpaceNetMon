@@ -29,12 +29,14 @@ impl DaemonState {
             eprintln!("spacenetmond: using default configuration: {e}");
             DaemonConfig::default()
         });
+        let adblock = crate::adblock::AdblockManager::load();
+        let tls_runtime = adblock.filter_runtime();
         Self {
             config,
             started_unix_ms: now_unix_ms(),
-            adblock: crate::adblock::AdblockManager::load(),
+            adblock,
             firewall: crate::firewall::FirewallManager::load(),
-            tls: crate::tls::TlsInspectionManager::load(),
+            tls: crate::tls::TlsInspectionManager::load(tls_runtime),
         }
     }
 }

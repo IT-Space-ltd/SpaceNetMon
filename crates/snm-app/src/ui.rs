@@ -1169,6 +1169,7 @@ slint::slint! {
         in-out property <string> tls_never_intercept_text: "";
         in-out property <string> tls_status_text: "TLS inspection disabled";
         in-out property <string> tls_stats_text: "";
+        in-out property <string> tls_recent_text: "";
         in-out property <string> tls_error_text: "";
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
@@ -3150,6 +3151,7 @@ slint::slint! {
                         tls_never_intercept_text <=> root.tls_never_intercept_text;
                         tls_status_text: root.tls_status_text;
                         tls_stats_text: root.tls_stats_text;
+                        tls_recent_text: root.tls_recent_text;
                         tls_error_text: root.tls_error_text;
                         encrypted_dns_index <=> root.adblock_encrypted_dns_index;
                         encrypted_custom_text <=> root.adblock_encrypted_custom_text;

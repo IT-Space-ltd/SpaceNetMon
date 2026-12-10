@@ -8,6 +8,7 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
 use serde::{Deserialize, Serialize};
 use snm_core::{TlsInspectionConfig, TlsInspectionStatus, tls_domain_matches};
+use snm_dns::resolver::FilterRuntime;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -88,12 +89,13 @@ pub struct TlsInspectionManager {
     config: TlsInspectionConfig,
     ca: Option<StoredTlsCa>,
     stats: Arc<TlsProxyStats>,
+    filter_runtime: FilterRuntime,
     proxy: Option<TlsProxyControl>,
     last_error: String,
 }
 
 impl TlsInspectionManager {
-    pub fn load() -> Self {
+    pub fn load(filter_runtime: FilterRuntime) -> Self {
         let config = read_setting(CONFIG_KEY)
             .ok()
             .flatten()
@@ -105,6 +107,7 @@ impl TlsInspectionManager {
             config,
             ca,
             stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime,
             proxy: None,
             last_error: String::new(),
         };
@@ -158,8 +161,11 @@ impl TlsInspectionManager {
             passed_through_total: self.stats.passed_through_total.load(Ordering::Relaxed),
             blocked_total: self.stats.blocked_total.load(Ordering::Relaxed),
             never_intercept_total: self.stats.never_intercept_total.load(Ordering::Relaxed),
+            http_requests_total: self.stats.http_requests_total.load(Ordering::Relaxed),
+            http_blocked_total: self.stats.http_blocked_total.load(Ordering::Relaxed),
+            recent_http: self.stats.recent_http_entries(),
             last_error: if self.last_error.is_empty() && self.proxy.is_some() {
-                "TLS interception is active; HTTP metadata inspection and transparent redirection are not implemented yet"
+                "TLS interception is active; transparent redirection and HTTP/2 cleartext metadata inspection are not implemented yet"
                     .into()
             } else {
                 self.last_error.clone()
@@ -300,6 +306,7 @@ impl TlsInspectionManager {
             self.config.clone(),
             Arc::clone(&self.stats),
             self.leaf_issuer(),
+            self.filter_runtime.clone(),
         ) {
             Ok(control) => {
                 self.proxy = Some(control);
@@ -513,6 +520,7 @@ mod tests {
             config,
             ca: Some(ca),
             stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime: FilterRuntime::default(),
             proxy: None,
             last_error: String::new(),
         };

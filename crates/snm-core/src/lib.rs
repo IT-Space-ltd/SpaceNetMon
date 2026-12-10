@@ -1158,6 +1158,21 @@ pub fn tls_never_intercept_matches(host: &str, never_intercept: &[String]) -> bo
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct TlsHttpMetadataEntry {
+    pub time_unix_ms: u64,
+    pub connect_host: String,
+    pub method: String,
+    pub host: String,
+    pub target: String,
+    pub decision: String,
+    pub detail: String,
+    /// Redacted header metadata. This is memory-only and remains empty unless
+    /// store_headers is explicitly enabled in the TLS inspection configuration.
+    #[serde(default)]
+    pub headers: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TlsInspectionStatus {
     #[serde(default)]
     pub config: TlsInspectionConfig,
@@ -1174,6 +1189,12 @@ pub struct TlsInspectionStatus {
     pub passed_through_total: u64,
     pub blocked_total: u64,
     pub never_intercept_total: u64,
+    #[serde(default)]
+    pub http_requests_total: u64,
+    #[serde(default)]
+    pub http_blocked_total: u64,
+    #[serde(default)]
+    pub recent_http: Vec<TlsHttpMetadataEntry>,
     pub last_error: String,
 }
 

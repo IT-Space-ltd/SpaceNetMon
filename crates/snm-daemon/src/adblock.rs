@@ -563,6 +563,10 @@ impl AdblockManager {
         Ok(())
     }
 
+    pub fn filter_runtime(&self) -> FilterRuntime {
+        self.runtime.clone()
+    }
+
     pub fn dns_answer_snapshot(&self) -> (u64, snm_dns::resolver::DnsAnswerSnapshot) {
         self.runtime.dns_answer_snapshot()
     }

@@ -1438,15 +1438,39 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
     app.set_tls_status_text(format!("{state} · {ca}").into());
     app.set_tls_stats_text(
         format!(
-            "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active",
+            "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active · {} HTTP request(s) · {} HTTP blocked",
             status.inspected_total,
             status.passed_through_total,
             status.blocked_total,
             status.never_intercept_total,
             status.active_inspected_connections,
+            status.http_requests_total,
+            status.http_blocked_total,
         )
         .into(),
     );
+    let recent = status
+        .recent_http
+        .iter()
+        .take(8)
+        .map(|entry| {
+            format!(
+                "{} {} {} {}{} — {}",
+                entry.decision,
+                entry.method,
+                entry.host,
+                entry.target,
+                if entry.detail == "allowed" {
+                    String::new()
+                } else {
+                    format!(" ({})", entry.detail)
+                },
+                short_unix_time(entry.time_unix_ms),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.set_tls_recent_text(recent.into());
     app.set_tls_error_text(status.last_error.clone().into());
 }
 
