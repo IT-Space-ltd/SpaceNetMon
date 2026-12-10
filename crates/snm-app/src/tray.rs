@@ -2,7 +2,7 @@ use crossbeam_channel::Sender;
 use std::collections::hash_map::DefaultHasher;
 use std::error::Error;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 
 use crate::chart::{History, make_tray_icon_rgba};
 use crate::collector::fmt_rate;
@@ -67,6 +67,91 @@ fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> 
     rgba
 }
 
+fn add_protection_overlay(
+    mut rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    state: TrayProtectionState,
+) -> Vec<u8> {
+    if width < 14 || height < 14 || rgba.len() != (width * height * 4) as usize {
+        return rgba;
+    }
+    let put = |rgba: &mut Vec<u8>, x: i32, y: i32, color: (u8, u8, u8, u8)| {
+        if x >= 0 && y >= 0 && x < width as i32 && y < height as i32 {
+            let offset = ((y as u32 * width + x as u32) * 4) as usize;
+            rgba[offset] = color.0;
+            rgba[offset + 1] = color.1;
+            rgba[offset + 2] = color.2;
+            rgba[offset + 3] = color.3;
+        }
+    };
+    let cx = 8_i32;
+    let cy = height as i32 - 8;
+    match state {
+        TrayProtectionState::Unknown | TrayProtectionState::Normal => {}
+        TrayProtectionState::Off => {
+            for y in 0..height as i32 {
+                for x in 0..14_i32 {
+                    let dx = x - cx;
+                    let dy = y - cy;
+                    let distance = (dx * dx + dy * dy).isqrt();
+                    if (5..=6).contains(&distance) {
+                        put(&mut rgba, x, y, (145, 154, 164, 255));
+                    }
+                    if (x - y + cy - cx).abs() <= 1 && dx.abs() <= 5 && dy.abs() <= 5 {
+                        put(&mut rgba, x, y, (145, 154, 164, 255));
+                    }
+                }
+            }
+        }
+        TrayProtectionState::Paused => {
+            for y in cy - 6..=cy + 6 {
+                for x in cx - 6..=cx + 6 {
+                    let border = x == cx - 6 || x == cx + 6 || y == cy - 6 || y == cy + 6;
+                    put(
+                        &mut rgba,
+                        x,
+                        y,
+                        if border {
+                            (246, 248, 252, 255)
+                        } else {
+                            (95, 120, 148, 255)
+                        },
+                    );
+                }
+            }
+            for y in cy - 3..=cy + 3 {
+                for x in [cx - 2, cx - 1, cx + 1, cx + 2] {
+                    put(&mut rgba, x, y, (241, 234, 199, 255));
+                }
+            }
+        }
+        TrayProtectionState::Error => {
+            for y in cy - 6..=cy + 6 {
+                let half_width = (y - (cy - 6)).min(12) / 2;
+                for x in cx - half_width..=cx + half_width {
+                    let edge = x == cx - half_width || x == cx + half_width || y == cy + 6;
+                    put(
+                        &mut rgba,
+                        x,
+                        y,
+                        if edge {
+                            (246, 248, 252, 255)
+                        } else {
+                            (241, 207, 110, 255)
+                        },
+                    );
+                }
+            }
+            for y in cy - 2..=cy + 2 {
+                put(&mut rgba, cx, y, (0, 37, 53, 255));
+            }
+            put(&mut rgba, cx, cy + 4, (0, 37, 53, 255));
+        }
+    }
+    rgba
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrayBackendPreference {
     Auto,
@@ -75,6 +160,48 @@ pub enum TrayBackendPreference {
 }
 
 pub static TRAY_PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[repr(u8)]
+pub enum TrayProtectionState {
+    #[default]
+    Unknown = 0,
+    Normal = 1,
+    Off = 2,
+    Paused = 3,
+    Error = 4,
+}
+
+impl TrayProtectionState {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Normal,
+            2 => Self::Off,
+            3 => Self::Paused,
+            4 => Self::Error,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            Self::Unknown | Self::Normal => "",
+            Self::Off => " · protection off",
+            Self::Paused => " · protection paused",
+            Self::Error => " · protection error",
+        }
+    }
+}
+
+static TRAY_PROTECTION_STATE: AtomicU8 = AtomicU8::new(TrayProtectionState::Unknown as u8);
+
+pub fn set_tray_protection_state(state: TrayProtectionState) {
+    TRAY_PROTECTION_STATE.store(state as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn tray_protection_state() -> TrayProtectionState {
+    TrayProtectionState::from_u8(TRAY_PROTECTION_STATE.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 impl TrayBackendPreference {
     pub fn parse(value: &str) -> Self {
@@ -90,7 +217,8 @@ impl TrayBackendPreference {
 mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference,
-        TrayCommand, add_attention_overlay, fmt_rate, make_tray_icon_rgba,
+        TrayCommand, add_attention_overlay, add_protection_overlay, fmt_rate, make_tray_icon_rgba,
+        tray_protection_state,
     };
     use crate::tray_x11::LegacyTray;
     use ksni::blocking::TrayMethods;
@@ -245,10 +373,13 @@ mod platform {
             let Some(backend) = &self.backend else { return };
             let latest = history.back().copied().unwrap_or_default();
             let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
+            let protection = tray_protection_state();
+            tooltip.push_str(protection.tooltip());
             if *self.attention.borrow() {
                 tooltip.push_str(" · firewall decision waiting");
             }
             let (mut rgba, width, height) = make_tray_icon_rgba(history);
+            rgba = add_protection_overlay(rgba, width, height, protection);
             if *self.attention.borrow() {
                 rgba = add_attention_overlay(rgba, width, height);
             }
@@ -324,7 +455,8 @@ mod platform {
 mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand,
-        add_attention_overlay, fmt_rate, make_tray_icon_rgba,
+        add_attention_overlay, add_protection_overlay, fmt_rate, make_tray_icon_rgba,
+        tray_protection_state,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -401,10 +533,13 @@ mod platform {
         pub fn update(&self, history: &History) {
             let latest = history.back().copied().unwrap_or_default();
             let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
+            let protection = tray_protection_state();
+            tooltip.push_str(protection.tooltip());
             if *self.attention.borrow() {
                 tooltip.push_str(" · firewall decision waiting");
             }
             let (mut rgba, width, height) = make_tray_icon_rgba(history);
+            rgba = add_protection_overlay(rgba, width, height, protection);
             if *self.attention.borrow() {
                 rgba = add_attention_overlay(rgba, width, height);
             }
@@ -551,7 +686,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::add_attention_overlay;
+    use super::{TrayProtectionState, add_attention_overlay, add_protection_overlay};
 
     #[test]
     fn attention_overlay_marks_top_right() {
@@ -559,6 +694,18 @@ mod tests {
         let center = ((8 * 32 + 24) * 4) as usize;
         assert_eq!(&rgba[center..center + 4], &[224, 72, 82, 255]);
         assert_eq!(rgba.len(), 32 * 32 * 4);
+    }
+
+    #[test]
+    fn protection_overlay_marks_bottom_left_with_distinct_shape() {
+        let off = add_protection_overlay(vec![0; 32 * 32 * 4], 32, 32, TrayProtectionState::Off);
+        let paused =
+            add_protection_overlay(vec![0; 32 * 32 * 4], 32, 32, TrayProtectionState::Paused);
+        let error =
+            add_protection_overlay(vec![0; 32 * 32 * 4], 32, 32, TrayProtectionState::Error);
+        assert_ne!(off, paused);
+        assert_ne!(paused, error);
+        assert!(off.iter().any(|value| *value != 0));
     }
 }
 

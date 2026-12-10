@@ -45,7 +45,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
@@ -60,6 +60,7 @@ static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
+static LAST_FIREWALL_PROMPT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static PENDING_SUGGESTED_ADBLOCK: LazyLock<Mutex<HashSet<usize>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
@@ -961,6 +962,122 @@ fn apply_encrypted_detail_text(
     config.exceptions = exceptions;
     config.failover_timeout_ms = timeout;
     Ok(())
+}
+
+fn apply_tray_panel_protection(panel: &TrayPanel) {
+    let adblock = LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|status| status.clone());
+    let firewall = firewall_ui::last_firewall_status();
+    let pending = LAST_FIREWALL_PROMPT_COUNT.load(Ordering::Relaxed);
+    panel.set_protection_adblock_enabled(
+        adblock
+            .as_ref()
+            .is_some_and(|status| status.enabled && status.resolver_running),
+    );
+    panel.set_protection_firewall_enabled(
+        firewall
+            .as_ref()
+            .is_some_and(|status| status.enabled && status.active),
+    );
+    let adblock_text = adblock.as_ref().map_or_else(
+        || "Adblock daemon unavailable".to_string(),
+        |status| {
+            let state = if status.paused_until_unix_ms != 0 {
+                "paused"
+            } else if status.enabled && status.resolver_running {
+                "on"
+            } else if status.enabled {
+                "degraded"
+            } else {
+                "off"
+            };
+            format!(
+                "Adblock {state} · {} blocked today",
+                status.stats.blocked_total
+            )
+        },
+    );
+    let firewall_text = firewall.as_ref().map_or_else(
+        || "firewall daemon unavailable".to_string(),
+        |status| {
+            format!(
+                "firewall {} · {} mode",
+                if status.active { "enforcing" } else { "off" },
+                status.mode.replace('_', " ")
+            )
+        },
+    );
+    panel.set_protection_detail_text(format!("{adblock_text} · {firewall_text}").into());
+    panel.set_protection_pending_text(if pending == 0 {
+        "".into()
+    } else {
+        format!("{pending} prompt(s)").into()
+    });
+    let rows = adblock
+        .as_ref()
+        .map(|status| {
+            status
+                .recent_queries
+                .iter()
+                .filter(|query| query.result == "blocked")
+                .rev()
+                .take(5)
+                .map(|query| {
+                    format!(
+                        "{}  {}",
+                        format_unix_time((query.time_unix_ms / 1000) as i64),
+                        query.name
+                    )
+                    .into()
+                })
+                .collect::<Vec<SharedString>>()
+        })
+        .unwrap_or_default();
+    panel.set_protection_block_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+fn tray_protection_state_for(
+    adblock: Option<&snm_core::AdblockStatus>,
+    firewall: Option<&snm_core::FirewallDaemonStatus>,
+    now_ms: u64,
+) -> tray::TrayProtectionState {
+    if adblock.is_none() && firewall.is_none() {
+        return tray::TrayProtectionState::Unknown;
+    }
+    let adblock_error = adblock.is_some_and(|status| {
+        status.last_error.is_some() || (status.enabled && !status.resolver_running)
+    });
+    let firewall_error = firewall
+        .is_some_and(|status| !status.last_error.is_empty() || (status.enabled && !status.active));
+    let paused = adblock.is_some_and(|status| {
+        status.paused_until_unix_ms != 0 && status.paused_until_unix_ms > now_ms
+    });
+    let adblock_protected = adblock.is_some_and(|status| status.enabled && status.resolver_running);
+    let firewall_protected = firewall.is_some_and(|status| status.enabled && status.active);
+    if adblock_error || firewall_error {
+        tray::TrayProtectionState::Error
+    } else if paused {
+        tray::TrayProtectionState::Paused
+    } else if !adblock_protected && !firewall_protected {
+        tray::TrayProtectionState::Off
+    } else {
+        tray::TrayProtectionState::Normal
+    }
+}
+
+fn refresh_tray_protection_state() {
+    let adblock = LAST_ADBLOCK_STATUS
+        .lock()
+        .ok()
+        .and_then(|status| status.clone());
+    let firewall = firewall_ui::last_firewall_status();
+    tray::set_tray_protection_state(tray_protection_state_for(
+        adblock.as_ref(),
+        firewall.as_ref(),
+        epoch_millis(),
+    ));
 }
 
 fn current_encrypted_dns_config() -> EncryptedDnsConfig {
@@ -2051,6 +2168,46 @@ fn main() -> Result<(), Box<dyn Error>> {
             hide_tray_panel(&panel);
         }
     });
+    tray_panel.on_protection_adblock_toggled({
+        let tx = adblock_tx.clone();
+        move |enabled| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let message = match adblock_client::set_enabled(enabled) {
+                    Ok(()) => format!(
+                        "Adblock resolver {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
+                    Err(e) => format!("Could not change adblock state: {e}"),
+                };
+                let _ = tx.send(AdblockUiMessage::Notice(message));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+            });
+        }
+    });
+
+    tray_panel.on_protection_firewall_toggled({
+        let tx = firewall_tx.clone();
+        move |enabled| {
+            let tx = tx.clone();
+            std::thread::spawn(move || match firewall_client::set_enabled(enabled) {
+                Ok(status) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Firewall enforcement {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    )));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                }
+                Err(e) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Could not change firewall state: {e}"
+                    )));
+                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                }
+            });
+        }
+    });
+
     tray_panel.on_quit_app({
         let db = Arc::clone(&db);
         let weak = app.as_weak();
@@ -4521,6 +4678,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         firewall_ui::apply_listen_rows(&app, &sockets);
                     }
                     FirewallUiMessage::Prompts(prompts) => {
+                        LAST_FIREWALL_PROMPT_COUNT.store(prompts.len(), Ordering::Relaxed);
                         // Decision suppression is only meaningful while the daemon still
                         // reports that prompt. Retaining live IDs prevents this set from
                         // growing for the lifetime of the GUI.
@@ -4932,6 +5090,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     panel.set_upload_rate_text(
                         app.get_upload_text().trim_start_matches('▲').trim().into(),
                     );
+                    refresh_tray_protection_state();
                     tray.update(&state.history);
                 }
             }
@@ -8050,6 +8209,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         );
     }
 
+    apply_tray_panel_protection(panel);
+    refresh_tray_protection_state();
     tray.update(&state.history);
 }
 
@@ -10249,5 +10410,55 @@ mod tests {
     fn user_rule_text_is_flattened_and_bounded() {
         let text = truncate_user_text("alpha\n beta gamma", 12);
         assert_eq!(text, "alpha beta …");
+    }
+    #[test]
+    fn tray_protection_state_prioritizes_error_pause_off_and_normal() {
+        let adblock = snm_core::AdblockStatus {
+            enabled: true,
+            resolver_running: true,
+            paused_until_unix_ms: 20_000,
+            listen_port: 53,
+            bound_addresses: Vec::new(),
+            upstreams: Vec::new(),
+            blocked_answer: String::new(),
+            query_log_mode: String::new(),
+            encrypted_dns: EncryptedDnsConfig::default(),
+            encrypted_dns_status: Default::default(),
+            domain_rule_count: 0,
+            network_rule_count: 0,
+            unsupported_lines: 0,
+            lists: Vec::new(),
+            stats: Default::default(),
+            recent_queries: Vec::new(),
+            personal_allow_content: String::new(),
+            personal_block_content: String::new(),
+            last_error: None,
+        };
+        let firewall = snm_core::FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            tray_protection_state_for(Some(&adblock), Some(&firewall), 10_000),
+            tray::TrayProtectionState::Paused
+        );
+        assert_eq!(
+            tray_protection_state_for(Some(&adblock), Some(&firewall), 30_000),
+            tray::TrayProtectionState::Normal
+        );
+        let mut off_adblock = adblock.clone();
+        off_adblock.enabled = false;
+        off_adblock.resolver_running = false;
+        off_adblock.paused_until_unix_ms = 0;
+        let off_firewall = snm_core::FirewallDaemonStatus::default();
+        assert_eq!(
+            tray_protection_state_for(Some(&off_adblock), Some(&off_firewall), 30_000),
+            tray::TrayProtectionState::Off
+        );
+        assert_eq!(
+            tray_protection_state_for(None, None, 30_000),
+            tray::TrayProtectionState::Unknown
+        );
     }
 }

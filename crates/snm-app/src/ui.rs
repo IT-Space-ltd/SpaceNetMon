@@ -4304,6 +4304,11 @@ slint::slint! {
         in-out property <string> insight_connections: "0";
         in-out property <string> insight_threats: "0";
         in-out property <string> insight_volume: "0 B";
+        in-out property <string> protection_detail_text: "Protection status unavailable";
+        in-out property <string> protection_pending_text: "";
+        in-out property <bool> protection_adblock_enabled: false;
+        in-out property <bool> protection_firewall_enabled: false;
+        in-out property <[string]> protection_block_rows: [];
         in-out property <bool> dark_theme: true;
         in-out property <[SimpleRow]> top_rows: [];
         in-out property <[EventRow]> event_rows: [];
@@ -4311,6 +4316,8 @@ slint::slint! {
         forward-focus: esc_scope;
         callback open_main();
         callback quit_app();
+        callback protection_adblock_toggled(bool);
+        callback protection_firewall_toggled(bool);
 
         animate open_progress { duration: 260ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
 
@@ -4463,6 +4470,38 @@ slint::slint! {
                         spacing: 1px;
                         Text { text: root.insight_volume; color: ItSpaceTheme.primary; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
                         Text { text: "long-term volume"; color: ItSpaceTheme.primary.transparentize(0.28); font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                    }
+                }
+            }
+
+            Panel {
+                height: 124px;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        height: 24px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text { horizontal-stretch: 1; text: "Protection"; color: ItSpaceTheme.foreground; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+                        CheckBox { width: 76px; text: "Adblock"; checked: root.protection_adblock_enabled; toggled => { root.protection_adblock_toggled(self.checked); } }
+                        CheckBox { width: 76px; text: "Firewall"; checked: root.protection_firewall_enabled; toggled => { root.protection_firewall_toggled(self.checked); } }
+                        Text { text: root.protection_pending_text; color: root.protection_pending_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    Text { height: 16px; text: root.protection_detail_text; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 10.5px; overflow: elide; }
+                    for row in root.protection_block_rows: Text {
+                        height: 11px;
+                        text: row;
+                        color: #f2555a.transparentize(0.08);
+                        font-size: 9.5px;
+                        overflow: elide;
+                    }
+                    if root.protection_block_rows.length == 0: Text {
+                        height: 11px;
+                        text: "No blocked DNS entries in the current daemon day.";
+                        color: ItSpaceTheme.foreground.transparentize(0.46);
+                        font-size: 10px;
+                        overflow: elide;
                     }
                 }
             }

@@ -849,6 +849,13 @@ pub fn apply_status(
     app.set_firewall_service_rows(ModelRc::new(VecModel::from(rows)));
 }
 
+pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
+    LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+}
+
 pub const ASK_MODE_WIZARD_KEY: &str = "firewall_ask_mode_wizard_seen";
 
 fn firewall_mode_index(mode: &str) -> i32 {
