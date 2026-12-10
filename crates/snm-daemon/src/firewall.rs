@@ -377,7 +377,24 @@ impl FirewallExecutor for PlatformFirewallExecutor {
             )?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            if config.forwarding.enabled {
+                return Err(
+                    "macOS forwarding rules are not supported by the initial pf backend yet".into(),
+                );
+            }
+            let anchor = snm_fw::macos::render_pf_anchor(
+                &config_with_enforceable_rules(config).rules,
+                config.input_policy,
+                &config.services,
+                config.mode,
+                &crate::adblock::configured_essential_dns_upstreams(),
+                dns_answers,
+            )?;
+            snm_fw::macos::MacosPfFirewall::default().apply_anchor(&anchor)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = config;
             Err("firewall enforcement is not implemented on this platform yet".into())
@@ -387,7 +404,9 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     fn clear(&mut self) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        return snm_fw::macos::MacosPfFirewall::default().clear_anchor();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         Ok(())
     }
 }

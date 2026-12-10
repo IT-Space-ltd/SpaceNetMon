@@ -1,4 +1,5 @@
 pub mod linux;
+pub mod macos;
 
 use snm_core::FirewallRule;
 
@@ -46,6 +47,10 @@ pub fn remove_owned_kernel_objects() -> Result<Vec<String>, String> {
     #[cfg(target_os = "linux")]
     {
         linux::LinuxNftablesFirewall::default().clear_all()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::MacosPfFirewall::default().clear_anchor()?;
     }
     Ok(Vec::new())
 }
