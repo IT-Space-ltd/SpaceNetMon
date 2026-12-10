@@ -1,6 +1,6 @@
 use snm_core::{
     FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt, FirewallPromptDecision,
-    FirewallRule, InboundService,
+    FirewallRule, InboundService, TlsInspectionConfig, TlsInspectionStatus,
 };
 use snm_ipc::{IpcCommand, IpcResult};
 
@@ -114,6 +114,34 @@ pub fn prompts() -> Result<Vec<FirewallPrompt>, String> {
 pub fn decide_prompt(id: String, decision: FirewallPromptDecision) -> Result<(), String> {
     match request(IpcCommand::DecideFirewallPrompt { id, decision })? {
         IpcResult::Ack => Ok(()),
+        IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
+}
+
+fn tls_status_result(result: IpcResult) -> Result<TlsInspectionStatus, String> {
+    match result {
+        IpcResult::TlsInspectionStatus(status) => Ok(*status),
+        IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
+        other => Err(format!("unexpected daemon response: {other:?}")),
+    }
+}
+
+pub fn tls_status() -> Result<TlsInspectionStatus, String> {
+    tls_status_result(request(IpcCommand::TlsInspectionStatus)?)
+}
+
+pub fn set_tls_config(config: TlsInspectionConfig) -> Result<TlsInspectionStatus, String> {
+    tls_status_result(request(IpcCommand::SetTlsInspectionConfig { config })?)
+}
+
+pub fn rotate_tls_ca() -> Result<TlsInspectionStatus, String> {
+    tls_status_result(request(IpcCommand::RotateTlsInspectionCa)?)
+}
+
+pub fn export_tls_ca() -> Result<String, String> {
+    match request(IpcCommand::ExportTlsInspectionCa)? {
+        IpcResult::TlsInspectionCa { pem } => Ok(pem),
         IpcResult::Error { code, message } => Err(format!("{code}: {message}")),
         other => Err(format!("unexpected daemon response: {other:?}")),
     }

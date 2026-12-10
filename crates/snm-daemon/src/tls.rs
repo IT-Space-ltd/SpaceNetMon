@@ -136,6 +136,7 @@ impl TlsInspectionManager {
             })
             .unwrap_or((false, String::new(), 0, 0, 0));
         TlsInspectionStatus {
+            config: self.config.clone(),
             enabled: self.config.enabled,
             proxy_running: self.proxy.is_some(),
             proxy_endpoint: self

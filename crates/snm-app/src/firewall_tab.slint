@@ -179,6 +179,15 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> custom_cidr: "";
     in-out property <string> custom_interface: "";
     in-out property <bool> custom_anyone_confirmed: false;
+    in-out property <bool> tls_enabled: false;
+    in-out property <bool> tls_consent: false;
+    in-out property <bool> tls_fail_closed: false;
+    in-out property <string> tls_proxy_port_text: "18080";
+    in-out property <string> tls_scope_text: "";
+    in-out property <string> tls_never_intercept_text: "";
+    in-out property <string> tls_status_text: "TLS inspection disabled";
+    in-out property <string> tls_stats_text: "";
+    in-out property <string> tls_error_text: "";
     in-out property <int> encrypted_dns_index: 0;
     in-out property <string> encrypted_custom_text: "";
     in-out property <string> encrypted_exceptions_text: "";
@@ -228,6 +237,9 @@ export component FirewallTab inherits Rectangle {
     callback edit_forwarding_zone(string);
     callback forwarding_zone_toggled(string, bool);
     callback remove_forwarding_zone(string);
+    callback tls_apply();
+    callback tls_export_ca();
+    callback tls_rotate_ca();
     callback refresh();
     callback disable_all();
 
@@ -250,6 +262,7 @@ export component FirewallTab inherits Rectangle {
                 FirewallNavButton { label: "Encrypted DNS"; selected: root.section == 4; clicked => { root.section = 4; } }
                 FirewallNavButton { label: "System ruleset"; selected: root.section == 5; clicked => { root.section = 5; } }
                 FirewallNavButton { label: "Forwarding"; selected: root.section == 6; clicked => { root.section = 6; } }
+                FirewallNavButton { label: "TLS inspection"; selected: root.section == 7; clicked => { root.section = 7; } }
                 Rectangle { vertical-stretch: 1; }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
             }
@@ -813,6 +826,99 @@ export component FirewallTab inherits Rectangle {
                         }
                     }
                 }
+
+
+            if root.section == 7: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                VerticalLayout {
+                    alignment: LayoutAlignment.start;
+                    padding: 14px;
+                    spacing: 8px;
+                    Text { text: "TLS inspection"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
+                    Rectangle {
+                        height: 104px;
+                        border-radius: 7px;
+                        background: #5a3036;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 5px;
+                            Text {
+                                text: "Sensitive feature: TLS inspection terminates HTTPS connections on this device using a local CA so SpaceNetMon can inspect selected traffic. Enable it only for domains you intentionally choose. Banking, password-manager, government, update, and other sensitive built-in destinations remain never-intercepted.";
+                                color: #ffd7dc;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection and HTTP/3/QUIC interception are not implemented; explicit loopback CONNECT proxying is used.";
+                                color: #ffd7dc.transparentize(0.12);
+                                font-size: 10.5px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 128px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
+                            Text { text: root.tls_status_text; color: root.tls_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.28); font-size: 11.5px; wrap: word-wrap; }
+                            Text { text: root.tls_stats_text; color: ItSpaceTheme.info; font-size: 10.5px; wrap: word-wrap; }
+                            if !root.tls_error_text.is-empty: Text { text: root.tls_error_text; color: ItSpaceTheme.warning-text; font-size: 10.5px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 10px;
+                                CheckBox { width: 330px; text: "I understand the privacy and security impact"; checked <=> root.tls_consent; }
+                                CheckBox { width: 190px; text: root.tls_enabled ? "Inspection enabled" : "Inspection disabled"; checked <=> root.tls_enabled; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 8px;
+                                Text { width: 78px; text: "Proxy port"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { width: 82px; text <=> root.tls_proxy_port_text; }
+                                CheckBox { width: 236px; text: "Fail closed when inspection is unavailable"; checked <=> root.tls_fail_closed; }
+                                Text { horizontal-stretch: 1; text: "Default is fail-open/pass-through."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 130px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 7px;
+                            Text { text: "Inspected domains (comma separated, port 443)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "example.com, api.example.org"; text <=> root.tls_scope_text; }
+                            Text { text: "Additional never-intercept domains"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "bank.example, health.example"; text <=> root.tls_never_intercept_text; }
+                            Text {
+                                text: "Entries match exact names and subdomains. Application-scoped, per-port, expert built-in exclusions, and forwarded-device policies are preserved in daemon configuration but are not editable in this first UI.";
+                                color: ItSpaceTheme.foreground.transparentize(0.44);
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: 8px;
+                        FirewallActionButton { width: 128px; text: "Apply TLS settings"; clicked => { root.tls_apply(); } }
+                        FirewallActionButton { width: 112px; text: "Export CA"; clicked => { root.tls_export_ca(); } }
+                        FirewallActionButton { width: 106px; text: "Rotate CA"; clicked => { root.tls_rotate_ca(); } }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "After exporting, install the CA only in the trust store of the browser or device you intend to inspect. Keep the private key on this machine.";
+                            color: ItSpaceTheme.foreground.transparentize(0.42);
+                            font-size: 10px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
             }
         }
     }

@@ -1161,6 +1161,15 @@ slint::slint! {
         in-out property <string> firewall_custom_cidr: "";
         in-out property <string> firewall_custom_interface: "";
         in-out property <bool> firewall_custom_anyone_confirmed: false;
+        in-out property <bool> tls_enabled: false;
+        in-out property <bool> tls_consent: false;
+        in-out property <bool> tls_fail_closed: false;
+        in-out property <string> tls_proxy_port_text: "18080";
+        in-out property <string> tls_scope_text: "";
+        in-out property <string> tls_never_intercept_text: "";
+        in-out property <string> tls_status_text: "TLS inspection disabled";
+        in-out property <string> tls_stats_text: "";
+        in-out property <string> tls_error_text: "";
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
@@ -1362,6 +1371,9 @@ slint::slint! {
         callback firewall_edit_forwarding_zone(string);
         callback firewall_forwarding_zone_toggled(string, bool);
         callback firewall_remove_forwarding_zone(string);
+        callback tls_apply();
+        callback tls_export_ca();
+        callback tls_rotate_ca();
         callback catalog_sources_requested();
         callback export_user_catalog();
         callback import_user_catalog();
@@ -3130,6 +3142,15 @@ slint::slint! {
                         custom_cidr <=> root.firewall_custom_cidr;
                         custom_interface <=> root.firewall_custom_interface;
                         custom_anyone_confirmed <=> root.firewall_custom_anyone_confirmed;
+                        tls_enabled <=> root.tls_enabled;
+                        tls_consent <=> root.tls_consent;
+                        tls_fail_closed <=> root.tls_fail_closed;
+                        tls_proxy_port_text <=> root.tls_proxy_port_text;
+                        tls_scope_text <=> root.tls_scope_text;
+                        tls_never_intercept_text <=> root.tls_never_intercept_text;
+                        tls_status_text: root.tls_status_text;
+                        tls_stats_text: root.tls_stats_text;
+                        tls_error_text: root.tls_error_text;
                         encrypted_dns_index <=> root.adblock_encrypted_dns_index;
                         encrypted_custom_text <=> root.adblock_encrypted_custom_text;
                         encrypted_exceptions_text <=> root.adblock_encrypted_exceptions_text;
@@ -3178,6 +3199,9 @@ slint::slint! {
                         edit_forwarding_zone(id) => { root.firewall_edit_forwarding_zone(id); }
                         forwarding_zone_toggled(id, enabled) => { root.firewall_forwarding_zone_toggled(id, enabled); }
                         remove_forwarding_zone(id) => { root.firewall_remove_forwarding_zone(id); }
+                        tls_apply() => { root.tls_apply(); }
+                        tls_export_ca() => { root.tls_export_ca(); }
+                        tls_rotate_ca() => { root.tls_rotate_ca(); }
                         refresh() => { root.firewall_refresh(); }
                         disable_all() => { root.firewall_disable_all(); }
                     }

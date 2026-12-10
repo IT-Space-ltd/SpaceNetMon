@@ -5819,6 +5819,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 }
                         }
                     }
+                    FirewallUiMessage::TlsStatus(Ok(status)) => {
+                        firewall_ui::apply_tls_status(&app, &status);
+                    }
+                    FirewallUiMessage::TlsStatus(Err(e)) => {
+                        app.set_tls_status_text("TLS inspection daemon unavailable".into());
+                        app.set_tls_error_text(e.into());
+                    }
                     FirewallUiMessage::Status(Err(e)) => {
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;

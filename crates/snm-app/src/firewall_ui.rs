@@ -24,6 +24,7 @@ pub struct FirewallListenSocket {
 pub enum FirewallUiMessage {
     AskModeEnabled,
     Status(Result<snm_core::FirewallDaemonStatus, String>),
+    TlsStatus(Result<snm_core::TlsInspectionStatus, String>),
     ListenSockets(Vec<FirewallListenSocket>),
     Prompts(Vec<snm_core::FirewallPrompt>),
     Notice(String),
@@ -33,6 +34,8 @@ pub enum FirewallUiMessage {
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
+static LAST_TLS_STATUS: Mutex<Option<snm_core::TlsInspectionStatus>> = Mutex::new(None);
+static LAST_TLS_APPLIED_CONFIG: Mutex<Option<snm_core::TlsInspectionConfig>> = Mutex::new(None);
 static PENDING_GROUP_IMPORT: Mutex<Option<FirewallGroupImport>> = Mutex::new(None);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,6 +62,7 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
         let mut socket_tick = 4_u32;
         loop {
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
             let _ = tx.send(FirewallUiMessage::Prompts(
                 firewall_client::prompts().unwrap_or_default(),
             ));
@@ -1319,6 +1323,161 @@ pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
         .and_then(|cached| cached.clone())
 }
 
+fn split_tls_names(text: &str) -> Vec<String> {
+    text.split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .trim_end_matches('.')
+                .trim_start_matches("*.")
+                .to_string()
+        })
+        .collect()
+}
+
+fn tls_ui_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
+    config
+        .scope
+        .iter()
+        .filter(|entry| {
+            entry.id.starts_with("ui-domain-")
+                && entry.kind == snm_core::TlsInspectionScopeKind::Domain
+                && entry.action == snm_core::TlsInspectionAction::Inspect
+        })
+        .map(|entry| entry.value.clone())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn tls_domain_scope_id(value: &str) -> String {
+    let mut id = String::from("ui-domain-");
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            id.push(ch.to_ascii_lowercase());
+        } else {
+            id.push('-');
+        }
+    }
+    id.chars().take(96).collect()
+}
+
+fn tls_config_from_ui(
+    app: &AppWindow,
+    base: &snm_core::TlsInspectionConfig,
+) -> Result<snm_core::TlsInspectionConfig, String> {
+    let mut config = base.clone();
+    config.enabled = app.get_tls_enabled();
+    config.fail_closed = app.get_tls_fail_closed();
+    let port_text = app.get_tls_proxy_port_text().trim().to_string();
+    config.proxy_port = port_text.parse::<u16>().map_err(|_| {
+        "TLS proxy port must be a number between 1024 and 65535 (0 is test-only)".to_string()
+    })?;
+    if config.proxy_port != 0 && config.proxy_port < 1024 {
+        return Err("TLS proxy port must be between 1024 and 65535".into());
+    }
+    let mut domains = split_tls_names(&app.get_tls_scope_text());
+    domains.sort();
+    domains.dedup();
+    config
+        .scope
+        .retain(|entry| !entry.id.starts_with("ui-domain-"));
+    for value in domains {
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: tls_domain_scope_id(&value),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value,
+            ports: vec![snm_core::PortRange::single(443)],
+            note: "configured in the TLS inspection UI".into(),
+        });
+    }
+    let mut never = split_tls_names(&app.get_tls_never_intercept_text());
+    never.sort();
+    never.dedup();
+    config.extra_never_intercept = never;
+    config.validate()?;
+    Ok(config)
+}
+
+pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus) {
+    if let Ok(mut cached) = LAST_TLS_STATUS.lock() {
+        *cached = Some(status.clone());
+    }
+    let config_changed = LAST_TLS_APPLIED_CONFIG
+        .lock()
+        .ok()
+        .is_none_or(|cached| cached.as_ref() != Some(&status.config));
+    if config_changed {
+        app.set_tls_enabled(status.config.enabled);
+        app.set_tls_consent(status.config.enabled);
+        app.set_tls_fail_closed(status.config.fail_closed);
+        app.set_tls_proxy_port_text(status.config.proxy_port.to_string().into());
+        app.set_tls_scope_text(tls_ui_scope_text(&status.config).into());
+        app.set_tls_never_intercept_text(status.config.extra_never_intercept.join(", ").into());
+        if let Ok(mut cached) = LAST_TLS_APPLIED_CONFIG.lock() {
+            *cached = Some(status.config.clone());
+        }
+    }
+    let state = if status.enabled && status.proxy_running {
+        format!("Inspection enabled · proxy {}", status.proxy_endpoint)
+    } else if status.enabled {
+        "Inspection enabled, but the proxy is not running".to_string()
+    } else {
+        "TLS inspection disabled".to_string()
+    };
+    let ca = if status.ca_present {
+        format!(
+            "CA present · expires in {} day(s)",
+            status.ca_days_remaining.max(0)
+        )
+    } else {
+        "no local CA".to_string()
+    };
+    app.set_tls_status_text(format!("{state} · {ca}").into());
+    app.set_tls_stats_text(
+        format!(
+            "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active",
+            status.inspected_total,
+            status.passed_through_total,
+            status.blocked_total,
+            status.never_intercept_total,
+            status.active_inspected_connections,
+        )
+        .into(),
+    );
+    app.set_tls_error_text(status.last_error.clone().into());
+}
+
+fn last_tls_config() -> snm_core::TlsInspectionConfig {
+    LAST_TLS_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.as_ref().map(|status| status.config.clone()))
+        .unwrap_or_default()
+}
+
+fn send_tls_config(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    config: snm_core::TlsInspectionConfig,
+) {
+    std::thread::spawn(move || match firewall_client::set_tls_config(config) {
+        Ok(status) => {
+            let _ = tx.send(FirewallUiMessage::Notice(
+                "TLS inspection configuration updated".into(),
+            ));
+            let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(status)));
+        }
+        Err(e) => {
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Could not update TLS inspection: {e}"
+            )));
+            let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
+        }
+    });
+}
+
 pub const ASK_MODE_WIZARD_KEY: &str = "firewall_ask_mode_wizard_seen";
 
 fn firewall_mode_index(mode: &str) -> i32 {
@@ -1459,6 +1618,7 @@ pub fn wire(
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
             });
         }
     });
@@ -2752,6 +2912,76 @@ pub fn wire(
                         "Could not confirm firewall apply: {e}"
                     )));
                     let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                }
+            });
+        }
+    });
+
+    app.on_tls_apply({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let base = last_tls_config();
+            let enabling = app.get_tls_enabled() && !base.enabled;
+            if enabling && !app.get_tls_consent() {
+                app.set_tls_error_text(
+                    "Confirm that you understand the privacy and security impact before enabling TLS inspection".into(),
+                );
+                return;
+            }
+            match tls_config_from_ui(&app, &base) {
+                Ok(config) => {
+                    app.set_tls_error_text("".into());
+                    send_tls_config(tx.clone(), config);
+                }
+                Err(e) => app.set_tls_error_text(format!("Invalid TLS inspection settings: {e}").into()),
+            }
+        }
+    });
+
+    app.on_tls_export_ca({
+        let tx = firewall_tx.clone();
+        move || {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("PEM certificate", &["pem", "crt"])
+                .set_file_name("spacenetmon-local-tls-ca.pem")
+                .save_file()
+            else {
+                return;
+            };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let outcome = firewall_client::export_tls_ca().and_then(|pem| {
+                    std::fs::write(&path, pem).map_err(|e| e.to_string())?;
+                    Ok(format!(
+                        "Exported the local TLS inspection CA to {}. Install it only on devices/browsers you intentionally inspect.",
+                        path.display()
+                    ))
+                });
+                let message = outcome.unwrap_or_else(|e| format!("Could not export TLS inspection CA: {e}"));
+                let _ = tx.send(FirewallUiMessage::Notice(message));
+                let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
+            });
+        }
+    });
+
+    app.on_tls_rotate_ca({
+        let tx = firewall_tx.clone();
+        move || {
+            let tx = tx.clone();
+            std::thread::spawn(move || match firewall_client::rotate_tls_ca() {
+                Ok(status) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(
+                        "TLS inspection CA rotated; previously trusted devices must install the new CA".into(),
+                    ));
+                    let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(status)));
+                }
+                Err(e) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Could not rotate TLS inspection CA: {e}"
+                    )));
+                    let _ = tx.send(FirewallUiMessage::TlsStatus(firewall_client::tls_status()));
                 }
             });
         }

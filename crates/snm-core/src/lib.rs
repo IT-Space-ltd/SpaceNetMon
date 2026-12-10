@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 5;
+pub const IPC_PROTOCOL_VERSION: u16 = 6;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -1159,6 +1159,8 @@ pub fn tls_never_intercept_matches(host: &str, never_intercept: &[String]) -> bo
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TlsInspectionStatus {
+    #[serde(default)]
+    pub config: TlsInspectionConfig,
     pub enabled: bool,
     pub proxy_running: bool,
     pub proxy_endpoint: String,
