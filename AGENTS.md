@@ -8,6 +8,8 @@
 
 ## Build, run, verify
 
+- GitHub pushes use the user-provided plaintext HTTPS credential in `~/.git-credentials` (never print it). `gh` is not authenticated and no persistent credential helper is configured; push with `git -c credential.helper=store push origin main`.
+
 - Check: `cargo check --workspace`
 - Test: `cargo test --workspace`
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
