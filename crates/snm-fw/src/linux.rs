@@ -447,9 +447,14 @@ fn rule_line(
             );
         }
     }
-    if rule.user.is_some() {
-        return Err("user-scoped nftables rules need the owner/backend phase".into());
-    }
+    let user_clause = if let Some(user) = rule.user.as_deref() {
+        if !outbound {
+            return Err("user-scoped rules are enforceable only for outbound traffic".into());
+        }
+        format!(" meta skuid {}", resolve_user_uid(user)?)
+    } else {
+        String::new()
+    };
     if matches!(
         rule.lifetime,
         RuleLifetime::Once | RuleLifetime::UntilAppExits
@@ -511,13 +516,41 @@ fn rule_line(
         String::new()
     };
     Ok(Some(format!(
-        "    {}{}{}{}{} counter {verdict}\n",
+        "    {}{}{}{}{}{} counter {verdict}\n",
         interface,
+        user_clause,
         prompt_state,
         dest,
         protocol_clause(rule)?,
         mark_clause
     )))
+}
+
+fn resolve_user_uid(user: &str) -> Result<u32, String> {
+    if user.is_empty()
+        || user.len() > 32
+        || !user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return Err(format!("unsafe or unsupported user name {user:?}"));
+    }
+    if let Ok(uid) = user.parse::<u32>() {
+        return Ok(uid);
+    }
+    let passwd = std::fs::read_to_string("/etc/passwd")
+        .map_err(|e| format!("cannot read local account database: {e}"))?;
+    passwd
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            fields.next()?;
+            let uid = fields.next()?.parse::<u32>().ok()?;
+            (name == user).then_some(uid)
+        })
+        .next()
+        .ok_or_else(|| format!("firewall user {user:?} was not found in /etc/passwd"))
 }
 
 fn validate_interface(interface: &str) -> Result<(), String> {
