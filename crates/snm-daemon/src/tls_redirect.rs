@@ -1,17 +1,30 @@
+#[cfg(target_os = "linux")]
 use crate::state::state_dir;
-use snm_core::{PortRange, TlsInspectionConfig, TlsInspectionScopeKind, TlsQuicMode};
+use snm_core::TlsInspectionConfig;
+#[cfg(target_os = "linux")]
+use snm_core::TlsQuicMode;
+#[cfg(target_os = "linux")]
+use snm_core::{PortRange, TlsInspectionScopeKind};
+#[cfg(target_os = "linux")]
 use std::fmt::Write as _;
+#[cfg(target_os = "linux")]
 use std::process::Command;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(target_os = "linux")]
 pub const TLS_REDIRECT_TABLE: &str = "spacenetmon_tls";
+#[cfg(target_os = "linux")]
 pub const TLS_UPSTREAM_MARK: u32 = 0x534e_544c;
+#[cfg(target_os = "linux")]
 static REDIRECT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "linux")]
 pub fn redirect_active() -> bool {
     REDIRECT_ACTIVE.load(Ordering::SeqCst)
 }
 
+#[cfg(target_os = "linux")]
 fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRange>, String> {
     let mut ranges = Vec::<PortRange>::new();
     for entry in &config.scope {
@@ -47,6 +60,7 @@ fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRang
     Ok(ranges)
 }
 
+#[cfg(target_os = "linux")]
 pub fn render_linux_redirect_script(
     table: &str,
     proxy_port: u16,

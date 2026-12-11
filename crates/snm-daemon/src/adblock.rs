@@ -41,6 +41,7 @@ pub struct AdblockListReplacement {
     pub content: String,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn configured_essential_dns_upstreams() -> Vec<snm_core::EssentialDnsUpstream> {
     let config: DnsResolverConfig = state::read_setting(RESOLVER_CONFIG_KEY)
         .ok()

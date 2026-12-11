@@ -250,6 +250,7 @@ fn push_unique_dns_server(out: &mut Vec<String>, value: &str) {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_resolvectl_dns_servers(output: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in output.lines() {
@@ -265,6 +266,7 @@ fn parse_resolvectl_dns_servers(output: &str) -> Vec<String> {
     out
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_resolv_conf_dns_servers(contents: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     for line in String::from_utf8_lossy(contents).lines() {

@@ -4,6 +4,7 @@ use snm_core::{
     FirewallMode, FirewallRule, FirewallRuleGroup, ForwardingPolicy, InboundService, RuleAction,
     RuleDirection,
 };
+#[cfg(target_os = "linux")]
 use snm_fw::FirewallBackend;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -400,18 +401,13 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         }
         #[cfg(target_os = "windows")]
         {
-            if config.forwarding.enabled {
-                return Err(
-                    "Windows forwarding rules are not supported by the initial WFP backend yet"
-                        .into(),
-                );
-            }
             self.windows.apply_config(
                 &config_with_enforceable_rules(config).rules,
                 &config.services,
                 !matches!(config.input_policy, FirewallInputPolicy::AllowAll),
                 config.mode,
                 dns_answers,
+                &config.forwarding,
             )
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -860,7 +856,28 @@ impl FirewallManager {
             &snm_core::DnsAnswerSnapshot::new(),
             &config.forwarding,
         )?;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            if config.forwarding.enabled {
+                return Err(
+                    "macOS forwarding rules are not supported by the pf backend yet".into(),
+                );
+            }
+            snm_fw::macos::render_pf_anchor(
+                &config_with_enforceable_rules(config).rules,
+                config.input_policy,
+                &config.services,
+                config.mode,
+                &crate::adblock::configured_essential_dns_upstreams(),
+                &snm_core::DnsAnswerSnapshot::new(),
+            )?;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            // WFP object creation needs live interface/application lookups and
+            // is therefore validated by the backend apply call itself.
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
         Ok(())
     }
@@ -1353,23 +1370,26 @@ impl FirewallManager {
 
     fn collect_blocked_events(&mut self) {
         #[cfg(target_os = "linux")]
-        let mut events = self
-            .prompt_engine
-            .as_ref()
-            .map(crate::firewall_prompt::FirewallPromptEngine::drain_blocked_events)
-            .unwrap_or_default();
-        events.extend(
-            self.block_log_engine
+        let events = {
+            let mut events = self
+                .prompt_engine
                 .as_ref()
-                .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
-                .unwrap_or_default(),
-        );
-        events.extend(
-            self.inbound_block_log_engine
-                .as_ref()
-                .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
-                .unwrap_or_default(),
-        );
+                .map(crate::firewall_prompt::FirewallPromptEngine::drain_blocked_events)
+                .unwrap_or_default();
+            events.extend(
+                self.block_log_engine
+                    .as_ref()
+                    .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
+                    .unwrap_or_default(),
+            );
+            events.extend(
+                self.inbound_block_log_engine
+                    .as_ref()
+                    .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
+                    .unwrap_or_default(),
+            );
+            events
+        };
         #[cfg(not(target_os = "linux"))]
         let events = Vec::new();
         if events.is_empty() {
@@ -1709,6 +1729,13 @@ impl FirewallManager {
                     warnings.push(format!(
                         "{prompt_overflow_count} connection(s) were blocked because the firewall prompt queue was full"
                     ));
+                }
+                #[cfg(target_os = "windows")]
+                if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
+                    warnings.push(
+                        "Windows forwarding zones are accepted for configuration compatibility, but zone traffic counters are not implemented; the global forwarding drop policy is enforced"
+                            .into(),
+                    );
                 }
                 warnings
             },

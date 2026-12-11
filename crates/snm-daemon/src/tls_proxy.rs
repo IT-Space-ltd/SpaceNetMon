@@ -1,4 +1,5 @@
 use crate::tls::TlsLeafIssuer;
+#[cfg(target_os = "linux")]
 use crate::tls_redirect;
 use rustls::client::ClientConnection;
 use rustls::pki_types::ServerName;

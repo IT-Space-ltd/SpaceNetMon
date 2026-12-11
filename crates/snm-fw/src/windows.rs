@@ -1,10 +1,20 @@
 #![cfg(target_os = "windows")]
 
-use snm_core::{FirewallMode, FirewallRule, InboundService, RuleAction, RuleDirection};
+use snm_core::{
+    FirewallForwardingConfig, FirewallMode, FirewallRule, ForwardingPolicy, InboundService,
+    RuleAction, RuleDirection,
+};
 use std::net::IpAddr;
 use std::ptr;
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, LocalFree};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex, ConvertInterfaceNameToLuidW,
+};
+use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
+use windows_sys::Win32::Security::Authorization::{
+    BuildExplicitAccessWithNameW, BuildSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+};
 use windows_sys::core::GUID;
 
 pub const PROVIDER_KEY: GUID = GUID::from_u128(0x8f9b3a51_8f7f_4d52_9d25_1ab6f7f36201);
@@ -127,6 +137,8 @@ struct ConditionStorage {
     v6: Vec<FWP_V6_ADDR_AND_MASK>,
     ranges: Vec<FWP_RANGE0>,
     blobs: Vec<*mut FWP_BYTE_BLOB>,
+    security_descriptors: Vec<*mut core::ffi::c_void>,
+    security_descriptor_blobs: Vec<Box<FWP_BYTE_BLOB>>,
 }
 
 impl ConditionStorage {
@@ -208,6 +220,70 @@ impl ConditionStorage {
         });
     }
 
+    fn push_interface_index(&mut self, index: u32) {
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_UINT32;
+        value.Anonymous.uint32 = index;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_INTERFACE_INDEX,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+    }
+
+    fn push_user_id(&mut self, user: &str) -> Result<(), String> {
+        if user.is_empty() || user.chars().count() > 256 || user.chars().any(char::is_control) {
+            return Err(format!("unsafe or unsupported Windows user name {user:?}"));
+        }
+        let username = wide(user);
+        let mut access = EXPLICIT_ACCESS_W::default();
+        unsafe {
+            BuildExplicitAccessWithNameW(
+                &mut access,
+                username.as_ptr(),
+                FWP_ACTRL_MATCH_FILTER,
+                GRANT_ACCESS,
+                0,
+            );
+        }
+        let mut sd_len = 0u32;
+        let mut sd = ptr::null_mut();
+        let result = unsafe {
+            BuildSecurityDescriptorW(
+                ptr::null(),
+                ptr::null(),
+                1,
+                &access,
+                0,
+                ptr::null(),
+                ptr::null_mut(),
+                &mut sd_len,
+                &mut sd,
+            )
+        };
+        if result != ERROR_SUCCESS || sd.is_null() || sd_len == 0 {
+            return Err(format!(
+                "cannot resolve Windows firewall user {user:?}: error {result}"
+            ));
+        }
+        let mut blob = Box::new(FWP_BYTE_BLOB {
+            size: sd_len,
+            data: sd.cast::<u8>(),
+        });
+        let blob_ptr = blob.as_mut() as *mut FWP_BYTE_BLOB;
+        self.security_descriptor_blobs.push(blob);
+        self.security_descriptors.push(sd);
+        let mut value = FWP_CONDITION_VALUE0::default();
+        value.r#type = FWP_SECURITY_DESCRIPTOR_TYPE;
+        value.Anonymous.sd = blob_ptr;
+        self.conditions.push(FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_ALE_USER_ID,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: value,
+        });
+        Ok(())
+    }
+
     fn push_app_id(&mut self, program: &str) -> Result<(), String> {
         let filename = wide(program);
         let mut app_id = ptr::null_mut();
@@ -238,6 +314,39 @@ impl Drop for ConditionStorage {
                 FwpmFreeMemory0(&mut memory);
             }
         }
+        for sd in self.security_descriptors.drain(..) {
+            unsafe {
+                LocalFree(sd);
+            }
+        }
+    }
+}
+
+fn interface_index(interface: &str) -> Result<u32, String> {
+    if interface.is_empty() || interface.chars().count() > 255 || interface.contains('\0') {
+        return Err(format!(
+            "unsafe or unsupported Windows interface name {interface:?}"
+        ));
+    }
+    let name = wide(interface);
+    let mut luid = NET_LUID_LH::default();
+    let mut result = unsafe { ConvertInterfaceAliasToLuid(name.as_ptr(), &mut luid) };
+    if result != ERROR_SUCCESS {
+        result = unsafe { ConvertInterfaceNameToLuidW(name.as_ptr(), &mut luid) };
+    }
+    if result != ERROR_SUCCESS {
+        return Err(format!(
+            "Windows interface {interface:?} was not found: error {result}"
+        ));
+    }
+    let mut index = 0u32;
+    let result = unsafe { ConvertInterfaceLuidToIndex(&luid, &mut index) };
+    if result == ERROR_SUCCESS && index != 0 {
+        Ok(index)
+    } else {
+        Err(format!(
+            "cannot resolve Windows interface {interface:?} index: error {result}"
+        ))
     }
 }
 
@@ -338,6 +447,7 @@ impl WindowsWfpFirewall {
         input_drop: bool,
         mode: FirewallMode,
         dns: &snm_core::DnsAnswerSnapshot,
+        forwarding: &FirewallForwardingConfig,
     ) -> Result<(), String> {
         if matches!(mode, FirewallMode::Ask) {
             return Err(
@@ -350,8 +460,14 @@ impl WindowsWfpFirewall {
             unsafe { FwpmTransactionBegin0(self.engine, 0) },
             "begin WFP transaction",
         )?;
-        let outcome =
-            self.apply_config_inside_transaction(rules, inbound_services, input_drop, mode, dns);
+        let outcome = self.apply_config_inside_transaction(
+            rules,
+            inbound_services,
+            input_drop,
+            mode,
+            dns,
+            forwarding,
+        );
         if outcome.is_ok() {
             check(
                 unsafe { FwpmTransactionCommit0(self.engine) },
@@ -371,6 +487,7 @@ impl WindowsWfpFirewall {
         input_drop: bool,
         mode: FirewallMode,
         dns: &snm_core::DnsAnswerSnapshot,
+        forwarding: &FirewallForwardingConfig,
     ) -> Result<(), String> {
         self.install_provider()?;
         for rule in rules.iter().filter(|rule| rule.enabled) {
@@ -385,6 +502,19 @@ impl WindowsWfpFirewall {
         if matches!(mode, FirewallMode::SilentDeny) {
             self.add_default_block(true)?;
         }
+        if forwarding.enabled {
+            forwarding.validate()?;
+            match forwarding.policy {
+                ForwardingPolicy::Accept => {}
+                ForwardingPolicy::Drop => self.add_forwarding_block()?,
+                ForwardingPolicy::Reject => {
+                    return Err(
+                        "Windows WFP cannot emit forwarding rejects; use the Drop forwarding policy"
+                            .into(),
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
@@ -396,9 +526,9 @@ impl WindowsWfpFirewall {
         if matches!(rule.action, RuleAction::Prompt) {
             return Err("Windows prompt rules are not implemented yet".into());
         }
-        if rule.program_script.is_some() || rule.user.is_some() || rule.interface.is_some() {
+        if rule.program_script.is_some() {
             return Err(
-                "script, user, and interface scoped Windows WFP rules are not implemented yet"
+                "script-scoped Windows WFP rules cannot identify the interpreted script and are unsupported"
                     .into(),
             );
         }
@@ -469,6 +599,8 @@ impl WindowsWfpFirewall {
                         v6: Vec::with_capacity(1),
                         ranges: Vec::with_capacity(1),
                         blobs: Vec::with_capacity(1),
+                        security_descriptors: Vec::new(),
+                        security_descriptor_blobs: Vec::new(),
                     };
                     if !matches!((ip, *bits), (IpAddr::V4(_), 0) | (IpAddr::V6(_), 0)) {
                         match ip {
@@ -489,6 +621,18 @@ impl WindowsWfpFirewall {
                             },
                             *port,
                         );
+                    }
+                    if let Some(interface) = rule.interface.as_deref().map(str::trim)
+                        && !interface.is_empty()
+                        && !interface.eq_ignore_ascii_case("any")
+                    {
+                        storage.push_interface_index(interface_index(interface)?);
+                    }
+                    if let Some(user) = rule.user.as_deref().map(str::trim)
+                        && !user.is_empty()
+                        && !user.eq_ignore_ascii_case("any")
+                    {
+                        storage.push_user_id(user)?;
                     }
                     if let Some(program) = rule.program.as_deref() {
                         storage.push_app_id(program)?;
@@ -524,12 +668,6 @@ impl WindowsWfpFirewall {
     }
 
     fn add_service_filters(&mut self, service: &InboundService) -> Result<(), String> {
-        if service.interface.is_some() {
-            return Err(
-                "interface-scoped inbound services are not supported by the initial Windows WFP backend"
-                    .into(),
-            );
-        }
         let mut rule = FirewallRule {
             id: format!("inbound-service-{}", service.id),
             enabled: true,
@@ -541,6 +679,7 @@ impl WindowsWfpFirewall {
                 snm_core::InboundSource::Cidr { cidr } => Some(cidr.clone()),
             },
             remote_ports: service.ports.clone(),
+            interface: service.interface.clone(),
             protocol: Some(match service.protocol.as_str() {
                 "tcp_udp" => "tcp".into(),
                 other => other.into(),
@@ -569,6 +708,24 @@ impl WindowsWfpFirewall {
             let mut provider_key_for_filter = PROVIDER_KEY;
             filter.providerKey = &mut provider_key_for_filter;
             filter.layerKey = layer_for(outbound, v6, "any");
+            filter.subLayerKey = SUBLAYER_KEY;
+            let mut weight_value = 0u64;
+            filter.weight.r#type = FWP_UINT64;
+            filter.weight.Anonymous.uint64 = &mut weight_value;
+            filter.action.r#type = FWP_ACTION_BLOCK;
+            self.add_filter(&filter)?;
+        }
+        Ok(())
+    }
+
+    fn add_forwarding_block(&mut self) -> Result<(), String> {
+        for layer in [FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6] {
+            let mut name = wide("SpaceNetMon forwarding drop");
+            let mut filter = FWPM_FILTER0::default();
+            filter.displayData.name = name.as_mut_ptr();
+            let mut provider_key_for_filter = PROVIDER_KEY;
+            filter.providerKey = &mut provider_key_for_filter;
+            filter.layerKey = layer;
             filter.subLayerKey = SUBLAYER_KEY;
             let mut weight_value = 0u64;
             filter.weight.r#type = FWP_UINT64;
@@ -616,6 +773,11 @@ impl WindowsWfpFirewall {
         self.active
     }
 }
+
+// The WFP engine handle is owned exclusively by this value. Moving that
+// ownership to another thread is safe; concurrent access is not exposed because
+// the type does not implement Sync and all mutating operations require &mut.
+unsafe impl Send for WindowsWfpFirewall {}
 
 impl Drop for WindowsWfpFirewall {
     fn drop(&mut self) {
