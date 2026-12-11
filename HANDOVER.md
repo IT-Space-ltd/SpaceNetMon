@@ -5,9 +5,8 @@
 - Repo: `/home/szefi/Documents/Github/SpaceNetMon`
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
-- HEAD at handover: `96d0ba6 fix(settings): redesign threat indicator row actions`
-- Working tree was clean before adding this handover file.
-- Release GUI currently running as PID `2939042` from `./target/release/spacenetmon`.
+- This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
+- Release GUI currently running as PID `3051424` from `./target/release/spacenetmon`.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -83,6 +82,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
   - macOS rejects user-scoped non-TCP/UDP rules because pf user matching only applies to sockets.
   - Shared firewall rule precedence is encoded in Windows WFP weights and macOS pf rendering.
 
+### Firewall hit counters
+
+- Linux generated nftables user rules now carry stable hashed `snm-rule-v1-*` comments and anonymous counters. The daemon reads `nft --json list table inet spacenetmon` every ten seconds while active, aggregates DNS/LAN-expanded lines back to logical rules, handles counter resets across rule reapplication, persists the kernel-counter baseline atomically with hit metadata so daemon restarts do not replay old packets, throttles periodic hit-metadata persistence to at most about once per thirty seconds, and exposes hit counts/last-hit values in the firewall Rules table. Rule replacement/import/rollback cannot rewind monotonic hit metadata for a rule id.
+- Per-application Linux rules cannot use the kernel counter alone because the NFQUEUE verdict may `NF_REPEAT` for a nonmatching executable. Their hits are instead counted only after exact userspace executable/script path and hash attribution; this covers outbound TCP/UDP only.
+- Windows WFP and macOS pf hit counters remain unimplemented and are explicitly called out as backend limitations.
+- Kernel counters count packet/rule matches, not unique application connections. nftables availability or external table destruction can make them best-effort rather than complete historical auditing.
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.
@@ -137,7 +143,7 @@ Priority should be given to reducing silent/major enforcement limitations rather
 
 The app help text currently acknowledges these as unfinished:
 
-- firewall hit counters;
+- Windows/macOS firewall hit counters (Linux ordinary/per-application counters are implemented);
 - once/until-app-exits manual rule lifetimes;
 - threat-list firewall enforcement;
 - complete hostname correlation;
@@ -171,7 +177,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably TLS application-scope enforcement or firewall hit counters, and design platform honesty before coding.
+1. Pick one major limitation, preferably TLS application-scope enforcement or once/until-app-exits rule lifetimes, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.

@@ -41,7 +41,7 @@ impl TestDaemon {
     }
 
     fn wait_for_ipc(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             if let Ok(IpcResult::HelloOk { .. }) = snm_ipc::request_with_namespace(
                 &self.namespace,
@@ -939,6 +939,27 @@ fn netns_static_block_rule_reports_exact_rule_attribution() {
     assert!(event.reason.contains("exact-kernel-block"));
     assert!(event.decision_source.contains("exact kernel nftables"));
 
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut hit_count = 0_u64;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            && let Some(rule) = status
+                .rules
+                .iter()
+                .find(|rule| rule.id == "exact-kernel-block")
+            && rule.hit_count > 0
+        {
+            hit_count = rule.hit_count;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        hit_count > 0,
+        "kernel counter did not reach the exact block rule"
+    );
+
     let cleanup = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetFirewallEnabled { enabled: false },
@@ -1040,6 +1061,24 @@ fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
     assert_eq!(event.rule_id.as_deref(), Some("program-block"));
     assert!(event.reason.contains("per-application firewall rule"));
     assert!(event.process_path.as_deref() == Some(program.as_str()));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut hit_count = 0_u64;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            && let Some(rule) = status.rules.iter().find(|rule| rule.id == "program-block")
+            && rule.hit_count > 0
+        {
+            hit_count = rule.hit_count;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        hit_count > 0,
+        "userspace program attribution did not increment the rule hit count"
+    );
 
     program_rule.program_sha256 = Some("0".repeat(64));
     program_rule.remote_port = Some(81);

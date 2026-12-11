@@ -130,6 +130,16 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
 
 pub const FIREWALL_RULE_LOG_MARK_BASE: u32 = 0x534e_0000;
 pub const FIREWALL_RULE_LOG_MARK_LIMIT: usize = 0x1_0000;
+pub const FIREWALL_RULE_COUNTER_COMMENT_PREFIX: &str = "snm-rule-v1-";
+
+pub fn firewall_rule_counter_tag(rule_id: &str) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in rule_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
 
 fn validate_hostname_rule(host: &str) -> Result<(String, bool), String> {
     let trimmed = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -440,8 +450,13 @@ fn rule_line(
     } else {
         String::new()
     };
+    let counter_comment = format!(
+        " comment \"{}{}\"",
+        FIREWALL_RULE_COUNTER_COMMENT_PREFIX,
+        firewall_rule_counter_tag(&rule.id)
+    );
     Ok(Some(format!(
-        "    {}{}{}{}{}{} counter {verdict}\n",
+        "    {}{}{}{}{}{} counter {verdict}{counter_comment}\n",
         interface,
         user_clause,
         prompt_state,
@@ -888,6 +903,58 @@ pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
     Ok(out)
 }
 
+fn nft_json_u64(value: Option<&serde_json::Value>) -> Option<u64> {
+    value.and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str()?.parse::<u64>().ok())
+    })
+}
+
+fn parse_nftables_rule_counters(
+    input: &str,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    let value: serde_json::Value = serde_json::from_str(input)
+        .map_err(|e| format!("could not parse nftables JSON counter output: {e}"))?;
+    let Some(entries) = value.get("nftables").and_then(|entries| entries.as_array()) else {
+        return Err("nftables JSON counter output did not contain a nftables array".into());
+    };
+    let mut counters = std::collections::HashMap::new();
+    for entry in entries {
+        let Some(rule) = entry.get("rule") else {
+            continue;
+        };
+        let Some(comment) = rule.get("comment").and_then(|comment| comment.as_str()) else {
+            continue;
+        };
+        let Some(tag) = comment.strip_prefix(FIREWALL_RULE_COUNTER_COMMENT_PREFIX) else {
+            continue;
+        };
+        if tag.len() != 16 || !tag.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        let packets = rule
+            .get("expr")
+            .and_then(|expr| expr.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|expr| expr.get("counter"))
+            .filter_map(|counter| nft_json_u64(counter.get("packets")))
+            .sum::<u64>();
+        let entry = counters.entry(tag.to_string()).or_insert(0_u64);
+        *entry = entry.saturating_add(packets);
+    }
+    Ok(counters)
+}
+
+pub fn read_nftables_rule_counters(
+    table: &str,
+) -> Result<std::collections::HashMap<String, u64>, String> {
+    nft_identifier(table)?;
+    let output = run_nft(&["--json", "list", "table", "inet", table])?;
+    parse_nftables_rule_counters(&output)
+}
+
 fn run_nft(args: &[&str]) -> Result<String, String> {
     let output = Command::new("nft")
         .args(args)
@@ -1170,6 +1237,48 @@ mod tests {
         assert!(filter.contains("table inet filter"));
         assert!(filter.contains("policy accept"));
         assert!(!filter.contains("spacenetmon"));
+    }
+
+    #[test]
+    fn nft_json_counters_are_read_from_live_namespace_ruleset() {
+        let probe = std::process::Command::new("unshare")
+            .args(["-Urn", "true"])
+            .status();
+        if !probe.is_ok_and(|status| status.success()) {
+            eprintln!(
+                "skipping nftables counter namespace test: user/network namespaces unavailable"
+            );
+            return;
+        }
+        let rule = FirewallRule {
+            id: "counter-live".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            ..Default::default()
+        };
+        let rendered = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let rendered_path = dir.path().join("rendered.nft");
+        std::fs::write(&rendered_path, rendered).unwrap();
+        let script = format!(
+            "nft -f '{}' && nft --json list table inet {LINUX_NFT_TABLE}",
+            rendered_path.display()
+        );
+        let output = std::process::Command::new("unshare")
+            .args(["-Urn", "sh", "-c", &script])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "namespace nft counter command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let json = String::from_utf8_lossy(&output.stdout);
+        let counters = parse_nftables_rule_counters(&json).unwrap();
+        let tag = firewall_rule_counter_tag("counter-live");
+        assert!(counters.contains_key(&tag), "missing counter tag in {json}");
     }
 
     #[test]
@@ -1556,5 +1665,42 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn rendered_rule_lines_have_stable_counter_comments() {
+        let rule = FirewallRule {
+            id: "counter-test".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            ..Default::default()
+        };
+        let script = render_nftables_script(LINUX_NFT_TABLE, &[rule]).unwrap();
+        let tag = firewall_rule_counter_tag("counter-test");
+        assert!(
+            script.contains(&format!(
+                "counter accept comment \"{FIREWALL_RULE_COUNTER_COMMENT_PREFIX}{tag}\""
+            )),
+            "rendered rule should carry a stable counter comment: {script}"
+        );
+    }
+
+    #[test]
+    fn parses_json_rule_counter_packets_and_aggregates_expanded_rules() {
+        let tag = firewall_rule_counter_tag("counter-test");
+        let comment = format!("{FIREWALL_RULE_COUNTER_COMMENT_PREFIX}{tag}");
+        let json = format!(
+            r#"{{"nftables":[
+                {{"metainfo":{{"version":"1.0.9"}}}},
+                {{"rule":{{"family":"inet","table":"spacenetmon","chain":"output","handle":10,"expr":[{{"counter":{{"packets":2,"bytes":120}}}},{{"accept":null}}],"comment":"{comment}"}}}},
+                {{"rule":{{"family":"inet","table":"spacenetmon","chain":"input","handle":11,"expr":[{{"counter":{{"packets":7,"bytes":500}}}},{{"drop":null}}],"comment":"{comment}"}}}},
+                {{"rule":{{"family":"inet","table":"spacenetmon","chain":"output","handle":12,"expr":[{{"counter":{{"packets":99,"bytes":900}}}},{{"accept":null}}],"comment":"unrelated"}}}}
+            ]}}"#
+        );
+        let counters = parse_nftables_rule_counters(&json).unwrap();
+        assert_eq!(counters.get(&tag), Some(&9));
+        assert_eq!(counters.len(), 1);
     }
 }

@@ -39,6 +39,8 @@ export struct FirewallRuleRow {
     program: string,
     program_pinned: bool,
     user: string,
+    hits: string,
+    last_hit: string,
     enabled: bool,
     priority_high: bool,
 }
@@ -350,7 +352,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 7px;
                     Text { text: "Firewall rules"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Ask mode holds new outbound connections in NFQUEUE; hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
+                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Hits are Linux kernel packet matches for ordinary rules and userspace-attributed connection attempts for per-application rules; Windows/macOS hit counters remain backend-limited. Hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;
@@ -512,8 +514,10 @@ export component FirewallTab inherits Rectangle {
                                 Text { width: 58px; text: row.protocol; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                 Text { width: 104px; text: row.group; color: ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { width: 92px; text: row.interface.is-empty ? "any interface" : row.interface; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 146px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                Text { width: 86px; text: row.user.is-empty ? "any user" : row.user; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 132px; text: row.program.is-empty ? "any app" : row.program + (row.program_pinned ? " · pinned" : ""); color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 78px; text: row.user.is-empty ? "any user" : row.user; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: "hits " + row.hits; color: row.hits == "0" ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.info; font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 66px; text: row.last_hit; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                                 Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                         }

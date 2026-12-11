@@ -730,6 +730,8 @@ fn firewall_rule_row(rule: &snm_core::FirewallRule) -> FirewallRuleRow {
         .into(),
         program_pinned: rule.program_sha256.is_some(),
         user: rule.user.clone().unwrap_or_default().into(),
+        hits: compact_hit_count(rule.hit_count).into(),
+        last_hit: firewall_last_hit_text(rule.last_hit_unix_ms).into(),
         enabled: rule.enabled,
         priority_high: rule.priority == snm_core::RulePriority::High,
     }
@@ -1117,6 +1119,40 @@ fn blocked_rule_explanation(
         "No enabled allow rule matched; silent-deny outbound mode blocked the new connection".into()
     } else {
         event.decision_source.clone()
+    }
+}
+
+fn compact_hit_count(count: u64) -> String {
+    if count < 1_000 {
+        count.to_string()
+    } else if count < 10_000 {
+        format!("{:.1}k", count as f64 / 1_000.0)
+    } else if count < 1_000_000 {
+        format!("{}k", count / 1_000)
+    } else if count < 10_000_000 {
+        format!("{:.1}m", count as f64 / 1_000_000.0)
+    } else {
+        format!("{}m", count / 1_000_000)
+    }
+}
+
+fn firewall_last_hit_text(unix_ms: u64) -> String {
+    if unix_ms == 0 {
+        return "never".into();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(unix_ms);
+    let age_seconds = now.saturating_sub(unix_ms) / 1000;
+    if age_seconds < 90 {
+        "just now".into()
+    } else if age_seconds < 3_600 {
+        format!("{}m ago", age_seconds / 60)
+    } else if age_seconds < 86_400 {
+        format!("{}h ago", age_seconds / 3_600)
+    } else {
+        format!("{}d ago", age_seconds / 86_400)
     }
 }
 

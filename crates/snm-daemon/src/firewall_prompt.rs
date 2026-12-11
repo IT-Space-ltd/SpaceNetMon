@@ -304,6 +304,13 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct FirewallRuleHit {
+    pub rule_id: String,
+    pub count: u64,
+    pub time_unix_ms: u64,
+}
+
 struct PendingPrompt {
     prompt: FirewallPrompt,
     flow: FlowKey,
@@ -315,6 +322,7 @@ struct PromptShared {
     decisions: Mutex<Vec<CachedDecision>>,
     blocked_events: Mutex<Vec<FirewallBlockedConnection>>,
     blocked_logged: Mutex<HashMap<String, Instant>>,
+    rule_hits: Mutex<HashMap<String, FirewallRuleHit>>,
     program_rules: Mutex<HashMap<u32, FirewallRule>>,
     condvar: Condvar,
     overflow_count: AtomicUsize,
@@ -385,6 +393,21 @@ impl CachedDecision {
 }
 
 impl PromptShared {
+    fn record_rule_hit(&self, rule_id: &str) {
+        let now = crate::state::now_unix_ms();
+        if let Ok(mut hits) = self.rule_hits.lock() {
+            let entry = hits
+                .entry(rule_id.to_string())
+                .or_insert_with(|| FirewallRuleHit {
+                    rule_id: rule_id.to_string(),
+                    count: 0,
+                    time_unix_ms: now,
+                });
+            entry.count = entry.count.saturating_add(1);
+            entry.time_unix_ms = now;
+        }
+    }
+
     fn record_blocked(
         &self,
         prompt: Option<&FirewallPrompt>,
@@ -559,6 +582,7 @@ impl FirewallPromptEngine {
             decisions: Mutex::new(Vec::new()),
             blocked_events: Mutex::new(Vec::new()),
             blocked_logged: Mutex::new(HashMap::new()),
+            rule_hits: Mutex::new(HashMap::new()),
             program_rules: Mutex::new(HashMap::new()),
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
@@ -691,6 +715,14 @@ impl FirewallPromptEngine {
             .blocked_events
             .lock()
             .map(|mut events| std::mem::take(&mut *events))
+            .unwrap_or_default()
+    }
+
+    pub fn drain_rule_hits(&self) -> Vec<FirewallRuleHit> {
+        self.shared
+            .rule_hits
+            .lock()
+            .map(|mut hits| std::mem::take(&mut *hits).into_values().collect())
             .unwrap_or_default()
     }
 
@@ -874,45 +906,48 @@ fn handle_program_packet(
                 )),
             );
         }
-        ProgramRuleRelation::Matches => match rule.action {
-            RuleAction::Allow => verdict_message(&queue, message, Verdict::Accept),
-            RuleAction::Prompt => handle_packet(
-                message,
-                queue,
-                shared,
-                Some(format!(
-                    "Outbound connection is held by per-application Ask rule {}",
-                    rule.id
-                )),
-            ),
-            RuleAction::Block | RuleAction::Reject => {
-                let prompt = program_facts_prompt(
-                    &flow,
-                    &identity,
-                    &rule,
-                    format!(
-                        "program-block-{}",
-                        shared.next_blocked_id.load(Ordering::SeqCst)
-                    ),
-                );
-                let action = if matches!(rule.action, RuleAction::Reject) {
-                    "rejected"
-                } else {
-                    "blocked"
-                };
-                shared.record_blocked(
-                    Some(&prompt),
-                    Some(rule.id.clone()),
-                    &flow,
-                    &format!(
-                        "Outbound connection {action} by per-application firewall rule {}",
+        ProgramRuleRelation::Matches => {
+            shared.record_rule_hit(&rule.id);
+            match rule.action {
+                RuleAction::Allow => verdict_message(&queue, message, Verdict::Accept),
+                RuleAction::Prompt => handle_packet(
+                    message,
+                    queue,
+                    shared,
+                    Some(format!(
+                        "Outbound connection is held by per-application Ask rule {}",
                         rule.id
-                    ),
-                    "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",
-                );
-                verdict_message(&queue, message, Verdict::Drop);
+                    )),
+                ),
+                RuleAction::Block | RuleAction::Reject => {
+                    let prompt = program_facts_prompt(
+                        &flow,
+                        &identity,
+                        &rule,
+                        format!(
+                            "program-block-{}",
+                            shared.next_blocked_id.load(Ordering::SeqCst)
+                        ),
+                    );
+                    let action = if matches!(rule.action, RuleAction::Reject) {
+                        "rejected"
+                    } else {
+                        "blocked"
+                    };
+                    shared.record_blocked(
+                        Some(&prompt),
+                        Some(rule.id.clone()),
+                        &flow,
+                        &format!(
+                            "Outbound connection {action} by per-application firewall rule {}",
+                            rule.id
+                        ),
+                        "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",
+                    );
+                    verdict_message(&queue, message, Verdict::Drop);
+                }
             }
-        },
+        }
     }
 }
 

@@ -341,6 +341,25 @@ impl Default for FirewallConfigState {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct PersistedFirewallConfig {
+    #[serde(flatten)]
+    config: FirewallConfigState,
+    #[serde(default)]
+    kernel_counter_samples: std::collections::HashMap<String, u64>,
+}
+
+fn parse_persisted_firewall_config(
+    text: &str,
+) -> Option<(FirewallConfigState, std::collections::HashMap<String, u64>)> {
+    if let Ok(persisted) = serde_json::from_str::<PersistedFirewallConfig>(text) {
+        return Some((persisted.config, persisted.kernel_counter_samples));
+    }
+    serde_json::from_str::<FirewallConfigState>(text)
+        .ok()
+        .map(|config| (config, std::collections::HashMap::new()))
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PendingApply {
     previous: FirewallConfigState,
     rollback_unix_ms: u64,
@@ -633,6 +652,14 @@ pub struct FirewallManager {
     block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
     #[cfg(target_os = "linux")]
     inbound_block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
+    #[cfg(target_os = "linux")]
+    kernel_counter_samples: std::collections::HashMap<String, u64>,
+    #[cfg(target_os = "linux")]
+    kernel_counter_scanned_at: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    kernel_counter_persisted_at: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    kernel_counter_error: Option<String>,
 }
 
 fn forwarding_detected() -> bool {
@@ -666,19 +693,77 @@ fn forwarding_detected() -> bool {
     }
 }
 
-fn record_firewall_rule_hit(
+#[cfg(target_os = "linux")]
+fn firewall_rule_program_scoped(rule: &FirewallRule) -> bool {
+    rule.program.is_some()
+        || rule.program_sha256.is_some()
+        || rule.program_script.is_some()
+        || rule.program_script_sha256.is_some()
+}
+
+#[cfg(target_os = "linux")]
+fn record_firewall_rule_hit_parts(
     config: &mut FirewallConfigState,
-    event: &FirewallBlockedConnection,
+    rule_id: &str,
+    count: u64,
+    time_unix_ms: u64,
 ) -> bool {
-    let Some(rule_id) = event.rule_id.as_deref() else {
-        return false;
-    };
     let Some(rule) = config.rules.iter_mut().find(|rule| rule.id == rule_id) else {
         return false;
     };
-    rule.hit_count = rule.hit_count.saturating_add(u64::from(event.count.max(1)));
-    rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(event.time_unix_ms);
+    rule.hit_count = rule.hit_count.saturating_add(count.max(1));
+    rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(time_unix_ms);
     true
+}
+
+#[cfg(target_os = "linux")]
+fn merge_kernel_counter_samples(
+    config: &mut FirewallConfigState,
+    samples: &mut std::collections::HashMap<String, u64>,
+    counters: &std::collections::HashMap<String, u64>,
+    now_unix_ms: u64,
+) -> bool {
+    let mut changed = false;
+    let mut live_ids = std::collections::HashSet::new();
+    for rule in &mut config.rules {
+        if firewall_rule_program_scoped(rule) {
+            continue;
+        }
+        live_ids.insert(rule.id.clone());
+        let tag = snm_fw::linux::firewall_rule_counter_tag(&rule.id);
+        let raw = counters.get(&tag).copied().unwrap_or(0);
+        let previous = samples.get(&rule.id).copied().unwrap_or(0);
+        let delta = raw.checked_sub(previous).unwrap_or(raw);
+        samples.insert(rule.id.clone(), raw);
+        if delta > 0 {
+            rule.hit_count = rule.hit_count.saturating_add(delta);
+            rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(now_unix_ms);
+            changed = true;
+        }
+    }
+    samples.retain(|rule_id, _| live_ids.contains(rule_id));
+    changed
+}
+
+fn preserve_monotonic_hit_metadata(existing: &[FirewallRule], rules: &mut [FirewallRule]) {
+    let previous = existing
+        .iter()
+        .map(|rule| (rule.id.as_str(), (rule.hit_count, rule.last_hit_unix_ms)))
+        .collect::<std::collections::HashMap<_, _>>();
+    for rule in rules {
+        if let Some((hit_count, last_hit_unix_ms)) = previous.get(rule.id.as_str()) {
+            rule.hit_count = rule.hit_count.max(*hit_count);
+            rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(*last_hit_unix_ms);
+        }
+    }
+}
+
+fn rollback_config_preserving_hit_metadata(
+    current: &FirewallConfigState,
+    mut rollback: FirewallConfigState,
+) -> FirewallConfigState {
+    preserve_monotonic_hit_metadata(&current.rules, &mut rollback.rules);
+    rollback
 }
 
 impl FirewallManager {
@@ -695,11 +780,13 @@ impl FirewallManager {
         #[cfg(target_os = "linux")] engine_support: bool,
         #[cfg(not(target_os = "linux"))] _engine_support: bool,
     ) -> Self {
-        let mut config: FirewallConfigState = state::read_setting(CONFIG_KEY)
+        let (mut config, persisted_kernel_counter_samples) = state::read_setting(CONFIG_KEY)
             .ok()
             .flatten()
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|text| parse_persisted_firewall_config(&text))
             .unwrap_or_default();
+        #[cfg(not(target_os = "linux"))]
+        let _ = persisted_kernel_counter_samples;
         config.groups = normalized_rule_groups(config.groups);
         let builtin_rules_changed = migrate_builtin_catalog_rules(&mut config);
         let boot_id = current_boot_id();
@@ -733,6 +820,14 @@ impl FirewallManager {
             block_log_engine: None,
             #[cfg(target_os = "linux")]
             inbound_block_log_engine: None,
+            #[cfg(target_os = "linux")]
+            kernel_counter_samples: persisted_kernel_counter_samples,
+            #[cfg(target_os = "linux")]
+            kernel_counter_scanned_at: None,
+            #[cfg(target_os = "linux")]
+            kernel_counter_persisted_at: None,
+            #[cfg(target_os = "linux")]
+            kernel_counter_error: None,
         };
         if builtin_rules_changed && let Err(e) = manager.persist() {
             eprintln!("spacenetmond: could not persist built-in firewall rules: {e}");
@@ -851,6 +946,25 @@ impl FirewallManager {
                 if rule.program_script.is_none() {
                     return Err(format!(
                         "firewall rule {:?} has a script hash without a script path",
+                        rule.id
+                    ));
+                }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut counter_tags = std::collections::HashMap::new();
+            for rule in config
+                .rules
+                .iter()
+                .filter(|rule| rule.enabled && !firewall_rule_program_scoped(rule))
+            {
+                let tag = snm_fw::linux::firewall_rule_counter_tag(&rule.id);
+                if let Some(previous) = counter_tags.insert(tag, rule.id.clone())
+                    && previous != rule.id
+                {
+                    return Err(format!(
+                        "firewall rule ids {previous:?} and {:?} collide in the kernel hit-counter namespace; rename one rule",
                         rule.id
                     ));
                 }
@@ -1017,15 +1131,88 @@ impl FirewallManager {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn persist_hit_metadata_if_due(&mut self, changed: bool) {
+        if !changed {
+            return;
+        }
+        let due = self
+            .kernel_counter_persisted_at
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
+        if !due {
+            return;
+        }
+        match self.persist() {
+            Ok(()) => self.kernel_counter_persisted_at = Some(Instant::now()),
+            Err(e) => eprintln!("spacenetmond: could not persist firewall rule hit metadata: {e}"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn harvest_kernel_counters(&mut self, force: bool) {
+        if !force {
+            if !self.active || !self.config.enabled {
+                return;
+            }
+            if self
+                .kernel_counter_scanned_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+            {
+                return;
+            }
+        }
+        if !self
+            .config
+            .rules
+            .iter()
+            .any(|rule| rule.enabled && !firewall_rule_program_scoped(rule))
+        {
+            self.kernel_counter_error = None;
+            return;
+        }
+        self.kernel_counter_scanned_at = Some(Instant::now());
+        match snm_fw::linux::read_nftables_rule_counters(snm_fw::LINUX_NFT_TABLE) {
+            Ok(counters) => {
+                self.kernel_counter_error = None;
+                let changed = merge_kernel_counter_samples(
+                    &mut self.config,
+                    &mut self.kernel_counter_samples,
+                    &counters,
+                    state::now_unix_ms(),
+                );
+                self.persist_hit_metadata_if_due(changed);
+            }
+            Err(e) => {
+                if self.active {
+                    self.kernel_counter_error = Some(e);
+                }
+            }
+        }
+    }
+
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
-        match self.executor.apply(&self.config, &self.dns_answers) {
+        #[cfg(target_os = "linux")]
+        self.harvest_kernel_counters(true);
+        let apply_result = self.executor.apply(&self.config, &self.dns_answers);
+        match apply_result {
             Ok(()) => {
                 if let Err(e) = self.sync_prompt_engine() {
                     let _ = self.executor.clear();
                     self.active = false;
                     self.last_error = e.clone();
                     return Err(e);
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    self.kernel_counter_samples.clear();
+                    self.kernel_counter_scanned_at = None;
+                    match self.persist() {
+                        Ok(()) => self.kernel_counter_persisted_at = Some(Instant::now()),
+                        Err(e) => eprintln!(
+                            "spacenetmond: could not persist firewall hit-counter baseline: {e}"
+                        ),
+                    }
                 }
                 self.active = true;
                 self.last_error.clear();
@@ -1040,7 +1227,15 @@ impl FirewallManager {
     }
 
     fn persist(&self) -> Result<(), String> {
-        let serialized = serde_json::to_string(&self.config).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        let kernel_counter_samples = self.kernel_counter_samples.clone();
+        #[cfg(not(target_os = "linux"))]
+        let kernel_counter_samples = std::collections::HashMap::new();
+        let persisted = PersistedFirewallConfig {
+            config: self.config.clone(),
+            kernel_counter_samples,
+        };
+        let serialized = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
         state::write_setting(CONFIG_KEY, &serialized)
             .map_err(|e| format!("could not persist firewall configuration: {e}"))?;
         match &self.pending {
@@ -1103,7 +1298,9 @@ impl FirewallManager {
             return Err(e);
         }
         if was_enabled && let Err(e) = self.apply_current() {
-            self.config = previous.clone();
+            let mut restored = previous.clone();
+            preserve_monotonic_hit_metadata(&self.config.rules, &mut restored.rules);
+            self.config = restored;
             self.pending = previous_pending;
             if let Err(pe) = self.persist() {
                 return Err(format!(
@@ -1126,7 +1323,8 @@ impl FirewallManager {
         Ok(())
     }
 
-    pub fn set_rules(&mut self, rules: Vec<FirewallRule>, actor: Actor) -> Result<(), String> {
+    pub fn set_rules(&mut self, mut rules: Vec<FirewallRule>, actor: Actor) -> Result<(), String> {
+        preserve_monotonic_hit_metadata(&self.config.rules, &mut rules);
         let mut next = self.config.clone();
         next.rules = rules;
         self.replace_config(next, actor, "replace_firewall_rules")
@@ -1308,7 +1506,9 @@ impl FirewallManager {
                 return Err(e);
             }
             if let Err(e) = self.apply_current() {
-                self.config = previous.clone();
+                let mut restored = previous.clone();
+                preserve_monotonic_hit_metadata(&self.config.rules, &mut restored.rules);
+                self.config = restored;
                 self.pending = previous_pending;
                 if let Err(pe) = self.persist() {
                     return Err(format!(
@@ -1318,9 +1518,18 @@ impl FirewallManager {
                 return Err(e);
             }
         } else {
+            #[cfg(target_os = "linux")]
+            self.harvest_kernel_counters(true);
             if let Err(e) = self.executor.clear() {
-                self.config = previous;
+                let mut restored = previous;
+                preserve_monotonic_hit_metadata(&self.config.rules, &mut restored.rules);
+                self.config = restored;
                 return Err(e);
+            }
+            #[cfg(target_os = "linux")]
+            {
+                self.kernel_counter_samples.clear();
+                self.kernel_counter_scanned_at = None;
             }
             #[cfg(target_os = "linux")]
             if let Some(mut engine) = self.prompt_engine.take() {
@@ -1361,11 +1570,13 @@ impl FirewallManager {
             return Err("no firewall safe-apply change is pending".into());
         };
         self.rollback_count = self.rollback_count.saturating_add(1);
-        self.config = pending.previous;
+        self.config = rollback_config_preserving_hit_metadata(&self.config, pending.previous);
         if self.config.enabled {
             self.apply_current()
                 .map_err(|e| format!("firewall rollback apply failed: {e}"))?;
         } else {
+            #[cfg(target_os = "linux")]
+            self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
             if let Some(mut engine) = self.prompt_engine.take() {
                 engine.shutdown();
@@ -1374,6 +1585,11 @@ impl FirewallManager {
             self.executor
                 .clear()
                 .map_err(|e| format!("firewall rollback cleanup failed: {e}"))?;
+            #[cfg(target_os = "linux")]
+            {
+                self.kernel_counter_samples.clear();
+                self.kernel_counter_scanned_at = None;
+            }
         }
         self.persist()
             .map_err(|e| format!("firewall rollback persistence failed: {e}"))?;
@@ -1411,15 +1627,31 @@ impl FirewallManager {
         };
         #[cfg(not(target_os = "linux"))]
         let events = Vec::new();
-        if events.is_empty() {
+        #[cfg(target_os = "linux")]
+        let rule_hits = self
+            .prompt_engine
+            .as_ref()
+            .map(crate::firewall_prompt::FirewallPromptEngine::drain_rule_hits)
+            .unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let has_work = !events.is_empty() || !rule_hits.is_empty();
+        #[cfg(not(target_os = "linux"))]
+        let has_work = !events.is_empty();
+        if !has_work {
             return;
         }
-        let mut rule_hits_changed = false;
-        for event in &events {
-            rule_hits_changed |= record_firewall_rule_hit(&mut self.config, event);
-        }
-        if rule_hits_changed && let Err(e) = self.persist() {
-            eprintln!("spacenetmond: could not persist firewall rule hit metadata: {e}");
+        #[cfg(target_os = "linux")]
+        {
+            let mut rule_hits_changed = false;
+            for hit in rule_hits {
+                rule_hits_changed |= record_firewall_rule_hit_parts(
+                    &mut self.config,
+                    &hit.rule_id,
+                    hit.count,
+                    hit.time_unix_ms,
+                );
+            }
+            self.persist_hit_metadata_if_due(rule_hits_changed);
         }
         let serialized = {
             let Ok(mut history) = self.blocked_history.lock() else {
@@ -1458,6 +1690,8 @@ impl FirewallManager {
 
     pub fn tick(&mut self) {
         self.refresh_other_ruleset();
+        #[cfg(target_os = "linux")]
+        self.harvest_kernel_counters(false);
         self.collect_blocked_events();
         let now = state::now_unix_ms();
         let expired_rules = self
@@ -1496,12 +1730,14 @@ impl FirewallManager {
             return;
         };
         self.rollback_count = self.rollback_count.saturating_add(1);
-        self.config = pending.previous;
+        self.config = rollback_config_preserving_hit_metadata(&self.config, pending.previous);
         if self.config.enabled {
             if let Err(e) = self.apply_current() {
                 self.last_error = format!("firewall rollback applied with error: {e}");
             }
         } else {
+            #[cfg(target_os = "linux")]
+            self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
             if let Some(mut engine) = self.prompt_engine.take() {
                 engine.shutdown();
@@ -1509,6 +1745,12 @@ impl FirewallManager {
             self.active = false;
             if let Err(e) = self.executor.clear() {
                 self.last_error = format!("firewall rollback cleanup failed: {e}");
+            } else {
+                #[cfg(target_os = "linux")]
+                {
+                    self.kernel_counter_samples.clear();
+                    self.kernel_counter_scanned_at = None;
+                }
             }
         }
         if let Err(e) = self.persist() {
@@ -1746,6 +1988,31 @@ impl FirewallManager {
                         "{prompt_overflow_count} connection(s) were blocked because the firewall prompt queue was full"
                     ));
                 }
+                #[cfg(target_os = "linux")]
+                if let Some(error) = &self.kernel_counter_error {
+                    warnings.push(format!(
+                        "Linux kernel hit counters are temporarily unavailable: {error}"
+                    ));
+                }
+                #[cfg(target_os = "linux")]
+                if self
+                    .config
+                    .rules
+                    .iter()
+                    .any(|rule| rule.enabled && firewall_rule_program_scoped(rule))
+                {
+                    warnings.push(
+                        "per-application rule hit counters count only userspace-attributed outbound TCP/UDP connection attempts"
+                            .into(),
+                    );
+                }
+                #[cfg(not(target_os = "linux"))]
+                if self.config.rules.iter().any(|rule| rule.enabled) {
+                    warnings.push(
+                        "per-rule hit counters are not implemented by this firewall backend yet"
+                            .into(),
+                    );
+                }
                 #[cfg(target_os = "windows")]
                 if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
                     warnings.push(
@@ -1951,7 +2218,38 @@ mod tests {
     }
 
     #[test]
-    fn exact_blocked_rule_marks_update_hit_metadata() {
+    fn persisted_firewall_config_supports_counter_baseline_and_legacy_format() {
+        let mut config = FirewallConfigState::default();
+        config.rules.push(FirewallRule {
+            id: "counted".into(),
+            hit_count: 7,
+            ..Default::default()
+        });
+        let mut samples = std::collections::HashMap::new();
+        samples.insert("counted".to_string(), 42_u64);
+        let persisted = PersistedFirewallConfig {
+            config: config.clone(),
+            kernel_counter_samples: samples.clone(),
+        };
+        let encoded = serde_json::to_string(&persisted).unwrap();
+        assert!(
+            encoded.contains("\"enabled\""),
+            "counter metadata must remain a flattened optional sibling so older builds can still read the policy: {encoded}"
+        );
+        let legacy_compatible: FirewallConfigState = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(legacy_compatible.rules[0].id, "counted");
+        let (decoded, decoded_samples) = parse_persisted_firewall_config(&encoded).unwrap();
+        assert_eq!(decoded.rules[0].hit_count, 7);
+        assert_eq!(decoded_samples.get("counted"), Some(&42));
+
+        let legacy = serde_json::to_string(&config).unwrap();
+        let (decoded, decoded_samples) = parse_persisted_firewall_config(&legacy).unwrap();
+        assert_eq!(decoded.rules[0].id, "counted");
+        assert!(decoded_samples.is_empty());
+    }
+
+    #[test]
+    fn exact_rule_hits_update_hit_metadata() {
         let mut config = FirewallConfigState::default();
         config.rules.push(FirewallRule {
             id: "block-test".into(),
@@ -1959,25 +2257,102 @@ mod tests {
             last_hit_unix_ms: 10,
             ..Default::default()
         });
-        let event = FirewallBlockedConnection {
-            id: "event".into(),
-            time_unix_ms: 99,
-            process_name: "process".into(),
-            pid: None,
-            process_path: None,
-            source: "192.0.2.1".into(),
-            destination: "198.51.100.2".into(),
-            destination_port: Some(443),
-            protocol: "tcp".into(),
-            direction: "outbound".into(),
-            rule_id: Some("block-test".into()),
-            reason: "block rule".into(),
-            decision_source: "kernel".into(),
-            count: 3,
-        };
-        assert!(record_firewall_rule_hit(&mut config, &event));
+        assert!(record_firewall_rule_hit_parts(
+            &mut config,
+            "block-test",
+            3,
+            99
+        ));
         assert_eq!(config.rules[0].hit_count, 5);
         assert_eq!(config.rules[0].last_hit_unix_ms, 99);
+    }
+
+    #[test]
+    fn kernel_counter_samples_merge_once_and_handle_counter_reset() {
+        let mut config = FirewallConfigState::default();
+        config.rules.push(FirewallRule {
+            id: "counted".into(),
+            enabled: true,
+            hit_count: 10,
+            last_hit_unix_ms: 5,
+            ..Default::default()
+        });
+        config.rules.push(FirewallRule {
+            id: "program".into(),
+            enabled: true,
+            program: Some("/usr/bin/example".into()),
+            ..Default::default()
+        });
+        let tag = snm_fw::linux::firewall_rule_counter_tag("counted");
+        let program_tag = snm_fw::linux::firewall_rule_counter_tag("program");
+        let mut samples = std::collections::HashMap::new();
+        let mut counters = std::collections::HashMap::new();
+        counters.insert(tag.clone(), 3_u64);
+        counters.insert(program_tag, 99_u64);
+        assert!(merge_kernel_counter_samples(
+            &mut config,
+            &mut samples,
+            &counters,
+            1_000
+        ));
+        assert_eq!(config.rules[0].hit_count, 13);
+        assert_eq!(config.rules[0].last_hit_unix_ms, 1_000);
+        assert_eq!(config.rules[1].hit_count, 0);
+        assert!(!merge_kernel_counter_samples(
+            &mut config,
+            &mut samples,
+            &counters,
+            1_100
+        ));
+        counters.insert(tag.clone(), 2);
+        assert!(merge_kernel_counter_samples(
+            &mut config,
+            &mut samples,
+            &counters,
+            1_200
+        ));
+        assert_eq!(config.rules[0].hit_count, 15);
+        config.rules[0].enabled = false;
+        counters.insert(tag.clone(), 5);
+        assert!(merge_kernel_counter_samples(
+            &mut config,
+            &mut samples,
+            &counters,
+            1_300
+        ));
+        assert_eq!(
+            config.rules[0].hit_count, 18,
+            "hits already present before a disable/reapply must remain cumulative"
+        );
+
+        samples.insert("counted".into(), 100);
+        counters.insert(tag.clone(), 120);
+        assert!(merge_kernel_counter_samples(
+            &mut config,
+            &mut samples,
+            &counters,
+            1_400
+        ));
+        assert_eq!(config.rules[0].hit_count, 38);
+    }
+
+    #[test]
+    fn replacement_rules_cannot_rewind_hit_metadata() {
+        let existing = vec![FirewallRule {
+            id: "counted".into(),
+            hit_count: 10,
+            last_hit_unix_ms: 1_000,
+            ..Default::default()
+        }];
+        let mut replacement = vec![FirewallRule {
+            id: "counted".into(),
+            hit_count: 4,
+            last_hit_unix_ms: 900,
+            ..Default::default()
+        }];
+        preserve_monotonic_hit_metadata(&existing, &mut replacement);
+        assert_eq!(replacement[0].hit_count, 10);
+        assert_eq!(replacement[0].last_hit_unix_ms, 1_000);
     }
 
     #[test]
