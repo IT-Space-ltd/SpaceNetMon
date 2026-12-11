@@ -1120,7 +1120,7 @@ impl HttpStreamInspector {
     fn forbidden_response(&self) -> Option<Vec<u8>> {
         match self {
             Self::Http1(_) => Some(
-                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 40\r\nConnection: close\r\n\r\nSpaceNetMon blocked this HTTP request.\n"
+                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 39\r\nConnection: close\r\n\r\nSpaceNetMon blocked this HTTP request.\n"
                     .to_vec(),
             ),
             Self::Http2(inspector) => inspector.forbidden_response(),
@@ -1907,6 +1907,31 @@ mod tests {
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
         assert!(entries[0].detail.contains("adblock rule"));
+    }
+
+    #[test]
+    fn http1_forbidden_response_content_length_matches_body() {
+        let inspector = HttpStreamInspector::new(
+            "example.com".into(),
+            FilterRuntime::default(),
+            false,
+            Arc::new(TlsProxyStats::default()),
+            None,
+        );
+        let response = inspector.forbidden_response().unwrap();
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let head = String::from_utf8_lossy(&response[..split]);
+        let body = &response[split + 4..];
+        let declared = head
+            .split("\r\n")
+            .find_map(|line| line.strip_prefix("Content-Length: "))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert_eq!(declared, body.len());
     }
 
     fn h2_frame(kind: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
