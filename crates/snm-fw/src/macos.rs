@@ -570,6 +570,13 @@ fn release_pf_reference(token: u64) -> Result<(), String> {
     run_pfctl(&["-X", token.as_str()]).map(|_| ())
 }
 
+fn main_rules_include_anchor(rules: &str, anchor: &str) -> bool {
+    let needle = format!("anchor \"{anchor}\"");
+    rules
+        .lines()
+        .any(|line| line.trim_start().starts_with(&needle))
+}
+
 fn pf_is_enabled() -> bool {
     run_pfctl(&["-s", "info"])
         .map(|info| {
@@ -596,9 +603,16 @@ impl MacosPfFirewall {
     pub fn apply_anchor(&mut self, anchor_rules: &str) -> Result<(), String> {
         let was_enabled = pf_is_enabled();
         let marker = read_pf_enable_marker()?;
-        write_owned_anchor_file(&self.anchor, anchor_rules)?;
+        let anchor_path = write_owned_anchor_file(&self.anchor, anchor_rules)?;
         install_main_anchor_reference(&self.anchor)?;
-        run_pfctl(&["-f", PF_CONF_PATH])?;
+        let anchor_already_active = run_pfctl(&["-s", "rules"])
+            .map(|rules| main_rules_include_anchor(&rules, &self.anchor))
+            .unwrap_or(false);
+        if anchor_already_active {
+            run_pfctl(&["-a", &self.anchor, "-f", &anchor_path])?;
+        } else {
+            run_pfctl(&["-f", PF_CONF_PATH])?;
+        }
         if should_acquire_pf_reference(marker, was_enabled) {
             if let Some(parent) = std::path::Path::new(PF_ENABLED_MARKER).parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -665,6 +679,19 @@ impl MacosPfFirewall {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_main_rule_detection_matches_only_the_owned_anchor() {
+        assert!(main_rules_include_anchor(
+            "pass all\nanchor \"spacenetmon\" all\n",
+            "spacenetmon"
+        ));
+        assert!(!main_rules_include_anchor(
+            "anchor \"spacenetmon-extra\" all\n",
+            "spacenetmon"
+        ));
+        assert!(!main_rules_include_anchor("pass all\n", "spacenetmon"));
+    }
 
     #[test]
     fn pf_enable_reference_tokens_and_markers_are_parsed() {
