@@ -888,6 +888,339 @@ fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
 }
 
 #[test]
+fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "set", "lo", "up"],
+        vec!["link", "add", "dummytlsv60", "type", "dummy"],
+        vec![
+            "addr",
+            "add",
+            "2001:db8::1/64",
+            "dev",
+            "dummytlsv60",
+            "nodad",
+        ],
+        vec!["link", "set", "dummytlsv60", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let echo =
+        std::net::TcpListener::bind(("2001:db8::1".parse::<std::net::Ipv6Addr>().unwrap(), 443))
+            .expect("bind namespace IPv6 echo server");
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = echo
+            .accept()
+            .expect("accept redirected IPv6 echo connection");
+        let mut buf = [0u8; 4];
+        stream.read_exact(&mut buf).expect("read IPv6 echo payload");
+        stream.write_all(&buf).expect("write IPv6 echo payload");
+    });
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set transparent IPv6 TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(status.transparent_active, "{}", status.last_error);
+
+    let mut client =
+        std::net::TcpStream::connect(("2001:db8::1".parse::<std::net::Ipv6Addr>().unwrap(), 443))
+            .expect("connect through transparent IPv6 redirect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    client
+        .set_write_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    use std::io::{Read, Write};
+    client
+        .write_all(b"ping")
+        .expect("write IPv6 non-TLS payload");
+    let mut echoed = [0u8; 4];
+    client
+        .read_exact(&mut echoed)
+        .expect("IPv6 non-TLS payload must pass through transparent redirection");
+    assert_eq!(&echoed, b"ping");
+    drop(client);
+
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read transparent IPv6 TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert_eq!(
+        status.passed_through_total, 1,
+        "redirected IPv6 non-TLS flow did not pass through the proxy: {status:?}"
+    );
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable transparent IPv6 TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
+fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "set", "lo", "up"],
+        vec!["link", "add", "dummytlsv6app0", "type", "dummy"],
+        vec![
+            "addr",
+            "add",
+            "2001:db8::2/64",
+            "dev",
+            "dummytlsv6app0",
+            "nodad",
+        ],
+        vec!["link", "set", "dummytlsv6app0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let echo =
+        std::net::TcpListener::bind(("2001:db8::2".parse::<std::net::Ipv6Addr>().unwrap(), 443))
+            .expect("bind namespace IPv6 echo server");
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if echo.accept().is_ok() {
+            let _ = accepted_tx.send(());
+        }
+    });
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let executable = std::env::current_exe()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "app".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Application,
+        action: snm_core::TlsInspectionAction::Block,
+        value: executable,
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set transparent IPv6 application-scope TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(status.transparent_active, "{}", status.last_error);
+
+    let mut client =
+        std::net::TcpStream::connect(("2001:db8::2".parse::<std::net::Ipv6Addr>().unwrap(), 443))
+            .expect("connect through transparent IPv6 redirect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    client
+        .set_write_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    use std::io::{Read, Write};
+    client
+        .write_all(&[0x16, 0x03, 0x01, 0, 0])
+        .expect("write TLS-shaped IPv6 record");
+    let mut byte = [0u8; 1];
+    match client.read(&mut byte) {
+        Ok(0) => {}
+        Ok(n) => panic!("blocked transparent IPv6 flow unexpectedly produced {n} byte(s)"),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::ConnectionReset
+                || e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+        Err(e) => panic!("blocked transparent IPv6 flow failed unexpectedly: {e}"),
+    }
+    assert!(
+        accepted_rx
+            .recv_timeout(Duration::from_millis(400))
+            .is_err(),
+        "blocked IPv6 application flow reached the original destination"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read transparent IPv6 TLS status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status.blocked_total >= 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "application-scoped transparent IPv6 flow was not blocked: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(client);
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable transparent IPv6 TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
+fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    let output = Command::new("ip")
+        .args(["link", "set", "lo", "up"])
+        .output()
+        .expect("enable namespace loopback");
+    assert!(
+        output.status.success(),
+        "ip link set lo up failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _occupied_ipv6_port = std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 18080))
+        .expect("occupy IPv6 proxy test port");
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 18080;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set transparent TLS config with occupied IPv6 port");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(!status.transparent_active, "{status:?}");
+    assert!(
+        status.last_error.contains("IPv6 loopback proxy listener")
+            && status
+                .last_error
+                .contains("no partial IPv4-only redirection"),
+        "{}",
+        status.last_error
+    );
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("check TLS nft table absence");
+    assert!(
+        !output.status.success(),
+        "partial TLS nft table was installed without an IPv6 listener"
+    );
+
+    config.quic_mode = snm_core::TlsQuicMode::Block;
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set QUIC block with occupied IPv6 transparent port");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(!status.transparent_active, "{status:?}");
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("list QUIC-only TLS nft table");
+    assert!(
+        output.status.success(),
+        "QUIC-only table was not installed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let table = String::from_utf8_lossy(&output.stdout);
+    assert!(table.contains("udp dport 443"), "{table}");
+    assert!(!table.contains("redirect to"), "{table}");
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable transparent TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
 fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");

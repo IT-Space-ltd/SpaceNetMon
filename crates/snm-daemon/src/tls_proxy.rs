@@ -53,18 +53,23 @@ impl TlsProxyStats {
 
 pub struct TlsProxyControl {
     pub endpoint: String,
+    pub ipv6_endpoint: Option<String>,
+    pub ipv6_bind_error: Option<String>,
     shutdown: Arc<AtomicBool>,
-    thread: Mutex<Option<thread::JoinHandle<()>>>,
+    threads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 impl TlsProxyControl {
     pub fn stop(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(&self.endpoint);
-        if let Ok(mut thread) = self.thread.lock()
-            && let Some(thread) = thread.take()
-        {
-            let _ = thread.join();
+        if let Some(endpoint) = &self.ipv6_endpoint {
+            let _ = TcpStream::connect(endpoint.as_str());
+        }
+        if let Ok(mut threads) = self.threads.lock() {
+            for thread in threads.drain(..) {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -80,26 +85,51 @@ pub fn start_listener(
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("cannot configure TLS inspection proxy: {e}"))?;
-    let endpoint = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .to_string();
+    let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let endpoint = local_addr.to_string();
+    let mut ipv6_bind_error = None;
+    let ipv6_listener = match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, local_addr.port()))
+    {
+        Ok(listener) => {
+            listener
+                .set_nonblocking(true)
+                .map_err(|e| format!("cannot configure TLS inspection IPv6 proxy: {e}"))?;
+            Some(listener)
+        }
+        Err(e) => {
+            ipv6_bind_error = Some(e.to_string());
+            None
+        }
+    };
+    let ipv6_endpoint = ipv6_listener
+        .as_ref()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|addr| addr.to_string());
     let shutdown = Arc::new(AtomicBool::new(false));
-    let thread_shutdown = Arc::clone(&shutdown);
-    let thread = thread::spawn(move || {
-        proxy_loop(
-            listener,
-            config,
-            stats,
-            leaf_issuer,
-            filter_runtime,
-            thread_shutdown,
-        )
-    });
+    let mut threads = Vec::new();
+    for listener in std::iter::once(listener).chain(ipv6_listener) {
+        let config = config.clone();
+        let stats = Arc::clone(&stats);
+        let leaf_issuer = leaf_issuer.clone();
+        let filter_runtime = filter_runtime.clone();
+        let thread_shutdown = Arc::clone(&shutdown);
+        threads.push(thread::spawn(move || {
+            proxy_loop(
+                listener,
+                config,
+                stats,
+                leaf_issuer,
+                filter_runtime,
+                thread_shutdown,
+            )
+        }));
+    }
     Ok(TlsProxyControl {
         endpoint,
+        ipv6_endpoint,
+        ipv6_bind_error,
         shutdown,
-        thread: Mutex::new(Some(thread)),
+        threads: Mutex::new(threads),
     })
 }
 
@@ -340,6 +370,36 @@ fn clear_socket_timeouts(stream: &TcpStream) {
 fn original_destination(stream: &TcpStream) -> Result<SocketAddr, String> {
     use std::os::unix::io::AsRawFd;
     const SO_ORIGINAL_DST: libc::c_int = 80;
+
+    if stream.local_addr().map_err(|e| e.to_string())?.is_ipv6() {
+        let mut addr: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
+        let mut len = size_of::<libc::sockaddr_in6>() as libc::socklen_t;
+        let result = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_IPV6,
+                SO_ORIGINAL_DST,
+                (&mut addr as *mut libc::sockaddr_in6).cast(),
+                &mut len,
+            )
+        };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        if i32::from(addr.sin6_family) != libc::AF_INET6 {
+            return Err(format!(
+                "unsupported original destination family {}",
+                addr.sin6_family
+            ));
+        }
+        let ip = std::net::Ipv6Addr::from(addr.sin6_addr.s6_addr);
+        return Ok(SocketAddr::V6(std::net::SocketAddrV6::new(
+            ip,
+            u16::from_be(addr.sin6_port),
+            addr.sin6_flowinfo,
+            addr.sin6_scope_id,
+        )));
+    }
 
     let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
     let mut len = size_of::<libc::sockaddr_in>() as libc::socklen_t;

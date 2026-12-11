@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI currently running as PID `3368028` from `./target/release/spacenetmon`.
+- Release GUI currently running as PID `3449192` from `./target/release/spacenetmon`.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -81,8 +81,14 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 
 - Application-scoped TLS entries are now enforced for locally attributed Linux TCP processes in both the explicit CONNECT proxy and transparent interception path. Linux attribution correlates the accepted socket tuple through the kernel socket table and `/proc/<pid>/exe`; canonical executable identity is passed through scope decisioning into leaf issuance. Unidentified processes do not match application scope.
 - Leaf issuance independently rechecks application scope and never-intercept constraints before signing. Leaf cache keys include application identity when an application-scope entry is relevant, preventing a cert cached for one process context from being reused for another.
-- Transparent redirection validation and Linux nftables port ranges now accept explicitly ported application scopes. nftables still redirects all local IPv4 TCP traffic on those ports; the proxy then enforces per-process scope and passes nonmatching applications through. This is not kernel-level per-application redirection.
+- Transparent redirection validation and Linux nftables port ranges now accept explicitly ported application scopes. nftables still redirects all local IPv4/IPv6 TCP traffic on those ports; the proxy then enforces per-process scope and passes nonmatching applications through. This is not kernel-level per-application redirection.
 - The Firewall/TLS UI can edit comma-separated inspected application executable paths on port 443. Paths are canonicalized and must exist as files. Windows/macOS entries remain stored but explicitly unenforced pending platform process-attribution implementations.
+
+### Linux dual-stack transparent TLS redirection
+
+- Linux transparent TCP redirection now covers both IPv4 and IPv6. The inet-family nftables output chain has family-specific upstream-mark bypasses and redirects, and original-destination recovery uses `SO_ORIGINAL_DST` for IPv4 plus `IP6T_SO_ORIGINAL_DST` through `SOL_IPV6`, including IPv6 scope IDs.
+- The loopback proxy listener now binds the same TCP port on both `127.0.0.1` and `::1`; listener shutdown waits for both accept loops. Transparent redirection is not partially enabled when the IPv6 loopback listener cannot be bound: fail-open mode keeps the explicit CONNECT proxy active and reports the transparent-specific failure, while independent QUIC/HTTP3 blocking can still be installed. Fail-closed configuration treats the missing dual-stack listener as a startup error.
+- Namespace integration coverage verifies IPv4 and IPv6 non-TLS pass-through to the original destination, IPv6 application-scoped blocking through local process attribution, QUIC-only installation, and the no-partial-redirection behavior when the IPv6 listener port is occupied.
 
 ### Firewall backend correctness/visibility
 
@@ -126,9 +132,9 @@ Priority should be given to reducing silent/major enforcement limitations rather
    - `forwarded_devices` is validated/preserved but unused.
    - Proxy binds loopback only and transparent redirection is local-output oriented.
 
-3. **Transparent redirection is Linux IPv4-only.**
-   - Uses nftables and `SO_ORIGINAL_DST` IPv4.
-   - IPv6 support requires careful `ip6`/`SOL_IPV6` original-destination work and real testing.
+3. **Transparent redirection remains Linux-local output only.**
+   - IPv4 and IPv6 are both redirected/recovered on Linux, but this does not yet cover forwarded-device traffic.
+   - If the IPv6 loopback listener cannot be bound, transparent mode is explicitly inactive rather than silently IPv4-only.
 
 4. **QUIC blocking is broad UDP/443 blocking.**
    - It is not per-domain HTTP/3 inspection.
@@ -202,7 +208,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably forwarded-device TLS inspection, Linux IPv6 transparent redirection, or threat-list firewall enforcement, and design platform honesty before coding.
+1. Pick one major limitation, preferably forwarded-device TLS inspection or threat-list firewall enforcement, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.

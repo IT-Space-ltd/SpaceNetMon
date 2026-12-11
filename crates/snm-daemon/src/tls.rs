@@ -235,7 +235,7 @@ impl TlsInspectionManager {
             last_error: {
                 let mut diagnostic = if self.last_error.is_empty() && self.proxy.is_some() {
                     if self.config.transparent_enabled && self.redirect_active {
-                        "Transparent IPv4 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
+                        "Transparent IPv4+IPv6 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
                             .into()
                     } else if self.config.transparent_enabled {
                         "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
@@ -408,14 +408,35 @@ impl TlsInspectionManager {
             self.filter_runtime.clone(),
         ) {
             Ok(control) => {
+                let ipv6_transparent_error = (cfg!(target_os = "linux")
+                    && self.config.transparent_enabled
+                    && control.ipv6_endpoint.is_none())
+                .then(|| {
+                    let detail = control
+                        .ipv6_bind_error
+                        .as_deref()
+                        .unwrap_or("unknown IPv6 loopback bind failure");
+                    format!(
+                        "transparent TLS redirection is unavailable because the IPv6 loopback proxy listener could not be bound ({detail}); no partial IPv4-only redirection was installed; explicit CONNECT proxying remains active"
+                    )
+                });
+                if let Some(message) = &ipv6_transparent_error
+                    && self.config.fail_closed
+                {
+                    control.stop();
+                    self.last_error = message.clone();
+                    return Err(message.clone());
+                }
+                let transparent_effective =
+                    self.config.transparent_enabled && ipv6_transparent_error.is_none();
                 let quic_block = self.config.quic_mode == snm_core::TlsQuicMode::Block;
-                if self.config.transparent_enabled || quic_block {
+                if transparent_effective || quic_block {
                     let proxy_port = control
                         .endpoint
                         .rsplit_once(':')
                         .and_then(|(_, port)| port.parse::<u16>().ok())
                         .unwrap_or(0);
-                    if self.config.transparent_enabled
+                    if transparent_effective
                         && snm_core::tls_scope_covers_port(&self.config, proxy_port)
                     {
                         control.stop();
@@ -425,13 +446,19 @@ impl TlsInspectionManager {
                         self.last_error = message.clone();
                         return Err(message);
                     }
-                    match tls_redirect::install_redirect(&self.config, proxy_port) {
+                    let mut redirect_config = self.config.clone();
+                    redirect_config.transparent_enabled = transparent_effective;
+                    match tls_redirect::install_redirect(&redirect_config, proxy_port) {
                         Ok(()) => {
-                            self.redirect_active = self.config.transparent_enabled;
-                            self.last_error.clear();
+                            self.redirect_active = transparent_effective;
+                            if let Some(message) = ipv6_transparent_error {
+                                self.last_error = message;
+                            } else {
+                                self.last_error.clear();
+                            }
                         }
                         Err(e) => {
-                            let message = if self.config.transparent_enabled {
+                            let message = if transparent_effective {
                                 format!(
                                     "transparent TLS redirection/QUIC controls are unavailable: {e}; explicit CONNECT proxying is still active"
                                 )
@@ -448,6 +475,8 @@ impl TlsInspectionManager {
                             self.last_error = message;
                         }
                     }
+                } else if let Some(message) = ipv6_transparent_error {
+                    self.last_error = message;
                 } else {
                     self.last_error.clear();
                 }

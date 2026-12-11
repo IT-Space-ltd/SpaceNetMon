@@ -111,7 +111,15 @@ pub fn render_linux_redirect_script(
         );
         let _ = writeln!(
             out,
+            "    meta nfproto ipv6 meta mark 0x{TLS_UPSTREAM_MARK:08x} accept"
+        );
+        let _ = writeln!(
+            out,
             "    meta nfproto ipv4 tcp dport {{ {ports} }} redirect to :{proxy_port}"
+        );
+        let _ = writeln!(
+            out,
+            "    meta nfproto ipv6 tcp dport {{ {ports} }} redirect to :{proxy_port}"
         );
         let _ = writeln!(out, "  }}");
     }
@@ -221,7 +229,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redirect_script_is_ipv4_scoped_and_excludes_marked_upstream() {
+    fn redirect_script_is_dual_stack_and_excludes_marked_upstream() {
         let script = render_linux_redirect_script(
             TLS_REDIRECT_TABLE,
             18080,
@@ -238,9 +246,14 @@ mod tests {
         .unwrap();
         assert!(script.contains("table inet spacenetmon_tls"));
         assert!(script.contains("meta nfproto ipv4 meta mark 0x534e544c accept"));
+        assert!(script.contains("meta nfproto ipv6 meta mark 0x534e544c accept"));
         assert!(!script.contains("skuid"));
-        assert!(script.contains("tcp dport { 443, 8443-8444 } redirect to :18080"));
-        assert!(!script.contains("ip6"));
+        assert!(
+            script.contains("meta nfproto ipv4 tcp dport { 443, 8443-8444 } redirect to :18080")
+        );
+        assert!(
+            script.contains("meta nfproto ipv6 tcp dport { 443, 8443-8444 } redirect to :18080")
+        );
     }
 
     #[test]
