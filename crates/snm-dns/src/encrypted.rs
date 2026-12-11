@@ -1,7 +1,8 @@
 use futures_util::StreamExt;
-use hickory_proto::h2::HttpsClientStreamBuilder;
-use hickory_proto::runtime::TokioRuntimeProvider;
-use hickory_proto::xfer::{DnsRequest, DnsRequestSender};
+use hickory_net::h2::HttpsClientStream;
+use hickory_net::runtime::TokioRuntimeProvider;
+use hickory_net::xfer::DnsRequestSender;
+use hickory_proto::op::DnsRequest;
 use rustls::client::ClientConnection;
 use rustls::{ClientConfig, RootCertStore, StreamOwned};
 use rustls_pki_types::ServerName;
@@ -118,7 +119,7 @@ fn forward_doh(
     }
     let query = hickory_proto::op::Message::from_vec(packet)
         .map_err(|e| format!("invalid outgoing DNS message: {e}"))?;
-    let original_id = query.id();
+    let original_id = query.metadata.id;
     thread_local! {
         static DOH_RUNTIME: OnceCell<tokio::runtime::Runtime> = const { OnceCell::new() };
     }
@@ -131,14 +132,11 @@ fn forward_doh(
                 .expect("DoH tokio runtime")
         });
         runtime.block_on(async {
-            let builder = HttpsClientStreamBuilder::with_client_config(
-                doh_config(),
-                TokioRuntimeProvider::new(),
-            );
+            let builder = HttpsClientStream::builder(doh_config(), TokioRuntimeProvider::new());
             let connect = builder.build(
                 server.address,
-                server.server_name.clone(),
-                server.path.clone(),
+                server.server_name.clone().into(),
+                server.path.clone().into(),
             );
             let mut stream = tokio::time::timeout(timeout, connect)
                 .await
@@ -151,7 +149,7 @@ fn forward_doh(
                 .ok_or_else(|| "DoH server closed the response stream".to_string())?
                 .map_err(|e| format!("DoH response failed: {e}"))?;
             let mut message = hickory_proto::op::Message::from(response);
-            message.set_id(original_id);
+            message.metadata.id = original_id;
             message
                 .to_vec()
                 .map_err(|e| format!("cannot encode DoH DNS response: {e}"))
@@ -206,8 +204,12 @@ pub fn forward_encrypted_upstream(
 }
 
 pub fn test_encrypted_dns(config: &EncryptedDnsConfig) -> Result<String, String> {
-    let mut request = hickory_proto::op::Message::new();
-    request.set_id(0x5eed).set_recursion_desired(true);
+    let mut request = hickory_proto::op::Message::new(
+        0x5eed,
+        hickory_proto::op::MessageType::Query,
+        hickory_proto::op::OpCode::Query,
+    );
+    request.metadata.recursion_desired = true;
     request.add_query(hickory_proto::op::Query::query(
         hickory_proto::rr::Name::from_ascii("example.com.").map_err(|e| e.to_string())?,
         hickory_proto::rr::RecordType::A,
@@ -216,7 +218,7 @@ pub fn test_encrypted_dns(config: &EncryptedDnsConfig) -> Result<String, String>
     let response = forward_encrypted_upstream(&packet, config)?;
     let message = hickory_proto::op::Message::from_vec(&response.packet)
         .map_err(|e| format!("encrypted resolver returned an invalid DNS response: {e}"))?;
-    if message.id() != 0x5eed || message.answers().is_empty() {
+    if message.metadata.id != 0x5eed || message.answers.is_empty() {
         return Err("encrypted resolver returned a mismatched or empty test response".into());
     }
     Ok(format!(
@@ -242,8 +244,12 @@ mod tests {
     }
 
     fn example_query() -> Vec<u8> {
-        let mut request = hickory_proto::op::Message::new();
-        request.set_id(1234).set_recursion_desired(true);
+        let mut request = hickory_proto::op::Message::new(
+            1234,
+            hickory_proto::op::MessageType::Query,
+            hickory_proto::op::OpCode::Query,
+        );
+        request.metadata.recursion_desired = true;
         request.add_query(hickory_proto::op::Query::query(
             hickory_proto::rr::Name::from_ascii("example.com.").unwrap(),
             hickory_proto::rr::RecordType::A,
@@ -261,8 +267,8 @@ mod tests {
         };
         let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
-        assert_eq!(message.id(), 1234);
-        assert!(!message.answers().is_empty());
+        assert_eq!(message.metadata.id, 1234);
+        assert!(!message.answers.is_empty());
     }
 
     #[test]
@@ -277,8 +283,8 @@ mod tests {
         let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
         assert_eq!(response.server_label, "Cloudflare secondary");
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
-        assert_eq!(message.id(), 1234);
-        assert!(!message.answers().is_empty());
+        assert_eq!(message.metadata.id, 1234);
+        assert!(!message.answers.is_empty());
     }
 
     #[test]
@@ -294,7 +300,7 @@ mod tests {
         }
         let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
-        assert_eq!(message.id(), 1234);
-        assert!(!message.answers().is_empty());
+        assert_eq!(message.metadata.id, 1234);
+        assert!(!message.answers.is_empty());
     }
 }

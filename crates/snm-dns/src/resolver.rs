@@ -684,7 +684,7 @@ fn process_query_packet(
         Ok(message) => message,
         Err(_) => return None,
     };
-    let Some(query) = request.queries().first() else {
+    let Some(query) = request.queries.first() else {
         return error_response(&request, ResponseCode::FormErr);
     };
 
@@ -753,16 +753,21 @@ fn process_query_packet(
     }
 }
 
-fn error_response(request: &Message, code: ResponseCode) -> Option<Vec<u8>> {
-    let mut response = Message::new();
+fn response_base(request: &Message) -> Message {
+    let mut response = Message::new(
+        request.metadata.id,
+        MessageType::Response,
+        request.metadata.op_code,
+    );
+    response.metadata.recursion_desired = request.metadata.recursion_desired;
+    response.metadata.recursion_available = true;
     response
-        .set_id(request.id())
-        .set_message_type(MessageType::Response)
-        .set_op_code(request.op_code())
-        .set_recursion_desired(request.recursion_desired())
-        .set_recursion_available(true)
-        .set_response_code(code);
-    response.add_queries(request.queries().iter().cloned());
+}
+
+fn error_response(request: &Message, code: ResponseCode) -> Option<Vec<u8>> {
+    let mut response = response_base(request);
+    response.metadata.response_code = code;
+    response.add_queries(request.queries.iter().cloned());
     response.to_vec().ok()
 }
 
@@ -771,20 +776,14 @@ fn blocked_response(
     query: hickory_proto::op::Query,
     config: &DnsResolverConfig,
 ) -> Option<Message> {
-    let mut response = Message::new();
-    response
-        .set_id(request.id())
-        .set_message_type(MessageType::Response)
-        .set_op_code(request.op_code())
-        .set_recursion_desired(request.recursion_desired())
-        .set_recursion_available(true)
-        .add_query(query.clone());
+    let mut response = response_base(request);
+    response.add_query(query.clone());
     match config.blocked_answer {
         BlockedAnswer::Nxdomain => {
-            response.set_response_code(ResponseCode::NXDomain);
+            response.metadata.response_code = ResponseCode::NXDomain;
         }
         BlockedAnswer::ZeroAddress => {
-            response.set_response_code(ResponseCode::NoError);
+            response.metadata.response_code = ResponseCode::NoError;
             let name = query.name().clone();
             match query.query_type() {
                 RecordType::A => {
@@ -825,8 +824,8 @@ fn record_response_answers(
     };
     let now = now_unix_ms();
     let mut observations = Vec::new();
-    for record in response.answers() {
-        let address = match record.data() {
+    for record in &response.answers {
+        let address = match record.data {
             RData::A(address) => IpAddr::V4(address.0),
             RData::AAAA(address) => IpAddr::V6(address.0),
             _ => continue,
@@ -835,13 +834,13 @@ fn record_response_answers(
         // only so the packet flow immediately following the answer can still
         // be attributed; longer-lived zero-TTL names are intentionally not
         // pinned in the firewall.
-        let ttl_seconds = record.ttl().max(1) as u64;
+        let ttl_seconds = record.ttl.max(1) as u64;
         let expires = now.saturating_add(ttl_seconds.saturating_mul(1000));
         if !normalized_query_name.is_empty() {
             observations.push((normalized_query_name.to_string(), address, expires));
         }
         let mut owner_buf = [0u8; 254];
-        if let Some(owner) = normalized_name_into(record.name(), &mut owner_buf)
+        if let Some(owner) = normalized_name_into(&record.name, &mut owner_buf)
             && !owner.is_empty()
             && owner != normalized_query_name
         {
@@ -982,7 +981,7 @@ fn forward_udp_upstream(
             let (len, _) = socket.recv_from(&mut buf)?;
             buf.truncate(len);
             if Message::from_vec(&buf)
-                .map(|message| message.truncated())
+                .map(|message| message.metadata.truncation)
                 .unwrap_or(false)
             {
                 return forward_tcp_upstream(packet, upstream, timeout)
@@ -1005,11 +1004,11 @@ fn cname_filtered_response(
     config: &DnsResolverConfig,
 ) -> Option<(Message, String, u32)> {
     let response = Message::from_vec(response_packet).ok()?;
-    let query = request.queries().first()?.clone();
+    let query = request.queries.first()?.clone();
     let index = runtime.index();
     let mut cname_match = None;
-    for record in response.answers() {
-        let target = match record.data() {
+    for record in &response.answers {
+        let target = match &record.data {
             RData::CNAME(cname) => Some(&cname.0),
             RData::ANAME(aname) => Some(&aname.0),
             _ => None,
@@ -1039,6 +1038,67 @@ mod tests {
         DomainFilterRule, DomainPatternKind, FilterRuleAction, FilterRuleOrigin,
     };
 
+    fn test_message() -> Message {
+        Message::new(0, MessageType::Query, hickory_proto::op::OpCode::Query)
+    }
+
+    trait MessageCompat {
+        fn set_id(&mut self, id: u16) -> &mut Self;
+        fn set_message_type(&mut self, message_type: MessageType) -> &mut Self;
+        fn set_recursion_desired(&mut self, value: bool) -> &mut Self;
+        fn set_recursion_available(&mut self, value: bool) -> &mut Self;
+        fn set_response_code(&mut self, code: ResponseCode) -> &mut Self;
+        fn id(&self) -> u16;
+        fn response_code(&self) -> ResponseCode;
+        fn answers(&self) -> &[Record];
+        fn queries(&self) -> &[hickory_proto::op::Query];
+    }
+
+    impl MessageCompat for Message {
+        fn set_id(&mut self, id: u16) -> &mut Self {
+            self.metadata.id = id;
+            self
+        }
+        fn set_message_type(&mut self, message_type: MessageType) -> &mut Self {
+            self.metadata.message_type = message_type;
+            self
+        }
+        fn set_recursion_desired(&mut self, value: bool) -> &mut Self {
+            self.metadata.recursion_desired = value;
+            self
+        }
+        fn set_recursion_available(&mut self, value: bool) -> &mut Self {
+            self.metadata.recursion_available = value;
+            self
+        }
+        fn set_response_code(&mut self, code: ResponseCode) -> &mut Self {
+            self.metadata.response_code = code;
+            self
+        }
+        fn id(&self) -> u16 {
+            self.metadata.id
+        }
+        fn response_code(&self) -> ResponseCode {
+            self.metadata.response_code
+        }
+        fn answers(&self) -> &[Record] {
+            &self.answers
+        }
+        fn queries(&self) -> &[hickory_proto::op::Query] {
+            &self.queries
+        }
+    }
+
+    trait RecordCompat {
+        fn data(&self) -> &RData;
+    }
+
+    impl RecordCompat for Record {
+        fn data(&self) -> &RData {
+            &self.data
+        }
+    }
+
     fn runtime_with_bad_test() -> FilterRuntime {
         let rules = vec![DomainFilterRule {
             name: "bad.test".into(),
@@ -1053,7 +1113,7 @@ mod tests {
 
     #[test]
     fn blocked_a_query_gets_zero_address_response() {
-        let mut request = Message::new();
+        let mut request = test_message();
         request.set_id(42).set_recursion_desired(true);
         let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
         request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
@@ -1067,6 +1127,7 @@ mod tests {
         let response = Message::from_vec(&response).unwrap();
         assert_eq!(response.id(), 42);
         assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert_eq!(response.queries().len(), 1);
         assert_eq!(response.answers().len(), 1);
         assert!(
             matches!(response.answers()[0].data(), RData::A(ip) if ip.0 == Ipv4Addr::UNSPECIFIED)
@@ -1075,7 +1136,7 @@ mod tests {
 
     #[test]
     fn nxdomain_mode_is_selectable() {
-        let mut request = Message::new();
+        let mut request = test_message();
         request.set_id(7);
         let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
         request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
@@ -1094,7 +1155,7 @@ mod tests {
     #[test]
     fn successful_answers_feed_the_firewall_correlation_snapshot() {
         let query_name = hickory_proto::rr::Name::from_ascii("www.example.test.").unwrap();
-        let mut response = Message::new();
+        let mut response = test_message();
         response
             .set_id(1)
             .set_message_type(MessageType::Response)
@@ -1127,7 +1188,7 @@ mod tests {
     #[test]
     fn query_log_respects_blocked_only_mode() {
         let runtime = runtime_with_bad_test();
-        let mut request = Message::new();
+        let mut request = test_message();
         let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
         request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
         let packet = request.to_vec().unwrap();
@@ -1145,7 +1206,7 @@ mod tests {
     }
 
     fn query_packet(id: u16, name: &str, ty: RecordType) -> Vec<u8> {
-        let mut request = Message::new();
+        let mut request = test_message();
         request.set_id(id).set_recursion_desired(true);
         let name = hickory_proto::rr::Name::from_ascii(name).unwrap();
         request.add_query(hickory_proto::op::Query::query(name, ty));
@@ -1186,7 +1247,7 @@ mod tests {
             let (len, peer) = upstream.recv_from(&mut buf).unwrap();
             let request = Message::from_vec(&buf[..len]).unwrap();
             let query = request.queries()[0].clone();
-            let mut response = Message::new();
+            let mut response = test_message();
             response
                 .set_id(request.id())
                 .set_message_type(MessageType::Response)
@@ -1238,7 +1299,7 @@ mod tests {
                 return false;
             };
             let request = Message::from_vec(&buf[..len]).unwrap();
-            let mut response = Message::new();
+            let mut response = test_message();
             response
                 .set_id(request.id())
                 .set_message_type(MessageType::Response)
