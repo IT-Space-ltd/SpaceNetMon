@@ -355,15 +355,10 @@ fn interface_index(interface: &str) -> Result<u32, String> {
     }
 }
 
-fn layer_for(outbound: bool, family_v6: bool, protocol: &str) -> GUID {
-    if matches!(protocol, "icmp" | "icmpv6" | "icmp6") {
-        return match (outbound, family_v6) {
-            (true, false) => FWPM_LAYER_OUTBOUND_IPPACKET_V4,
-            (true, true) => FWPM_LAYER_OUTBOUND_IPPACKET_V6,
-            (false, false) => FWPM_LAYER_INBOUND_IPPACKET_V4,
-            (false, true) => FWPM_LAYER_INBOUND_IPPACKET_V6,
-        };
-    }
+fn layer_for(outbound: bool, family_v6: bool) -> GUID {
+    // ALE layers cover TCP connect/accept, UDP and other non-TCP protocols,
+    // including outbound/inbound non-error ICMP flows. They are also the only
+    // layers where application and user identity conditions are valid.
     match (outbound, family_v6) {
         (true, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
         (true, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
@@ -385,6 +380,48 @@ impl Default for WindowsWfpFirewall {
             filters: Vec::new(),
             active: false,
         }
+    }
+}
+
+fn essential_dns_upstream_rules(
+    upstream: &snm_core::EssentialDnsUpstream,
+) -> Result<Vec<FirewallRule>, String> {
+    if upstream.address.port() == 0 {
+        return Err("essential DNS upstream port cannot be zero".into());
+    }
+    let base = FirewallRule {
+        id: format!("essential-dns-{}", upstream.address),
+        enabled: true,
+        action: RuleAction::Allow,
+        direction: RuleDirection::Outbound,
+        remote_host: Some(upstream.address.ip().to_string()),
+        remote_port: Some(upstream.address.port()),
+        ..Default::default()
+    };
+    match upstream.protocol.as_str() {
+        "tcp" => Ok(vec![FirewallRule {
+            protocol: Some("tcp".into()),
+            ..base
+        }]),
+        "udp" => Ok(vec![FirewallRule {
+            protocol: Some("udp".into()),
+            ..base
+        }]),
+        "tcp_udp" => Ok(vec![
+            FirewallRule {
+                id: format!("{}-tcp", base.id),
+                protocol: Some("tcp".into()),
+                ..base.clone()
+            },
+            FirewallRule {
+                id: format!("{}-udp", base.id),
+                protocol: Some("udp".into()),
+                ..base
+            },
+        ]),
+        protocol => Err(format!(
+            "unsupported essential DNS upstream protocol {protocol:?}"
+        )),
     }
 }
 
@@ -451,6 +488,7 @@ impl WindowsWfpFirewall {
         inbound_services: &[InboundService],
         input_drop: bool,
         mode: FirewallMode,
+        essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
         forwarding: &FirewallForwardingConfig,
     ) -> Result<(), String> {
@@ -470,6 +508,7 @@ impl WindowsWfpFirewall {
             inbound_services,
             input_drop,
             mode,
+            essential_dns_upstreams,
             dns,
             forwarding,
         );
@@ -491,10 +530,19 @@ impl WindowsWfpFirewall {
         inbound_services: &[InboundService],
         input_drop: bool,
         mode: FirewallMode,
+        essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
         forwarding: &FirewallForwardingConfig,
     ) -> Result<(), String> {
         self.install_provider()?;
+        // DNS upstreams are connectivity essentials. They deliberately sit
+        // above user rules, matching the Linux/macOS backends, so SilentDeny
+        // cannot sever the resolver path needed for hostname-rule expansion.
+        for upstream in essential_dns_upstreams {
+            for rule in essential_dns_upstream_rules(upstream)? {
+                self.add_rule_filters(&rule, dns, u64::MAX / 2)?;
+            }
+        }
         let ordered_rules = snm_core::ordered_firewall_rules(rules)
             .into_iter()
             .filter(|rule| rule.enabled)
@@ -659,7 +707,7 @@ impl WindowsWfpFirewall {
                     filter.displayData.description = description.as_mut_ptr();
                     let mut provider_key_for_filter = PROVIDER_KEY;
                     filter.providerKey = &mut provider_key_for_filter;
-                    filter.layerKey = layer_for(outbound, ip.is_ipv6(), &protocol_lower);
+                    filter.layerKey = layer_for(outbound, ip.is_ipv6());
                     filter.subLayerKey = SUBLAYER_KEY;
                     filter.numFilterConditions = storage.conditions.len() as u32;
                     filter.filterCondition = if storage.conditions.is_empty() {
@@ -718,7 +766,7 @@ impl WindowsWfpFirewall {
             filter.displayData.name = name.as_mut_ptr();
             let mut provider_key_for_filter = PROVIDER_KEY;
             filter.providerKey = &mut provider_key_for_filter;
-            filter.layerKey = layer_for(outbound, v6, "any");
+            filter.layerKey = layer_for(outbound, v6);
             filter.subLayerKey = SUBLAYER_KEY;
             let mut weight_value = 0u64;
             filter.weight.r#type = FWP_UINT64;
@@ -836,5 +884,23 @@ mod tests {
                 .unwrap();
             assert_eq!((*first_range).valueLow.Anonymous.uint16, 80);
         }
+    }
+    #[test]
+    fn essential_dns_upstreams_expand_to_exact_scoped_rules() {
+        let upstream = snm_core::EssentialDnsUpstream {
+            address: "192.0.2.53:853".parse().unwrap(),
+            protocol: "tcp_udp".into(),
+        };
+        let rules = essential_dns_upstream_rules(&upstream).unwrap();
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().all(|rule| {
+            rule.enabled
+                && matches!(rule.action, RuleAction::Allow)
+                && matches!(rule.direction, RuleDirection::Outbound)
+                && rule.remote_host.as_deref() == Some("192.0.2.53")
+                && rule.remote_port == Some(853)
+        }));
+        assert_eq!(rules[0].protocol.as_deref(), Some("tcp"));
+        assert_eq!(rules[1].protocol.as_deref(), Some("udp"));
     }
 }

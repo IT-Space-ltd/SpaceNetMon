@@ -406,6 +406,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 &config.services,
                 !matches!(config.input_policy, FirewallInputPolicy::AllowAll),
                 config.mode,
+                &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
                 &config.forwarding,
             )
