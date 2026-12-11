@@ -49,6 +49,27 @@ fn guid_text(guid: &GUID) -> String {
     )
 }
 
+fn validate_hostname(host: &str) -> Result<(String, bool), String> {
+    let trimmed = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (suffix, name) = if let Some(rest) = trimmed.strip_prefix("*.") {
+        (true, rest.to_string())
+    } else {
+        (false, trimmed)
+    };
+    if !name.is_empty()
+        && name.len() <= 253
+        && !name.contains(char::is_whitespace)
+        && !name.contains('/')
+        && !name.contains('*')
+    {
+        Ok((name, suffix))
+    } else {
+        Err(format!(
+            "unsupported Windows firewall destination hostname {host:?}"
+        ))
+    }
+}
+
 fn host_addresses(
     rule: &FirewallRule,
     dns: &snm_core::DnsAnswerSnapshot,
@@ -103,17 +124,13 @@ fn host_addresses(
             ("::1".parse().unwrap(), 128),
         ]);
     }
-    let (name, suffix) = if let Some(rest) = lower.strip_prefix("*.") {
-        (rest, true)
-    } else {
-        (lower.as_str(), false)
-    };
+    let (name, suffix) = validate_hostname(&lower)?;
     let mut out = Vec::new();
     for (answer, addresses) in dns {
         let matches = if suffix {
-            answer == name || answer.strip_suffix(name).is_some_and(|p| p.ends_with('.'))
+            answer == &name || answer.strip_suffix(&name).is_some_and(|p| p.ends_with('.'))
         } else {
-            answer == name
+            answer == &name
         };
         if matches {
             out.extend(
@@ -910,6 +927,21 @@ mod tests {
             assert_eq!((*first_range).valueLow.Anonymous.uint16, 80);
         }
     }
+    #[test]
+    fn invalid_hostname_rules_are_rejected_instead_of_dormant() {
+        let rule = FirewallRule {
+            id: "bad-host".into(),
+            enabled: true,
+            remote_host: Some("bad host".into()),
+            ..Default::default()
+        };
+        assert!(
+            host_addresses(&rule, &snm_core::DnsAnswerSnapshot::new())
+                .unwrap_err()
+                .contains("destination hostname")
+        );
+    }
+
     #[test]
     fn essential_dns_upstreams_expand_to_exact_scoped_rules() {
         let upstream = snm_core::EssentialDnsUpstream {
