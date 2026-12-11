@@ -131,11 +131,16 @@ fn host_addresses(
     Ok(out)
 }
 
+#[derive(Default)]
 struct ConditionStorage {
     conditions: Vec<FWPM_FILTER_CONDITION0>,
-    v4: Vec<FWP_V4_ADDR_AND_MASK>,
-    v6: Vec<FWP_V6_ADDR_AND_MASK>,
-    ranges: Vec<FWP_RANGE0>,
+    // Box every pointed-to condition payload. The vectors themselves grow and
+    // reallocate while filters are built; boxed allocations remain stable for
+    // the lifetime of this storage and therefore keep WFP condition pointers
+    // valid until FwpmFilterAdd0 copies them.
+    v4: Vec<Box<FWP_V4_ADDR_AND_MASK>>,
+    v6: Vec<Box<FWP_V6_ADDR_AND_MASK>>,
+    ranges: Vec<Box<FWP_RANGE0>>,
     blobs: Vec<*mut FWP_BYTE_BLOB>,
     security_descriptors: Vec<*mut core::ffi::c_void>,
     security_descriptor_blobs: Vec<Box<FWP_BYTE_BLOB>>,
@@ -148,11 +153,11 @@ impl ConditionStorage {
         } else {
             u32::MAX << (32 - bits)
         };
-        self.v4.push(FWP_V4_ADDR_AND_MASK {
+        self.v4.push(Box::new(FWP_V4_ADDR_AND_MASK {
             addr: u32::from_be_bytes(ip.octets()),
             mask,
-        });
-        let ptr = self.v4.last_mut().unwrap() as *mut _;
+        }));
+        let ptr = self.v4.last_mut().unwrap().as_mut() as *mut _;
         let mut value = FWP_CONDITION_VALUE0::default();
         value.r#type = FWP_V4_ADDR_MASK;
         value.Anonymous.v4AddrMask = ptr;
@@ -164,11 +169,11 @@ impl ConditionStorage {
     }
 
     fn push_v6(&mut self, ip: std::net::Ipv6Addr, bits: u8) {
-        self.v6.push(FWP_V6_ADDR_AND_MASK {
+        self.v6.push(Box::new(FWP_V6_ADDR_AND_MASK {
             addr: ip.octets(),
             prefixLength: bits,
-        });
-        let ptr = self.v6.last_mut().unwrap() as *mut _;
+        }));
+        let ptr = self.v6.last_mut().unwrap().as_mut() as *mut _;
         let mut value = FWP_CONDITION_VALUE0::default();
         value.r#type = FWP_V6_ADDR_MASK;
         value.Anonymous.v6AddrMask = ptr;
@@ -205,11 +210,11 @@ impl ConditionStorage {
         let mut high = FWP_VALUE0::default();
         high.r#type = FWP_UINT16;
         high.Anonymous.uint16 = range.end;
-        self.ranges.push(FWP_RANGE0 {
+        self.ranges.push(Box::new(FWP_RANGE0 {
             valueLow: low,
             valueHigh: high,
-        });
-        let ptr = self.ranges.last_mut().unwrap() as *mut _;
+        }));
+        let ptr = self.ranges.last_mut().unwrap().as_mut() as *mut _;
         let mut value = FWP_CONDITION_VALUE0::default();
         value.r#type = FWP_RANGE_TYPE;
         value.Anonymous.rangeValue = ptr;
@@ -788,5 +793,48 @@ unsafe impl Send for WindowsWfpFirewall {}
 impl Drop for WindowsWfpFirewall {
     fn drop(&mut self) {
         let _ = self.clear_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn condition_payload_pointers_survive_storage_growth() {
+        let mut storage = ConditionStorage::default();
+        storage.push_v4("192.0.2.1".parse().unwrap(), 32);
+        for octet in 2..80 {
+            storage.push_v4(std::net::Ipv4Addr::new(192, 0, 2, octet), 32);
+        }
+        storage.push_port_range(
+            FWPM_CONDITION_IP_REMOTE_PORT,
+            snm_core::PortRange { start: 80, end: 90 },
+        );
+        for port in 100..180u16 {
+            storage.push_port_range(
+                FWPM_CONDITION_IP_REMOTE_PORT,
+                snm_core::PortRange {
+                    start: port,
+                    end: port,
+                },
+            );
+        }
+        // Dereferencing the first condition pointers after repeated vector
+        // growth must still yield the originally stored payload bytes. This
+        // regression test is host-independent because it does not call WFP.
+        unsafe {
+            let first = storage.conditions[0].conditionValue.Anonymous.v4AddrMask;
+            assert_eq!((*first).addr, u32::from_be_bytes([192, 0, 2, 1]));
+            let first_range = storage
+                .conditions
+                .iter()
+                .find_map(|condition| {
+                    (condition.matchType == FWP_MATCH_RANGE)
+                        .then_some(condition.conditionValue.Anonymous.rangeValue)
+                })
+                .unwrap();
+            assert_eq!((*first_range).valueLow.Anonymous.uint16, 80);
+        }
     }
 }
