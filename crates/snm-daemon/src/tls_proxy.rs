@@ -581,20 +581,27 @@ fn mitm_connect(
     upstream_addr: Option<SocketAddr>,
 ) {
     clear_socket_timeouts(&client);
-    let Ok((downstream_conn, downstream_sock, downstream_close)) =
-        accept_client_tls(client, &host, port, issuer)
+    // Discover the upstream ALPN before answering the downstream ClientHello.
+    // The forged endpoint must not advertise a protocol the upstream cannot
+    // speak; otherwise HTTP/2 inspection would only work in unit tests while
+    // real h2-capable clients either fail or silently fall back to HTTP/1.
+    let upstream_alpn_offer = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let Ok((upstream_conn, upstream_sock, upstream_close)) =
+        connect_upstream_tls(&host, port, Some(upstream_alpn_offer), upstream_addr)
     else {
         return;
     };
-    let alpn = downstream_conn
+    let upstream_alpn = upstream_conn
         .alpn_protocol()
         .map(|protocol| protocol.to_vec());
-    let inspector_alpn = alpn.clone();
-    let Ok((upstream_conn, upstream_sock, upstream_close)) =
-        connect_upstream_tls(&host, port, alpn, upstream_addr)
+    let Ok((downstream_conn, downstream_sock, downstream_close)) =
+        accept_client_tls(client, &host, port, issuer, upstream_alpn)
     else {
         return;
     };
+    let inspector_alpn = downstream_conn
+        .alpn_protocol()
+        .map(|protocol| protocol.to_vec());
     let _ = downstream_sock.set_nonblocking(true);
     let _ = upstream_sock.set_nonblocking(true);
     let downstream = Arc::new(Mutex::new(TlsEndpointState {
@@ -640,15 +647,19 @@ fn accept_client_tls(
     connect_host: &str,
     port: u16,
     issuer: TlsLeafIssuer,
+    alpn: Option<Vec<u8>>,
 ) -> Result<(ServerConnection, TcpStream, TcpStream), String> {
     let resolver = DynamicResolver {
         issuer,
         connect_host: connect_host.to_string(),
         port,
     };
-    let config = ServerConfig::builder()
+    let mut config = ServerConfig::builder()
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(resolver));
+    if let Some(alpn) = alpn {
+        config.alpn_protocols = vec![alpn];
+    }
     let conn = ServerConnection::new(Arc::new(config)).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(conn, client);
     for _ in 0..256 {
@@ -674,7 +685,7 @@ fn preflight_upstream_tls(host: &str, port: u16) -> Result<(), String> {
 fn connect_upstream_tls(
     host: &str,
     port: u16,
-    alpn: Option<Vec<u8>>,
+    alpn_protocols: Option<Vec<Vec<u8>>>,
     dial_addr: Option<SocketAddr>,
 ) -> Result<(ClientConnection, TcpStream, TcpStream), String> {
     let sock =
@@ -683,8 +694,8 @@ fn connect_upstream_tls(
     let _ = sock.set_write_timeout(Some(Duration::from_secs(15)));
     let mut config = ClientConfig::with_platform_verifier()
         .map_err(|e| format!("platform TLS verifier unavailable: {e}"))?;
-    if let Some(alpn) = alpn {
-        config.alpn_protocols = vec![alpn];
+    if let Some(protocols) = alpn_protocols {
+        config.alpn_protocols = protocols;
     }
     let name = ServerName::try_from(host.to_string())
         .map_err(|_| "invalid upstream TLS server name".to_string())?;
@@ -1655,7 +1666,7 @@ mod tests {
         let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            accept_client_tls(stream, "www.example.com", 443, issuer)
+            accept_client_tls(stream, "www.example.com", 443, issuer, None)
                 .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
         });
 
@@ -1677,6 +1688,42 @@ mod tests {
             tls.conn.complete_io(&mut tls.sock).unwrap();
         }
         assert!(!tls.conn.is_handshaking());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn mitm_server_tls_negotiates_upstream_compatible_alpn() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let (conn, _, _) =
+                accept_client_tls(stream, "www.example.com", 443, issuer, Some(b"h2".to_vec()))
+                    .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
+            assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
+        });
+
+        let mut roots = rustls::RootCertStore::empty();
+        for cert in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
+            roots.add(cert.unwrap()).unwrap();
+        }
+        let mut config = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let name = ServerName::try_from("www.example.com".to_string()).unwrap();
+        let conn = ClientConnection::new(Arc::new(config), name).unwrap();
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut tls = StreamOwned::new(conn, sock);
+        for _ in 0..256 {
+            if !tls.conn.is_handshaking() {
+                break;
+            }
+            tls.conn.complete_io(&mut tls.sock).unwrap();
+        }
+        assert!(!tls.conn.is_handshaking());
+        assert_eq!(tls.conn.alpn_protocol(), Some(b"h2".as_slice()));
         server.join().unwrap();
     }
 
