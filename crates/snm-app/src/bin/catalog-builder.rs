@@ -710,7 +710,7 @@ fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Erro
     let mut files: HashMap<String, String> = HashMap::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
-        let name = entry.name().to_string();
+        let name = entry.name()?.into_owned();
         if !name.starts_with("domain-list-community-master/data/")
             || name.ends_with('/')
             || name.rsplit('/').count() != 0 && false
@@ -1111,7 +1111,7 @@ fn write_license_notices(root: &Path, sources: &Path) -> Result<(), Box<dyn Erro
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index)?;
             if entry
-                .name()
+                .name()?
                 .eq_ignore_ascii_case("domain-list-community-master/LICENSE")
             {
                 let mut text = String::new();
