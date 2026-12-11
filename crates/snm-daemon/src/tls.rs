@@ -173,7 +173,7 @@ impl TlsInspectionManager {
                     CA_SUBJECT.to_string(),
                     ca.created_unix_ms,
                     ca.expires_unix_ms,
-                    ((ca.expires_unix_ms as i64) - now) / 86_400_000,
+                    ((ca.expires_unix_ms as i64) - now).div_euclid(86_400_000),
                 )
             })
             .unwrap_or((false, String::new(), 0, 0, 0));

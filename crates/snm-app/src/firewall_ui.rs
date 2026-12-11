@@ -1407,6 +1407,18 @@ fn tls_config_from_ui(
     Ok(config)
 }
 
+fn tls_ca_status_text(present: bool, days_remaining: i64) -> String {
+    if !present {
+        "no local CA".into()
+    } else if days_remaining < 0 {
+        "CA expired · rotate it before relying on inspection".into()
+    } else if days_remaining <= 30 {
+        format!("CA expires in {days_remaining} day(s) · rotate soon")
+    } else {
+        format!("CA present · expires in {days_remaining} day(s)")
+    }
+}
+
 pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus) {
     if let Ok(mut cached) = LAST_TLS_STATUS.lock() {
         *cached = Some(status.clone());
@@ -1443,14 +1455,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
     } else {
         "TLS inspection disabled".to_string()
     };
-    let ca = if status.ca_present {
-        format!(
-            "CA present · expires in {} day(s)",
-            status.ca_days_remaining.max(0)
-        )
-    } else {
-        "no local CA".to_string()
-    };
+    let ca = tls_ca_status_text(status.ca_present, status.ca_days_remaining);
     app.set_tls_status_text(format!("{state} · {ca}").into());
     app.set_tls_stats_text(
         format!(
@@ -3075,6 +3080,17 @@ mod tests {
             2
         );
         assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
+    }
+
+    #[test]
+    fn tls_ca_expiry_status_is_explicit() {
+        assert_eq!(tls_ca_status_text(false, 0), "no local CA");
+        assert!(tls_ca_status_text(true, -1).contains("CA expired"));
+        assert!(tls_ca_status_text(true, 7).contains("rotate soon"));
+        assert_eq!(
+            tls_ca_status_text(true, 90),
+            "CA present · expires in 90 day(s)"
+        );
     }
 
     #[test]
