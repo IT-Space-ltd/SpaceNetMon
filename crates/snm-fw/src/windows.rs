@@ -632,6 +632,15 @@ impl WindowsWfpFirewall {
         {
             ports.push(snm_core::PortRange::single(port));
         }
+        if ports
+            .iter()
+            .any(|range| range.start == 0 || range.start > range.end)
+        {
+            return Err(format!(
+                "invalid destination port range in Windows firewall rule {:?}",
+                rule.id
+            ));
+        }
         if ports.is_empty() {
             ports.push(snm_core::PortRange {
                 start: 1,
@@ -749,6 +758,11 @@ impl WindowsWfpFirewall {
             rule.protocol = Some("tcp".into());
             self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)?;
             rule.protocol = Some("udp".into());
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)
+        } else if service.protocol == "icmp" {
+            rule.protocol = Some("icmp".into());
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)?;
+            rule.protocol = Some("icmpv6".into());
             self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)
         } else {
             self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)

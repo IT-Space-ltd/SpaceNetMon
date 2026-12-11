@@ -260,6 +260,14 @@ fn rule_lines(
     Ok(lines)
 }
 
+fn parsed_cidr_family(value: &str) -> Result<bool, String> {
+    let address = value.split_once('/').map_or(value, |(address, _)| address);
+    address
+        .parse::<IpAddr>()
+        .map(|address| address.is_ipv6())
+        .map_err(|_| format!("unsupported address or CIDR {value:?}"))
+}
+
 fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
     if !service.enabled {
         return Ok(Vec::new());
@@ -275,29 +283,59 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
             "10.0.0.0/8".to_string(),
             "172.16.0.0/12".to_string(),
             "192.168.0.0/16".to_string(),
+            "169.254.0.0/16".to_string(),
             "fc00::/7".to_string(),
             "fe80::/10".to_string(),
         ],
         InboundSource::Anyone => vec!["any".to_string()],
         InboundSource::Cidr { cidr } => vec![parse_ip_or_cidr(cidr)?],
     };
+    if service.protocol == "icmp" {
+        let mut lines = Vec::new();
+        for source in sources {
+            let variants: &[(&str, &str)] = if source == "any" {
+                &[("inet", "icmp"), ("inet6", "58")]
+            } else if parsed_cidr_family(&source)? {
+                &[("inet6", "58")]
+            } else {
+                &[("inet", "icmp")]
+            };
+            for (family, protocol) in variants {
+                lines.push(format!(
+                    "pass in quick{interface} {family} proto {protocol} from {source} to any keep state"
+                ));
+            }
+        }
+        return Ok(lines);
+    }
     let protocol = match service.protocol.as_str() {
         "tcp" => "tcp",
         "udp" => "udp",
         "tcp_udp" => "{ tcp udp }",
         other => return Err(format!("unsupported inbound service protocol {other:?}")),
     };
+    if service.ports.is_empty() {
+        return Err(format!(
+            "inbound service {:?} needs at least one port",
+            service.id
+        ));
+    }
     let ports = service
         .ports
         .iter()
         .map(|range| {
-            if range.start == range.end {
-                range.start.to_string()
+            if range.start == 0 || range.start > range.end {
+                Err(format!(
+                    "invalid port range {}-{} in service {:?}",
+                    range.start, range.end, service.id
+                ))
+            } else if range.start == range.end {
+                Ok(range.start.to_string())
             } else {
-                format!("{}:{}", range.start, range.end)
+                Ok(format!("{}:{}", range.start, range.end))
             }
         })
-        .collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()?
         .join(", ");
     Ok(sources
         .into_iter()
@@ -646,7 +684,30 @@ mod tests {
                 .any(|line| line.contains("from 192.168.0.0/16"))
         );
         assert!(lines.iter().any(|line| line.contains("from fc00::/7")));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("from 169.254.0.0/16"))
+        );
         assert!(lines.iter().all(|line| line.starts_with("pass in quick")));
+        let ping = InboundService {
+            id: "ping".into(),
+            name: "ICMP ping".into(),
+            enabled: true,
+            ports: Vec::new(),
+            protocol: "icmp".into(),
+            source: InboundSource::Lan,
+            interface: None,
+        };
+        let ping_lines = inbound_lines(&ping).unwrap();
+        assert!(ping_lines.iter().any(|line| {
+            line.contains(" inet proto icmp ") && line.contains("from 192.168.0.0/16")
+        }));
+        assert!(
+            ping_lines.iter().any(|line| {
+                line.contains(" inet6 proto 58 ") && line.contains("from fc00::/7")
+            })
+        );
     }
 
     #[test]
@@ -707,6 +768,21 @@ block all"
             interface: None,
         };
         assert!(inbound_lines(&service).is_err());
+        let invalid_ports = InboundService {
+            id: "invalid-ports".into(),
+            name: "invalid ports".into(),
+            enabled: true,
+            ports: vec![snm_core::PortRange { start: 90, end: 80 }],
+            protocol: "tcp".into(),
+            source: InboundSource::Anyone,
+            interface: None,
+        };
+        assert!(inbound_lines(&invalid_ports).is_err());
+        let empty_ports = InboundService {
+            ports: Vec::new(),
+            ..invalid_ports
+        };
+        assert!(inbound_lines(&empty_ports).is_err());
     }
 
     #[test]
