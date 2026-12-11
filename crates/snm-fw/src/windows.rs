@@ -490,8 +490,17 @@ impl WindowsWfpFirewall {
         forwarding: &FirewallForwardingConfig,
     ) -> Result<(), String> {
         self.install_provider()?;
-        for rule in rules.iter().filter(|rule| rule.enabled) {
-            self.add_rule_filters(rule, dns)?;
+        let ordered_rules = snm_core::ordered_firewall_rules(rules)
+            .into_iter()
+            .filter(|rule| rule.enabled)
+            .collect::<Vec<_>>();
+        let rule_count = ordered_rules.len() as u64;
+        for (index, rule) in ordered_rules.into_iter().enumerate() {
+            // WFP evaluates higher weights first. Encode the shared firewall
+            // precedence order explicitly; service allows stay below user rules
+            // and default-deny filters stay at weight zero.
+            let weight = 1000u64 + rule_count.saturating_sub(index as u64);
+            self.add_rule_filters(rule, dns, weight)?;
         }
         for service in inbound_services.iter().filter(|service| service.enabled) {
             self.add_service_filters(service)?;
@@ -522,6 +531,7 @@ impl WindowsWfpFirewall {
         &mut self,
         rule: &FirewallRule,
         dns: &snm_core::DnsAnswerSnapshot,
+        weight: u64,
     ) -> Result<(), String> {
         if matches!(rule.action, RuleAction::Prompt) {
             return Err("Windows prompt rules are not implemented yet".into());
@@ -653,11 +663,7 @@ impl WindowsWfpFirewall {
                         storage.conditions.as_mut_ptr()
                     };
                     filter.action.r#type = action;
-                    let mut weight_value: u64 = if rule.priority == snm_core::RulePriority::High {
-                        200
-                    } else {
-                        100
-                    };
+                    let mut weight_value = weight;
                     filter.weight.r#type = FWP_UINT64;
                     filter.weight.Anonymous.uint64 = &mut weight_value;
                     self.add_filter(&filter)?;
@@ -688,11 +694,11 @@ impl WindowsWfpFirewall {
         };
         if service.protocol == "tcp_udp" {
             rule.protocol = Some("tcp".into());
-            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())?;
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)?;
             rule.protocol = Some("udp".into());
-            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)
         } else {
-            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new())
+            self.add_rule_filters(&rule, &snm_core::DnsAnswerSnapshot::new(), 500)
         }
     }
 

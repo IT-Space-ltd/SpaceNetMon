@@ -1,7 +1,9 @@
 use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
+#[cfg(test)]
+use snm_core::RulePriority;
 use snm_core::{
     FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
-    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, RulePriority,
+    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -243,84 +245,7 @@ fn expand_destination_rules(
 }
 
 fn ordered_render_rules(rules: &[FirewallRule]) -> Vec<&FirewallRule> {
-    fn cidr_prefix_len(host: &str) -> Option<(u8, u8)> {
-        let (address, bits) = host.split_once('/')?;
-        let address = address.parse::<IpAddr>().ok()?;
-        let bits = bits.parse::<u8>().ok()?;
-        let maximum = if address.is_ipv4() { 32 } else { 128 };
-        (bits <= maximum).then_some((bits, maximum))
-    }
-
-    fn destination_rank(rule: &FirewallRule) -> (u8, u16) {
-        let Some(raw) = rule.remote_host.as_deref().map(str::trim) else {
-            return (5, 0);
-        };
-        if raw.is_empty() || raw.eq_ignore_ascii_case("any") {
-            return (5, 0);
-        }
-        let host = raw.trim_end_matches('.').to_ascii_lowercase();
-        if host.parse::<IpAddr>().is_ok() {
-            return (0, 0);
-        }
-        if let Some((bits, maximum)) = cidr_prefix_len(&host) {
-            // Longer prefixes are more specific. Exact-address CIDRs sort with
-            // exact IPs, followed by /31, /30 and so on.
-            return (1, u16::from(maximum - bits));
-        }
-        if matches!(host.as_str(), "lan" | "localhost") {
-            return (2, 500);
-        }
-        if host.starts_with("*.") {
-            return (4, u16::try_from(host.len()).unwrap_or(u16::MAX));
-        }
-        // Hostnames are less specific than numeric addresses/CIDRs, but more
-        // specific than a wildcard/domain-with-subdomains rule.
-        (3, u16::try_from(host.len()).unwrap_or(u16::MAX))
-    }
-
-    fn port_extent(rule: &FirewallRule) -> u64 {
-        let mut extent = 0_u64;
-        for range in &rule.remote_ports {
-            extent = extent.saturating_add(u64::from(range.end.saturating_sub(range.start)) + 1);
-        }
-        if let Some(port) = rule.remote_port
-            && !rule
-                .remote_ports
-                .iter()
-                .any(|range| range.start <= port && port <= range.end)
-        {
-            extent = extent.saturating_add(1);
-        }
-        if extent == 0 { u64::MAX } else { extent }
-    }
-
-    fn action_tie_rank(rule: &FirewallRule) -> u8 {
-        match rule.action {
-            RuleAction::Block => 0,
-            RuleAction::Prompt => 1,
-            RuleAction::Reject => 2,
-            RuleAction::Allow => 3,
-        }
-    }
-
-    let mut ordered_rules = rules.iter().collect::<Vec<_>>();
-    // Stable sorting preserves administrator/rule-list order inside an exact
-    // tie. The keys implement the documented precedence: high priority,
-    // destination specificity, application specificity, narrower port sets,
-    // protocol specificity, then deny before less restrictive outcomes.
-    ordered_rules.sort_by_key(|rule| {
-        let destination = destination_rank(rule);
-        (
-            usize::from(rule.priority != RulePriority::High),
-            usize::from(destination.0 == 5),
-            usize::from(rule.program.is_none()),
-            destination,
-            port_extent(rule),
-            usize::from(rule.protocol.is_none()),
-            action_tie_rank(rule),
-        )
-    });
-    ordered_rules
+    snm_core::ordered_firewall_rules(rules)
 }
 
 /// Deterministic packet marks used only inside the terminal logging-queue
