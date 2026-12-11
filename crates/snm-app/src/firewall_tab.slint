@@ -1,5 +1,6 @@
-import { CheckBox, ComboBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+import { CheckBox, LineEdit, Palette, ScrollView, TextEdit } from "std-widgets.slint";
 import { ItSpaceTheme } from "theme.slint";
+import { AppButton, AppComboBox } from "controls.slint";
 
 export struct FirewallServiceRow {
     id: string,
@@ -96,8 +97,8 @@ component FirewallActionButton inherits Rectangle {
     cross-axis-self-alignment: center;
     border-radius: 7px;
     border-width: 1px;
-    border-color: root.enabled ? (touch.has-hover ? ItSpaceTheme.accent : ItSpaceTheme.secondary.transparentize(0.42)) : ItSpaceTheme.foreground.transparentize(0.86);
-    background: !root.enabled ? ItSpaceTheme.surface.transparentize(0.48) : (touch.has-hover ? ItSpaceTheme.accent : ItSpaceTheme.surface-strong);
+    border-color: root.enabled ? (touch.has-hover ? ItSpaceTheme.accent.transparentize(0.18) : ItSpaceTheme.control-border) : ItSpaceTheme.control-border.transparentize(0.45);
+    background: !root.enabled ? ItSpaceTheme.control-disabled : (touch.pressed ? ItSpaceTheme.control-active : (touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control));
     opacity: root.enabled ? 1 : 0.58;
     touch := TouchArea {
         mouse-cursor: root.enabled ? pointer : default;
@@ -111,7 +112,7 @@ component FirewallActionButton inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: !root.enabled ? ItSpaceTheme.foreground.transparentize(0.48) : (touch.has-hover ? ItSpaceTheme.navy : ItSpaceTheme.foreground);
+        color: !root.enabled ? ItSpaceTheme.foreground.transparentize(0.48) : ItSpaceTheme.foreground;
         font-size: 10.8px;
         font-weight: 650;
         horizontal-alignment: center;
@@ -307,15 +308,15 @@ export component FirewallTab inherits Rectangle {
                                 height: 32px;
                                 spacing: 9px;
                                 Text { width: 88px; text: "Inbound policy"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
-                                ComboBox { width: 178px; model: ["Allow all", "Block (drop)", "Reject"]; current-index: root.input_policy_index; selected(_) => { root.input_policy_selected(self.current-index); } }
+                                AppComboBox { width: 178px; model: ["Allow all", "Block (drop)", "Reject"]; current-index: root.input_policy_index; selected(_) => { root.input_policy_selected(self.current-index); } }
                                 Text { width: 62px; text: "Outbound"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
-                                ComboBox { width: 158px; model: ["Silent allow", "Silent deny", "Ask"]; current-index: root.mode_index; selected(_) => { root.mode_selected(self.current-index); } }
+                                AppComboBox { width: 158px; model: ["Silent allow", "Silent deny", "Ask"]; current-index: root.mode_index; selected(_) => { root.mode_selected(self.current-index); } }
                             }
                             HorizontalLayout {
                                 height: 27px;
                                 spacing: 14px;
                                 Text { width: 86px; text: "Prompt timeout"; color: ItSpaceTheme.foreground; font-size: 12px; vertical-alignment: center; }
-                                ComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
+                                AppComboBox { width: 138px; model: ["15 seconds", "30 seconds", "1 minute", "2 minutes", "5 minutes"]; current-index: root.prompt_timeout_index; selected(_) => { root.prompt_timeout_selected(self.current-index); } }
                                 CheckBox { width: 202px; text: "Remote-access risk accepted"; checked <=> root.risk_acknowledged; }
                                 CheckBox { width: 178px; text: "Daemon-down: fail open"; checked: root.prompt_fail_open; toggled => { root.prompt_fail_open_toggled(self.checked); } }
                                 if root.pending_confirmation: FirewallActionButton { text: "Apply (" + root.pending_text + ")"; clicked => { root.confirm_apply(); } }
@@ -382,7 +383,7 @@ export component FirewallTab inherits Rectangle {
                         height: 31px;
                         spacing: 7px;
                         LineEdit { horizontal-stretch: 1; placeholder-text: "search rules by destination, group, note, action"; text <=> root.rule_filter; }
-                        ComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
+                        AppComboBox { width: 142px; model: ["Rule order", "Action", "Destination", "Group"]; current-index <=> root.rule_sort_index; }
                     }
                     Rectangle {
                         height: 238px;
@@ -394,9 +395,9 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                ComboBox { width: 108px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
-                                ComboBox { width: 126px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
-                                ComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
+                                AppComboBox { width: 108px; model: ["Allow", "Block", "Reject", "Prompt"]; current-index <=> root.rule_action_index; }
+                                AppComboBox { width: 126px; model: ["Outbound", "Inbound", "Both"]; current-index <=> root.rule_direction_index; }
+                                AppComboBox { width: 96px; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.rule_protocol_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "host, *.domain, IP/CIDR, lan, any"; text <=> root.rule_destination; }
                                 LineEdit { width: 122px; placeholder-text: "ports optional"; text <=> root.rule_ports; }
                             }
@@ -404,7 +405,7 @@ export component FirewallTab inherits Rectangle {
                                 height: 28px;
                                 spacing: 7px;
                                 Text { width: 88px; text: "Catalog service"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 10.5px; vertical-alignment: center; }
-                                ComboBox {
+                                AppComboBox {
                                     width: 214px;
                                     model: root.catalog_service_model;
                                     current-index <=> root.catalog_service_index;
@@ -422,7 +423,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 30px;
                                 spacing: 7px;
-                                ComboBox {
+                                AppComboBox {
                                     width: 148px;
                                     model: root.interface_model;
                                     current-index <=> root.rule_interface_index;
@@ -432,7 +433,7 @@ export component FirewallTab inherits Rectangle {
                                 }
                                 LineEdit { width: 128px; placeholder-text: "group"; text <=> root.rule_group; }
                                 CheckBox { width: 104px; text: "High priority"; checked <=> root.rule_priority_high; }
-                                ComboBox { width: 142px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
+                                AppComboBox { width: 142px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
                             }
                             HorizontalLayout {
@@ -447,7 +448,7 @@ export component FirewallTab inherits Rectangle {
                                 height: 30px;
                                 spacing: 7px;
                                 Text { width: 88px; text: "User"; color: ItSpaceTheme.foreground.transparentize(0.25); font-size: 10.5px; vertical-alignment: center; }
-                                ComboBox { width: 132px; model: ["Any", "Current user", "System/root", "Specific user"]; current-index <=> root.rule_user_index; }
+                                AppComboBox { width: 132px; model: ["Any", "Current user", "System/root", "Specific user"]; current-index <=> root.rule_user_index; }
                                 LineEdit { width: 176px; placeholder-text: "name or numeric uid"; text <=> root.rule_user_text; enabled: root.rule_user_index == 3; }
                                 Text { horizontal-stretch: 1; text: "User scope is outbound-only and matched against the operating-system account that owns the socket."; color: ItSpaceTheme.foreground.transparentize(0.45); font-size: 10px; vertical-alignment: center; overflow: elide; }
                             }
@@ -552,8 +553,8 @@ export component FirewallTab inherits Rectangle {
                                 spacing: 6px;
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "Service name"; text <=> root.custom_name; }
                                 LineEdit { width: 150px; placeholder-text: "ports 80,8000-8010"; text <=> root.custom_ports; }
-                                ComboBox { width: 104px; model: ["TCP", "UDP", "TCP+UDP"]; current-index <=> root.custom_protocol_index; }
-                                ComboBox { width: 108px; model: ["LAN", "Anyone", "CIDR"]; current-index <=> root.custom_source_index; }
+                                AppComboBox { width: 104px; model: ["TCP", "UDP", "TCP+UDP"]; current-index <=> root.custom_protocol_index; }
+                                AppComboBox { width: 108px; model: ["LAN", "Anyone", "CIDR"]; current-index <=> root.custom_source_index; }
                             }
                             HorizontalLayout {
                                 height: 30px;
@@ -672,7 +673,7 @@ export component FirewallTab inherits Rectangle {
                             HorizontalLayout {
                                 height: 28px;
                                 spacing: 7px;
-                                ComboBox { width: 178px; model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom"]; current-index <=> root.encrypted_dns_index; selected(_) => { root.encrypted_dns_selected(self.current-index); } }
+                                AppComboBox { width: 178px; model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom"]; current-index <=> root.encrypted_dns_index; selected(_) => { root.encrypted_dns_selected(self.current-index); } }
                                 CheckBox { width: 112px; text: "Plain fallback"; checked <=> root.encrypted_fallback; toggled => { root.encrypted_fallback_toggled(self.checked); } }
                                 FirewallActionButton { width: 52px; text: "Test"; clicked => { root.encrypted_test(); } }
                                 FirewallActionButton { width: 132px; text: "Network DNS 5 min"; clicked => { root.encrypted_captive_portal(); } }
@@ -765,7 +766,7 @@ export component FirewallTab inherits Rectangle {
                                 spacing: 8px;
                                 CheckBox { width: 156px; text: "Enable forwarding"; checked: root.forwarding_enabled; toggled => { root.forwarding_enabled_toggled(self.checked); } }
                                 Text { width: 90px; text: "Default policy"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
-                                ComboBox { width: 142px; model: ["Accept", "Drop", "Reject"]; current-index <=> root.forwarding_policy_index; selected(_) => { root.forwarding_policy_selected(self.current-index); } }
+                                AppComboBox { width: 142px; model: ["Accept", "Drop", "Reject"]; current-index <=> root.forwarding_policy_index; selected(_) => { root.forwarding_policy_selected(self.current-index); } }
                                 Text { horizontal-stretch: 1; text: root.forwarding_detected ? "System forwarding detected" : "System forwarding is currently off"; color: root.forwarding_detected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             }
                             Text {

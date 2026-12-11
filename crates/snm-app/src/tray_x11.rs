@@ -1,7 +1,7 @@
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::error::Error;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -13,10 +13,59 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::tray::{TRAY_PANEL_OPEN, TrayAnchor, TrayCommand};
+use crate::tray::{TRAY_MENU_OPEN, TRAY_PANEL_OPEN, TrayAnchor, TrayCommand};
 
 const ICON_SIZE: u16 = 24;
 const ICON_BACKGROUND: (u8, u8, u8) = (23, 26, 33);
+
+static TRAY_MENU_XID: AtomicU32 = AtomicU32::new(x11rb::NONE);
+static TRAY_PANEL_XID: AtomicU32 = AtomicU32::new(x11rb::NONE);
+
+pub(crate) fn register_menu_window(window: Window) {
+    TRAY_MENU_XID.store(window, Ordering::Relaxed);
+}
+
+pub(crate) fn register_panel_window(window: Window) {
+    TRAY_PANEL_XID.store(window, Ordering::Relaxed);
+}
+
+pub(crate) fn clear_menu_window(window: Window) {
+    let _ =
+        TRAY_MENU_XID.compare_exchange(window, x11rb::NONE, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+pub(crate) fn clear_panel_window(window: Window) {
+    let _ =
+        TRAY_PANEL_XID.compare_exchange(window, x11rb::NONE, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+fn point_inside_window(
+    conn: &RustConnection,
+    root: Window,
+    window: Window,
+    root_x: i16,
+    root_y: i16,
+) -> bool {
+    if window == x11rb::NONE {
+        return false;
+    }
+    let geometry = conn
+        .get_geometry(window)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok());
+    let translated = conn
+        .translate_coordinates(window, root, 0, 0)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok());
+    if let (Some(geometry), Some(translated)) = (geometry, translated) {
+        root_x >= translated.dst_x
+            && root_x < translated.dst_x + geometry.width as i16
+            && root_y >= translated.dst_y
+            && root_y < translated.dst_y + geometry.height as i16
+    } else {
+        false
+    }
+}
 
 type XResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -293,8 +342,18 @@ fn event_loop(
                     let on_tray_icon = icon_center.is_some_and(|(x, y)| {
                         (pointer.root_x - x).abs() <= 14 && (pointer.root_y - y).abs() <= 14
                     });
-                    if let Some((x, y, width, height, opened)) = menu_open
+                    let menu_xid = TRAY_MENU_XID.load(Ordering::Relaxed);
+                    let inside_menu_window = point_inside_window(
+                        &conn,
+                        screen.root,
+                        menu_xid,
+                        pointer.root_x,
+                        pointer.root_y,
+                    );
+                    if TRAY_MENU_OPEN.load(Ordering::Relaxed)
+                        && let Some((x, y, width, height, opened)) = menu_open
                         && opened.elapsed() > std::time::Duration::from_millis(300)
+                        && !inside_menu_window
                         && (pointer.root_x < x
                             || pointer.root_x >= x + width as i16
                             || pointer.root_y < y
@@ -303,10 +362,19 @@ fn event_loop(
                         menu_open = None;
                         let _ = command_tx.send(TrayCommand::HideMenu);
                     }
+                    let panel_xid = TRAY_PANEL_XID.load(Ordering::Relaxed);
+                    let inside_panel_window = point_inside_window(
+                        &conn,
+                        screen.root,
+                        panel_xid,
+                        pointer.root_x,
+                        pointer.root_y,
+                    );
                     if !on_tray_icon
                         && TRAY_PANEL_OPEN.load(Ordering::Relaxed)
                         && let Some((x, y, width, height, opened)) = panel_rect
                         && opened.elapsed() > std::time::Duration::from_millis(300)
+                        && !inside_panel_window
                         && (pointer.root_x < x
                             || pointer.root_x >= x + width as i16
                             || pointer.root_y < y
@@ -317,7 +385,7 @@ fn event_loop(
                 }
             }
             Event::XinputRawKeyPress(event) if event.detail == 9 => {
-                if menu_open.take().is_some() {
+                if menu_open.take().is_some() && TRAY_MENU_OPEN.load(Ordering::Relaxed) {
                     let _ = command_tx.send(TrayCommand::HideMenu);
                 } else if TRAY_PANEL_OPEN.load(Ordering::Relaxed) {
                     let _ = command_tx.send(TrayCommand::HidePanel);
@@ -351,8 +419,8 @@ fn menu_rectangle(
     anchor: TrayAnchor,
     screen: &x11rb::protocol::xproto::Screen,
 ) -> (i16, i16, u16, u16) {
-    let width = 224u16;
-    let height = 56u16;
+    let width = 292u16;
+    let height = 486u16;
     let margin = 4i16;
     let icon_half = 8i16;
     let x =

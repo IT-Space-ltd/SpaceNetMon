@@ -2349,14 +2349,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         let menu = Rc::clone(&tray_menu);
         move || hide_tray_menu(&menu)
     });
-    tray_menu.on_focus_lost({
-        let menu = Rc::clone(&tray_menu);
-        move || {
-            if menu.window().is_visible() {
-                hide_tray_menu(&menu);
-            }
-        }
-    });
     tray_menu.on_quit_app({
         let db = Arc::clone(&db);
         let app_weak = app.as_weak();
@@ -7050,6 +7042,9 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
                 detail: "".into(),
                 selected: state.selected_map_country.as_deref() == Some(code.as_str()),
                 ratio: 0.0,
+                icon: slint::Image::default(),
+                flag_x: flag_coordinates(code).0,
+                flag_y: flag_coordinates(code).1,
             }
         })
         .collect::<Vec<_>>();
@@ -8436,7 +8431,7 @@ fn start_tray_command_forwarder(
 }
 
 #[cfg(target_os = "linux")]
-fn configure_x11_popup(window: &slint::Window, window_type: &str) {
+fn configure_x11_popup(window: &slint::Window, window_type: &str) -> Option<u32> {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection;
@@ -8447,18 +8442,18 @@ fn configure_x11_popup(window: &slint::Window, window_type: &str) {
 
     let configured = window.with_winit_window(|winit_window| {
         let Ok(handle) = winit_window.window_handle() else {
-            return false;
+            return None;
         };
         let RawWindowHandle::Xlib(xlib) = handle.as_raw() else {
-            return false;
+            return None;
         };
         let Ok((conn, _)) = x11rb::connect(None) else {
-            return false;
+            return None;
         };
         let window = xlib.window as u32;
         let values = ChangeWindowAttributesAux::new().override_redirect(1);
         if conn.change_window_attributes(window, &values).is_err() {
-            return false;
+            return None;
         }
         let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, window, x11rb::CURRENT_TIME);
         let intern = |name: &str| {
@@ -8479,10 +8474,14 @@ fn configure_x11_popup(window: &slint::Window, window_type: &str) {
                 &[value_atom],
             );
         }
-        conn.flush().is_ok()
+        conn.flush().ok().map(|_| window)
     });
-    if configured != Some(true) {
-        eprintln!("warning: could not configure X11 popup window behavior before first show");
+    match configured {
+        Some(Some(window)) => Some(window),
+        _ => {
+            eprintln!("warning: could not configure X11 popup window behavior before first show");
+            None
+        }
     }
 }
 
@@ -8521,19 +8520,39 @@ fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32)
 }
 
 fn show_tray_menu(menu: &TrayMenu, anchor: tray::TrayAnchor) {
+    tray::TRAY_MENU_OPEN.store(true, Ordering::Relaxed);
     sync_tray_menu_state(menu);
     let (x, y) = tray_menu_position(anchor, menu.window().scale_factor());
     menu.window()
         .set_position(slint::PhysicalPosition::new(x, y));
     let _ = menu.show();
     #[cfg(target_os = "linux")]
-    configure_x11_popup(menu.window(), "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+    if let Some(window) = configure_x11_popup(menu.window(), "_NET_WM_WINDOW_TYPE_POPUP_MENU") {
+        tray_x11::register_menu_window(window);
+    }
     menu.window()
         .set_position(slint::PhysicalPosition::new(x, y));
     menu.invoke_grab_focus();
 }
 
 fn hide_tray_menu(menu: &TrayMenu) {
+    tray::TRAY_MENU_OPEN.store(false, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Some(Some(xid)) = menu.window().with_winit_window(|window| {
+            window
+                .window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Xlib(xlib) => Some(xlib.window as u32),
+                    _ => None,
+                })
+        }) {
+            tray_x11::clear_menu_window(xid);
+        }
+    }
     let _ = menu.hide();
 }
 
@@ -8603,7 +8622,9 @@ fn show_tray_panel(
     // here plays the popover opening animation from a hidden state each time.
     let _ = panel.show();
     #[cfg(target_os = "linux")]
-    configure_x11_popup(panel.window(), "_NET_WM_WINDOW_TYPE_MENU");
+    if let Some(window) = configure_x11_popup(panel.window(), "_NET_WM_WINDOW_TYPE_MENU") {
+        tray_x11::register_panel_window(window);
+    }
     if let Some(anchor) = position {
         let (x, y) = tray_popover_position(anchor, panel.window().scale_factor());
         panel
@@ -8625,6 +8646,22 @@ fn show_tray_panel(
 
 fn hide_tray_panel(panel: &TrayPanel) {
     tray::TRAY_PANEL_OPEN.store(false, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Some(Some(xid)) = panel.window().with_winit_window(|window| {
+            window
+                .window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Xlib(xlib) => Some(xlib.window as u32),
+                    _ => None,
+                })
+        }) {
+            tray_x11::clear_panel_window(xid);
+        }
+    }
     let _ = panel.hide();
     // Reset while invisible so the next opening animates from 0 to 1.
     panel.set_open_progress(0.0);
@@ -8866,6 +8903,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     let mut summaries = Vec::new();
     let mut top_apps = Vec::new();
     let mut host_counts: HashMap<String, usize> = HashMap::new();
+    let mut host_ips: HashMap<String, String> = HashMap::new();
     let mut service_counts: HashMap<(String, String), usize> = HashMap::new();
     for (app_name, conns) in grouped_for_apps {
         let dests: HashSet<String> = conns
@@ -8883,6 +8921,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         for conn in &conns {
             if !conn.remote_host.is_empty() && conn.remote_host != "-" {
                 *host_counts.entry(conn.remote_host.clone()).or_default() += 1;
+                host_ips
+                    .entry(conn.remote_host.clone())
+                    .or_insert_with(|| conn.remote_ip.clone());
             }
             let port_key = if conn.remote_port == 0 {
                 String::new()
@@ -9053,10 +9094,17 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .map(|(name, _)| name.clone())
             .collect(),
     );
-    let top_app_rows = top_app_values
-        .iter()
-        .map(|(name, count)| simple_row(state, "app", name, name, *count))
-        .collect::<Vec<_>>();
+    let mut top_app_rows = Vec::new();
+    for (name, count) in &top_app_values {
+        let mut row = simple_row(state, "app", name, name, *count);
+        let exe = source_conns
+            .iter()
+            .find(|conn| conn.app == *name && !conn.exe.is_empty())
+            .map(|conn| conn.exe.clone())
+            .unwrap_or_default();
+        row.icon = state.icon_cache.icon_for(name, &exe);
+        top_app_rows.push(row);
+    }
 
     let mut top_hosts = host_counts.into_iter().collect::<Vec<_>>();
     top_hosts.sort_by_key(|item| std::cmp::Reverse(item.1));
@@ -9068,10 +9116,17 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .map(|(name, _)| name.clone())
             .collect(),
     );
-    let top_host_rows = top_host_values
-        .iter()
-        .map(|(name, count)| simple_row(state, "host", name, name, *count))
-        .collect::<Vec<_>>();
+    let mut top_host_rows = Vec::new();
+    for (name, count) in &top_host_values {
+        let mut row = simple_row(state, "host", name, name, *count);
+        if let Some(ip) = host_ips.get(name) {
+            let geo = state.geo.lookup(ip);
+            let (flag_x, flag_y) = flag_coordinates(&geo.country_code);
+            row.flag_x = flag_x;
+            row.flag_y = flag_y;
+        }
+        top_host_rows.push(row);
+    }
 
     let mut top_services = service_counts.into_iter().collect::<Vec<_>>();
     top_services.sort_by_key(|item| std::cmp::Reverse(item.1));
@@ -9386,6 +9441,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                 detail: app_text.into(),
                 selected: false,
                 ratio: 0.0,
+                icon: slint::Image::default(),
+                flag_x: -1,
+                flag_y: -1,
             }
         })
         .collect::<Vec<_>>();
@@ -9732,6 +9790,21 @@ fn simple_row(state: &AppState, kind: &str, key: &str, name: &str, count: usize)
             .as_ref()
             .is_some_and(|(k, v)| k == kind && v == key),
         ratio: 0.0,
+        icon: slint::Image::default(),
+        flag_x: -1,
+        flag_y: -1,
+    }
+}
+
+fn flag_coordinates(code: &str) -> (i32, i32) {
+    let index = crate::flags::flag_index(code);
+    if index < 0 {
+        (-1, -1)
+    } else {
+        (
+            (index % crate::flags::FLAG_COLS) * 24,
+            (index / crate::flags::FLAG_COLS) * 18,
+        )
     }
 }
 

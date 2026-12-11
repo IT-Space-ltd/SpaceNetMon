@@ -172,6 +172,7 @@ pub enum TrayBackendPreference {
 }
 
 pub static TRAY_PANEL_OPEN: AtomicBool = AtomicBool::new(false);
+pub static TRAY_MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]

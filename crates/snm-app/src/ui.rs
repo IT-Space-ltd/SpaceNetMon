@@ -1,7 +1,8 @@
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, LineEdit, ComboBox, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
+    import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallBlockedRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { AppButton, AppComboBox } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
     export struct ConnRow {
@@ -79,6 +80,9 @@ slint::slint! {
         detail: string,
         selected: bool,
         ratio: float,
+        icon: image,
+        flag-x: int,
+        flag-y: int,
     }
 
     export struct CountryRow {
@@ -251,7 +255,7 @@ slint::slint! {
         width: max(66px, action_text.preferred-width + 18px);
         height: 27px;
         border-radius: 7px;
-        background: action_touch.has-hover ? root.action_color.transparentize(0.72) : root.action_background;
+        background: action_touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
         border-width: 1px;
         border-color: root.action_color.transparentize(0.72);
         action_touch := TouchArea {
@@ -277,7 +281,7 @@ slint::slint! {
         width: 68px;
         height: 24px;
         border-radius: 7px;
-        background: touch.has-hover ? root.action_color.transparentize(0.78) : root.action_color.transparentize(0.91);
+        background: touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
         border-width: 1px;
         border-color: root.action_color.transparentize(0.68);
         touch := TouchArea {
@@ -408,6 +412,8 @@ slint::slint! {
     }
 
     component DetailsPanel inherits Panel {
+        background: ItSpaceTheme.surface-opaque;
+        border-color: ItSpaceTheme.control-border;
         in property <string> details_title;
         in property <string> details_subtitle;
         in property <string> stat_left_label;
@@ -701,7 +707,7 @@ slint::slint! {
             width: parent.width - 24px;
             height: 272px;
             border-radius: 10px;
-            background: Palette.color-scheme == ColorScheme.dark ? #002535f2 : #e8ebedf8;
+            background: ItSpaceTheme.surface-opaque;
             border-width: 1px;
             border-color: ItSpaceTheme.accent.transparentize(0.35);
             VerticalLayout {
@@ -720,7 +726,7 @@ slint::slint! {
                     font-size: 11px;
                     height: 15px;
                 }
-                ComboBox {
+                AppComboBox {
                     height: 30px;
                     model: ["This host", "Whole domain", "This IP", "Any destination"];
                     current-index <=> root.rule_destination_scope_index;
@@ -732,7 +738,7 @@ slint::slint! {
                         horizontal-stretch: 1;
                         spacing: 3px;
                         Text { text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
-                        ComboBox {
+                        AppComboBox {
                             height: 28px;
                             model: ["This port", "Any port"];
                             current-index <=> root.rule_port_scope_index;
@@ -742,7 +748,7 @@ slint::slint! {
                         horizontal-stretch: 1;
                         spacing: 3px;
                         Text { text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
-                        ComboBox {
+                        AppComboBox {
                             height: 28px;
                             model: ["Permanent", "5 minutes", "1 hour", "Until reboot"];
                             current-index <=> root.rule_duration_index;
@@ -820,10 +826,10 @@ slint::slint! {
                     height: 30px;
                     border-radius: 5px;
                     background: row.selected ? ItSpaceTheme.accent.transparentize(0.74) : transparent;
-                    ContextMenuArea {
+                    overview_context_menu := ContextMenuArea {
                         Menu {
-                            MenuItem { title: "Open in Connections"; activated => { root.row_action(i, root.kind, "connections"); } }
-                            MenuItem { title: "Open in Apps"; activated => { root.row_action(i, root.kind, "apps"); } }
+                            MenuItem { title: "Open in Connections"; activated => { overview_context_menu.close(); root.row_action(i, root.kind, "connections"); } }
+                            MenuItem { title: "Open in Apps"; activated => { overview_context_menu.close(); root.row_action(i, root.kind, "apps"); } }
                         }
                         Rectangle {
                             background: transparent;
@@ -833,7 +839,36 @@ slint::slint! {
                             HorizontalLayout {
                                 padding-left: 5px;
                                 padding-right: 5px;
-                                spacing: 8px;
+                                spacing: 7px;
+                                Rectangle {
+                                    width: 26px;
+                                    background: transparent;
+                                    if row.flag-x >= 0: Rectangle {
+                                        x: 1px;
+                                        y: 6px;
+                                        width: 24px;
+                                        height: 18px;
+                                        border-radius: 2px;
+                                        clip: true;
+                                        background: ItSpaceTheme.foreground.transparentize(0.9);
+                                        Image {
+                                            x: -row.flag-x * 1px;
+                                            y: -row.flag-y * 1px;
+                                            width: 384px;
+                                            height: 288px;
+                                            source: @image-url("../assets/flags_sprite.png");
+                                            image-fit: fill;
+                                        }
+                                    }
+                                    if row.flag-x < 0: Image {
+                                        x: 4px;
+                                        y: 6px;
+                                        width: 18px;
+                                        height: 18px;
+                                        source: row.icon;
+                                        image-fit: contain;
+                                    }
+                                }
                                 RowText { text: row.name; horizontal-stretch: 1; }
                                 RowText { text: row.count; width: 58px; horizontal-alignment: right; }
                             }
@@ -844,33 +879,7 @@ slint::slint! {
         }
     }
 
-    component ToolbarButton inherits Rectangle {
-        in property <string> text;
-        in property <bool> prominent: false;
-        callback clicked();
-        width: button_text.preferred-width + 22px;
-        height: 32px;
-        horizontal-stretch: 0;
-        border-radius: 8px;
-        background: root.prominent ? ItSpaceTheme.accent : touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
-        border-width: 1px;
-        border-color: root.prominent ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.9);
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
-        }
-        HorizontalLayout {
-            padding-left: 11px;
-            padding-right: 11px;
-            button_text := Text {
-                text: root.text;
-                color: root.prominent ? ItSpaceTheme.navy : ItSpaceTheme.foreground;
-                font-size: 11px;
-                font-weight: 600;
-                vertical-alignment: center;
-                horizontal-alignment: center;
-            }
-        }
+    component ToolbarButton inherits AppButton {
     }
 
     component ToolbarPill inherits Rectangle {
@@ -881,9 +890,9 @@ slint::slint! {
         height: 32px;
         horizontal-stretch: 0;
         border-radius: 8px;
-        background: touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
+        background: touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
         border-width: 1px;
-        border-color: ItSpaceTheme.foreground.transparentize(0.9);
+        border-color: ItSpaceTheme.control-border;
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
@@ -922,9 +931,9 @@ slint::slint! {
         height: 32px;
         horizontal-stretch: 0;
         border-radius: 8px;
-        background: touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.93) : ItSpaceTheme.surface.transparentize(0.28);
+        background: touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
         border-width: 1px;
-        border-color: ItSpaceTheme.foreground.transparentize(0.9);
+        border-color: ItSpaceTheme.control-border;
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.toggled(!root.checked); }
@@ -1610,8 +1619,8 @@ slint::slint! {
                     height: 32px;
                     border-radius: 8px;
                     border-width: 1px;
-                    border-color: toolbar_interface_touch.has-hover ? ItSpaceTheme.accent.transparentize(0.35) : ItSpaceTheme.foreground.transparentize(0.84);
-                    background: root.interface_dropdown_open ? ItSpaceTheme.accent.transparentize(0.86) : (toolbar_interface_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.94) : ItSpaceTheme.background);
+                    border-color: toolbar_interface_touch.has-hover || root.interface_dropdown_open ? ItSpaceTheme.accent.transparentize(0.18) : ItSpaceTheme.control-border;
+                    background: root.interface_dropdown_open ? ItSpaceTheme.control-active : (toolbar_interface_touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control);
                     toolbar_interface_touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -1810,7 +1819,7 @@ slint::slint! {
                                             vertical-alignment: center;
                                         }
                                     }
-                                    if root.zoom_active: Button {
+                                    if root.zoom_active: AppButton {
                                         text: "Reset zoom";
                                         height: 22px;
                                         clicked => { root.chart_reset_zoom(); }
@@ -1985,21 +1994,21 @@ slint::slint! {
                                     height: row.is_group ? 37px : 34px;
                                     border-radius: 5px;
                                     background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : row.is_group ? ItSpaceTheme.surface : transparent;
-                                    ContextMenuArea {
+                                    conn_context_menu := ContextMenuArea {
                                         Menu {
-                                            MenuItem { title: "Details"; activated => { root.conn_action(i, "details"); } }
-                                            MenuItem { title: "Add app to favorites"; enabled: !row.is_group || row.group_kind == 0; activated => { root.conn_action(i, "fav-app"); } }
-                                            MenuItem { title: "Add host to favorites"; enabled: !row.is_group; activated => { root.conn_action(i, "fav-host"); } }
+                                            MenuItem { title: "Details"; activated => { conn_context_menu.close(); root.conn_action(i, "details"); } }
+                                            MenuItem { title: "Add app to favorites"; enabled: !row.is_group || row.group_kind == 0; activated => { conn_context_menu.close(); root.conn_action(i, "fav-app"); } }
+                                            MenuItem { title: "Add host to favorites"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "fav-host"); } }
                                             MenuSeparator {}
-                                            MenuItem { title: "Allow destination in firewall"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-allow"); } }
-                                            MenuItem { title: "Block destination in firewall"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-block"); } }
-                                            MenuItem { title: "Explain firewall decision"; enabled: !row.is_group; activated => { root.conn_action(i, "fw-why"); } }
+                                            MenuItem { title: "Allow destination in firewall"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "fw-allow"); } }
+                                            MenuItem { title: "Block destination in firewall"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "fw-block"); } }
+                                            MenuItem { title: "Explain firewall decision"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "fw-why"); } }
                                             MenuSeparator {}
-                                            MenuItem { title: "Copy remote endpoint"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-remote"); } }
-                                            MenuItem { title: "Copy remote address"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-address"); } }
-                                            MenuItem { title: "Copy process path"; enabled: !row.is_group; activated => { root.conn_action(i, "copy-path"); } }
+                                            MenuItem { title: "Copy remote endpoint"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "copy-remote"); } }
+                                            MenuItem { title: "Copy remote address"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "copy-address"); } }
+                                            MenuItem { title: "Copy process path"; enabled: !row.is_group; activated => { conn_context_menu.close(); root.conn_action(i, "copy-path"); } }
                                             MenuSeparator {}
-                                            MenuItem { title: row.expanded ? "Collapse group" : "Expand group"; enabled: row.is_group; activated => { root.conn_clicked(i); } }
+                                            MenuItem { title: row.expanded ? "Collapse group" : "Expand group"; enabled: row.is_group; activated => { conn_context_menu.close(); root.conn_clicked(i); } }
                                         }
                                         Rectangle {
                                             background: transparent;
@@ -2121,14 +2130,14 @@ slint::slint! {
                                     height: 34px;
                                     border-radius: 5px;
                                     background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : transparent;
-                                    ContextMenuArea {
+                                    app_context_menu := ContextMenuArea {
                                         Menu {
-                                            MenuItem { title: "Details"; activated => { root.app_action(i, "details"); } }
-                                            MenuItem { title: "Open in Connections"; activated => { root.app_action(i, "connections"); } }
-                                            MenuItem { title: "Copy app name"; activated => { root.app_action(i, "copy-app"); } }
-                                            MenuItem { title: "Copy executable path"; activated => { root.app_action(i, "copy-path"); } }
+                                            MenuItem { title: "Details"; activated => { app_context_menu.close(); root.app_action(i, "details"); } }
+                                            MenuItem { title: "Open in Connections"; activated => { app_context_menu.close(); root.app_action(i, "connections"); } }
+                                            MenuItem { title: "Copy app name"; activated => { app_context_menu.close(); root.app_action(i, "copy-app"); } }
+                                            MenuItem { title: "Copy executable path"; activated => { app_context_menu.close(); root.app_action(i, "copy-path"); } }
                                             MenuSeparator {}
-                                            MenuItem { title: "Add app to favorites"; activated => { root.app_action(i, "fav-app"); } }
+                                            MenuItem { title: "Add app to favorites"; activated => { app_context_menu.close(); root.app_action(i, "fav-app"); } }
                                         }
                                         Rectangle {
                                             background: transparent;
@@ -2225,7 +2234,19 @@ slint::slint! {
                                     RowText { text: row.destinations; width: 105px; }
                                     RowText { text: row.volume; width: 128px; color: ItSpaceTheme.download; }
                                     RowText { text: row.ports; width: 180px; color: ItSpaceTheme.foreground.transparentize(0.16); }
-                                    Button { text: "Remove"; width: 82px; clicked => { root.favorite_delete(row.id); } }
+                                    Rectangle {
+                                        width: 82px;
+                                        background: transparent;
+                                        AppButton {
+                                            text: "Remove";
+                                            compact: true;
+                                            width: 68px;
+                                            height: 26px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            clicked => { root.favorite_delete(row.id); }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2924,7 +2945,7 @@ slint::slint! {
                                     Rectangle { vertical-stretch: 1; }
                                     HorizontalLayout {
                                         spacing: 8px;
-                                        ComboBox {
+                                        AppComboBox {
                                             width: 112px;
                                             model: ["Pause…", "5 minutes", "30 minutes", "Until restart"];
                                             current-index <=> root.adblock_pause_index;
@@ -3426,7 +3447,7 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 8px;
                                                         Text { text: "Backend"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 190px;
                                                             model: ["Auto", "Modern (StatusNotifier)", "Legacy (XEmbed)"];
                                                             current-index <=> root.tray_backend_index;
@@ -3760,9 +3781,9 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Button { text: "Download / update DB-IP Lite"; clicked => { root.download_geoip(); } }
-                                                        Button { text: "Import MMDB file"; clicked => { root.import_geoip_file(); } }
-                                                        Button { text: "Data sources"; clicked => { root.catalog_sources_requested(); } }
+                                                        AppButton { text: "Download / update DB-IP Lite"; clicked => { root.download_geoip(); } }
+                                                        AppButton { text: "Import MMDB file"; clicked => { root.import_geoip_file(); } }
+                                                        AppButton { text: "Data sources"; clicked => { root.catalog_sources_requested(); } }
                                                         LineEdit {
                                                             width: 150px;
                                                             height: 30px;
@@ -3801,20 +3822,20 @@ slint::slint! {
                                                             placeholder-text: "https://example.org/blocklist.txt";
                                                             text <=> root.blacklist_url_text;
                                                         }
-                                                        Button { text: "Add URL"; clicked => { root.import_blacklist_url(); } }
-                                                        Button { text: "Import file"; clicked => { root.import_blacklist_file(); } }
-                                                        Button { text: "Recommended"; clicked => { root.load_recommended_security(); } }
+                                                        AppButton { text: "Add URL"; clicked => { root.import_blacklist_url(); } }
+                                                        AppButton { text: "Import file"; clicked => { root.import_blacklist_file(); } }
+                                                        AppButton { text: "Recommended"; clicked => { root.load_recommended_security(); } }
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
                                                         Text { text: "Automatic updates"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 100px;
                                                             model: ["Off", "Hourly", "Daily", "Weekly"];
                                                             current-index <=> root.security_update_index;
                                                             selected(_) => { root.security_update_selected(self.current-index); }
                                                         }
-                                                        Button { text: "Update URL lists now"; clicked => { root.update_blacklists_now(); } }
+                                                        AppButton { text: "Update URL lists now"; clicked => { root.update_blacklists_now(); } }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                 }
@@ -4051,21 +4072,21 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 9px;
                                                         Text { text: "Updates"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 94px;
                                                             model: ["Manual", "Daily", "Weekly"];
                                                             current-index <=> root.adblock_update_index;
                                                             selected(_) => { root.adblock_update_selected(self.current-index); }
                                                         }
                                                         Text { text: "Blocked answer"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 118px;
                                                             model: ["0.0.0.0 / ::", "NXDOMAIN"];
                                                             current-index <=> root.adblock_block_answer_index;
                                                             selected(_) => { root.adblock_block_answer_selected(self.current-index); }
                                                         }
                                                         Text { text: "Query log"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 118px;
                                                             model: ["Full", "Blocked only", "Off"];
                                                             current-index <=> root.adblock_query_log_index;
@@ -4076,7 +4097,7 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 8px;
                                                         Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 142px;
                                                             model: ["Off", "Cloudflare DoT", "Cloudflare DoH", "Quad9 DoT", "Quad9 DoH", "Custom DoT", "Custom DoH"];
                                                             current-index <=> root.adblock_encrypted_dns_index;
@@ -4299,7 +4320,7 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 8px;
                                                         Text { text: "Keep history"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        ComboBox {
+                                                        AppComboBox {
                                                             width: 130px;
                                                             model: ["2 hours", "24 hours", "7 days", "30 days"];
                                                             current-index <=> root.history_index;
@@ -4324,18 +4345,18 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Button { text: "Export history"; clicked => { root.export_history(); } }
-                                                        Button { text: "Import history"; clicked => { root.import_history(); } }
-                                                        Button { text: "Export CSV report"; clicked => { root.export_csv_report(); } }
-                                                        Button { text: "Clear history"; clicked => { root.clear_history(); } }
+                                                        AppButton { text: "Export history"; clicked => { root.export_history(); } }
+                                                        AppButton { text: "Import history"; clicked => { root.import_history(); } }
+                                                        AppButton { text: "Export CSV report"; clicked => { root.export_csv_report(); } }
+                                                        AppButton { text: "Clear history"; clicked => { root.clear_history(); } }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        Button { text: "Export user catalog"; clicked => { root.export_user_catalog(); } }
-                                                        Button { text: "Import user catalog"; clicked => { root.import_user_catalog(); } }
-                                                        Button { text: "Import offline catalog"; clicked => { root.import_catalog_file(); } }
-                                                        Button { text: "Sources & licences"; clicked => { root.catalog_sources_requested(); } }
+                                                        AppButton { text: "Export user catalog"; clicked => { root.export_user_catalog(); } }
+                                                        AppButton { text: "Import user catalog"; clicked => { root.import_user_catalog(); } }
+                                                        AppButton { text: "Import offline catalog"; clicked => { root.import_catalog_file(); } }
+                                                        AppButton { text: "Sources & licences"; clicked => { root.catalog_sources_requested(); } }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                 }
@@ -4379,6 +4400,8 @@ slint::slint! {
             y: max(38px, min(root.height - 278px, root.interface_dropdown_y + 29px));
             width: 338px;
             height: 268px;
+            background: ItSpaceTheme.surface-opaque;
+            border-color: ItSpaceTheme.accent.transparentize(0.28);
             clip: true;
             VerticalLayout {
                 padding: 10px;
@@ -4713,7 +4736,7 @@ slint::slint! {
                         font-weight: 700;
                         vertical-alignment: center;
                     }
-                    Button {
+                    AppButton {
                         width: 76px;
                         text: root.details_open ? "Less" : "Details";
                         clicked => { root.details_open = !root.details_open; }
@@ -4747,13 +4770,13 @@ slint::slint! {
                     height: 29px;
                     spacing: 7px;
                     Text { width: 58px; text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
-                    ComboBox {
+                    AppComboBox {
                         horizontal-stretch: 1;
                         model: ["Once", "Until app quits", "5 minutes", "1 hour", "Until reboot", "Forever"];
                         current-index <=> root.duration_index;
                     }
                     Text { width: 38px; text: "Scope"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
-                    ComboBox {
+                    AppComboBox {
                         horizontal-stretch: 1;
                         model: ["This host", "Whole domain", "This IP", "Any destination"];
                         current-index <=> root.scope_index;
@@ -4763,13 +4786,13 @@ slint::slint! {
                     height: 29px;
                     spacing: 7px;
                     Text { width: 58px; text: "Port"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
-                    ComboBox {
+                    AppComboBox {
                         horizontal-stretch: 1;
                         model: ["This port", "Any port"];
                         current-index <=> root.port_scope_index;
                     }
                     Text { width: 38px; text: "Group"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
-                    ComboBox {
+                    AppComboBox {
                         horizontal-stretch: 1;
                         model: root.group_model;
                         current-index <=> root.group_index;
@@ -4794,12 +4817,12 @@ slint::slint! {
                         font-size: 10.5px;
                         vertical-alignment: center;
                     }
-                    Button {
+                    AppButton {
                         width: 108px;
                         text: "Deny";
                         clicked => { root.decide(false); }
                     }
-                    Button {
+                    AppButton {
                         width: 108px;
                         text: "Allow";
                         clicked => { root.decide(true); }
@@ -4966,7 +4989,7 @@ slint::slint! {
                     border-radius: 10px;
                     background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.control-border;
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;
@@ -4979,7 +5002,7 @@ slint::slint! {
                     border-radius: 10px;
                     background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.control-border;
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;
@@ -4992,7 +5015,7 @@ slint::slint! {
                     border-radius: 10px;
                     background: ItSpaceTheme.surface;
                     border-width: 1px;
-                    border-color: ItSpaceTheme.foreground.transparentize(0.9);
+                    border-color: ItSpaceTheme.control-border;
                     VerticalLayout {
                         padding: 6px;
                         spacing: 1px;

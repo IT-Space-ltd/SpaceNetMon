@@ -49,6 +49,14 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 
 ## Recently completed work
 
+### UI consistency and overview affordances
+
+- Replaced stock Slint buttons/combo boxes in the main and firewall UIs with shared opaque `AppButton`/`AppComboBox` controls from `crates/snm-app/src/controls.slint`; interface and rule-choice popups use the opaque theme surface rather than translucent backgrounds.
+- Toolbar/detail/table/firewall action controls now share the same control color tokens while preserving semantic text/border colors.
+- Top-apps overview rows include resolved application icons. Top-destination rows and country map rows include country flags from the bundled sprite when offline GeoIP data is available.
+- Details and contextual-help side panels use opaque surfaces; the Favorites row Remove button is explicitly centered in its fixed-height row.
+- Fixed the Linux legacy tray right-click menu: raw XInput outside-click dismissal now hit-tests the actual registered popup window geometry before using the fallback rectangle. The previous fallback still described an obsolete 224x56 menu while the real popup is 292x486, so clicks inside most rows closed the menu before activation. Panel dismissal uses the same actual-window hit test. The legacy menu no longer relies on override-redirect focus-loss events, which are flaky under mutter/XWayland; outside clicks and Escape are handled through raw XInput instead. In-app Slint context menus explicitly close before invoking row actions. Verified with synthesized X11 input that both a table context-menu action and the tray “Open Firewall tab” row activate rather than merely dismissing the menu.
+
 ### UI/notification settings
 
 - `aeb2b1b` reorganized Desktop notification settings into Delivery & privacy, Security alerts, Firewall, and Adblock & protection sections.
@@ -166,12 +174,16 @@ These are good next implementation candidates, but choose one coherent piece and
 
 - Slint root minimum width is large (`min-width: 1280px`), but dense tables still need compact controls.
 - `horizontal-stretch: 1` does not guarantee equal widths when children have different intrinsic text widths. Give equal base widths first, as done for `NotificationSwitch`.
-- Default Slint `Button` looks poor in dense tables. Prefer custom components such as the new `TableActionButton` or existing `DetailActionButton` when appropriate.
+- Do not reintroduce stock Slint `Button`/`ComboBox` in the main UI. Use `AppButton`/`AppComboBox` from `crates/snm-app/src/controls.slint` so controls and popup surfaces stay opaque and visually consistent.
+- Semantic action buttons (`DetailActionButton`, `TableActionButton`, `FirewallActionButton`) share the same opaque control tokens but may use colored text/borders for Allow/Block/destructive meaning.
 - `ToolbarSwitch` remains compact for toolbars; notification settings use the larger `NotificationSwitch`.
+- Linux legacy tray popup dismissal must distinguish clicks inside the actual override-redirect popup window using its registered XID and translated window geometry. `query_pointer().child` is not reliable for this on mutter because an input-only guard window can be reported instead. Geometry-only fallback is fragile because popup dimensions and scaling can change.
+- Do not set `cross-axis-self-alignment` on the root of a reusable Slint component: Slint rejects the component because it can also be instantiated outside a layout. Center fixed-height row controls with an explicit transparent wrapper and x/y centering instead.
 
 ## Important files
 
 - `crates/snm-app/src/ui.rs` — main Slint UI and custom components.
+- `crates/snm-app/src/controls.slint` — shared opaque application button/combo-box controls.
 - `crates/snm-app/src/firewall_ui.rs` — firewall/TLS UI state and rendered ruleset previews.
 - `crates/snm-core/src/lib.rs` — shared firewall/TLS types, validation, precedence.
 - `crates/snm-daemon/src/tls.rs` — CA lifecycle, TLS manager, leaf issuance policy.

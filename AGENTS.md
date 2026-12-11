@@ -22,6 +22,7 @@
 - `crates/snm-app/src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
 - `crates/snm-app/src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
 - `crates/snm-app/src/theme.slint` — centralized IT-Space brand palette and dark/light semantic color mapping
+- `crates/snm-app/src/controls.slint` — shared opaque application button/combo-box controls; use these instead of stock Slint buttons/combo boxes in the main UI
 - `crates/snm-app/src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
 - `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata, anomalies
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
@@ -62,6 +63,7 @@ Enforcement workspace crates:
 - Cross-platform target: Linux, macOS, Windows. Platform-specific behavior belongs behind small abstractions or `cfg` blocks.
 - Keep UI text understandable and explicit about limitations.
 - Slint layout dimensions are in physical pixels (`px`); test reduced window widths because fixed-width columns can overflow.
+- Do not set `cross-axis-self-alignment` on the root of reusable Slint components; Slint rejects components that may be instantiated outside layouts. Center row controls with explicit wrappers/x/y positioning instead.
 - Do not reintroduce Python residue or Python-specific instructions.
 
 ## Linux dock/app-icon matching (verified on Zorin OS 18 / GNOME Wayland)
