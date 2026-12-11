@@ -270,6 +270,32 @@ slint::slint! {
         }
     }
 
+    component TableActionButton inherits Rectangle {
+        in property <string> label;
+        in property <color> action_color: ItSpaceTheme.foreground;
+        callback clicked();
+        width: 68px;
+        height: 24px;
+        border-radius: 7px;
+        background: touch.has-hover ? root.action_color.transparentize(0.78) : root.action_color.transparentize(0.91);
+        border-width: 1px;
+        border-color: root.action_color.transparentize(0.68);
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        Text {
+            text: root.label;
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: root.action_color;
+            font-size: 11px;
+            font-weight: 700;
+        }
+    }
+
     component SecurityCard inherits Panel {
         in property <string> title;
         in property <string> value;
@@ -3808,7 +3834,7 @@ slint::slint! {
                                                         HeaderText { text: "Source"; width: 132px; font-size: 13px; }
                                                         HeaderText { text: "Used"; width: 48px; font-size: 13px; }
                                                         HeaderText { text: "Last used"; width: 108px; font-size: 13px; }
-                                                        HeaderText { text: ""; width: 142px; }
+                                                        HeaderText { text: ""; width: 144px; }
                                                     }
                                                     Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.25); }
                                                     ListView {
@@ -3827,8 +3853,16 @@ slint::slint! {
                                                                 RowText { text: row.source; width: 132px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; }
                                                                 RowText { text: row.usage; width: 48px; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 13px; }
                                                                 RowText { text: row.last_used; width: 108px; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 12.5px; }
-                                                                Button { text: row.enabled ? "Disable" : "Enable"; width: 66px; clicked => { root.blacklist_toggle(row.id); } }
-                                                                Button { text: "Remove"; width: 70px; clicked => { root.blacklist_delete(row.id); } }
+                                                                TableActionButton {
+                                                                    label: row.enabled ? "Disable" : "Enable";
+                                                                    action_color: row.enabled ? ItSpaceTheme.foreground : ItSpaceTheme.accent;
+                                                                    clicked => { root.blacklist_toggle(row.id); }
+                                                                }
+                                                                TableActionButton {
+                                                                    label: "Remove";
+                                                                    action_color: #c94452;
+                                                                    clicked => { root.blacklist_delete(row.id); }
+                                                                }
                                                             }
                                                         }
                                                     }
