@@ -947,7 +947,7 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
             &status.inbound_services,
             status.prompt_fail_open,
             mode,
-            &[],
+            &status.essential_dns_upstreams,
             &snm_core::DnsAnswerSnapshot::new(),
             &status.forwarding,
         ) {
@@ -3080,6 +3080,22 @@ mod tests {
             2
         );
         assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rendered_ruleset_includes_essential_dns_upstreams() {
+        let status = snm_core::FirewallDaemonStatus {
+            input_policy: "allow_all".into(),
+            mode: "silent_allow".into(),
+            essential_dns_upstreams: vec![snm_core::EssentialDnsUpstream {
+                address: "192.0.2.53:853".parse().unwrap(),
+                protocol: "tcp".into(),
+            }],
+            ..Default::default()
+        };
+        let text = rendered_ruleset_text(&status);
+        assert!(text.contains("ip daddr 192.0.2.53 tcp dport 853"));
     }
 
     #[test]

@@ -1734,6 +1734,7 @@ impl FirewallManager {
             pending_seconds_remaining: remaining,
             forwarding_detected: forwarding_detected(),
             forwarding: self.config.forwarding.clone(),
+            essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
             warnings: {

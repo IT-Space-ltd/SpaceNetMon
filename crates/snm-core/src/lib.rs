@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 6;
+pub const IPC_PROTOCOL_VERSION: u16 = 7;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -554,6 +554,8 @@ pub struct FirewallDaemonStatus {
     pub forwarding_detected: bool,
     #[serde(default)]
     pub forwarding: FirewallForwardingConfig,
+    #[serde(default)]
+    pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
     pub last_error: String,
     #[serde(default)]
     pub warnings: Vec<String>,
