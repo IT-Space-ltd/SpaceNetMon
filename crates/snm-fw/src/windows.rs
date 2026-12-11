@@ -1,8 +1,8 @@
 #![cfg(target_os = "windows")]
 
 use snm_core::{
-    FirewallForwardingConfig, FirewallMode, FirewallRule, ForwardingPolicy, InboundService,
-    RuleAction, RuleDirection,
+    FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
+    InboundService, RuleAction, RuleDirection,
 };
 use std::net::IpAddr;
 use std::ptr;
@@ -486,7 +486,7 @@ impl WindowsWfpFirewall {
         &mut self,
         rules: &[FirewallRule],
         inbound_services: &[InboundService],
-        input_drop: bool,
+        input_policy: FirewallInputPolicy,
         mode: FirewallMode,
         essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
@@ -495,6 +495,12 @@ impl WindowsWfpFirewall {
         if matches!(mode, FirewallMode::Ask) {
             return Err(
                 "Windows Ask mode requires drop-event monitoring and is not implemented yet".into(),
+            );
+        }
+        if matches!(input_policy, FirewallInputPolicy::Reject) {
+            return Err(
+                "Windows WFP cannot emit TCP resets/ICMP unreachable responses at ALE layers; input Reject policy is unsupported"
+                    .into(),
             );
         }
         self.clear_all().ok();
@@ -506,20 +512,25 @@ impl WindowsWfpFirewall {
         let outcome = self.apply_config_inside_transaction(
             rules,
             inbound_services,
-            input_drop,
+            input_policy,
             mode,
             essential_dns_upstreams,
             dns,
             forwarding,
         );
         if outcome.is_ok() {
-            check(
+            if let Err(error) = check(
                 unsafe { FwpmTransactionCommit0(self.engine) },
                 "commit WFP transaction",
-            )?;
+            ) {
+                let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+                self.filters.clear();
+                return Err(error);
+            }
             self.active = true;
         } else {
             let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+            self.filters.clear();
         }
         outcome
     }
@@ -528,7 +539,7 @@ impl WindowsWfpFirewall {
         &mut self,
         rules: &[FirewallRule],
         inbound_services: &[InboundService],
-        input_drop: bool,
+        input_policy: FirewallInputPolicy,
         mode: FirewallMode,
         essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
@@ -558,7 +569,7 @@ impl WindowsWfpFirewall {
         for service in inbound_services.iter().filter(|service| service.enabled) {
             self.add_service_filters(service)?;
         }
-        if input_drop {
+        if !matches!(input_policy, FirewallInputPolicy::AllowAll) {
             self.add_default_block(false)?;
         }
         if matches!(mode, FirewallMode::SilentDeny) {

@@ -404,7 +404,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
             self.windows.apply_config(
                 &config_with_enforceable_rules(config).rules,
                 &config.services,
-                !matches!(config.input_policy, FirewallInputPolicy::AllowAll),
+                config.input_policy,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
@@ -887,6 +887,12 @@ impl FirewallManager {
         }
         #[cfg(target_os = "windows")]
         {
+            if matches!(config.input_policy, FirewallInputPolicy::Reject) {
+                return Err(
+                    "Windows WFP cannot emit TCP resets/ICMP unreachable responses at ALE layers; input Reject policy is unsupported"
+                        .into(),
+                );
+            }
             // WFP object creation needs live interface/application lookups and
             // is therefore validated by the backend apply call itself.
         }
