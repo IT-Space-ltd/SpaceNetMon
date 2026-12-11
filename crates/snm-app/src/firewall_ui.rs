@@ -932,6 +932,77 @@ fn enforceable_status_rules(
         .collect()
 }
 
+fn rendered_macos_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    if status.forwarding.enabled {
+        return "macOS forwarding rules are not supported by the pf backend yet.".into();
+    }
+    let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
+        return "Could not parse the daemon input policy".into();
+    };
+    let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
+        return "Could not parse the daemon firewall mode".into();
+    };
+    match snm_fw::macos::render_pf_anchor(
+        &enforceable_status_rules(status),
+        policy,
+        &status.inbound_services,
+        mode,
+        &status.essential_dns_upstreams,
+        &snm_core::DnsAnswerSnapshot::new(),
+    ) {
+        Ok(mut text) => {
+            text.push_str("\n# The daemon installs this as the project-owned pf anchor and only maintains the marked anchor reference in /etc/pf.conf.\n");
+            text
+        }
+        Err(e) => format!("Could not render the pf anchor: {e}"),
+    }
+}
+
+fn rendered_windows_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    let mut text = format!(
+        "SpaceNetMon Windows WFP policy projection\n\
+         WFP is object-based rather than file-based, so there is no exact text ruleset to render.\n\
+         Backend: {} · active: {} · input policy: {} · mode: {}\n\
+         The daemon owns its provider/sublayer and creates ALE connect/recv-accept filters.\n\n",
+        status.backend, status.active, status.input_policy, status.mode
+    );
+    let rules = enforceable_status_rules(status);
+    text.push_str(&format!(
+        "Enabled enforceable user rules: {}\n",
+        rules.iter().filter(|rule| rule.enabled).count()
+    ));
+    for rule in rules.iter().filter(|rule| rule.enabled) {
+        text.push_str(&format!(
+            "- {:?} {:?} {:?} destination={} ports={} program={} user={} interface={}\n",
+            rule.action,
+            rule.direction,
+            rule.protocol.as_deref().unwrap_or("any"),
+            rule.remote_host.as_deref().unwrap_or("any"),
+            firewall_rule_ports_text(rule),
+            rule.program.as_deref().unwrap_or("any"),
+            rule.user.as_deref().unwrap_or("any"),
+            rule.interface.as_deref().unwrap_or("any"),
+        ));
+    }
+    text.push_str(&format!(
+        "\nEnabled inbound services: {}\n",
+        status
+            .inbound_services
+            .iter()
+            .filter(|service| service.enabled)
+            .count()
+    ));
+    text.push_str(&format!(
+        "Essential DNS upstream allows: {}\n",
+        status.essential_dns_upstreams.len()
+    ));
+    if status.forwarding.enabled {
+        text.push_str("Forwarding is enabled; Drop is enforced globally, Reject is unsupported, and zone traffic counters are not implemented on Windows.\n");
+    }
+    text.push_str("\nFor machine-level WFP object inspection, use Windows' administrative WFP tools; SpaceNetMon never modifies unrelated filters.\n");
+    text
+}
+
 fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     if cfg!(target_os = "linux") {
         let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
@@ -962,6 +1033,10 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
             text.push('\n');
         }
         text
+    } else if cfg!(target_os = "macos") {
+        rendered_macos_ruleset_text(status)
+    } else if cfg!(target_os = "windows") {
+        rendered_windows_ruleset_text(status)
     } else {
         "Firewall enforcement is not implemented on this platform yet.".into()
     }
@@ -3080,6 +3155,35 @@ mod tests {
             2
         );
         assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
+    }
+
+    #[test]
+    fn macos_ruleset_preview_renders_pf_anchor() {
+        let status = snm_core::FirewallDaemonStatus {
+            input_policy: "allow_all".into(),
+            mode: "silent_allow".into(),
+            essential_dns_upstreams: vec![snm_core::EssentialDnsUpstream {
+                address: "192.0.2.53:853".parse().unwrap(),
+                protocol: "tcp".into(),
+            }],
+            ..Default::default()
+        };
+        let text = rendered_macos_ruleset_text(&status);
+        assert!(text.contains("pass out quick proto tcp from any to 192.0.2.53 port 853"));
+        assert!(text.contains("project-owned pf anchor"));
+    }
+
+    #[test]
+    fn windows_ruleset_preview_is_not_reported_as_unimplemented() {
+        let status = snm_core::FirewallDaemonStatus {
+            backend: "windows-wfp".into(),
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            ..Default::default()
+        };
+        let text = rendered_windows_ruleset_text(&status);
+        assert!(text.contains("Windows WFP policy projection"));
+        assert!(!text.contains("not implemented on this platform"));
     }
 
     #[cfg(target_os = "linux")]
