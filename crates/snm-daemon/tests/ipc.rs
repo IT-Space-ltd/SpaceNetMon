@@ -671,6 +671,126 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
 }
 
 #[test]
+fn netns_transparent_application_block_uses_local_process_attribution() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "set", "lo", "up"],
+        vec!["link", "add", "dummytlsapp0", "type", "dummy"],
+        vec!["addr", "add", "198.51.100.2/24", "dev", "dummytlsapp0"],
+        vec!["link", "set", "dummytlsapp0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let echo = std::net::TcpListener::bind((std::net::Ipv4Addr::new(198, 51, 100, 2), 443))
+        .expect("bind namespace echo server");
+    let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if echo.accept().is_ok() {
+            let _ = accepted_tx.send(());
+        }
+    });
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let executable = std::env::current_exe()
+        .unwrap()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "app".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Application,
+        action: snm_core::TlsInspectionAction::Block,
+        value: executable,
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set transparent application-scope TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(status.transparent_active, "{}", status.last_error);
+
+    let mut client = std::net::TcpStream::connect((std::net::Ipv4Addr::new(198, 51, 100, 2), 443))
+        .expect("connect through transparent redirect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    client
+        .set_write_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    use std::io::{Read, Write};
+    client
+        .write_all(&[0x16, 0x03, 0x01, 0, 0])
+        .expect("write TLS-shaped record");
+    let mut byte = [0u8; 1];
+    match client.read(&mut byte) {
+        Ok(0) => {}
+        Ok(n) => panic!("blocked transparent flow unexpectedly produced {n} byte(s)"),
+        Err(e)
+            if e.kind() == std::io::ErrorKind::ConnectionReset
+                || e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+        Err(e) => panic!("blocked transparent flow failed unexpectedly: {e}"),
+    }
+    assert!(
+        accepted_rx
+            .recv_timeout(Duration::from_millis(400))
+            .is_err(),
+        "blocked application flow reached the original destination"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read transparent TLS status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status.blocked_total >= 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "application-scoped transparent flow was not blocked: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(client);
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable transparent TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
 fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");

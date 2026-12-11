@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI currently running as PID `3051424` from `./target/release/spacenetmon`.
+- Release GUI currently running as PID `3093735` from `./target/release/spacenetmon`.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -69,6 +69,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - `0284ed2` made CA expiration explicit using signed day arithmetic.
 - `6de0c56` cleans stale TLS nftables redirection/QUIC controls on startup and uninstall.
 
+### Linux TLS application-scope enforcement
+
+- Application-scoped TLS entries are now enforced for locally attributed Linux TCP processes in both the explicit CONNECT proxy and transparent interception path. Linux attribution correlates the accepted socket tuple through the kernel socket table and `/proc/<pid>/exe`; canonical executable identity is passed through scope decisioning into leaf issuance. Unidentified processes do not match application scope.
+- Leaf issuance independently rechecks application scope and never-intercept constraints before signing. Leaf cache keys include application identity when an application-scope entry is relevant, preventing a cert cached for one process context from being reused for another.
+- Transparent redirection validation and Linux nftables port ranges now accept explicitly ported application scopes. nftables still redirects all local IPv4 TCP traffic on those ports; the proxy then enforces per-process scope and passes nonmatching applications through. This is not kernel-level per-application redirection.
+- The Firewall/TLS UI can edit comma-separated inspected application executable paths on port 443. Paths are canonicalized and must exist as files. Windows/macOS entries remain stored but explicitly unenforced pending platform process-attribution implementations.
+
 ### Firewall backend correctness/visibility
 
 - `a7879f6` rejects invalid Windows hostname rules instead of leaving them dormant.
@@ -95,10 +102,10 @@ Priority should be given to reducing silent/major enforcement limitations rather
 
 ### TLS inspection
 
-1. **Application scope is not enforced.**
-   - `TlsInspectionScopeKind::Application` entries validate and persist, but `tls_proxy.rs::decision()` ignores non-domain entries.
-   - Leaf issuance in `tls.rs` also only treats domain scope as in-scope.
-   - Implementing this properly requires process attribution at the proxy and passing that attribution into both decisioning and leaf issuance. On Linux this can potentially use `/proc/net/tcp*` socket inode to `/proc/*/fd` and `/proc/*/exe`; Windows/macOS need separate platform mechanisms. Do not implement a Linux-only behavior silently as cross-platform truth.
+1. **Application scope is Linux-local and best-effort only.**
+   - Linux explicit CONNECT and transparent TCP flows are attributed to the connecting process through socket-table/procfs correlation. Unidentified processes, forwarded-device flows, and processes whose sockets cannot be correlated do not match application scope.
+   - The scope identity is an exact canonical executable path only; it is not inode/hash-pinned like firewall prompt rules, and script executables are represented by their interpreter rather than the script path.
+   - Windows/macOS entries are validated/preserved but explicitly reported as unenforced until platform attribution is implemented.
 
 2. **Forwarded-device TLS inspection is not implemented.**
    - `forwarded_devices` is validated/preserved but unused.
@@ -177,7 +184,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably TLS application-scope enforcement or once/until-app-exits rule lifetimes, and design platform honesty before coding.
+1. Pick one major limitation, preferably once/until-app-exits rule lifetimes, forwarded-device TLS inspection, or Linux IPv6 transparent redirection, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.

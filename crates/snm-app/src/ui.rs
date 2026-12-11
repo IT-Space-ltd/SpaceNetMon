@@ -1245,6 +1245,7 @@ slint::slint! {
         in-out property <bool> tls_quic_block: false;
         in-out property <string> tls_proxy_port_text: "18080";
         in-out property <string> tls_scope_text: "";
+        in-out property <string> tls_app_scope_text: "";
         in-out property <string> tls_never_intercept_text: "";
         in-out property <string> tls_status_text: "TLS inspection disabled";
         in-out property <string> tls_stats_text: "";
@@ -3229,6 +3230,7 @@ slint::slint! {
                         tls_quic_block <=> root.tls_quic_block;
                         tls_proxy_port_text <=> root.tls_proxy_port_text;
                         tls_scope_text <=> root.tls_scope_text;
+                        tls_app_scope_text <=> root.tls_app_scope_text;
                         tls_never_intercept_text <=> root.tls_never_intercept_text;
                         tls_status_text: root.tls_status_text;
                         tls_stats_text: root.tls_stats_text;

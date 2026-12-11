@@ -1,10 +1,10 @@
 #[cfg(target_os = "linux")]
 use crate::state::state_dir;
+#[cfg(target_os = "linux")]
+use snm_core::PortRange;
 use snm_core::TlsInspectionConfig;
 #[cfg(target_os = "linux")]
 use snm_core::TlsQuicMode;
-#[cfg(target_os = "linux")]
-use snm_core::{PortRange, TlsInspectionScopeKind};
 #[cfg(target_os = "linux")]
 use std::fmt::Write as _;
 #[cfg(target_os = "linux")]
@@ -28,7 +28,7 @@ pub fn redirect_active() -> bool {
 fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRange>, String> {
     let mut ranges = Vec::<PortRange>::new();
     for entry in &config.scope {
-        if !entry.enabled || entry.kind != TlsInspectionScopeKind::Domain {
+        if !entry.enabled {
             continue;
         }
         if entry.ports.is_empty() {
@@ -52,7 +52,7 @@ fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRang
     ranges.sort_by_key(|range| (range.start, range.end));
     ranges.dedup();
     if ranges.is_empty() {
-        return Err("transparent TLS redirection needs at least one enabled domain scope".into());
+        return Err("transparent TLS redirection needs at least one enabled scope".into());
     }
     if ranges.len() > 64 {
         return Err("transparent TLS redirection supports at most 64 distinct port ranges".into());
@@ -258,10 +258,26 @@ mod tests {
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "all".into(),
             enabled: true,
-            kind: TlsInspectionScopeKind::Domain,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
             value: "example.com".into(),
             ..Default::default()
         });
         assert!(port_ranges_for_redirect(&config).is_err());
+    }
+    #[test]
+    fn transparent_redirect_includes_explicitly_ported_application_scopes() {
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/example".into(),
+            ports: vec![PortRange::single(443)],
+            ..Default::default()
+        });
+        assert_eq!(
+            port_ranges_for_redirect(&config).unwrap(),
+            vec![PortRange::single(443)]
+        );
     }
 }

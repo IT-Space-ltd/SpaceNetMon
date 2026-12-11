@@ -188,6 +188,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> tls_quic_block: false;
     in-out property <string> tls_proxy_port_text: "18080";
     in-out property <string> tls_scope_text: "";
+    in-out property <string> tls_app_scope_text: "";
     in-out property <string> tls_never_intercept_text: "";
     in-out property <string> tls_status_text: "TLS inspection disabled";
     in-out property <string> tls_stats_text: "";
@@ -898,7 +899,7 @@ export component FirewallTab inherits Rectangle {
                         }
                     }
                     Rectangle {
-                        height: 130px;
+                        height: 210px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -906,10 +907,12 @@ export component FirewallTab inherits Rectangle {
                             spacing: 7px;
                             Text { text: "Inspected domains (comma separated, port 443)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; placeholder-text: "example.com, api.example.org"; text <=> root.tls_scope_text; }
+                            Text { text: "Inspected applications (comma-separated executable paths, port 443)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "/usr/bin/firefox, /opt/app/app"; text <=> root.tls_app_scope_text; }
                             Text { text: "Additional never-intercept domains"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; placeholder-text: "bank.example, health.example"; text <=> root.tls_never_intercept_text; }
                             Text {
-                                text: "Entries match exact names and subdomains. Application-scoped, per-port, expert built-in exclusions, and forwarded-device policies are preserved in daemon configuration but are not editable in this first UI.";
+                                text: "Entries match exact names and subdomains. Application entries use canonical executable paths and are enforced only for locally attributed Linux TCP processes; unidentified and forwarded-device processes do not match. On Windows/macOS they are preserved but not enforced. Expert application/per-port entries, built-in exclusion removals, and forwarded-device policies are preserved in daemon configuration but are not editable in this UI.";
                                 color: ItSpaceTheme.foreground.transparentize(0.44);
                                 font-size: 10px;
                                 wrap: word-wrap;

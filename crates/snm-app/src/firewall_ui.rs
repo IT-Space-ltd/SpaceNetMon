@@ -1461,6 +1461,32 @@ fn tls_ui_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
         .join(", ")
 }
 
+fn tls_ui_app_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
+    config
+        .scope
+        .iter()
+        .filter(|entry| {
+            entry.id.starts_with("ui-app-")
+                && entry.kind == snm_core::TlsInspectionScopeKind::Application
+                && entry.action == snm_core::TlsInspectionAction::Inspect
+        })
+        .map(|entry| entry.value.clone())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn tls_application_scope_id(value: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(value.as_bytes());
+    format!(
+        "ui-app-{}",
+        digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
 fn tls_domain_scope_id(value: &str) -> String {
     let mut id = String::from("ui-domain-");
     for ch in value.chars() {
@@ -1498,12 +1524,42 @@ fn tls_config_from_ui(
     domains.dedup();
     config
         .scope
-        .retain(|entry| !entry.id.starts_with("ui-domain-"));
+        .retain(|entry| !entry.id.starts_with("ui-domain-") && !entry.id.starts_with("ui-app-"));
     for value in domains {
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: tls_domain_scope_id(&value),
             enabled: true,
             kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value,
+            ports: vec![snm_core::PortRange::single(443)],
+            note: "configured in the TLS inspection UI".into(),
+        });
+    }
+    let mut applications = split_tls_names(&app.get_tls_app_scope_text());
+    applications.sort();
+    applications.dedup();
+    let mut canonical_applications = Vec::new();
+    for value in applications {
+        let value = std::fs::canonicalize(&value).map_err(|e| {
+            format!("TLS application scope {value:?} is not an accessible executable path: {e}")
+        })?;
+        if !value.is_file() {
+            return Err(format!(
+                "TLS application scope {:?} is not a file",
+                value.display()
+            ));
+        }
+        let value = value.to_string_lossy().into_owned();
+        if !canonical_applications.contains(&value) {
+            canonical_applications.push(value);
+        }
+    }
+    for value in canonical_applications {
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: tls_application_scope_id(&value),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
             action: snm_core::TlsInspectionAction::Inspect,
             value,
             ports: vec![snm_core::PortRange::single(443)],
@@ -1546,6 +1602,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         app.set_tls_quic_block(status.config.quic_mode == snm_core::TlsQuicMode::Block);
         app.set_tls_proxy_port_text(status.config.proxy_port.to_string().into());
         app.set_tls_scope_text(tls_ui_scope_text(&status.config).into());
+        app.set_tls_app_scope_text(tls_ui_app_scope_text(&status.config).into());
         app.set_tls_never_intercept_text(status.config.extra_never_intercept.join(", ").into());
         if let Ok(mut cached) = LAST_TLS_APPLIED_CONFIG.lock() {
             *cached = Some(status.config.clone());
@@ -3258,5 +3315,30 @@ mod tests {
         assert!(!firewall_user_name_valid("two words"));
         assert!(!firewall_user_name_valid("domain\\user"));
         assert!(!firewall_user_name_valid(&"x".repeat(65)));
+    }
+    #[test]
+    fn tls_ui_application_scope_round_trips_ui_owned_entries_only() {
+        let path = "/usr/bin/example";
+        let mut config = snm_core::TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: tls_application_scope_id(path),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: path.into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+        });
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "expert-app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/expert".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+        });
+        assert_eq!(tls_ui_app_scope_text(&config), path);
+        assert!(tls_application_scope_id(path).len() <= 96);
     }
 }

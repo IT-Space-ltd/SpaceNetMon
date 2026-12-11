@@ -9,8 +9,8 @@ use rustls::{ClientConfig, Connection, ServerConfig, ServerConnection, StreamOwn
 use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::filter::{DomainDecision, normalize_query_name};
 use snm_core::{
-    TlsHttpMetadataEntry, TlsInspectionAction, TlsInspectionConfig, TlsInspectionScopeKind,
-    tls_domain_matches,
+    TlsHttpMetadataEntry, TlsInspectionAction, TlsInspectionConfig, tls_domain_matches,
+    tls_scope_entry_matches,
 };
 use snm_dns::resolver::FilterRuntime;
 use std::collections::VecDeque;
@@ -130,6 +130,48 @@ fn proxy_loop(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn process_path_for_tcp_flow(process_local: SocketAddr, remote: SocketAddr) -> Option<String> {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
+    let sockets = netstat2::get_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP,
+    )
+    .ok()?;
+    let socket = sockets
+        .iter()
+        .find(|socket| match &socket.protocol_socket_info {
+            ProtocolSocketInfo::Tcp(tcp) => {
+                tcp.local_addr == process_local.ip()
+                    && tcp.local_port == process_local.port()
+                    && tcp.remote_addr == remote.ip()
+                    && tcp.remote_port == remote.port()
+            }
+            ProtocolSocketInfo::Udp(_) => false,
+        })?;
+    let pid = socket.associated_pids.first().copied()?;
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())?;
+    Some(path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_path_for_tcp_flow(_process_local: SocketAddr, _remote: SocketAddr) -> Option<String> {
+    None
+}
+
+fn explicit_proxy_process_path(client: &TcpStream) -> Option<String> {
+    let process_local = client.peer_addr().ok()?;
+    let proxy_endpoint = client.local_addr().ok()?;
+    process_path_for_tcp_flow(process_local, proxy_endpoint)
+}
+
+fn transparent_proxy_process_path(client: &TcpStream, original: SocketAddr) -> Option<String> {
+    let process_local = client.peer_addr().ok()?;
+    process_path_for_tcp_flow(process_local, original)
+}
+
 fn handle_client(
     mut client: TcpStream,
     config: TlsInspectionConfig,
@@ -157,7 +199,8 @@ fn handle_client(
         let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
         return;
     };
-    let action = decision(&config, &host, port);
+    let application_path = explicit_proxy_process_path(&client);
+    let action = decision(&config, &host, port, application_path.as_deref());
     if action == TlsInspectionAction::Block {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -225,6 +268,7 @@ fn handle_client(
             client,
             host,
             port,
+            application_path.clone(),
             issuer,
             filter_runtime,
             config.store_headers,
@@ -487,7 +531,8 @@ fn handle_transparent_client(
     clear_socket_timeouts(&client);
     let host = sni.unwrap_or_else(|| original.ip().to_string());
     let port = original.port();
-    let action = decision(&config, &host, port);
+    let application_path = transparent_proxy_process_path(&client, original);
+    let action = decision(&config, &host, port, application_path.as_deref());
     let block_reason = if action == TlsInspectionAction::Block {
         Some("blocked by TLS inspection scope".to_string())
     } else {
@@ -544,6 +589,7 @@ fn handle_transparent_client(
             client,
             host,
             port,
+            application_path.clone(),
             issuer,
             filter_runtime,
             config.store_headers,
@@ -584,18 +630,15 @@ fn pass_through(mut client: TcpStream, host: &str, port: u16) {
     tunnel(client, server);
 }
 
-fn decision(config: &TlsInspectionConfig, host: &str, port: u16) -> TlsInspectionAction {
+fn decision(
+    config: &TlsInspectionConfig,
+    host: &str,
+    port: u16,
+    application_path: Option<&str>,
+) -> TlsInspectionAction {
     let mut selected = TlsInspectionAction::PassThrough;
     for entry in &config.scope {
-        if !entry.enabled
-            || entry.kind != TlsInspectionScopeKind::Domain
-            || !tls_domain_matches(&entry.value, host)
-            || (!entry.ports.is_empty()
-                && !entry
-                    .ports
-                    .iter()
-                    .any(|range| range.start <= port && port <= range.end))
-        {
+        if !tls_scope_entry_matches(entry, host, port, application_path) {
             continue;
         }
         if entry.action == TlsInspectionAction::Block {
@@ -611,6 +654,7 @@ struct DynamicResolver {
     issuer: TlsLeafIssuer,
     connect_host: String,
     port: u16,
+    application_path: Option<String>,
 }
 
 impl ResolvesServerCert for DynamicResolver {
@@ -619,7 +663,9 @@ impl ResolvesServerCert for DynamicResolver {
             .server_name()
             .unwrap_or(self.connect_host.as_str())
             .to_string();
-        self.issuer.issue_certified_key(&host, self.port).ok()
+        self.issuer
+            .issue_certified_key(&host, self.port, self.application_path.as_deref())
+            .ok()
     }
 }
 
@@ -627,6 +673,7 @@ fn mitm_connect_established(
     client: TcpStream,
     host: String,
     port: u16,
+    application_path: Option<String>,
     issuer: TlsLeafIssuer,
     filter_runtime: FilterRuntime,
     store_headers: bool,
@@ -640,7 +687,7 @@ fn mitm_connect_established(
         .alpn_protocol()
         .map(|protocol| protocol.to_vec());
     let Ok((downstream_conn, downstream_sock, downstream_close)) =
-        accept_client_tls(client, &host, port, issuer, upstream_alpn)
+        accept_client_tls(client, &host, port, application_path, issuer, upstream_alpn)
     else {
         return;
     };
@@ -691,6 +738,7 @@ fn accept_client_tls(
     client: TcpStream,
     connect_host: &str,
     port: u16,
+    application_path: Option<String>,
     issuer: TlsLeafIssuer,
     alpn: Option<Vec<u8>>,
 ) -> Result<(ServerConnection, TcpStream, TcpStream), String> {
@@ -698,6 +746,7 @@ fn accept_client_tls(
         issuer,
         connect_host: connect_host.to_string(),
         port,
+        application_path,
     };
     let mut config = ServerConfig::builder()
         .with_no_client_auth()
@@ -1755,7 +1804,7 @@ mod tests {
         let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            accept_client_tls(stream, "www.example.com", 443, issuer, None)
+            accept_client_tls(stream, "www.example.com", 443, None, issuer, None)
                 .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
         });
 
@@ -1787,9 +1836,15 @@ mod tests {
         let (issuer, ca_pem, _, _) = crate::tls::test_leaf_issuer();
         let server = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            let (conn, _, _) =
-                accept_client_tls(stream, "www.example.com", 443, issuer, Some(b"h2".to_vec()))
-                    .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
+            let (conn, _, _) = accept_client_tls(
+                stream,
+                "www.example.com",
+                443,
+                None,
+                issuer,
+                Some(b"h2".to_vec()),
+            )
+            .unwrap_or_else(|e| panic!("server handshake failed: {e}"));
             assert_eq!(conn.alpn_protocol(), Some(b"h2".as_slice()));
         });
 
@@ -2411,6 +2466,134 @@ mod tests {
         let mut echoed = [0u8; 4];
         proxy.read_exact(&mut echoed).unwrap();
         assert_eq!(&echoed, b"ping");
+        control.stop();
+    }
+    fn application_scope_config(path: &str) -> TlsInspectionConfig {
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: TlsInspectionAction::Inspect,
+            value: path.into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+        });
+        config
+    }
+
+    #[test]
+    fn application_scope_decision_requires_exact_attributed_process() {
+        let config = application_scope_config("/usr/bin/example");
+        assert_eq!(
+            decision(&config, "unrelated.example", 443, Some("/usr/bin/example")),
+            TlsInspectionAction::Inspect
+        );
+        assert_eq!(
+            decision(&config, "unrelated.example", 443, Some("/usr/bin/other")),
+            TlsInspectionAction::PassThrough
+        );
+        assert_eq!(
+            decision(&config, "unrelated.example", 443, None),
+            TlsInspectionAction::PassThrough
+        );
+        assert_eq!(
+            decision(&config, "unrelated.example", 444, Some("/usr/bin/example")),
+            TlsInspectionAction::PassThrough
+        );
+    }
+
+    #[test]
+    fn application_block_scope_wins_for_attributed_process_only() {
+        let mut config = application_scope_config("/usr/bin/example");
+        config.scope[0].action = TlsInspectionAction::Block;
+        assert_eq!(
+            decision(&config, "example.com", 443, Some("/usr/bin/example")),
+            TlsInspectionAction::Block
+        );
+        assert_eq!(
+            decision(&config, "example.com", 443, None),
+            TlsInspectionAction::PassThrough
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn explicit_proxy_socket_attribution_identifies_current_process() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let expected = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(explicit_proxy_process_path(&accepted), Some(expected));
+        drop(accepted);
+        drop(client);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn transparent_socket_attribution_uses_original_destination_tuple() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let original = listener.local_addr().unwrap();
+        let client = TcpStream::connect(original).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let expected = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            transparent_proxy_process_path(&accepted, original),
+            Some(expected)
+        );
+        drop(accepted);
+        drop(client);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn explicit_proxy_blocks_application_scoped_attributed_process() {
+        let executable = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut config = application_scope_config(&executable);
+        config.proxy_port = 0;
+        config.scope[0].action = TlsInspectionAction::Block;
+        let control = start_listener(
+            config,
+            Arc::new(TlsProxyStats::default()),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(&control.endpoint).unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+            .unwrap();
+        let mut response = Vec::new();
+        let mut buf = [0u8; 256];
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        while !response.windows(4).any(|window| window == b"\r\n\r\n") {
+            let n = client.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            response.extend_from_slice(&buf[..n]);
+        }
+        assert!(
+            response.starts_with(b"HTTP/1.1 403 Forbidden"),
+            "unexpected response: {}",
+            String::from_utf8_lossy(&response)
+        );
         control.stop();
     }
 }

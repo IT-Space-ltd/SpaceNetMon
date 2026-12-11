@@ -76,3 +76,8 @@ Enforcement workspace crates:
 
 - The NFQUEUE integration test is environment-gated because it needs CAP_NET_ADMIN in an isolated namespace. After `cargo test -p snm-daemon --test ipc --no-run`, run the printed test binary as: `unshare -Urn env SNM_TEST_NETNS=1 target/debug/deps/ipc-<hash> netns_prompt_rule_holds_and_releases_outbound_tcp_packet --nocapture`.
 - Linux per-application outbound TCP/UDP rules are enforced through userspace NFQUEUE attribution with executable/script inode-hash pinning. They are not pure kernel cgroup rules; per-application Reject and ICMP/raw-socket attribution remain unsupported and must be rejected explicitly rather than silently mis-enforced.
+
+## TLS application-scope enforcement
+
+- Linux application-scoped TLS entries are enforced for explicit CONNECT and transparent TCP flows by correlating the socket tuple with the local process executable (`/proc/<pid>/exe`). This is best-effort local-process attribution, not kernel per-application redirection: transparent nftables rules still redirect the whole configured port and the proxy passes nonmatching applications through.
+- Application scope values are exact canonical executable paths. They are not hash-pinned, scripts are represented by their interpreter, and unidentified or forwarded-device processes do not match. Windows/macOS must continue to report application scope as stored but unenforced until platform attribution exists.

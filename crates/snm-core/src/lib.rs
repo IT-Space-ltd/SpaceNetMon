@@ -1162,11 +1162,7 @@ impl TlsInspectionConfig {
         }
         if self.transparent_enabled {
             let mut ranges = std::collections::BTreeSet::new();
-            for entry in self
-                .scope
-                .iter()
-                .filter(|entry| entry.enabled && entry.kind == TlsInspectionScopeKind::Domain)
-            {
+            for entry in self.scope.iter().filter(|entry| entry.enabled) {
                 if entry.ports.is_empty() {
                     return Err(format!(
                         "TLS scope {:?} needs explicit TCP ports when transparent redirection is enabled",
@@ -1176,9 +1172,7 @@ impl TlsInspectionConfig {
                 ranges.extend(entry.ports.iter().map(|range| (range.start, range.end)));
             }
             if ranges.is_empty() {
-                return Err(
-                    "transparent TLS redirection needs at least one enabled domain scope".into(),
-                );
+                return Err("transparent TLS redirection needs at least one enabled scope".into());
             }
             if ranges.len() > 64 {
                 return Err(
@@ -1270,13 +1264,35 @@ pub fn builtin_tls_never_intercept_domains() -> &'static [&'static str] {
 pub fn tls_scope_covers_port(config: &TlsInspectionConfig, port: u16) -> bool {
     config.scope.iter().any(|entry| {
         entry.enabled
-            && entry.kind == TlsInspectionScopeKind::Domain
             && (entry.ports.is_empty()
                 || entry
                     .ports
                     .iter()
                     .any(|range| range.start <= port && port <= range.end))
     })
+}
+
+pub fn tls_scope_entry_matches(
+    entry: &TlsInspectionScopeEntry,
+    host: &str,
+    port: u16,
+    application_path: Option<&str>,
+) -> bool {
+    if !entry.enabled
+        || (!entry.ports.is_empty()
+            && !entry
+                .ports
+                .iter()
+                .any(|range| range.start <= port && port <= range.end))
+    {
+        return false;
+    }
+    match entry.kind {
+        TlsInspectionScopeKind::Domain => tls_domain_matches(&entry.value, host),
+        TlsInspectionScopeKind::Application => {
+            application_path.is_some_and(|path| path == entry.value)
+        }
+    }
 }
 
 pub fn tls_domain_matches(rule: &str, host: &str) -> bool {
@@ -1424,5 +1440,61 @@ mod tests {
         let never = config.effective_never_intercept();
         assert!(tls_never_intercept_matches("login.paypal.com", &never));
         assert!(!tls_never_intercept_matches("example.com", &never));
+    }
+    #[test]
+    fn transparent_tls_validation_accepts_explicitly_ported_application_scope() {
+        let mut config = TlsInspectionConfig::default();
+        config.transparent_enabled = true;
+        config.proxy_port = 18080;
+        config.scope.push(TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/example".into(),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        });
+        assert!(config.validate().is_ok());
+        assert!(crate::tls_scope_covers_port(&config, 443));
+        assert!(!crate::tls_scope_covers_port(&config, 444));
+
+        config.scope[0].ports.clear();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn tls_scope_entry_matching_uses_domain_or_exact_application_identity() {
+        let app = TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/example".into(),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        };
+        assert!(crate::tls_scope_entry_matches(
+            &app,
+            "anything.example",
+            443,
+            Some("/usr/bin/example")
+        ));
+        assert!(!crate::tls_scope_entry_matches(
+            &app,
+            "anything.example",
+            443,
+            Some("/usr/bin/other")
+        ));
+        assert!(!crate::tls_scope_entry_matches(
+            &app,
+            "anything.example",
+            443,
+            None
+        ));
+        assert!(!crate::tls_scope_entry_matches(
+            &app,
+            "anything.example",
+            444,
+            Some("/usr/bin/example")
+        ));
     }
 }
