@@ -161,6 +161,19 @@ fn validate_pf_interface(value: &str) -> Result<String, String> {
     }
 }
 
+fn validate_pf_user(value: &str) -> Result<String, String> {
+    let valid = !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if valid {
+        Ok(format!(" user {value}"))
+    } else {
+        Err(format!("unsafe pf user name {value:?}"))
+    }
+}
+
 fn rule_lines(
     rule: &FirewallRule,
     dns_answers: &snm_core::DnsAnswerSnapshot,
@@ -168,9 +181,9 @@ fn rule_lines(
     if !rule.enabled {
         return Ok(Vec::new());
     }
-    if rule.program.is_some() || rule.program_script.is_some() || rule.user.is_some() {
+    if rule.program.is_some() || rule.program_script.is_some() {
         return Err(format!(
-            "rule {:?} uses application or user scope, which the macOS pf backend cannot enforce; use destination and port scope",
+            "rule {:?} uses application scope, which the macOS pf backend cannot enforce; use destination, user, interface and port scope",
             rule.id
         ));
     }
@@ -209,6 +222,12 @@ fn rule_lines(
         }
         _ => String::new(),
     };
+    let user = match rule.user.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() && !value.eq_ignore_ascii_case("any") => {
+            validate_pf_user(value)?
+        }
+        _ => String::new(),
+    };
     let proto = if protocol == "any" || protocol.is_empty() {
         String::new()
     } else {
@@ -235,7 +254,7 @@ fn rule_lines(
                 ""
             };
             lines.push(format!(
-                "{action} {direction} quick{interface}{proto}{peer_clause}{port_text}{state}"
+                "{action} {direction} quick{interface}{proto}{peer_clause}{port_text}{user}{state}"
             ));
         }
     }
@@ -246,6 +265,12 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
     if !service.enabled {
         return Ok(Vec::new());
     }
+    let interface = match service.interface.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() && !value.eq_ignore_ascii_case("any") => {
+            validate_pf_interface(value)?
+        }
+        _ => String::new(),
+    };
     let sources = match &service.source {
         InboundSource::Lan => vec![
             "10.0.0.0/8".to_string(),
@@ -279,7 +304,7 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|source| {
             format!(
-                "pass in quick proto {protocol} from {source} to any port {{ {ports} }} keep state"
+                "pass in quick{interface} proto {protocol} from {source} to any port {{ {ports} }} keep state"
             )
         })
         .collect())
@@ -587,6 +612,41 @@ mod tests {
         );
         assert!(lines.iter().any(|line| line.contains("from fc00::/7")));
         assert!(lines.iter().all(|line| line.starts_with("pass in quick")));
+    }
+
+    #[test]
+    fn renders_user_scope_and_inbound_interface_scope() {
+        let rule = FirewallRule {
+            id: "user".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            user: Some("_www".into()),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let lines = rule_lines(&rule, &snm_core::DnsAnswerSnapshot::new()).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("user _www"));
+        let mut bad = rule.clone();
+        bad.user = Some(
+            "www
+block all"
+                .into(),
+        );
+        assert!(rule_lines(&bad, &snm_core::DnsAnswerSnapshot::new()).is_err());
+
+        let service = InboundService {
+            id: "ssh".into(),
+            name: "SSH".into(),
+            enabled: true,
+            ports: vec![snm_core::PortRange::single(22)],
+            protocol: "tcp".into(),
+            source: InboundSource::Anyone,
+            interface: Some("en0".into()),
+        };
+        let lines = inbound_lines(&service).unwrap();
+        assert!(lines[0].starts_with("pass in quick on en0 proto tcp"));
     }
 
     #[test]
