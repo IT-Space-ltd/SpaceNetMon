@@ -941,6 +941,7 @@ slint::slint! {
         in property <string> text;
         in property <bool> checked;
         callback toggled(bool);
+        width: 320px;
         height: 34px;
         horizontal-stretch: 1;
         border-radius: 8px;
@@ -963,7 +964,7 @@ slint::slint! {
                     height: 18px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 9px;
-                    background: root.checked ? ItSpaceTheme.accent.transparentize(0.12) : ItSpaceTheme.foreground.transparentize(0.78);
+                    background: root.checked ? ItSpaceTheme.accent.transparentize(0.12) : ItSpaceTheme.foreground.transparentize(0.68);
                     Rectangle {
                         width: 14px;
                         height: 14px;
@@ -3566,7 +3567,7 @@ slint::slint! {
                                                                 checked: root.notify_protection;
                                                                 toggled(value) => { root.notify_protection = value; root.notify_protection_changed(value); }
                                                             }
-                                                            Rectangle { horizontal-stretch: 1; }
+                                                            Rectangle { width: 320px; horizontal-stretch: 1; }
                                                         }
                                                     }
 
