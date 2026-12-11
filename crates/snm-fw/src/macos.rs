@@ -417,7 +417,9 @@ fn run_pfctl(args: &[&str]) -> Result<String, String> {
         .output()
         .map_err(|e| format!("cannot run pfctl: {e}"))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        let mut combined = String::from_utf8_lossy(&output.stdout).to_string();
+        combined.push_str(&String::from_utf8_lossy(&output.stderr));
+        Ok(combined)
     } else {
         Err(format!(
             "pfctl {} failed: {}",
@@ -507,6 +509,67 @@ fn remove_main_anchor_reference() -> Result<bool, String> {
     Ok(true)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PfEnableMarker {
+    LegacyGlobalDisable,
+    ReferenceToken(u64),
+}
+
+fn parse_pf_enable_token(output: &str) -> Result<u64, String> {
+    output
+        .lines()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case("token")
+                .then(|| value.trim().parse::<u64>().ok())?
+        })
+        .ok_or_else(|| "pfctl did not return a pf enable reference token".into())
+}
+
+fn encode_pf_enable_marker(token: u64) -> String {
+    format!("token={token}\n")
+}
+
+fn parse_pf_enable_marker(text: &str) -> Result<PfEnableMarker, String> {
+    let value = text.trim();
+    if value == "1" {
+        return Ok(PfEnableMarker::LegacyGlobalDisable);
+    }
+    let Some(token) = value.strip_prefix("token=") else {
+        return Err("unrecognized SpaceNetMon pf enable marker".into());
+    };
+    token
+        .parse::<u64>()
+        .map(PfEnableMarker::ReferenceToken)
+        .map_err(|_| "invalid SpaceNetMon pf enable reference token".into())
+}
+
+fn read_pf_enable_marker() -> Result<Option<PfEnableMarker>, String> {
+    match std::fs::read_to_string(PF_ENABLED_MARKER) {
+        Ok(text) => parse_pf_enable_marker(&text).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read pf enable marker: {e}")),
+    }
+}
+
+fn should_acquire_pf_reference(marker: Option<PfEnableMarker>, pf_enabled: bool) -> bool {
+    !matches!(
+        (marker, pf_enabled),
+        (Some(PfEnableMarker::ReferenceToken(_)), true)
+            | (Some(PfEnableMarker::LegacyGlobalDisable), true)
+    )
+}
+
+fn enable_pf_with_reference() -> Result<u64, String> {
+    parse_pf_enable_token(&run_pfctl(&["-E"])?)
+}
+
+fn release_pf_reference(token: u64) -> Result<(), String> {
+    let token = token.to_string();
+    run_pfctl(&["-X", token.as_str()]).map(|_| ())
+}
+
 fn pf_is_enabled() -> bool {
     run_pfctl(&["-s", "info"])
         .map(|info| {
@@ -532,18 +595,19 @@ impl MacosPfFirewall {
     /// requested, with a marker allowing disable-time state restoration.
     pub fn apply_anchor(&mut self, anchor_rules: &str) -> Result<(), String> {
         let was_enabled = pf_is_enabled();
+        let marker = read_pf_enable_marker()?;
         write_owned_anchor_file(&self.anchor, anchor_rules)?;
         install_main_anchor_reference(&self.anchor)?;
         run_pfctl(&["-f", PF_CONF_PATH])?;
-        if !was_enabled {
+        if should_acquire_pf_reference(marker, was_enabled) {
             if let Some(parent) = std::path::Path::new(PF_ENABLED_MARKER).parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::write(PF_ENABLED_MARKER, "1\n")
-                .map_err(|e| format!("cannot record prior pf state: {e}"))?;
-            run_pfctl(&["-E"])?;
-        } else {
-            let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+            let token = enable_pf_with_reference()?;
+            if let Err(e) = std::fs::write(PF_ENABLED_MARKER, encode_pf_enable_marker(token)) {
+                let _ = release_pf_reference(token);
+                return Err(format!("cannot record pf enable reference: {e}"));
+            }
         }
         self.active = true;
         Ok(())
@@ -571,14 +635,26 @@ impl MacosPfFirewall {
             Ok(false) => {}
             Err(e) => errors.push(e),
         }
-        if std::path::Path::new(PF_ENABLED_MARKER).exists() {
-            if let Err(e) = run_pfctl(&["-d"]) {
-                errors.push(e);
+        match read_pf_enable_marker() {
+            Ok(Some(PfEnableMarker::ReferenceToken(token))) => {
+                if let Err(e) = release_pf_reference(token) {
+                    errors.push(e);
+                } else {
+                    let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+                }
             }
-            let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+            Ok(Some(PfEnableMarker::LegacyGlobalDisable)) => {
+                if let Err(e) = run_pfctl(&["-d"]) {
+                    errors.push(e);
+                } else {
+                    let _ = std::fs::remove_file(PF_ENABLED_MARKER);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => errors.push(e),
         }
-        self.active = errors.is_empty();
         if errors.is_empty() {
+            self.active = false;
             Ok(())
         } else {
             Err(errors.join("; "))
@@ -589,6 +665,38 @@ impl MacosPfFirewall {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pf_enable_reference_tokens_and_markers_are_parsed() {
+        assert_eq!(
+            parse_pf_enable_token("pf enabled\nToken : 13971906727590307623\n").unwrap(),
+            13971906727590307623
+        );
+        assert!(parse_pf_enable_token("pf enabled\n").is_err());
+        assert_eq!(
+            parse_pf_enable_marker(&encode_pf_enable_marker(42)).unwrap(),
+            PfEnableMarker::ReferenceToken(42)
+        );
+        assert_eq!(
+            parse_pf_enable_marker("1\n").unwrap(),
+            PfEnableMarker::LegacyGlobalDisable
+        );
+        assert!(parse_pf_enable_marker("token=bad").is_err());
+        assert!(should_acquire_pf_reference(None, false));
+        assert!(should_acquire_pf_reference(None, true));
+        assert!(!should_acquire_pf_reference(
+            Some(PfEnableMarker::ReferenceToken(7)),
+            true
+        ));
+        assert!(should_acquire_pf_reference(
+            Some(PfEnableMarker::ReferenceToken(7)),
+            false
+        ));
+        assert!(!should_acquire_pf_reference(
+            Some(PfEnableMarker::LegacyGlobalDisable),
+            true
+        ));
+    }
 
     #[test]
     fn main_anchor_block_is_inserted_replaced_and_removed() {
