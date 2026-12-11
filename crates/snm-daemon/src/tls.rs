@@ -204,19 +204,51 @@ impl TlsInspectionManager {
             http_requests_total: self.stats.http_requests_total.load(Ordering::Relaxed),
             http_blocked_total: self.stats.http_blocked_total.load(Ordering::Relaxed),
             recent_http: self.stats.recent_http_entries(),
-            last_error: if self.last_error.is_empty() && self.proxy.is_some() {
-                if self.config.transparent_enabled && self.redirect_active {
-                    "Transparent IPv4 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
-                        .into()
-                } else if self.config.transparent_enabled {
-                    "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
-                        .into()
+            last_error: {
+                let mut diagnostic = if self.last_error.is_empty() && self.proxy.is_some() {
+                    if self.config.transparent_enabled && self.redirect_active {
+                        "Transparent IPv4 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
+                            .into()
+                    } else if self.config.transparent_enabled {
+                        "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
+                            .into()
+                    } else {
+                        "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled. QUIC blocking is local-machine wide and applies only to UDP/443."
+                            .into()
+                    }
                 } else {
-                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled. QUIC blocking is local-machine wide and applies only to UDP/443."
-                        .into()
+                    self.last_error.clone()
+                };
+                let application_scopes = self
+                    .config
+                    .scope
+                    .iter()
+                    .filter(|entry| {
+                        entry.enabled && entry.kind == snm_core::TlsInspectionScopeKind::Application
+                    })
+                    .count();
+                let mut unenforced = Vec::new();
+                if application_scopes != 0 {
+                    unenforced.push(format!(
+                        "{application_scopes} application-scoped TLS entries are stored but not enforced"
+                    ));
                 }
-            } else {
-                self.last_error.clone()
+                if !self.config.forwarded_devices.is_empty() {
+                    unenforced.push(
+                        "forwarded-device TLS inspection entries are stored but not enforced"
+                            .to_string(),
+                    );
+                }
+                if !unenforced.is_empty() {
+                    let notice = unenforced.join("; ");
+                    if diagnostic.is_empty() {
+                        diagnostic = notice;
+                    } else {
+                        diagnostic.push_str("; ");
+                        diagnostic.push_str(&notice);
+                    }
+                }
+                diagnostic
             },
         }
     }
@@ -631,6 +663,37 @@ mod tests {
         let ca: Result<StoredTlsCa, _> = serde_json::from_str("");
         assert!(ca.is_err());
     }
+    #[test]
+    fn status_surfaces_stored_but_unenforced_scope_kinds() {
+        let mut config = TlsInspectionConfig::default();
+        config.enabled = true;
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/example".into(),
+            ports: Vec::new(),
+            note: String::new(),
+        });
+        config.forwarded_devices.push("192.0.2.10".into());
+        let manager = TlsInspectionManager {
+            config,
+            ca: None,
+            stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime: FilterRuntime::default(),
+            proxy: None,
+            redirect_active: false,
+            last_error: String::new(),
+        };
+        let diagnostic = manager.status().last_error;
+        assert!(diagnostic.contains("application-scoped TLS entries are stored but not enforced"));
+        assert!(
+            diagnostic
+                .contains("forwarded-device TLS inspection entries are stored but not enforced")
+        );
+    }
+
     #[test]
     fn leaf_signing_enforces_scope_and_never_intercept_list() {
         let excluded = snm_core::builtin_tls_never_intercept_domains()
