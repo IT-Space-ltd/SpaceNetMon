@@ -853,7 +853,7 @@ export component FirewallTab inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4 TCP; HTTP/2 cleartext metadata and HTTP/3/QUIC interception are not implemented.";
+                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4 TCP; HTTP/1 and HTTP/2 header metadata can be inspected, while HTTP/3/QUIC interception is not implemented.";
                                 color: #ffd7dc.transparentize(0.12);
                                 font-size: 10.5px;
                                 wrap: word-wrap;
@@ -919,9 +919,9 @@ export component FirewallTab inherits Rectangle {
                         VerticalLayout {
                             padding: 8px;
                             spacing: 4px;
-                            Text { text: "Recent inspected HTTP/1 metadata (memory only)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            Text { text: "Recent inspected HTTP metadata (memory only)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
                             Text {
-                                text: root.tls_recent_text.is-empty ? "No inspected HTTP metadata yet. HTTP/2 cleartext is not decoded; response bodies are never stored." : root.tls_recent_text;
+                                text: root.tls_recent_text.is-empty ? "No inspected HTTP metadata yet. HTTP/1 and HTTP/2 headers can be inspected; response bodies are never stored." : root.tls_recent_text;
                                 color: ItSpaceTheme.foreground.transparentize(0.24);
                                 font-size: 10px;
                                 wrap: word-wrap;
