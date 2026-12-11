@@ -297,12 +297,15 @@ impl TlsInspectionManager {
     }
 
     pub fn leaf_issuer(&self) -> Option<TlsLeafIssuer> {
-        self.ca.as_ref().map(|ca| TlsLeafIssuer {
-            ca_key_pem: ca.key_pem.clone(),
-            config: self.config.clone(),
-            stats: Arc::clone(&self.stats),
-            cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
-        })
+        self.ca
+            .as_ref()
+            .filter(|ca| ca.expires_unix_ms > now_unix_ms())
+            .map(|ca| TlsLeafIssuer {
+                ca_key_pem: ca.key_pem.clone(),
+                config: self.config.clone(),
+                stats: Arc::clone(&self.stats),
+                cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            })
     }
 
     /// Issue a short-lived leaf certificate in memory. The caller must not
@@ -605,6 +608,22 @@ mod tests {
         assert!(ca.key_pem.contains("BEGIN PRIVATE KEY"));
         assert!(ca.expires_unix_ms > ca.created_unix_ms);
         assert!(issuer_from_stored(&ca).is_ok());
+    }
+
+    #[test]
+    fn expired_ca_does_not_issue_leaf_certificates() {
+        let mut ca = generate_ca(&[]).unwrap();
+        ca.expires_unix_ms = 0;
+        let manager = TlsInspectionManager {
+            config: TlsInspectionConfig::default(),
+            ca: Some(ca),
+            stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime: FilterRuntime::default(),
+            proxy: None,
+            redirect_active: false,
+            last_error: String::new(),
+        };
+        assert!(manager.leaf_issuer().is_none());
     }
 
     #[test]

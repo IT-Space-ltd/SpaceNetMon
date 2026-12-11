@@ -186,6 +186,16 @@ fn handle_client(
         stats.never_intercept_total.fetch_add(1, Ordering::Relaxed);
     }
 
+    if action == TlsInspectionAction::Inspect && !never_intercepted && leaf_issuer.is_none() {
+        if config.fail_closed {
+            stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+        } else {
+            stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+            pass_through(client, &host, port);
+        }
+        return;
+    }
     if action == TlsInspectionAction::Inspect
         && !never_intercepted
         && let Some(issuer) = leaf_issuer
@@ -503,6 +513,15 @@ fn handle_transparent_client(
         .any(|domain| tls_domain_matches(domain, &host));
     if never_intercepted {
         stats.never_intercept_total.fetch_add(1, Ordering::Relaxed);
+    }
+    if action == TlsInspectionAction::Inspect && !never_intercepted && leaf_issuer.is_none() {
+        if config.fail_closed {
+            stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+        } else {
+            stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+            pass_through_direct(client, original);
+        }
+        return;
     }
     if action == TlsInspectionAction::Inspect
         && !never_intercepted
@@ -2125,6 +2144,82 @@ mod tests {
         handler.join().unwrap();
         echo.join().unwrap();
         assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn fail_closed_connect_without_ca_returns_bad_gateway() {
+        let mut config = TlsInspectionConfig {
+            proxy_port: 0,
+            ..TlsInspectionConfig::default()
+        };
+        config.fail_closed = true;
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let control =
+            start_listener(config, Arc::clone(&stats), None, FilterRuntime::default()).unwrap();
+        let mut client = TcpStream::connect(&control.endpoint).unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+            .unwrap();
+        let mut response = Vec::new();
+        let mut buf = [0u8; 256];
+        let n = client.read(&mut buf).unwrap();
+        response.extend_from_slice(&buf[..n]);
+        assert!(response.starts_with(b"HTTP/1.1 502 Bad Gateway"));
+        control.stop();
+        assert_eq!(stats.blocked_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn transparent_fail_closed_without_ca_drops_before_upstream_connection() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let mut config = TlsInspectionConfig {
+            fail_closed: true,
+            ..TlsInspectionConfig::default()
+        };
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(upstream_addr.port())],
+            note: String::new(),
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                upstream_addr,
+                config,
+                handler_stats,
+                None,
+                FilterRuntime::default(),
+            )
+        });
+        client
+            .write_all(&client_hello_records("example.com", None))
+            .unwrap();
+        handler.join().unwrap();
+        drop(client);
+        drop(upstream);
+        assert_eq!(stats.blocked_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 0);
     }
 
     #[test]
