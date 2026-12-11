@@ -1405,11 +1405,24 @@ fn parse_h2_request_headers(
         let value = as_text(value)?;
         let name_lower = name.to_ascii_lowercase();
         match name_lower.as_str() {
-            ":method" if method.is_none() => method = Some(value.to_string()),
-            ":authority" if authority.is_none() => {
+            ":method" => {
+                if method.is_some() {
+                    return None;
+                }
+                method = Some(value.to_string());
+            }
+            ":authority" => {
+                if authority.is_some() {
+                    return None;
+                }
                 authority = Some(normalize_http_host(value));
             }
-            ":path" if path.is_none() => path = Some(value.to_string()),
+            ":path" => {
+                if path.is_some() {
+                    return None;
+                }
+                path = Some(value.to_string());
+            }
             "host" if host.is_none() => host = Some(normalize_http_host(value)),
             _ => {}
         }
@@ -1444,10 +1457,7 @@ fn parse_h2_request_headers(
         }
     }
     let method = method?;
-    if method.len() < 3
-        || method.len() > 16
-        || !method.bytes().all(|byte| byte.is_ascii_uppercase())
-    {
+    if !valid_http_method(&method) {
         return None;
     }
     let mut headers_text = retained_headers.join("\r\n");
@@ -1468,19 +1478,10 @@ fn parse_h2_request_headers(
     })
 }
 
-fn parse_request_head(head: &[u8], store_headers: bool) -> Option<HttpRequestHead> {
-    let text = std::str::from_utf8(head).ok()?;
-    let mut lines = text.split("\r\n");
-    let request_line = lines.next()?.trim_end();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next()?;
-    let target = parts.next()?;
-    let version = parts.next()?;
-    if parts.next().is_some()
-        || !version.starts_with("HTTP/1.")
-        || method.len() < 3
-        || method.len() > 16
-        || !method.bytes().all(|b| {
+fn valid_http_method(method: &str) -> bool {
+    method.len() >= 3
+        && method.len() <= 16
+        && method.bytes().all(|b| {
             b.is_ascii_alphanumeric()
                 || matches!(
                     b,
@@ -1500,6 +1501,19 @@ fn parse_request_head(head: &[u8], store_headers: bool) -> Option<HttpRequestHea
                         | b'~'
                 )
         })
+}
+
+fn parse_request_head(head: &[u8], store_headers: bool) -> Option<HttpRequestHead> {
+    let text = std::str::from_utf8(head).ok()?;
+    let mut lines = text.split("\r\n");
+    let request_line = lines.next()?.trim_end();
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+    let version = parts.next()?;
+    if parts.next().is_some()
+        || !version.starts_with("HTTP/1.")
+        || !valid_http_method(method)
         || target.is_empty()
         || target.len() > 8192
     {
@@ -2037,6 +2051,36 @@ mod tests {
             ),
             stats,
         )
+    }
+
+    #[test]
+    fn http2_token_methods_with_punctuation_are_parsed() {
+        let request = parse_h2_request_headers(
+            &[
+                (b":method".to_vec(), b"M-SEARCH".to_vec()),
+                (b":authority".to_vec(), b"example.com".to_vec()),
+                (b":path".to_vec(), b"/".to_vec()),
+            ],
+            false,
+        )
+        .unwrap();
+        assert_eq!(request.method, "M-SEARCH");
+    }
+
+    #[test]
+    fn http2_duplicate_pseudo_headers_are_not_interpreted() {
+        assert!(
+            parse_h2_request_headers(
+                &[
+                    (b":method".to_vec(), b"GET".to_vec()),
+                    (b":method".to_vec(), b"POST".to_vec()),
+                    (b":authority".to_vec(), b"example.com".to_vec()),
+                    (b":path".to_vec(), b"/".to_vec()),
+                ],
+                false,
+            )
+            .is_none()
+        );
     }
 
     #[test]
