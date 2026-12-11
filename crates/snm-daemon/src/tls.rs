@@ -201,13 +201,13 @@ impl TlsInspectionManager {
             recent_http: self.stats.recent_http_entries(),
             last_error: if self.last_error.is_empty() && self.proxy.is_some() {
                 if self.config.transparent_enabled && self.redirect_active {
-                    "Transparent IPv4 redirection is active; HTTP/2 cleartext metadata inspection and per-domain/custom-port QUIC selection are outside the initial enforcement boundary"
+                    "Transparent IPv4 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
                         .into()
                 } else if self.config.transparent_enabled {
                     "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
                         .into()
                 } else {
-                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled and HTTP/2 cleartext metadata inspection is not implemented. QUIC blocking is local-machine wide and applies only to UDP/443."
+                    "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled. QUIC blocking is local-machine wide and applies only to UDP/443."
                         .into()
                 }
             } else {
