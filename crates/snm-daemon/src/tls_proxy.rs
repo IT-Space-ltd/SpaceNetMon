@@ -503,6 +503,13 @@ fn handle_transparent_client(
         && !never_intercepted
         && let Some(issuer) = leaf_issuer
     {
+        if connect_upstream_tls(&host, port, None, Some(original)).is_err() {
+            if !config.fail_closed {
+                stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+                pass_through_direct(client, original);
+            }
+            return;
+        }
         stats
             .active_inspected_connections
             .fetch_add(1, Ordering::Relaxed);
@@ -2066,6 +2073,59 @@ mod tests {
         assert_eq!(&echoed, b"ping");
         drop(client);
         handler.join().unwrap();
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn transparent_fail_open_passes_through_when_upstream_tls_validation_fails() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        let hello = client_hello_records("example.com", None);
+        let hello_len = hello.len();
+        let echo = thread::spawn(move || {
+            let (preflight, _) = upstream.accept().unwrap();
+            drop(preflight);
+            let (mut stream, _) = upstream.accept().unwrap();
+            let mut buf = vec![0u8; hello_len];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let mut config = TlsInspectionConfig::default();
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(upstream_addr.port())],
+            note: String::new(),
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let (issuer, _, _, _) = crate::tls::test_leaf_issuer();
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                upstream_addr,
+                config,
+                handler_stats,
+                Some(issuer),
+                FilterRuntime::default(),
+            )
+        });
+
+        client.write_all(&hello).unwrap();
+        let mut echoed = vec![0u8; hello.len()];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(echoed, hello);
+        drop(client);
+        handler.join().unwrap();
+        echo.join().unwrap();
         assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
     }
 
