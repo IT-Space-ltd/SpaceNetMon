@@ -150,6 +150,21 @@ fn run_nft(args: &[&str]) -> Result<String, String> {
 }
 
 #[cfg(target_os = "linux")]
+fn redirect_script_path() -> std::path::PathBuf {
+    state_dir().join("tls-redirect.nft")
+}
+
+#[cfg(target_os = "linux")]
+pub fn redirect_script_present() -> bool {
+    redirect_script_path().exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn redirect_script_present() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
 pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result<(), String> {
     let redirect_tcp = config.transparent_enabled;
     let block_quic = config.quic_mode == TlsQuicMode::Block;
@@ -165,7 +180,7 @@ pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result
         redirect_tcp,
         block_quic,
     )?;
-    let path = state_dir().join("tls-redirect.nft");
+    let path = redirect_script_path();
     std::fs::write(&path, script)
         .map_err(|e| format!("cannot write TLS redirection nftables script: {e}"))?;
     let path = path.to_string_lossy().to_string();
@@ -191,6 +206,7 @@ pub fn clear_redirect() -> Result<(), String> {
     };
     if result.is_ok() {
         REDIRECT_ACTIVE.store(false, Ordering::SeqCst);
+        let _ = std::fs::remove_file(redirect_script_path());
     }
     result
 }

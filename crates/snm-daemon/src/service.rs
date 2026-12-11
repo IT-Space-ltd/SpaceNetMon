@@ -145,6 +145,11 @@ fn recovery_warnings() -> Vec<String> {
     if let Err(e) = snm_dns::remove_owned_dns_configuration() {
         warnings.push(format!("DNS recovery failed during uninstall: {e}"));
     }
+    if let Err(e) = crate::tls_redirect::clear_redirect() {
+        warnings.push(format!(
+            "TLS redirection recovery failed during uninstall: {e}"
+        ));
+    }
     if let Err(e) = snm_fw::remove_owned_kernel_objects() {
         warnings.push(format!("firewall recovery failed during uninstall: {e}"));
     }

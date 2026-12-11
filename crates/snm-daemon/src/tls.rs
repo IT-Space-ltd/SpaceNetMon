@@ -149,6 +149,11 @@ impl TlsInspectionManager {
             if let Err(e) = manager.start_proxy() {
                 manager.last_error = e;
             }
+        } else if tls_redirect::redirect_script_present()
+            && let Err(e) = tls_redirect::clear_redirect()
+        {
+            manager.last_error =
+                format!("could not remove stale TLS redirection/QUIC controls: {e}");
         }
         manager
     }
