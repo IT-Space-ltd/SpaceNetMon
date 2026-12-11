@@ -430,6 +430,18 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     }
 }
 
+fn firewall_backend_name() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "linux-nftables"
+    } else if cfg!(target_os = "macos") {
+        "macos-pf"
+    } else if cfg!(target_os = "windows") {
+        "windows-wfp"
+    } else {
+        "unsupported"
+    }
+}
+
 fn firewall_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
     let mut ports = rule.remote_ports.clone();
     if let Some(port) = rule.remote_port
@@ -1690,11 +1702,7 @@ impl FirewallManager {
         FirewallDaemonStatus {
             enabled: self.config.enabled,
             active: self.active,
-            backend: if cfg!(target_os = "linux") {
-                "linux-nftables".into()
-            } else {
-                "unsupported".into()
-            },
+            backend: firewall_backend_name().into(),
             input_policy: self.config.input_policy.as_str().into(),
             mode: self.config.mode.as_str().into(),
             prompt_fail_open: self.config.prompt_fail_open,
