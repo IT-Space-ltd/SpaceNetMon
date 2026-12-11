@@ -173,7 +173,7 @@ pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result
     run_nft(&["-f", &path])
         .map(|_| ())
         .map_err(|e| format!("cannot install TLS redirection rules: {e}"))?;
-    REDIRECT_ACTIVE.store(true, Ordering::SeqCst);
+    REDIRECT_ACTIVE.store(redirect_tcp, Ordering::SeqCst);
     Ok(())
 }
 

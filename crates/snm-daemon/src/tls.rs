@@ -336,6 +336,16 @@ impl TlsInspectionManager {
                         .rsplit_once(':')
                         .and_then(|(_, port)| port.parse::<u16>().ok())
                         .unwrap_or(0);
+                    if self.config.transparent_enabled
+                        && snm_core::tls_scope_covers_port(&self.config, proxy_port)
+                    {
+                        control.stop();
+                        let message = format!(
+                            "TLS proxy port {proxy_port} overlaps transparently redirected scope ports"
+                        );
+                        self.last_error = message.clone();
+                        return Err(message);
+                    }
                     match tls_redirect::install_redirect(&self.config, proxy_port) {
                         Ok(()) => {
                             self.redirect_active = self.config.transparent_enabled;

@@ -1183,6 +1183,12 @@ impl TlsInspectionConfig {
                     "transparent TLS redirection supports at most 64 distinct port ranges".into(),
                 );
             }
+            if self.proxy_port != 0 && tls_scope_covers_port(self, self.proxy_port) {
+                return Err(
+                    "the TLS proxy port must not overlap transparently redirected scope ports"
+                        .into(),
+                );
+            }
         }
         Ok(())
     }
@@ -1257,6 +1263,18 @@ pub fn builtin_tls_never_intercept_domains() -> &'static [&'static str] {
         "raw.githubusercontent.com",
         "objects.githubusercontent.com",
     ]
+}
+
+pub fn tls_scope_covers_port(config: &TlsInspectionConfig, port: u16) -> bool {
+    config.scope.iter().any(|entry| {
+        entry.enabled
+            && entry.kind == TlsInspectionScopeKind::Domain
+            && (entry.ports.is_empty()
+                || entry
+                    .ports
+                    .iter()
+                    .any(|range| range.start <= port && port <= range.end))
+    })
 }
 
 pub fn tls_domain_matches(rule: &str, host: &str) -> bool {
@@ -1390,6 +1408,17 @@ mod tests {
         assert!(config.validate().is_err());
         config.scope[0].value = "example.com".into();
         assert!(config.validate().is_ok());
+        config.transparent_enabled = true;
+        config.scope[0].ports = vec![crate::PortRange::single(443)];
+        assert!(config.validate().is_ok());
+        config.scope[0].ports = vec![crate::PortRange {
+            start: 18000,
+            end: 19000,
+        }];
+        assert!(config.validate().is_err());
+        config.scope[0].ports = vec![crate::PortRange::single(443)];
+        assert!(config.validate().is_ok());
+        config.transparent_enabled = false;
         let never = config.effective_never_intercept();
         assert!(tls_never_intercept_matches("login.paypal.com", &never));
         assert!(!tls_never_intercept_matches("example.com", &never));

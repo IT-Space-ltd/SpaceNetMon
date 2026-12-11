@@ -671,6 +671,102 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
 }
 
 #[test]
+fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "set", "lo", "up"],
+        vec!["link", "add", "dummytls0", "type", "dummy"],
+        vec!["addr", "add", "198.51.100.1/24", "dev", "dummytls0"],
+        vec!["link", "set", "dummytls0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let echo = std::net::TcpListener::bind((std::net::Ipv4Addr::new(198, 51, 100, 1), 443))
+        .expect("bind namespace echo server");
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = echo.accept().expect("accept redirected echo connection");
+        let mut buf = [0u8; 4];
+        stream.read_exact(&mut buf).expect("read echo payload");
+        stream.write_all(&buf).expect("write echo payload");
+    });
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set transparent TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(status.transparent_active, "{}", status.last_error);
+
+    let mut client = std::net::TcpStream::connect((std::net::Ipv4Addr::new(198, 51, 100, 1), 443))
+        .expect("connect through transparent redirect");
+    client
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    client
+        .set_write_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    use std::io::{Read, Write};
+    client.write_all(b"ping").expect("write non-TLS payload");
+    let mut echoed = [0u8; 4];
+    client
+        .read_exact(&mut echoed)
+        .expect("non-TLS payload must pass through transparent redirection");
+    assert_eq!(&echoed, b"ping");
+    drop(client);
+
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read transparent TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert_eq!(
+        status.passed_through_total, 1,
+        "redirected non-TLS flow did not pass through the proxy: {status:?}"
+    );
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable transparent TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
 fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");

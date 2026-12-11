@@ -139,12 +139,14 @@ fn handle_client(
 ) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
+    #[cfg(target_os = "linux")]
+    if let Some(original) = redirected_original_destination(&client) {
+        handle_transparent_client(client, original, config, stats, leaf_issuer, filter_runtime);
+        return;
+    }
     let mut first = [0u8; 1];
     match client.peek(&mut first) {
-        Ok(1) if first[0] == 0x16 => {
-            handle_transparent_client(client, config, stats, leaf_issuer, filter_runtime);
-            return;
-        }
+        Ok(1) if first[0] == 0x16 => return,
         Ok(1) => {}
         _ => return,
     }
@@ -304,6 +306,13 @@ fn original_destination(stream: &TcpStream) -> Result<SocketAddr, String> {
     Ok(SocketAddr::new(ip.into(), u16::from_be(addr.sin_port)))
 }
 
+#[cfg(target_os = "linux")]
+fn redirected_original_destination(stream: &TcpStream) -> Option<SocketAddr> {
+    let original = original_destination(stream).ok()?;
+    let local = stream.local_addr().ok()?;
+    (original != local).then_some(original)
+}
+
 #[cfg(not(target_os = "linux"))]
 fn original_destination(_stream: &TcpStream) -> Result<SocketAddr, String> {
     Err("transparent TLS redirection is currently implemented only on Linux nftables".into())
@@ -443,14 +452,22 @@ fn peek_client_hello_sni(stream: &TcpStream) -> Option<String> {
 
 fn handle_transparent_client(
     client: TcpStream,
+    original: SocketAddr,
     config: TlsInspectionConfig,
     stats: Arc<TlsProxyStats>,
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
 ) {
-    let Ok(original) = original_destination(&client) else {
-        return;
-    };
+    let mut first = [0u8; 1];
+    match client.peek(&mut first) {
+        Ok(1) if first[0] == 0x16 => {}
+        Ok(1) => {
+            stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
+            pass_through_direct(client, original);
+            return;
+        }
+        _ => return,
+    }
     let sni = peek_client_hello_sni(&client);
     clear_socket_timeouts(&client);
     let host = sni.unwrap_or_else(|| original.ip().to_string());
@@ -2002,6 +2019,54 @@ mod tests {
         let mut decoder = hpack_patched::Decoder::new();
         let headers = decoder.decode(&response[9..]).unwrap();
         assert_eq!(headers, vec![(b":status".to_vec(), b"403".to_vec())]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unredirected_loopback_is_not_classified_as_transparent() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        assert_eq!(redirected_original_destination(&server), None);
+        drop((client, server));
+    }
+
+    #[test]
+    fn transparent_non_tls_bytes_pass_through_unconsumed() {
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = echo.accept().unwrap();
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                echo_addr,
+                TlsInspectionConfig::default(),
+                handler_stats,
+                None,
+                FilterRuntime::default(),
+            )
+        });
+
+        client.write_all(b"ping").unwrap();
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"ping");
+        drop(client);
+        handler.join().unwrap();
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
     }
 
     #[test]
