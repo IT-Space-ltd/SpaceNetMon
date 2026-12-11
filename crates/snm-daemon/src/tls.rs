@@ -474,16 +474,35 @@ fn read_ca_file() -> Option<StoredTlsCa> {
 }
 
 fn write_ca_file(ca: &StoredTlsCa) -> Result<(), String> {
-    let path = ca_path();
+    write_ca_file_at(&ca_path(), ca)
+}
+
+fn write_ca_file_at(path: &std::path::Path, ca: &StoredTlsCa) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_vec(ca).map_err(|e| e.to_string())?;
-    fs::write(&tmp, json).map_err(|e| format!("cannot write TLS inspection CA: {e}"))?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&tmp)
+        .map_err(|e| format!("cannot open TLS inspection CA temporary file: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("cannot restrict TLS inspection CA permissions: {e}"))?;
     }
-    fs::rename(&tmp, &path).map_err(|e| format!("cannot install TLS inspection CA: {e}"))
+    use std::io::Write as _;
+    file.write_all(&json)
+        .map_err(|e| format!("cannot write TLS inspection CA: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("cannot sync TLS inspection CA: {e}"))?;
+    drop(file);
+    fs::rename(&tmp, path).map_err(|e| format!("cannot install TLS inspection CA: {e}"))
 }
 
 fn delete_ca_file() -> Result<(), String> {
@@ -549,6 +568,24 @@ fn issuer_from_stored(ca: &StoredTlsCa) -> Result<Issuer<'static, KeyPair>, rcge
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn ca_file_is_written_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let unique = format!("snm-ca-write-test-{}-{}", std::process::id(), now_unix_ms());
+        let dir = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tls-inspection-ca.json");
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, "stale").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
+        let ca = generate_ca(&[]).unwrap();
+        write_ca_file_at(&path, &ca).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn generated_ca_has_expected_identity_and_constraints() {
