@@ -1,0 +1,179 @@
+# SpaceNetMon handover
+
+## Current state
+
+- Repo: `/home/szefi/Documents/Github/SpaceNetMon`
+- Branch: `main`
+- Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
+- HEAD at handover: `96d0ba6 fix(settings): redesign threat indicator row actions`
+- Working tree was clean before adding this handover file.
+- Release GUI currently running as PID `2939042` from `./target/release/spacenetmon`.
+- No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
+
+## Git/auth workflow
+
+- Push with the existing plaintext Git credential store, without printing it:
+
+```bash
+git -c credential.helper=store push origin main
+```
+
+- Commit identity used in this session:
+
+```bash
+git -c user.name="Devin" -c user.email="158243242+devin-ai-integration[bot]@users.noreply.github.com" commit ...
+```
+
+- Do not use `/home/szefi/Documents/api-key.txt`; it is for another project and is not a valid GitHub token.
+
+## Routine verification/release loop
+
+Use this after each coherent increment:
+
+```bash
+cargo check --workspace
+cargo test --workspace --no-fail-fast   # or targeted tests while iterating
+cargo build --release
+if pgrep -x spacenetmon >/dev/null; then pkill -x spacenetmon; sleep 1; fi
+nohup ./target/release/spacenetmon >/tmp/spacenetmon-release.log 2>&1 &
+```
+
+Useful targeted checks:
+
+```bash
+cargo test -p snm-app
+cargo test -p snm-daemon --no-fail-fast
+cargo check -p snm-fw --target x86_64-pc-windows-gnu
+```
+
+Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc` was missing, although the Windows-target `cargo check -p snm-fw` passed.
+
+## Recently completed work
+
+### UI/notification settings
+
+- `aeb2b1b` reorganized Desktop notification settings into Delivery & privacy, Security alerts, Firewall, and Adblock & protection sections.
+- `bcfedf3` equalized notification row widths by giving cards a common 320px base width before stretching; strengthened off-state switch visibility.
+- `96d0ba6` replaced threat-indicator row action buttons with centered compact custom `TableActionButton` controls; Enable/Disable and Remove now have clear state/destructive coloring.
+
+### TLS inspection correctness
+
+- `c00a2b6` fixed the generated HTTP/1 403 response `Content-Length` (39, not 40).
+- `78c87b0` hardened HTTP/1 request parsing:
+  - duplicate/conflicting or malformed `Content-Length` stops metadata parsing instead of desynchronizing pipelined requests;
+  - valid token methods containing punctuation such as `M-SEARCH` are accepted.
+- `15bff29` shared token-method validation with HTTP/2 and rejects duplicate pseudo-headers instead of silently choosing the first.
+- `606b459` exposes in TLS status that application-scoped and forwarded-device entries are stored but **not enforced**.
+- `3f85e23` reused validated upstream TLS connections.
+- `65b3f6e` enforced fail-closed behavior when no valid CA/leaf issuer exists.
+- `b5dd8cb` implemented fail-open fallback for transparent upstream validation/connectivity failure while preserving unconsumed client bytes.
+- `0284ed2` made CA expiration explicit using signed day arithmetic.
+- `6de0c56` cleans stale TLS nftables redirection/QUIC controls on startup and uninstall.
+
+### Firewall backend correctness/visibility
+
+- `a7879f6` rejects invalid Windows hostname rules instead of leaving them dormant.
+- `2e36a5c` added accurate macOS/Windows system policy projections in ruleset preview.
+- `4fccdab` includes essential DNS upstreams in Linux ruleset preview.
+- Earlier important fixes:
+  - Windows backend reports `windows-wfp`, macOS `macos-pf`.
+  - Windows receives full input policy; `Reject` is explicitly unsupported because WFP cannot emit TCP reset/ICMP unreachable at ALE layers.
+  - Windows transaction abort/commit-failure paths clear rolled-back filter IDs.
+  - Windows condition payload memory is boxed/stable while WFP copies it.
+  - macOS rejects user-scoped non-TCP/UDP rules because pf user matching only applies to sockets.
+  - Shared firewall rule precedence is encoded in Windows WFP weights and macOS pf rendering.
+
+## Important architecture and limitations to reduce next
+
+Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.
+
+### TLS inspection
+
+1. **Application scope is not enforced.**
+   - `TlsInspectionScopeKind::Application` entries validate and persist, but `tls_proxy.rs::decision()` ignores non-domain entries.
+   - Leaf issuance in `tls.rs` also only treats domain scope as in-scope.
+   - Implementing this properly requires process attribution at the proxy and passing that attribution into both decisioning and leaf issuance. On Linux this can potentially use `/proc/net/tcp*` socket inode to `/proc/*/fd` and `/proc/*/exe`; Windows/macOS need separate platform mechanisms. Do not implement a Linux-only behavior silently as cross-platform truth.
+
+2. **Forwarded-device TLS inspection is not implemented.**
+   - `forwarded_devices` is validated/preserved but unused.
+   - Proxy binds loopback only and transparent redirection is local-output oriented.
+
+3. **Transparent redirection is Linux IPv4-only.**
+   - Uses nftables and `SO_ORIGINAL_DST` IPv4.
+   - IPv6 support requires careful `ip6`/`SOL_IPV6` original-destination work and real testing.
+
+4. **QUIC blocking is broad UDP/443 blocking.**
+   - It is not per-domain HTTP/3 inspection.
+   - `TlsQuicMode::Block` can force fallback to TCP but affects the local machine broadly.
+
+5. **HTTP/2 blocking terminates the connection after a forged 403.**
+   - Correct fail-safe behavior, but not ideal for multiplexed connections. Improving this requires per-stream filtering/RST semantics, not just cosmetic changes.
+
+6. **TLS upstream validation is platform-native through rustls-platform-verifier.**
+   - Keep it that way; do not weaken certificate verification.
+
+### Windows firewall
+
+- WFP backend compiles for `x86_64-pc-windows-gnu` but has not been runtime-validated on Windows.
+- Ask/prompt mode is unsupported because userspace WFP cannot hold packets like Linux NFQUEUE.
+- Rule/input `Reject` is unsupported for the same TCP-reset/ICMP reason.
+- Script-scoped rules are unsupported.
+- Forwarding Drop exists as broad WFP forward-layer block; zone counters/per-zone nuance are limited.
+- Before changing byte-order logic: Microsoft documents `FWP_V4_ADDR_AND_MASK` as host order. Current `u32::from_be_bytes(ip.octets())` corresponds to the expected numeric host-order value (same shape as `ntohl`); do not “fix” it without verifying.
+
+### macOS firewall
+
+- pf anchor backend is initial and compile-oriented only; no real macOS runtime validation.
+- Forwarding and per-application rules remain unsupported.
+- Ask/prompt mode unsupported.
+- Anchor installation/activation and real pf state lifecycle need validation on macOS.
+
+### Linux firewall
+
+- Per-application outbound TCP/UDP enforcement is userspace NFQUEUE attribution with executable/script inode-hash pinning, not pure kernel cgroup enforcement.
+- Per-application Reject and ICMP/raw-socket attribution remain unsupported and must continue to fail explicitly.
+
+### Cross-cutting unfinished requirement areas
+
+The app help text currently acknowledges these as unfinished:
+
+- firewall hit counters;
+- once/until-app-exits manual rule lifetimes;
+- threat-list firewall enforcement;
+- complete hostname correlation;
+- complete per-application kernel enforcement.
+
+These are good next implementation candidates, but choose one coherent piece and preserve explicit unsupported behavior on platforms that cannot implement it.
+
+## Known dependency/security debt
+
+`cargo audit` still has unresolved debt. Previously visible issues included unmaintained `bincode`, `chrono`, `paste`, `pin-utils`, `proc-macro-error`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`, and unsoundness in `glib 0.18.5`. Many vulnerabilities were dominated by `hickory-proto 0.25.2`; migration to `0.26.x` is substantial because Hickory moved networking into `hickory-net` and changed resolver/protocol APIs. Do not attempt this casually in a small UI/firewall commit.
+
+## UI conventions discovered
+
+- Slint root minimum width is large (`min-width: 1280px`), but dense tables still need compact controls.
+- `horizontal-stretch: 1` does not guarantee equal widths when children have different intrinsic text widths. Give equal base widths first, as done for `NotificationSwitch`.
+- Default Slint `Button` looks poor in dense tables. Prefer custom components such as the new `TableActionButton` or existing `DetailActionButton` when appropriate.
+- `ToolbarSwitch` remains compact for toolbars; notification settings use the larger `NotificationSwitch`.
+
+## Important files
+
+- `crates/snm-app/src/ui.rs` — main Slint UI and custom components.
+- `crates/snm-app/src/firewall_ui.rs` — firewall/TLS UI state and rendered ruleset previews.
+- `crates/snm-core/src/lib.rs` — shared firewall/TLS types, validation, precedence.
+- `crates/snm-daemon/src/tls.rs` — CA lifecycle, TLS manager, leaf issuance policy.
+- `crates/snm-daemon/src/tls_proxy.rs` — CONNECT proxy, transparent interception, MITM, HTTP/1 and HTTP/2 metadata inspection.
+- `crates/snm-daemon/src/tls_redirect.rs` — Linux nftables transparent redirection/QUIC control.
+- `crates/snm-fw/src/windows.rs` — Windows WFP backend.
+- `crates/snm-fw/src/macos.rs` — macOS pf backend.
+- `crates/snm-fw/src/linux.rs` — Linux nftables/NFQUEUE-oriented backend.
+- `AGENTS.md` — project-specific build/test/architecture rules; read it first in a new session.
+
+## Suggested next-step ordering
+
+1. Pick one major limitation, preferably TLS application-scope enforcement or firewall hit counters, and design platform honesty before coding.
+2. Add a failing targeted test first.
+3. Implement the smallest coherent vertical slice.
+4. Run targeted tests, workspace check/test, platform cross-check where relevant.
+5. Release-build, restart GUI, commit, push.
+6. Do not claim runtime validation on Windows/macOS unless actually tested on those platforms.
