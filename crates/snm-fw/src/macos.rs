@@ -235,10 +235,6 @@ fn rule_lines(
     };
     let mut lines = Vec::new();
     for destination in expand_destinations(rule, dns_answers)? {
-        let dest = destination
-            .as_deref()
-            .map(|address| format!(" to {address}"))
-            .unwrap_or_default();
         for direction in directions {
             let peer_clause = if *direction == "in" {
                 destination
@@ -246,7 +242,10 @@ fn rule_lines(
                     .map(|address| format!(" from {address} to any"))
                     .unwrap_or_else(|| " from any to any".into())
             } else {
-                format!(" from any{dest}")
+                destination
+                    .as_deref()
+                    .map(|address| format!(" from any to {address}"))
+                    .unwrap_or_else(|| " from any to any".into())
             };
             let state = if rule.action == RuleAction::Allow {
                 " keep state"
@@ -341,7 +340,7 @@ pub fn render_pf_anchor(
         return Err("Ask mode requires packet holding/event integration and is not supported by the initial macOS pf backend".into());
     }
     let mut out = String::from(
-        "# SpaceNetMon owned anchor; other pf anchors and the main ruleset are not modified\nset skip on lo\n",
+        "# SpaceNetMon owned anchor; other pf anchors and the main ruleset are not modified\npass quick on lo0 all\n",
     );
     for upstream in essential_dns_upstreams {
         for line in dns_upstream_lines(upstream)? {
@@ -366,8 +365,10 @@ pub fn render_pf_anchor(
         FirewallInputPolicy::Drop => out.push_str("block drop in all\n"),
         FirewallInputPolicy::Reject => out.push_str("block return in all\n"),
     }
-    if matches!(mode, FirewallMode::SilentDeny) {
-        out.push_str("block drop out all\n");
+    match mode {
+        FirewallMode::SilentAllow => out.push_str("pass out quick all keep state\n"),
+        FirewallMode::SilentDeny => out.push_str("block drop out all\n"),
+        FirewallMode::Ask => unreachable!(),
     }
     Ok(out)
 }
@@ -587,6 +588,31 @@ mod tests {
         .unwrap();
         assert!(text.contains("block drop out quick proto tcp from any to 192.0.2.10 port 443"));
         assert!(text.ends_with("block drop out all\n"));
+        let hostless_port_rule = FirewallRule {
+            id: "hostless-port".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let hostless = render_pf_anchor(
+            &[hostless_port_rule],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+        )
+        .unwrap();
+        assert!(
+            hostless.contains("block drop out quick proto tcp from any to any port 443"),
+            "hostless outbound ports must remain destination ports: {hostless}"
+        );
+        assert!(hostless.contains("pass quick on lo0 all"));
+        assert!(hostless.ends_with("pass out quick all keep state\n"));
+        assert!(!hostless.contains("set skip on lo\n"));
         rule.program = Some("/Applications/example".into());
         assert!(
             render_pf_anchor(
