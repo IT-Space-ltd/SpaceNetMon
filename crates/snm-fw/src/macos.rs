@@ -228,6 +228,12 @@ fn rule_lines(
         }
         _ => String::new(),
     };
+    if !user.is_empty() && !matches!(protocol.as_str(), "tcp" | "udp") {
+        return Err(
+            "pf user scope only applies to TCP or UDP sockets; choose TCP or UDP instead of a broader/non-socket protocol"
+                .into(),
+        );
+    }
     let proto = if protocol == "any" || protocol.is_empty() {
         String::new()
     } else {
@@ -859,6 +865,13 @@ mod tests {
         let lines = rule_lines(&rule, &snm_core::DnsAnswerSnapshot::new()).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("user _www"));
+        let mut any_protocol = rule.clone();
+        any_protocol.protocol = None;
+        assert!(
+            rule_lines(&any_protocol, &snm_core::DnsAnswerSnapshot::new())
+                .unwrap_err()
+                .contains("only applies to TCP or UDP")
+        );
         let mut bad = rule.clone();
         bad.user = Some(
             "www
