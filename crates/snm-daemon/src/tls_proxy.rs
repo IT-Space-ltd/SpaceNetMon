@@ -190,7 +190,10 @@ fn handle_client(
         && !never_intercepted
         && let Some(issuer) = leaf_issuer
     {
-        if preflight_upstream_tls(&host, port).is_err() {
+        let upstream_alpn_offer = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let Ok((upstream_conn, upstream_sock, upstream_close)) =
+            connect_upstream_tls(&host, port, Some(upstream_alpn_offer), None)
+        else {
             if config.fail_closed {
                 let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
             } else {
@@ -198,7 +201,7 @@ fn handle_client(
                 pass_through(client, &host, port);
             }
             return;
-        }
+        };
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .is_err()
@@ -208,7 +211,7 @@ fn handle_client(
         stats
             .active_inspected_connections
             .fetch_add(1, Ordering::Relaxed);
-        mitm_connect(
+        mitm_connect_established(
             client,
             host,
             port,
@@ -216,7 +219,9 @@ fn handle_client(
             filter_runtime,
             config.store_headers,
             Arc::clone(&stats),
-            None,
+            upstream_conn,
+            upstream_sock,
+            upstream_close,
         );
         stats
             .active_inspected_connections
@@ -503,17 +508,20 @@ fn handle_transparent_client(
         && !never_intercepted
         && let Some(issuer) = leaf_issuer
     {
-        if connect_upstream_tls(&host, port, None, Some(original)).is_err() {
+        let upstream_alpn_offer = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let Ok((upstream_conn, upstream_sock, upstream_close)) =
+            connect_upstream_tls(&host, port, Some(upstream_alpn_offer), Some(original))
+        else {
             if !config.fail_closed {
                 stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
                 pass_through_direct(client, original);
             }
             return;
-        }
+        };
         stats
             .active_inspected_connections
             .fetch_add(1, Ordering::Relaxed);
-        mitm_connect(
+        mitm_connect_established(
             client,
             host,
             port,
@@ -521,7 +529,9 @@ fn handle_transparent_client(
             filter_runtime,
             config.store_headers,
             Arc::clone(&stats),
-            Some(original),
+            upstream_conn,
+            upstream_sock,
+            upstream_close,
         );
         stats
             .active_inspected_connections
@@ -594,7 +604,7 @@ impl ResolvesServerCert for DynamicResolver {
     }
 }
 
-fn mitm_connect(
+fn mitm_connect_established(
     client: TcpStream,
     host: String,
     port: u16,
@@ -602,19 +612,11 @@ fn mitm_connect(
     filter_runtime: FilterRuntime,
     store_headers: bool,
     stats: Arc<TlsProxyStats>,
-    upstream_addr: Option<SocketAddr>,
+    upstream_conn: ClientConnection,
+    upstream_sock: TcpStream,
+    upstream_close: TcpStream,
 ) {
     clear_socket_timeouts(&client);
-    // Discover the upstream ALPN before answering the downstream ClientHello.
-    // The forged endpoint must not advertise a protocol the upstream cannot
-    // speak; otherwise HTTP/2 inspection would only work in unit tests while
-    // real h2-capable clients either fail or silently fall back to HTTP/1.
-    let upstream_alpn_offer = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    let Ok((upstream_conn, upstream_sock, upstream_close)) =
-        connect_upstream_tls(&host, port, Some(upstream_alpn_offer), upstream_addr)
-    else {
-        return;
-    };
     let upstream_alpn = upstream_conn
         .alpn_protocol()
         .map(|protocol| protocol.to_vec());
@@ -700,10 +702,6 @@ fn accept_client_tls(
     let (conn, sock) = tls.into_parts();
     let close = sock.try_clone().map_err(|e| e.to_string())?;
     Ok((conn, sock, close))
-}
-
-fn preflight_upstream_tls(host: &str, port: u16) -> Result<(), String> {
-    connect_upstream_tls(host, port, None, None).map(|_| ())
 }
 
 fn connect_upstream_tls(
