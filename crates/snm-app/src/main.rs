@@ -4171,6 +4171,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 1 => snm_core::RuleLifetime::Timed { seconds: 5 * 60 },
                 2 => snm_core::RuleLifetime::Timed { seconds: 60 * 60 },
                 3 => snm_core::RuleLifetime::UntilReboot,
+                4 => snm_core::RuleLifetime::Once,
+                5 => snm_core::RuleLifetime::UntilAppExits,
                 _ => snm_core::RuleLifetime::Permanent,
             };
             let hostname_valid = !conn.remote_host.is_empty()
@@ -8075,6 +8077,7 @@ fn spawn_firewall_rule_creation(
                 ),
                 created_unix_ms: now,
                 hit_count: 0,
+                lifetime_hit_baseline: 0,
                 last_hit_unix_ms: 0,
             });
             let status = firewall_client::replace_rules(status.rules)?;
@@ -10182,7 +10185,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
-                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters are exposed with backend-specific granularity. Complete per-application kernel enforcement, hostname correlation, once/until-app-exits manual rules, and threat-list firewall enforcement remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
+                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, and exact-application Until-app-exits rules are implemented with backend-specific granularity. Windows/macOS hit counters and these lifetime backends remain unsupported. Complete per-application kernel enforcement, hostname correlation, and threat-list firewall enforcement remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
         ),

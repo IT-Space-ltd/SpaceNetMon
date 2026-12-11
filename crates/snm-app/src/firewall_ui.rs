@@ -570,6 +570,11 @@ fn firewall_rule_from_form_with_destination(
     } else {
         None
     };
+    if app.get_firewall_rule_lifetime_index() == 5 && program.is_none() {
+        return Err(
+            "until-app-exits rules require an exact application executable or script pin".into(),
+        );
+    }
     let mut group = app.get_firewall_rule_group().trim().to_string();
     if group.is_empty() {
         group = "User rules".into();
@@ -634,6 +639,8 @@ fn firewall_rule_from_form_with_destination(
             1 => snm_core::RuleLifetime::Timed { seconds: 5 * 60 },
             2 => snm_core::RuleLifetime::Timed { seconds: 60 * 60 },
             3 => snm_core::RuleLifetime::UntilReboot,
+            4 => snm_core::RuleLifetime::Once,
+            5 => snm_core::RuleLifetime::UntilAppExits,
             _ => snm_core::RuleLifetime::Permanent,
         },
         priority: if app.get_firewall_rule_priority_high() {
@@ -645,6 +652,7 @@ fn firewall_rule_from_form_with_destination(
         note,
         created_unix_ms: existing.map(|rule| rule.created_unix_ms).unwrap_or(now),
         hit_count: existing.map(|rule| rule.hit_count).unwrap_or(0),
+        lifetime_hit_baseline: existing.map(|rule| rule.lifetime_hit_baseline).unwrap_or(0),
         last_hit_unix_ms: existing.map(|rule| rule.last_hit_unix_ms).unwrap_or(0),
     })
 }
@@ -2506,6 +2514,8 @@ pub fn wire(
                 snm_core::RuleLifetime::Timed { seconds } if seconds <= 5 * 60 => 1,
                 snm_core::RuleLifetime::Timed { .. } => 2,
                 snm_core::RuleLifetime::UntilReboot => 3,
+                snm_core::RuleLifetime::Once => 4,
+                snm_core::RuleLifetime::UntilAppExits => 5,
                 _ => 0,
             });
         }
@@ -2803,6 +2813,7 @@ pub fn wire(
                 ),
                 created_unix_ms: now,
                 hit_count: 0,
+                lifetime_hit_baseline: 0,
                 last_hit_unix_ms: 0,
             });
             replace_firewall_rules_async(

@@ -6,6 +6,7 @@ use snm_core::{
 };
 #[cfg(target_os = "linux")]
 use snm_fw::FirewallBackend;
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ const PENDING_KEY: &str = "firewall_pending_apply_v1";
 const BLOCKED_HISTORY_KEY: &str = "firewall_blocked_history_v1";
 const MAX_BLOCKED_HISTORY: usize = 100;
 const SAFE_APPLY_MS: u64 = 30_000;
+const ONCE_KERNEL_HIT_EXPIRY_GRACE_MS: u64 = 1_000;
 
 fn default_prompt_fail_open() -> bool {
     true
@@ -90,8 +92,34 @@ fn rule_lifetime_expired(rule: &FirewallRule, now_unix_ms: u64) -> bool {
                 .saturating_add(seconds.saturating_mul(1000))
                 <= now_unix_ms
         }
+        snm_core::RuleLifetime::Once => {
+            if rule.hit_count <= rule.lifetime_hit_baseline {
+                return false;
+            }
+            let userspace_attributed = rule.program.is_some()
+                || rule.program_sha256.is_some()
+                || rule.program_script.is_some()
+                || rule.program_script_sha256.is_some();
+            userspace_attributed
+                || rule.last_hit_unix_ms == 0
+                || rule
+                    .last_hit_unix_ms
+                    .saturating_add(ONCE_KERNEL_HIT_EXPIRY_GRACE_MS)
+                    <= now_unix_ms
+        }
         _ => false,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn until_app_exits_rule_expired(
+    rule: &FirewallRule,
+    process_seen: &HashSet<String>,
+    process_running: &HashSet<String>,
+) -> bool {
+    matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits)
+        && process_seen.contains(&rule.id)
+        && !process_running.contains(&rule.id)
 }
 
 fn config_with_enforceable_rules(config: &FirewallConfigState) -> FirewallConfigState {
@@ -346,17 +374,27 @@ struct PersistedFirewallConfig {
     config: FirewallConfigState,
     #[serde(default)]
     kernel_counter_samples: std::collections::HashMap<String, u64>,
+    #[serde(default)]
+    lifetime_process_seen: HashSet<String>,
 }
 
 fn parse_persisted_firewall_config(
     text: &str,
-) -> Option<(FirewallConfigState, std::collections::HashMap<String, u64>)> {
+) -> Option<(
+    FirewallConfigState,
+    std::collections::HashMap<String, u64>,
+    HashSet<String>,
+)> {
     if let Ok(persisted) = serde_json::from_str::<PersistedFirewallConfig>(text) {
-        return Some((persisted.config, persisted.kernel_counter_samples));
+        return Some((
+            persisted.config,
+            persisted.kernel_counter_samples,
+            persisted.lifetime_process_seen,
+        ));
     }
     serde_json::from_str::<FirewallConfigState>(text)
         .ok()
-        .map(|config| (config, std::collections::HashMap::new()))
+        .map(|config| (config, std::collections::HashMap::new(), HashSet::new()))
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -660,6 +698,12 @@ pub struct FirewallManager {
     kernel_counter_persisted_at: Option<Instant>,
     #[cfg(target_os = "linux")]
     kernel_counter_error: Option<String>,
+    #[cfg(target_os = "linux")]
+    lifetime_process_seen: HashSet<String>,
+    #[cfg(target_os = "linux")]
+    lifetime_process_running: HashSet<String>,
+    #[cfg(target_os = "linux")]
+    lifetime_process_scanned_at: Option<Instant>,
 }
 
 fn forwarding_detected() -> bool {
@@ -758,6 +802,58 @@ fn preserve_monotonic_hit_metadata(existing: &[FirewallRule], rules: &mut [Firew
     }
 }
 
+#[cfg(target_os = "linux")]
+fn same_until_app_identity(a: &FirewallRule, b: &FirewallRule) -> bool {
+    matches!(a.lifetime, snm_core::RuleLifetime::UntilAppExits)
+        && matches!(b.lifetime, snm_core::RuleLifetime::UntilAppExits)
+        && a.program == b.program
+        && a.program_sha256 == b.program_sha256
+        && a.program_script == b.program_script
+        && a.program_script_sha256 == b.program_script_sha256
+}
+
+#[cfg(target_os = "linux")]
+fn reset_until_app_tracking_for_changed_rules(
+    previous: &[FirewallRule],
+    next: &[FirewallRule],
+    process_seen: &mut HashSet<String>,
+    process_running: &mut HashSet<String>,
+) {
+    for rule in next {
+        if !matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits) {
+            continue;
+        }
+        let unchanged = previous
+            .iter()
+            .find(|existing| existing.id == rule.id)
+            .is_some_and(|existing| same_until_app_identity(existing, rule));
+        if !unchanged {
+            process_seen.remove(&rule.id);
+            process_running.remove(&rule.id);
+        }
+    }
+}
+
+fn prepare_lifetime_hit_baselines(previous: &[FirewallRule], rules: &mut [FirewallRule]) {
+    for rule in rules {
+        if matches!(
+            rule.lifetime,
+            snm_core::RuleLifetime::Once | snm_core::RuleLifetime::UntilAppExits
+        ) {
+            if let Some(existing) = previous
+                .iter()
+                .find(|existing| existing.id == rule.id && existing.lifetime == rule.lifetime)
+            {
+                rule.lifetime_hit_baseline = existing.lifetime_hit_baseline;
+            } else {
+                rule.lifetime_hit_baseline = rule.hit_count;
+            }
+        } else {
+            rule.lifetime_hit_baseline = 0;
+        }
+    }
+}
+
 fn rollback_config_preserving_hit_metadata(
     current: &FirewallConfigState,
     mut rollback: FirewallConfigState,
@@ -780,13 +876,17 @@ impl FirewallManager {
         #[cfg(target_os = "linux")] engine_support: bool,
         #[cfg(not(target_os = "linux"))] _engine_support: bool,
     ) -> Self {
-        let (mut config, persisted_kernel_counter_samples) = state::read_setting(CONFIG_KEY)
-            .ok()
-            .flatten()
-            .and_then(|text| parse_persisted_firewall_config(&text))
-            .unwrap_or_default();
+        let (mut config, persisted_kernel_counter_samples, persisted_lifetime_process_seen) =
+            state::read_setting(CONFIG_KEY)
+                .ok()
+                .flatten()
+                .and_then(|text| parse_persisted_firewall_config(&text))
+                .unwrap_or_default();
         #[cfg(not(target_os = "linux"))]
-        let _ = persisted_kernel_counter_samples;
+        let _ = (
+            persisted_kernel_counter_samples,
+            persisted_lifetime_process_seen,
+        );
         config.groups = normalized_rule_groups(config.groups);
         let builtin_rules_changed = migrate_builtin_catalog_rules(&mut config);
         let boot_id = current_boot_id();
@@ -828,6 +928,12 @@ impl FirewallManager {
             kernel_counter_persisted_at: None,
             #[cfg(target_os = "linux")]
             kernel_counter_error: None,
+            #[cfg(target_os = "linux")]
+            lifetime_process_seen: persisted_lifetime_process_seen,
+            #[cfg(target_os = "linux")]
+            lifetime_process_running: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            lifetime_process_scanned_at: None,
         };
         if builtin_rules_changed && let Err(e) = manager.persist() {
             eprintln!("spacenetmond: could not persist built-in firewall rules: {e}");
@@ -949,6 +1055,29 @@ impl FirewallManager {
                         rule.id
                     ));
                 }
+            }
+        }
+        #[cfg(target_os = "linux")]
+        for rule in &config.rules {
+            if matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits)
+                && !firewall_rule_program_scoped(rule)
+            {
+                return Err(format!(
+                    "until-app-exits firewall rule {:?} requires an exact application executable or script pin",
+                    rule.id
+                ));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        for rule in &config.rules {
+            if matches!(
+                rule.lifetime,
+                snm_core::RuleLifetime::Once | snm_core::RuleLifetime::UntilAppExits
+            ) {
+                return Err(
+                    "once and until-app-exits firewall rule lifetimes are currently implemented only on Linux"
+                        .into(),
+                );
             }
         }
         #[cfg(target_os = "linux")]
@@ -1154,9 +1283,18 @@ impl FirewallManager {
             if !self.active || !self.config.enabled {
                 return;
             }
+            let scan_interval = if self.config.rules.iter().any(|rule| {
+                rule.enabled
+                    && matches!(rule.lifetime, snm_core::RuleLifetime::Once)
+                    && !firewall_rule_program_scoped(rule)
+            }) {
+                Duration::from_secs(1)
+            } else {
+                Duration::from_secs(10)
+            };
             if self
                 .kernel_counter_scanned_at
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+                .is_some_and(|at| at.elapsed() < scan_interval)
             {
                 return;
             }
@@ -1231,9 +1369,26 @@ impl FirewallManager {
         let kernel_counter_samples = self.kernel_counter_samples.clone();
         #[cfg(not(target_os = "linux"))]
         let kernel_counter_samples = std::collections::HashMap::new();
+        #[cfg(target_os = "linux")]
+        let lifetime_process_seen = {
+            let rule_ids = self
+                .config
+                .rules
+                .iter()
+                .map(|rule| rule.id.as_str())
+                .collect::<HashSet<_>>();
+            self.lifetime_process_seen
+                .iter()
+                .filter(|id| rule_ids.contains(id.as_str()))
+                .cloned()
+                .collect::<HashSet<_>>()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let lifetime_process_seen = HashSet::new();
         let persisted = PersistedFirewallConfig {
             config: self.config.clone(),
             kernel_counter_samples,
+            lifetime_process_seen,
         };
         let serialized = serde_json::to_string(&persisted).map_err(|e| e.to_string())?;
         state::write_setting(CONFIG_KEY, &serialized)
@@ -1269,12 +1424,20 @@ impl FirewallManager {
         action: &str,
     ) -> Result<(), String> {
         next.groups = normalized_rule_groups(next.groups);
-        Self::validate(&next)?;
         let previous = self.config.clone();
+        prepare_lifetime_hit_baselines(&previous.rules, &mut next.rules);
+        Self::validate(&next)?;
         let previous_pending = self.pending.clone();
         let was_enabled = previous.enabled;
         next.enabled = was_enabled;
         self.config = next;
+        #[cfg(target_os = "linux")]
+        reset_until_app_tracking_for_changed_rules(
+            &previous.rules,
+            &self.config.rules,
+            &mut self.lifetime_process_seen,
+            &mut self.lifetime_process_running,
+        );
         if was_enabled && Self::requires_safe_apply(&self.config) {
             let rollback_target = previous_pending
                 .as_ref()
@@ -1667,6 +1830,70 @@ impl FirewallManager {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn update_until_app_exits_process_state(&mut self) {
+        let until_rule_ids = self
+            .config
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits))
+            .map(|rule| rule.id.clone())
+            .collect::<HashSet<_>>();
+        self.lifetime_process_seen
+            .retain(|id| until_rule_ids.contains(id));
+        self.lifetime_process_running
+            .retain(|id| until_rule_ids.contains(id));
+        if until_rule_ids.is_empty() {
+            self.lifetime_process_scanned_at = None;
+            return;
+        }
+        if self
+            .lifetime_process_scanned_at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.lifetime_process_scanned_at = Some(Instant::now());
+        let rules = self
+            .config
+            .rules
+            .iter()
+            .filter(|rule| matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits))
+            .cloned()
+            .collect::<Vec<_>>();
+        let Some(running) = crate::firewall_prompt::scan_processes_matching_rules(&rules) else {
+            return;
+        };
+        let mut newly_seen = false;
+        for rule in &rules {
+            if rule.hit_count > rule.lifetime_hit_baseline {
+                newly_seen |= self.lifetime_process_seen.insert(rule.id.clone());
+            }
+        }
+        for id in &running {
+            newly_seen |= self.lifetime_process_seen.insert(id.clone());
+        }
+        self.lifetime_process_running = running;
+        if newly_seen && let Err(e) = self.persist() {
+            self.last_error = format!("until-app-exits process tracking persistence failed: {e}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn lifetime_expired(&self, rule: &FirewallRule, now_unix_ms: u64) -> bool {
+        rule_lifetime_expired(rule, now_unix_ms)
+            || until_app_exits_rule_expired(
+                rule,
+                &self.lifetime_process_seen,
+                &self.lifetime_process_running,
+            )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn lifetime_expired(&self, rule: &FirewallRule, now_unix_ms: u64) -> bool {
+        rule_lifetime_expired(rule, now_unix_ms)
+    }
+
     fn refresh_other_ruleset(&mut self) {
         if self
             .other_ruleset_scanned_at
@@ -1693,17 +1920,28 @@ impl FirewallManager {
         #[cfg(target_os = "linux")]
         self.harvest_kernel_counters(false);
         self.collect_blocked_events();
+        #[cfg(target_os = "linux")]
+        self.update_until_app_exits_process_state();
         let now = state::now_unix_ms();
-        let expired_rules = self
+        let expired_rule_ids = self
             .config
             .rules
             .iter()
-            .filter(|rule| rule_lifetime_expired(rule, now))
-            .count();
+            .filter(|rule| self.lifetime_expired(rule, now))
+            .map(|rule| rule.id.clone())
+            .collect::<HashSet<_>>();
+        let expired_rules = expired_rule_ids.len();
         if expired_rules > 0 {
             self.config
                 .rules
-                .retain(|rule| !rule_lifetime_expired(rule, now));
+                .retain(|rule| !expired_rule_ids.contains(&rule.id));
+            #[cfg(target_os = "linux")]
+            {
+                for id in &expired_rule_ids {
+                    self.lifetime_process_seen.remove(id);
+                    self.lifetime_process_running.remove(id);
+                }
+            }
             if self.config.enabled
                 && let Err(e) = self.apply_current()
             {
@@ -1875,6 +2113,7 @@ impl FirewallManager {
                     ),
                     created_unix_ms: now,
                     hit_count: 0,
+                    lifetime_hit_baseline: 0,
                     last_hit_unix_ms: 0,
                 });
                 self.set_rules(rules, actor)?;
@@ -2227,9 +2466,12 @@ mod tests {
         });
         let mut samples = std::collections::HashMap::new();
         samples.insert("counted".to_string(), 42_u64);
+        let mut lifetime_seen = HashSet::new();
+        lifetime_seen.insert("counted".to_string());
         let persisted = PersistedFirewallConfig {
             config: config.clone(),
             kernel_counter_samples: samples.clone(),
+            lifetime_process_seen: lifetime_seen,
         };
         let encoded = serde_json::to_string(&persisted).unwrap();
         assert!(
@@ -2238,14 +2480,122 @@ mod tests {
         );
         let legacy_compatible: FirewallConfigState = serde_json::from_str(&encoded).unwrap();
         assert_eq!(legacy_compatible.rules[0].id, "counted");
-        let (decoded, decoded_samples) = parse_persisted_firewall_config(&encoded).unwrap();
+        let (decoded, decoded_samples, decoded_seen) =
+            parse_persisted_firewall_config(&encoded).unwrap();
         assert_eq!(decoded.rules[0].hit_count, 7);
         assert_eq!(decoded_samples.get("counted"), Some(&42));
+        assert!(decoded_seen.contains("counted"));
 
         let legacy = serde_json::to_string(&config).unwrap();
-        let (decoded, decoded_samples) = parse_persisted_firewall_config(&legacy).unwrap();
+        let (decoded, decoded_samples, decoded_seen) =
+            parse_persisted_firewall_config(&legacy).unwrap();
         assert_eq!(decoded.rules[0].id, "counted");
         assert!(decoded_samples.is_empty());
+        assert!(decoded_seen.is_empty());
+    }
+
+    #[test]
+    fn once_lifetime_expires_only_after_a_verified_hit() {
+        let mut rule = FirewallRule {
+            id: "once".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            lifetime: snm_core::RuleLifetime::Once,
+            ..Default::default()
+        };
+        assert!(!rule_lifetime_expired(&rule, state::now_unix_ms()));
+        rule.hit_count = 1;
+        assert!(rule_lifetime_expired(&rule, state::now_unix_ms()));
+
+        let permanent = FirewallRule {
+            hit_count: 1,
+            ..Default::default()
+        };
+        assert!(!rule_lifetime_expired(&permanent, state::now_unix_ms()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changing_until_app_identity_resets_process_lifetime_state() {
+        let previous = vec![FirewallRule {
+            id: "until".into(),
+            program: Some("/usr/bin/a".into()),
+            lifetime: snm_core::RuleLifetime::UntilAppExits,
+            ..Default::default()
+        }];
+        let mut changed = previous.clone();
+        changed[0].program = Some("/usr/bin/b".into());
+        let mut seen = HashSet::from(["until".to_string()]);
+        let mut running = HashSet::from(["until".to_string()]);
+        reset_until_app_tracking_for_changed_rules(&previous, &changed, &mut seen, &mut running);
+        assert!(seen.is_empty());
+        assert!(running.is_empty());
+
+        let mut seen = HashSet::from(["until".to_string()]);
+        let mut running = HashSet::from(["until".to_string()]);
+        reset_until_app_tracking_for_changed_rules(&previous, &previous, &mut seen, &mut running);
+        assert!(seen.contains("until"));
+        assert!(running.contains("until"));
+    }
+
+    #[test]
+    fn once_hit_counting_starts_when_the_lifetime_is_adopted() {
+        let previous = vec![FirewallRule {
+            id: "counted".into(),
+            hit_count: 10,
+            last_hit_unix_ms: 900,
+            ..Default::default()
+        }];
+        let mut replacement = vec![FirewallRule {
+            id: "counted".into(),
+            hit_count: 10,
+            last_hit_unix_ms: 900,
+            lifetime: snm_core::RuleLifetime::Once,
+            ..Default::default()
+        }];
+        prepare_lifetime_hit_baselines(&previous, &mut replacement);
+        assert_eq!(replacement[0].lifetime_hit_baseline, 10);
+        assert!(!rule_lifetime_expired(&replacement[0], 1_000));
+        replacement[0].hit_count = 11;
+        replacement[0].last_hit_unix_ms = 0;
+        assert!(rule_lifetime_expired(&replacement[0], 1_000));
+
+        let mut continued = replacement.clone();
+        continued[0].lifetime_hit_baseline = 0;
+        prepare_lifetime_hit_baselines(&replacement, &mut continued);
+        assert_eq!(
+            continued[0].lifetime_hit_baseline, 10,
+            "editing an existing Once rule must not reset its lifetime baseline"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn until_app_exits_requires_a_seen_process_to_stop() {
+        let rule = FirewallRule {
+            id: "app-rule".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            program: Some("/usr/bin/example".into()),
+            protocol: Some("tcp".into()),
+            lifetime: snm_core::RuleLifetime::UntilAppExits,
+            ..Default::default()
+        };
+        let mut seen = HashSet::new();
+        let mut running = HashSet::new();
+        assert!(!until_app_exits_rule_expired(&rule, &seen, &running));
+        running.insert("app-rule".to_string());
+        assert!(!until_app_exits_rule_expired(&rule, &seen, &running));
+        seen.insert("app-rule".to_string());
+        assert!(!until_app_exits_rule_expired(&rule, &seen, &running));
+        running.clear();
+        assert!(until_app_exits_rule_expired(&rule, &seen, &running));
+
+        let mut permanent = rule.clone();
+        permanent.lifetime = snm_core::RuleLifetime::Permanent;
+        assert!(!until_app_exits_rule_expired(&permanent, &seen, &running));
     }
 
     #[test]
@@ -2334,6 +2684,81 @@ mod tests {
             1_400
         ));
         assert_eq!(config.rules[0].hit_count, 38);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tick_removes_hit_once_rules_and_exited_until_app_rules() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-lifetime-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+            }),
+            false,
+        );
+        let once = FirewallRule {
+            id: "once-static".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            protocol: Some("tcp".into()),
+            lifetime: snm_core::RuleLifetime::Once,
+            ..Default::default()
+        };
+        let until = FirewallRule {
+            id: "until-program".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            program: Some("/definitely/not/a/spacenetmon-test-binary".into()),
+            protocol: Some("tcp".into()),
+            lifetime: snm_core::RuleLifetime::UntilAppExits,
+            ..Default::default()
+        };
+        let mut invalid_until = until.clone();
+        invalid_until.id = "invalid-until".into();
+        invalid_until.program = None;
+        assert!(
+            manager
+                .set_rules(vec![invalid_until], state::local_cli_actor())
+                .unwrap_err()
+                .contains("requires an exact application")
+        );
+        manager
+            .set_rules(vec![once, until], state::local_cli_actor())
+            .unwrap();
+        assert_eq!(manager.config.rules.len(), 2);
+        manager.tick();
+        assert_eq!(
+            manager.config.rules.len(),
+            2,
+            "unhit once rules and never-seen until-app-exits rules must remain active"
+        );
+
+        manager
+            .config
+            .rules
+            .iter_mut()
+            .find(|rule| rule.id == "once-static")
+            .unwrap()
+            .hit_count = 1;
+        manager
+            .lifetime_process_seen
+            .insert("until-program".to_string());
+        manager.tick();
+        assert!(
+            manager.config.rules.is_empty(),
+            "hit once rules and seen-then-exited application rules must be removed: {:?}",
+            manager.config.rules
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

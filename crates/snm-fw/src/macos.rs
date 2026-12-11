@@ -190,6 +190,15 @@ fn rule_lines(
     if matches!(rule.action, RuleAction::Prompt) {
         return Err("Ask/prompt rules are not supported by the initial macOS pf backend".into());
     }
+    if matches!(
+        rule.lifetime,
+        snm_core::RuleLifetime::Once | snm_core::RuleLifetime::UntilAppExits
+    ) {
+        return Err(
+            "once and until-app-exits firewall rule lifetimes are not implemented by the macOS pf backend"
+                .into(),
+        );
+    }
     let protocol = rule
         .protocol
         .as_deref()

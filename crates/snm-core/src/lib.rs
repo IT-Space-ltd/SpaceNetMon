@@ -888,6 +888,8 @@ pub struct FirewallRule {
     #[serde(default)]
     pub hit_count: u64,
     #[serde(default)]
+    pub lifetime_hit_baseline: u64,
+    #[serde(default)]
     pub last_hit_unix_ms: u64,
 }
 

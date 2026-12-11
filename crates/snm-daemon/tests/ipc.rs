@@ -1,5 +1,6 @@
 use interprocess::local_socket::{ConnectOptions, Stream};
 use redb::{ReadableDatabase, ReadableTable};
+use sha2::Digest;
 use snm_ipc::{IpcCommand, IpcResult, WireRequest, WireResponse, read_frame, write_frame};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1078,6 +1079,253 @@ fn netns_static_block_rule_reports_exact_rule_attribution() {
     assert!(
         hit_count > 0,
         "kernel counter did not reach the exact block rule"
+    );
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
+fn netns_once_block_rule_expires_after_first_kernel_hit() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummy0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummy0"],
+        vec!["link", "set", "dummy0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let block_rule = snm_core::FirewallRule {
+        id: "once-kernel-block".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        remote_host: Some("192.0.2.0/24".into()),
+        remote_port: Some(80),
+        protocol: Some("tcp".into()),
+        lifetime: snm_core::RuleLifetime::Once,
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![block_rule],
+        },
+    )
+    .expect("replace once block rule response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("once rule replacement failed or was invalid: {response:?}");
+    };
+    assert!(
+        status
+            .rules
+            .iter()
+            .any(|rule| rule.id == "once-kernel-block"),
+        "once rule was not accepted initially: {status:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    std::thread::spawn(|| {
+        let _ = std::net::TcpStream::connect((std::net::Ipv4Addr::new(192, 0, 2, 2), 80));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut removed = false;
+    let mut exact_event = false;
+    let mut last_summary = String::from("no status");
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+        {
+            removed = !status
+                .rules
+                .iter()
+                .any(|rule| rule.id == "once-kernel-block");
+            exact_event = status.blocked.iter().any(|event| {
+                event.rule_id.as_deref() == Some("once-kernel-block")
+                    && event.destination == "192.0.2.2"
+                    && event.destination_port == Some(80)
+            });
+            last_summary = format!(
+                "rules={:?} blocked={:?} error={:?}",
+                status
+                    .rules
+                    .iter()
+                    .map(|rule| (rule.id.clone(), rule.hit_count, rule.last_hit_unix_ms))
+                    .collect::<Vec<_>>(),
+                status
+                    .blocked
+                    .iter()
+                    .map(|event| {
+                        (
+                            event.rule_id.clone(),
+                            event.destination.clone(),
+                            event.destination_port,
+                            event.reason.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                status.last_error
+            );
+            if removed && exact_event {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    assert!(
+        exact_event,
+        "once rule did not record its first exact kernel-blocked connection; {last_summary}"
+    );
+    assert!(
+        removed,
+        "once rule remained installed after its first verified hit"
+    );
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
+fn netns_until_app_exits_program_rule_expires_after_script_process_exit() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    let Ok(python) = std::fs::canonicalize("/usr/bin/python3") else {
+        eprintln!("skipping: /usr/bin/python3 is unavailable");
+        return;
+    };
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let script = daemon.state_dir.join("until-app-exits-script.py");
+    std::fs::write(&script, "import time\ntime.sleep(2.5)\n").expect("write test script");
+    let script = std::fs::canonicalize(&script).expect("canonicalize test script");
+    let mut child = Command::new(&python)
+        .arg(&script)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn pinned python script");
+    let executable_hash = format!(
+        "{:x}",
+        sha2::Sha256::digest(std::fs::read(&python).expect("read python executable"))
+    );
+    let script_hash = format!(
+        "{:x}",
+        sha2::Sha256::digest(std::fs::read(&script).expect("read python script"))
+    );
+    let rule = snm_core::FirewallRule {
+        id: "until-script-block".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Block,
+        direction: snm_core::RuleDirection::Outbound,
+        program: Some(python.to_string_lossy().into_owned()),
+        program_sha256: Some(executable_hash),
+        program_script: Some(script.to_string_lossy().into_owned()),
+        program_script_sha256: Some(script_hash),
+        remote_host: Some("192.0.2.0/24".into()),
+        protocol: Some("tcp".into()),
+        lifetime: snm_core::RuleLifetime::UntilAppExits,
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules { rules: vec![rule] },
+    )
+    .expect("replace until-app-exits rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    std::thread::sleep(Duration::from_millis(1_200));
+    assert!(
+        child.try_wait().expect("check script child").is_none(),
+        "pinned script exited before the running-process assertion"
+    );
+    if let Ok(IpcResult::FirewallStatus(status)) =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+    {
+        assert!(
+            status
+                .rules
+                .iter()
+                .any(|rule| rule.id == "until-script-block"),
+            "until-app-exits rule disappeared while the pinned script was still running"
+        );
+    }
+    let child_deadline = Instant::now() + Duration::from_secs(4);
+    while child.try_wait().expect("wait for script child").is_none() {
+        assert!(
+            Instant::now() < child_deadline,
+            "pinned script did not exit naturally"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut removed = false;
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            && !status
+                .rules
+                .iter()
+                .any(|rule| rule.id == "until-script-block")
+        {
+            removed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    assert!(
+        removed,
+        "until-app-exits rule remained installed after the pinned script process exited"
     );
 
     let cleanup = snm_ipc::request_with_namespace(

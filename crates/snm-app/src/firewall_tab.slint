@@ -354,7 +354,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 7px;
                     Text { text: "Firewall rules"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Hits are Linux kernel packet matches for ordinary rules and userspace-attributed connection attempts for per-application rules; Windows/macOS hit counters remain backend-limited. Hostname correlation and complete per-application kernel enforcement are still explicit limitations.";
+                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit. Until app exits requires an exact application pin and is Linux-only. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows/macOS hit counters remain backend-limited.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;
@@ -433,7 +433,7 @@ export component FirewallTab inherits Rectangle {
                                 }
                                 LineEdit { width: 128px; placeholder-text: "group"; text <=> root.rule_group; }
                                 CheckBox { width: 104px; text: "High priority"; checked <=> root.rule_priority_high; }
-                                AppComboBox { width: 142px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot"]; current-index <=> root.rule_lifetime_index; }
+                                AppComboBox { width: 156px; model: ["Permanent", "5 minutes", "1 hour", "Until reboot", "Once", "Until app exits"]; current-index <=> root.rule_lifetime_index; }
                                 LineEdit { horizontal-stretch: 1; placeholder-text: "note optional"; text <=> root.rule_note; }
                             }
                             HorizontalLayout {

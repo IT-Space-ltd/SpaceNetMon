@@ -13,7 +13,7 @@ use snm_core::{
     FirewallBlockedConnection, FirewallPrompt, FirewallPromptDecision, FirewallRule,
     PromptDuration, RuleAction,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -213,6 +213,64 @@ fn command_interpreter_script(pid: u32, executable: &str) -> Option<String> {
     )
 }
 
+fn process_identity_for_pid(
+    pid: u32,
+    user: Option<String>,
+    include_executable_hash: bool,
+    include_script_hash: bool,
+) -> ProcessIdentity {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|name| name.trim().to_string())
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("pid {pid}"));
+    let path = std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string());
+    // Hash through the procfs executable link rather than the canonical path.
+    // If a package manager replaced the file after the process started, this
+    // still hashes the inode that is actually executing instead of the new
+    // file that merely occupies the same pathname.
+    let sha256 = (pid != 0 && include_executable_hash)
+        .then(|| sha256_file(&format!("/proc/{pid}/exe")))
+        .flatten();
+    let script_path = path
+        .as_deref()
+        .and_then(|executable| command_interpreter_script(pid, executable));
+    let script_sha256 = if include_script_hash {
+        script_path.as_deref().and_then(sha256_file)
+    } else {
+        None
+    };
+    let parent_pid = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
+        })
+        .unwrap_or(0);
+    let parent_name = (parent_pid != 0)
+        .then(|| {
+            std::fs::read_to_string(format!("/proc/{parent_pid}/comm"))
+                .map(|name| name.trim().to_string())
+                .ok()
+        })
+        .flatten()
+        .filter(|name| !name.is_empty());
+    ProcessIdentity {
+        name,
+        pid: (pid != 0).then_some(pid),
+        parent_name,
+        path,
+        sha256,
+        script_path,
+        script_sha256,
+        user,
+    }
+}
+
 fn process_identity(flow: &FlowKey) -> ProcessIdentity {
     use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
     let flags = if flow.version == 4 {
@@ -255,53 +313,49 @@ fn process_identity(flow: &FlowKey) -> ProcessIdentity {
             user: None,
         };
     };
-    let pid = socket.associated_pids.first().copied().unwrap_or(0);
-    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .map(|name| name.trim().to_string())
-        .ok()
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| format!("pid {pid}"));
-    let path = std::fs::read_link(format!("/proc/{pid}/exe"))
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string());
-    // Hash through the procfs executable link rather than the canonical path.
-    // If a package manager replaced the file after the process started, this
-    // still hashes the inode that is actually executing instead of the new
-    // file that merely occupies the same pathname.
-    let sha256 = (pid != 0)
-        .then(|| sha256_file(&format!("/proc/{pid}/exe")))
-        .flatten();
-    let script_path = path
-        .as_deref()
-        .and_then(|executable| command_interpreter_script(pid, executable));
-    let script_sha256 = script_path.as_deref().and_then(sha256_file);
-    let parent_pid = std::fs::read_to_string(format!("/proc/{pid}/status"))
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
-        })
-        .unwrap_or(0);
-    let parent_name = (parent_pid != 0)
-        .then(|| {
-            std::fs::read_to_string(format!("/proc/{parent_pid}/comm"))
-                .map(|name| name.trim().to_string())
-                .ok()
-        })
-        .flatten()
-        .filter(|name| !name.is_empty());
-    ProcessIdentity {
-        name,
-        pid: (pid != 0).then_some(pid),
-        parent_name,
-        path,
-        sha256,
-        script_path,
-        script_sha256,
-        user: Some(format!("uid {}", socket.uid)),
+    process_identity_for_pid(
+        socket.associated_pids.first().copied().unwrap_or(0),
+        Some(format!("uid {}", socket.uid)),
+        true,
+        true,
+    )
+}
+
+pub(crate) fn scan_processes_matching_rules(rules: &[FirewallRule]) -> Option<HashSet<String>> {
+    let mut matching = HashSet::new();
+    let entries = std::fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == 0 {
+            continue;
+        }
+        let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
+            continue;
+        };
+        let path = exe.to_string_lossy().into_owned();
+        let path = path.strip_suffix(" (deleted)").unwrap_or(&path).to_string();
+        let candidates = rules
+            .iter()
+            .filter(|rule| rule.program.as_deref() == Some(path.as_str()))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            continue;
+        }
+        let include_executable_hash = candidates.iter().any(|rule| rule.program_sha256.is_some());
+        let include_script_hash = candidates
+            .iter()
+            .any(|rule| rule.program_script_sha256.is_some());
+        let identity =
+            process_identity_for_pid(pid, None, include_executable_hash, include_script_hash);
+        for rule in candidates {
+            if program_rule_relation(rule, &identity) == ProgramRuleRelation::Matches {
+                matching.insert(rule.id.clone());
+            }
+        }
     }
+    Some(matching)
 }
 
 #[derive(Clone, Debug)]
@@ -1354,6 +1408,33 @@ mod tests {
             program_rule_relation(&rule, &identity),
             ProgramRuleRelation::DoesNotMatch
         );
+    }
+
+    #[test]
+    fn process_scanner_finds_the_current_exact_executable() {
+        let exe = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let rule = FirewallRule {
+            id: "self-program".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: snm_core::RuleDirection::Outbound,
+            program: Some(exe),
+            protocol: Some("tcp".into()),
+            lifetime: snm_core::RuleLifetime::UntilAppExits,
+            ..Default::default()
+        };
+        let matches = scan_processes_matching_rules(&[rule]).unwrap();
+        assert!(matches.contains("self-program"));
+        let absent = FirewallRule {
+            id: "absent-program".into(),
+            program: Some("/definitely/not/a/spacenetmon-test-binary".into()),
+            ..Default::default()
+        };
+        let matches = scan_processes_matching_rules(&[absent]).unwrap();
+        assert!(matches.is_empty());
     }
 
     #[test]

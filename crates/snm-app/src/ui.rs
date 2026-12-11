@@ -750,13 +750,13 @@ slint::slint! {
                         Text { text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; height: 14px; }
                         AppComboBox {
                             height: 28px;
-                            model: ["Permanent", "5 minutes", "1 hour", "Until reboot"];
+                            model: ["Permanent", "5 minutes", "1 hour", "Until reboot", "Once", "Until app exits"];
                             current-index <=> root.rule_duration_index;
                         }
                     }
                 }
                 Text {
-                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
+                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Until app exits requires that pin on Linux. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
                     color: ItSpaceTheme.warning-text;
                     font-size: 10.5px;
                     wrap: word-wrap;
@@ -4772,7 +4772,7 @@ slint::slint! {
                     Text { width: 58px; text: "Duration"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }
                     AppComboBox {
                         horizontal-stretch: 1;
-                        model: ["Once", "Until app quits", "5 minutes", "1 hour", "Until reboot", "Forever"];
+                        model: ["Once", "Until app exits", "5 minutes", "1 hour", "Until reboot", "Forever"];
                         current-index <=> root.duration_index;
                     }
                     Text { width: 38px; text: "Scope"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11.5px; vertical-alignment: center; }

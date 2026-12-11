@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI currently running as PID `3093735` from `./target/release/spacenetmon`.
+- Release GUI currently running as PID `3368028` from `./target/release/spacenetmon`.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -99,10 +99,17 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 
 ### Firewall hit counters
 
-- Linux generated nftables user rules now carry stable hashed `snm-rule-v1-*` comments and anonymous counters. The daemon reads `nft --json list table inet spacenetmon` every ten seconds while active, aggregates DNS/LAN-expanded lines back to logical rules, handles counter resets across rule reapplication, persists the kernel-counter baseline atomically with hit metadata so daemon restarts do not replay old packets, throttles periodic hit-metadata persistence to at most about once per thirty seconds, and exposes hit counts/last-hit values in the firewall Rules table. Rule replacement/import/rollback cannot rewind monotonic hit metadata for a rule id.
+- Linux generated nftables user rules now carry stable hashed `snm-rule-v1-*` comments and anonymous counters. The daemon reads `nft --json list table inet spacenetmon` every ten seconds while active (accelerated to one second while ordinary `Once` rules are installed), aggregates DNS/LAN-expanded lines back to logical rules, handles counter resets across rule reapplication, persists the kernel-counter baseline atomically with hit metadata so daemon restarts do not replay old packets, throttles periodic hit-metadata persistence to at most about once per thirty seconds, and exposes hit counts/last-hit values in the firewall Rules table. Rule replacement/import/rollback cannot rewind monotonic hit metadata for a rule id.
 - Per-application Linux rules cannot use the kernel counter alone because the NFQUEUE verdict may `NF_REPEAT` for a nonmatching executable. Their hits are instead counted only after exact userspace executable/script path and hash attribution; this covers outbound TCP/UDP only.
 - Windows WFP and macOS pf hit counters remain unimplemented and are explicitly called out as backend limitations.
 - Kernel counters count packet/rule matches, not unique application connections. nftables availability or external table destruction can make them best-effort rather than complete historical auditing.
+
+### Manual firewall rule lifetimes
+
+- Linux manual `Once` rules are implemented. Expiry uses hits after a per-rule lifetime-adoption baseline, so changing an already-hit permanent rule to `Once` does not delete it before a new hit. Kernel-attributed ordinary rules expire after the first newly verified packet hit plus a one-second logging grace; the grace prevents the first blocked flow from losing exact attribution when the queue listener is removed. Per-application outbound TCP/UDP rules expire on the next daemon tick after exact userspace executable/script attribution because event and hit recording are synchronous. Expiry is near-real-time, not a hard single-packet or single-connection kernel guarantee.
+- Linux manual `Until app exits` rules require exact program scope. The daemon scans `/proc` once per second while such rules exist and uses the same canonical executable/interpreter/script path and optional SHA-256 identity as enforcement. A rule remains installed when the application has never been seen; after a matching process is seen, the rule is removed when no matching process remains. Seen state is persisted in the firewall configuration wrapper, while running state is always rescanned, so daemon restarts do not treat PID reuse as application continuity.
+- Windows and macOS reject `Once`/`UntilAppExits` explicitly rather than storing silent no-op rules. The firewall editor and details rule dialog expose both choices; the editor validates that `Until app exits` has an application identity before IPC submission.
+- Namespace integration coverage now verifies both kernel-hit `Once` expiry and natural exit of a hash-pinned Python script for `Until app exits`, in addition to unit coverage for baselines/process state. The explicit commands use `unshare -Urn env SNM_TEST_NETNS=1 target/debug/deps/ipc-<hash> <test-name> --nocapture` after `cargo test -p snm-daemon --test ipc --no-run`.
 
 ## Important architecture and limitations to reduce next
 
@@ -159,7 +166,6 @@ Priority should be given to reducing silent/major enforcement limitations rather
 The app help text currently acknowledges these as unfinished:
 
 - Windows/macOS firewall hit counters (Linux ordinary/per-application counters are implemented);
-- once/until-app-exits manual rule lifetimes;
 - threat-list firewall enforcement;
 - complete hostname correlation;
 - complete per-application kernel enforcement.
@@ -196,7 +202,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably once/until-app-exits rule lifetimes, forwarded-device TLS inspection, or Linux IPv6 transparent redirection, and design platform honesty before coding.
+1. Pick one major limitation, preferably forwarded-device TLS inspection, Linux IPv6 transparent redirection, or threat-list firewall enforcement, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.

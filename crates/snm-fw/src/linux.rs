@@ -356,6 +356,12 @@ fn rule_line(
         || rule.program_sha256.is_some()
         || rule.program_script.is_some()
         || rule.program_script_sha256.is_some();
+    if matches!(rule.lifetime, RuleLifetime::UntilAppExits) && !program_scoped {
+        return Err(
+            "until-app-exits firewall rules require an exact application executable or script pin"
+                .into(),
+        );
+    }
     if program_scoped {
         if !outbound || matches!(rule.direction, RuleDirection::Inbound | RuleDirection::Both) {
             return Err(
@@ -390,14 +396,6 @@ fn rule_line(
     } else {
         String::new()
     };
-    if matches!(
-        rule.lifetime,
-        RuleLifetime::Once | RuleLifetime::UntilAppExits
-    ) {
-        return Err(
-            "once and until-app-exits rule lifetimes need hit/process tracking support".into(),
-        );
-    }
     let verdict = if program_scoped {
         if prompt_fail_open {
             format!("queue num {PROGRAM_RULE_QUEUE_NUM} bypass")
@@ -1487,6 +1485,30 @@ mod tests {
         assert!(program_script.contains("queue num 103"));
         rule.direction = RuleDirection::Both;
         assert!(render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).is_err());
+    }
+
+    #[test]
+    fn lifetime_validation_allows_once_and_requires_program_scope_for_until_app_exits() {
+        let mut rule = FirewallRule {
+            id: "lifetime".into(),
+            enabled: true,
+            action: RuleAction::Block,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("192.0.2.10".into()),
+            protocol: Some("tcp".into()),
+            lifetime: snm_core::RuleLifetime::Once,
+            ..Default::default()
+        };
+        render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule))
+            .expect("once rules are statelessly renderable and expire after attribution");
+
+        rule.lifetime = snm_core::RuleLifetime::UntilAppExits;
+        let error =
+            render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap_err();
+        assert!(error.contains("require an exact application"));
+        rule.program = Some("/usr/bin/test".into());
+        render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule))
+            .expect("program-scoped until-app-exits rules must render");
     }
 
     #[test]

@@ -617,6 +617,15 @@ impl WindowsWfpFirewall {
         if matches!(rule.action, RuleAction::Prompt) {
             return Err("Windows prompt rules are not implemented yet".into());
         }
+        if matches!(
+            rule.lifetime,
+            snm_core::RuleLifetime::Once | snm_core::RuleLifetime::UntilAppExits
+        ) {
+            return Err(
+                "once and until-app-exits firewall rule lifetimes are not implemented by the Windows WFP backend"
+                    .into(),
+            );
+        }
         if rule.program_script.is_some() {
             return Err(
                 "script-scoped Windows WFP rules cannot identify the interpreted script and are unsupported"
