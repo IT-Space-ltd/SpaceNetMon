@@ -312,12 +312,29 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
 
 /// Render only the project's pf anchor. The caller loads it with pfctl; this
 /// text never includes or modifies the host's main pf.conf ruleset.
+fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<String>, String> {
+    let address = upstream.address.ip().to_string();
+    parse_ip_or_cidr(&address)?;
+    let port = upstream.address.port();
+    let render = |protocol: &str| {
+        format!("pass out quick proto {protocol} from any to {address} port {port} keep state")
+    };
+    match upstream.protocol.as_str() {
+        "tcp" => Ok(vec![render("tcp")]),
+        "udp" => Ok(vec![render("udp")]),
+        "tcp_udp" => Ok(vec![render("tcp"), render("udp")]),
+        protocol => Err(format!(
+            "unsupported essential DNS upstream protocol {protocol:?}"
+        )),
+    }
+}
+
 pub fn render_pf_anchor(
     rules: &[FirewallRule],
     input_policy: FirewallInputPolicy,
     inbound_services: &[InboundService],
     mode: FirewallMode,
-    essential_dns_upstreams: &[String],
+    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
     dns_answers: &snm_core::DnsAnswerSnapshot,
 ) -> Result<String, String> {
     if matches!(mode, FirewallMode::Ask) {
@@ -327,21 +344,13 @@ pub fn render_pf_anchor(
         "# SpaceNetMon owned anchor; other pf anchors and the main ruleset are not modified\nset skip on lo\n",
     );
     for upstream in essential_dns_upstreams {
-        if let Ok(address) = parse_ip_or_cidr(upstream) {
-            let _ = writeln!(
-                out,
-                "pass out quick proto {{ tcp udp }} from any to {address} port {{ 53 443 853 }} keep state"
-            );
+        for line in dns_upstream_lines(upstream)? {
+            let _ = writeln!(out, "{line}");
         }
     }
-    let ordered = rules
-        .iter()
-        .filter(|r| r.enabled && r.priority == snm_core::RulePriority::High)
-        .chain(
-            rules
-                .iter()
-                .filter(|r| r.enabled && r.priority != snm_core::RulePriority::High),
-        );
+    let ordered = snm_core::ordered_firewall_rules(rules)
+        .into_iter()
+        .filter(|r| r.enabled);
     for rule in ordered {
         for line in rule_lines(rule, dns_answers)? {
             let _ = writeln!(out, "{line}");
@@ -697,5 +706,56 @@ block all"
         )
         .unwrap();
         assert!(text.contains("pass out quick proto tcp from any to 192.0.2.20"));
+    }
+    #[test]
+    fn essential_dns_upstreams_use_exact_protocols_and_ports() {
+        let upstream = snm_core::EssentialDnsUpstream {
+            address: "192.0.2.53:853".parse().unwrap(),
+            protocol: "tcp".into(),
+        };
+        let lines = dns_upstream_lines(&upstream).unwrap();
+        assert_eq!(
+            lines,
+            vec!["pass out quick proto tcp from any to 192.0.2.53 port 853 keep state"]
+        );
+        let mut both = upstream.clone();
+        both.protocol = "tcp_udp".into();
+        assert_eq!(dns_upstream_lines(&both).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn documented_rule_precedence_is_rendered() {
+        let make = |id: &str, host: Option<&str>, action: RuleAction| FirewallRule {
+            id: id.into(),
+            enabled: true,
+            action,
+            direction: RuleDirection::Outbound,
+            remote_host: host.map(str::to_string),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let rules = vec![
+            make("broad-allow", None, RuleAction::Allow),
+            make("long-cidr", Some("192.0.2.0/24"), RuleAction::Allow),
+            make("exact-ip", Some("192.0.2.10"), RuleAction::Allow),
+            make("tie-allow", Some("198.51.100.10"), RuleAction::Allow),
+            make("tie-block", Some("198.51.100.10"), RuleAction::Block),
+        ];
+        let text = render_pf_anchor(
+            &rules,
+            FirewallInputPolicy::AllowAll,
+            &[],
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+        )
+        .unwrap();
+        let pos = |needle: &str| text.find(needle).unwrap_or(usize::MAX);
+        assert!(pos("to 192.0.2.10") < pos("to 192.0.2.0/24"));
+        assert!(pos("to 198.51.100.10") != usize::MAX);
+        assert!(
+            pos("block drop out quick proto tcp from any to 198.51.100.10")
+                < pos("pass out quick proto tcp from any to 198.51.100.10")
+        );
     }
 }
