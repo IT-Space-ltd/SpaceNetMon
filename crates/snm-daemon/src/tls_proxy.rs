@@ -1480,14 +1480,35 @@ fn parse_request_head(head: &[u8], store_headers: bool) -> Option<HttpRequestHea
         || !version.starts_with("HTTP/1.")
         || method.len() < 3
         || method.len() > 16
-        || !method.bytes().all(|b| b.is_ascii_uppercase())
+        || !method.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
         || target.is_empty()
         || target.len() > 8192
     {
         return None;
     }
     let mut host = String::new();
+    let mut host_seen = false;
     let mut content_length = 0_u64;
+    let mut content_length_seen = false;
     let mut chunked = false;
     let mut retained_headers = Vec::new();
     for line in lines {
@@ -1504,12 +1525,25 @@ fn parse_request_head(head: &[u8], store_headers: bool) -> Option<HttpRequestHea
         let name_lower = name.trim().to_ascii_lowercase();
         let value = value.trim();
         match name_lower.as_str() {
-            "host" if host.is_empty() => host = normalize_http_host(value),
-            "content-length" if content_length == 0 => {
-                content_length = value.parse::<u64>().unwrap_or(0);
+            "host" => {
+                if host_seen {
+                    return None;
+                }
+                host_seen = true;
+                host = normalize_http_host(value);
+            }
+            "content-length" => {
+                if content_length_seen {
+                    return None;
+                }
+                content_length_seen = true;
+                content_length = value.parse::<u64>().ok()?;
             }
             "transfer-encoding" => {
-                chunked = chunked || value.to_ascii_lowercase().contains("chunked");
+                chunked = chunked
+                    || value
+                        .split(',')
+                        .any(|token| token.trim().eq_ignore_ascii_case("chunked"));
             }
             _ => {}
         }
@@ -1907,6 +1941,26 @@ mod tests {
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
         assert!(entries[0].detail.contains("adblock rule"));
+    }
+
+    #[test]
+    fn http1_conflicting_or_invalid_content_length_stops_metadata_parsing() {
+        for request in [
+            &b"POST /a HTTP/1.1\r\nHost: example.com\r\nContent-Length: 0\r\nContent-Length: 4\r\n\r\ntest"[..],
+            &b"POST /a HTTP/1.1\r\nHost: example.com\r\nContent-Length: nope\r\n\r\n"[..],
+        ] {
+            let (mut inspector, stats) = inspector(FilterRuntime::default());
+            assert!(!inspector.feed(request));
+            assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn http1_token_methods_with_punctuation_are_parsed() {
+        let (mut inspector, stats) = inspector(FilterRuntime::default());
+        assert!(!inspector.feed(b"M-SEARCH * HTTP/1.1\r\nHost: example.com\r\n\r\n"));
+        assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.recent_http_entries()[0].method, "M-SEARCH");
     }
 
     #[test]
