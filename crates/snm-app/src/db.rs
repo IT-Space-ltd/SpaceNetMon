@@ -312,6 +312,47 @@ impl Db {
         );
     }
 
+    /// Read the revision and enabled numeric threat indicators while holding
+    /// the database mutex, so a firewall synchronization pass does not mix rows
+    /// from different feed updates. Domain rows are counted only; they are not
+    /// claimed to be kernel-enforceable.
+    pub fn enabled_threat_firewall_snapshot(&self) -> (u64, usize, Vec<(String, String)>) {
+        let conn = self.lock();
+        let revision = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key='blacklist_revision'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let domain_count = conn
+            .query_row(
+                "SELECT COUNT(*) FROM blacklists WHERE enabled!=0 AND kind='domain'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            .max(0) as usize;
+        let mut stmt = match conn.prepare(
+            "SELECT kind,value FROM blacklists
+             WHERE enabled!=0 AND kind IN ('ip','cidr','ipport') ORDER BY id LIMIT 100001",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return (revision, domain_count, Vec::new()),
+        };
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default();
+        (revision, domain_count, rows)
+    }
+
     pub fn blacklist_revision(&self) -> u64 {
         self.get_setting("blacklist_revision", "0")
             .parse()

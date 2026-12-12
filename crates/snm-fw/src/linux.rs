@@ -3,7 +3,7 @@ use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
 use snm_core::RulePriority;
 use snm_core::{
     FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
-    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime,
+    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, ThreatFirewallConfig,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -731,6 +731,146 @@ pub fn render_nftables_script_full_with_mode_and_dns(
     )
 }
 
+fn nft_set_elements(elements: &std::collections::BTreeSet<String>) -> String {
+    let values = elements.iter().collect::<Vec<_>>();
+    let chunks = values.chunks(12).collect::<Vec<_>>();
+    let mut out = String::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        out.push_str("      ");
+        out.push_str(
+            &chunk
+                .iter()
+                .map(|value| value.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        if index + 1 < chunks.len() {
+            out.push(',');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn render_threat_firewall(threat: &ThreatFirewallConfig) -> Result<(String, Vec<String>), String> {
+    threat.validate()?;
+    if !threat.enabled || threat.indicator_count() == 0 {
+        return Ok((String::new(), Vec::new()));
+    }
+    let mut ipv4 = std::collections::BTreeSet::new();
+    let mut ipv6 = std::collections::BTreeSet::new();
+    let mut ipv4_ports = std::collections::BTreeSet::new();
+    let mut ipv6_ports = std::collections::BTreeSet::new();
+    // nftables interval sets reject overlapping exact/network elements. Feed
+    // sources commonly contain both, so canonicalize exact addresses as host
+    // networks and aggregate the union before rendering. Aggregation preserves
+    // the exact covered address set while producing valid non-overlapping
+    // interval elements.
+    let mut networks = Vec::new();
+    for value in &threat.ips {
+        let ip = value
+            .trim()
+            .parse::<IpAddr>()
+            .map_err(|_| format!("invalid threat IP indicator {value:?}"))?;
+        networks.push(ipnet::IpNet::from(ip));
+    }
+    for value in &threat.cidrs {
+        networks.push(snm_core::parse_threat_cidr(value)?);
+    }
+    for network in ipnet::IpNet::aggregate(&networks) {
+        let text = if network.prefix_len() == network.max_prefix_len() {
+            network.network().to_string()
+        } else {
+            format!("{}/{}", network.network(), network.prefix_len())
+        };
+        match network {
+            ipnet::IpNet::V4(_) => {
+                ipv4.insert(text);
+            }
+            ipnet::IpNet::V6(_) => {
+                ipv6.insert(text);
+            }
+        }
+    }
+    for value in &threat.ipports {
+        let (ip, port) = snm_core::parse_threat_ipport(value)?;
+        let element = format!("{} . {port}", ip);
+        if ip.is_ipv4() {
+            ipv4_ports.insert(element);
+        } else {
+            ipv6_ports.insert(element);
+        }
+    }
+
+    let mut definitions = String::new();
+    let mut output_rules = Vec::new();
+    let mut address_set = |name: &str,
+                           family: &str,
+                           address_type: &str,
+                           elements: &std::collections::BTreeSet<String>,
+                           output_rules: &mut Vec<String>| {
+        if elements.is_empty() {
+            return;
+        }
+        let _ = writeln!(
+            definitions,
+            "  set {name} {{\n    type {address_type}\n    flags interval\n    elements = {{\n{}    }}\n  }}\n",
+            nft_set_elements(elements)
+        );
+        output_rules.push(format!("    {family} daddr @{name} counter drop\n"));
+    };
+    address_set(
+        "snm_threat_ipv4",
+        "ip",
+        "ipv4_addr",
+        &ipv4,
+        &mut output_rules,
+    );
+    address_set(
+        "snm_threat_ipv6",
+        "ip6",
+        "ipv6_addr",
+        &ipv6,
+        &mut output_rules,
+    );
+
+    let mut port_set = |name: &str,
+                        family: &str,
+                        addr_type: &str,
+                        elements: &std::collections::BTreeSet<String>,
+                        output_rules: &mut Vec<String>| {
+        if elements.is_empty() {
+            return;
+        }
+        let _ = writeln!(
+            definitions,
+            "  set {name} {{\n    type {addr_type} . inet_service\n    flags interval\n    elements = {{\n{}    }}\n  }}\n",
+            nft_set_elements(elements)
+        );
+        output_rules.push(format!(
+            "    meta l4proto tcp {family} daddr . tcp dport @{name} counter drop\n"
+        ));
+        output_rules.push(format!(
+            "    meta l4proto udp {family} daddr . udp dport @{name} counter drop\n"
+        ));
+    };
+    port_set(
+        "snm_threat_ipv4_port",
+        "ip",
+        "ipv4_addr",
+        &ipv4_ports,
+        &mut output_rules,
+    );
+    port_set(
+        "snm_threat_ipv6_port",
+        "ip6",
+        "ipv6_addr",
+        &ipv6_ports,
+        &mut output_rules,
+    );
+    Ok((definitions, output_rules))
+}
+
 fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String, String> {
     if zone.interfaces.is_empty() {
         return Err(format!(
@@ -804,22 +944,53 @@ pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
     dns_answers: &snm_core::DnsAnswerSnapshot,
     forwarding: &FirewallForwardingConfig,
 ) -> Result<String, String> {
+    render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+        table,
+        rules,
+        input_policy,
+        inbound_services,
+        prompt_fail_open,
+        mode,
+        essential_dns_upstreams,
+        dns_answers,
+        forwarding,
+        &ThreatFirewallConfig::default(),
+    )
+}
+
+pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+    table: &str,
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    prompt_fail_open: bool,
+    mode: FirewallMode,
+    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+    dns_answers: &snm_core::DnsAnswerSnapshot,
+    forwarding: &FirewallForwardingConfig,
+    threat: &ThreatFirewallConfig,
+) -> Result<String, String> {
     forwarding.validate()?;
     let table_name = nft_identifier(table)?;
-    // The base-chain policy stays accept because a terminal verdict is always
-    // rendered for Drop/Reject. For Drop that verdict is a non-bypassing
+    // The input base-chain policy stays accept because a terminal verdict is
+    // always rendered for Drop/Reject. For Drop that verdict is a non-bypassing
     // userspace logging queue; if no listener exists the kernel drops the
     // packet, preserving the restrictive policy while allowing attribution.
-    let input_chain_policy = "accept";
+    let (threat_definitions, threat_output_rules) = render_threat_firewall(threat)?;
     let mut out = format!(
-        "# generated by SpaceNetMon; other nftables tables are not touched\n\
-         destroy table inet {table_name}\n\
-         table inet {table_name} {{\n\
-         \x20 chain input {{\n\
-         \x20   type filter hook input priority filter; policy {input_chain_policy};\n\
-         \x20   ct state established,related accept\n\
-         \x20   iifname \"lo\" accept\n\
-         \x20   meta l4proto ipv6-icmp accept\n"
+        "# generated by SpaceNetMon; other nftables tables are not touched
+         destroy table inet {table_name}
+         table inet {table_name} {{
+"
+    );
+    out.push_str(&threat_definitions);
+    out.push_str(
+        "  chain input {
+    type filter hook input priority filter; policy accept;
+    ct state established,related accept
+    iifname \"lo\" accept
+    meta l4proto ipv6-icmp accept
+",
     );
     let ordered_input_rules = ordered_render_rules(rules);
     let expanded_rules = expand_destination_rules(&ordered_input_rules, dns_answers)?;
@@ -871,7 +1042,30 @@ pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
             out.push_str(&line);
         }
     }
-    for rule in &ordered_rules {
+    // High-priority user rules remain explicit exceptions. Numeric threat
+    // intelligence is then enforced before normal-priority user rules, so a
+    // broad ordinary allow cannot silently bypass the synchronized blocklist.
+    for rule in ordered_rules
+        .iter()
+        .filter(|rule| matches!(rule.priority, snm_core::RulePriority::High))
+    {
+        if let Some(line) = rule_line(
+            rule,
+            "output",
+            prompt_fail_open,
+            block_log_marks.get(&rule.id).copied(),
+            program_marks.get(&rule.id).copied(),
+        )? {
+            out.push_str(&line);
+        }
+    }
+    for line in &threat_output_rules {
+        out.push_str(line);
+    }
+    for rule in ordered_rules
+        .iter()
+        .filter(|rule| !matches!(rule.priority, snm_core::RulePriority::High))
+    {
         if let Some(line) = rule_line(
             rule,
             "output",
@@ -949,8 +1143,19 @@ pub fn read_nftables_rule_counters(
     table: &str,
 ) -> Result<std::collections::HashMap<String, u64>, String> {
     nft_identifier(table)?;
-    let output = run_nft(&["--json", "list", "table", "inet", table])?;
-    parse_nftables_rule_counters(&output)
+    // Query only the chains that can contain user-rule counters. Listing the
+    // whole table would also serialize potentially large threat-intelligence
+    // sets on every periodic scan even though set elements are irrelevant to
+    // hit accounting.
+    let mut merged = std::collections::HashMap::new();
+    for chain in ["input", "output"] {
+        let output = run_nft(&["--json", "list", "chain", "inet", table, chain])?;
+        for (tag, packets) in parse_nftables_rule_counters(&output)? {
+            let total = merged.entry(tag).or_insert(0_u64);
+            *total = total.saturating_add(packets);
+        }
+    }
+    Ok(merged)
 }
 
 fn run_nft(args: &[&str]) -> Result<String, String> {
@@ -1724,5 +1929,140 @@ mod tests {
         let counters = parse_nftables_rule_counters(&json).unwrap();
         assert_eq!(counters.get(&tag), Some(&9));
         assert_eq!(counters.len(), 1);
+    }
+
+    #[test]
+    fn numeric_threat_indicators_render_as_bounded_sets_with_exception_precedence() {
+        let threat = ThreatFirewallConfig {
+            enabled: true,
+            revision: 7,
+            ips: vec![
+                "192.0.2.10".into(),
+                "198.51.100.7".into(),
+                "2001:db8::10".into(),
+            ],
+            cidrs: vec![
+                "198.51.100.0/24".into(),
+                "192.0.2.30".into(),
+                "2001:db8:1::/48".into(),
+                "2001:db8::30".into(),
+            ],
+            ipports: vec!["192.0.2.20:443".into(), "[2001:db8::20]:8443".into()],
+            domain_indicators: 3,
+        };
+        let rule = FirewallRule {
+            id: "ordinary".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        let high_exception = FirewallRule {
+            id: "high-exception".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            priority: RulePriority::High,
+            ..Default::default()
+        };
+        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+            LINUX_NFT_TABLE,
+            &[rule, high_exception],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &FirewallForwardingConfig::default(),
+            &threat,
+        )
+        .unwrap();
+        assert!(script.contains("set snm_threat_ipv4"));
+        assert!(script.contains("type ipv4_addr\n"));
+        assert!(script.contains("192.0.2.10"));
+        assert!(script.contains("198.51.100.0/24"));
+        assert!(script.contains("192.0.2.30"));
+        assert!(script.contains("set snm_threat_ipv6"));
+        assert!(script.contains("2001:db8::10"));
+        assert!(script.contains("2001:db8:1::/48"));
+        assert!(script.contains("2001:db8::30"));
+        assert!(script.contains("type ipv4_addr . inet_service"));
+        assert!(script.contains("192.0.2.20 . 443"));
+        assert!(script.contains("type ipv6_addr . inet_service"));
+        assert!(script.contains("2001:db8::20 . 8443"));
+        assert!(script.contains("ip daddr @snm_threat_ipv4 counter drop"));
+        assert!(script.contains("ip6 daddr @snm_threat_ipv6 counter drop"));
+        assert!(
+            script.contains(
+                "meta l4proto tcp ip daddr . tcp dport @snm_threat_ipv4_port counter drop"
+            )
+        );
+        assert!(
+            script.contains(
+                "meta l4proto udp ip6 daddr . udp dport @snm_threat_ipv6_port counter drop"
+            )
+        );
+        let threat_pos = script.find("ip daddr @snm_threat_ipv4").unwrap();
+        let user_pos = script
+            .find(&firewall_rule_counter_tag("ordinary"))
+            .expect("ordinary user rule should be rendered");
+        assert!(
+            threat_pos < user_pos,
+            "threat drop should precede ordinary user rules"
+        );
+        let high_pos = script
+            .find(&firewall_rule_counter_tag("high-exception"))
+            .expect("high-priority user exception should be rendered");
+        assert!(
+            high_pos < threat_pos,
+            "high-priority user exceptions should precede threat drops"
+        );
+
+        let disabled = ThreatFirewallConfig {
+            enabled: false,
+            ..threat
+        };
+        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &FirewallForwardingConfig::default(),
+            &disabled,
+        )
+        .unwrap();
+        assert!(!script.contains("snm_threat_ipv4"));
+    }
+
+    #[test]
+    fn malformed_or_oversized_threat_snapshots_are_rejected() {
+        let mut malformed = ThreatFirewallConfig {
+            enabled: true,
+            ipports: vec!["2001:db8::1:443".into()],
+            ..Default::default()
+        };
+        assert!(
+            render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+                LINUX_NFT_TABLE,
+                &[],
+                FirewallInputPolicy::AllowAll,
+                &[],
+                true,
+                FirewallMode::SilentAllow,
+                &[],
+                &snm_core::DnsAnswerSnapshot::new(),
+                &FirewallForwardingConfig::default(),
+                &malformed,
+            )
+            .is_err()
+        );
+        malformed.ipports.clear();
+        malformed.ips = vec!["192.0.2.1".into(); snm_core::MAX_THREAT_FIREWALL_INDICATORS + 1];
+        assert!(malformed.validate().is_err());
     }
 }

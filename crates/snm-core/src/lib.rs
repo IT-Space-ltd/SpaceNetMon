@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 7;
+pub const IPC_PROTOCOL_VERSION: u16 = 8;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -555,6 +555,14 @@ pub struct FirewallDaemonStatus {
     #[serde(default)]
     pub forwarding: FirewallForwardingConfig,
     #[serde(default)]
+    pub threat_firewall_enabled: bool,
+    #[serde(default)]
+    pub threat_firewall_active: bool,
+    #[serde(default)]
+    pub threat_firewall_indicators: usize,
+    #[serde(default)]
+    pub threat_firewall_domain_indicators: usize,
+    #[serde(default)]
     pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
     pub last_error: String,
     #[serde(default)]
@@ -563,6 +571,110 @@ pub struct FirewallDaemonStatus {
     /// informational only and is never modified by SpaceNetMon.
     #[serde(default)]
     pub other_ruleset: String,
+}
+
+pub const MAX_THREAT_FIREWALL_INDICATORS: usize = 100_000;
+
+/// Numeric threat-intelligence indicators synchronized explicitly from the
+/// application into the privileged daemon. Domain indicators are counted for
+/// status but are not claimed to be firewall-enforced by this numeric slice.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreatFirewallConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub ips: Vec<String>,
+    #[serde(default)]
+    pub cidrs: Vec<String>,
+    #[serde(default)]
+    pub ipports: Vec<String>,
+    #[serde(default)]
+    pub domain_indicators: usize,
+}
+
+pub fn parse_threat_ipport(value: &str) -> Result<(std::net::IpAddr, u16), String> {
+    let value = value.trim();
+    if value.len() > 128 {
+        return Err("threat IP/port indicator is too long".into());
+    }
+    if let Some(rest) = value.strip_prefix('[') {
+        let (host, port) = rest
+            .split_once("]:")
+            .ok_or_else(|| format!("invalid threat IPv6/port indicator {value:?}"))?;
+        let ip = host
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| format!("invalid threat IPv6/port indicator {value:?}"))?;
+        let port = port
+            .parse::<u16>()
+            .map_err(|_| format!("invalid threat indicator port in {value:?}"))?;
+        return Ok((ip, port));
+    }
+    let (host, port) = value
+        .rsplit_once(':')
+        .ok_or_else(|| format!("invalid threat IP/port indicator {value:?}"))?;
+    if host.contains(':') {
+        return Err(format!(
+            "threat IPv6/port indicator {value:?} must use [address]:port form"
+        ));
+    }
+    let ip = host
+        .parse::<std::net::IpAddr>()
+        .map_err(|_| format!("invalid threat IP/port indicator {value:?}"))?;
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid threat indicator port in {value:?}"))?;
+    Ok((ip, port))
+}
+
+pub fn parse_threat_cidr(value: &str) -> Result<ipnet::IpNet, String> {
+    let value = value.trim();
+    if let Ok(ip) = value.parse::<std::net::IpAddr>() {
+        return Ok(ipnet::IpNet::from(ip));
+    }
+    value
+        .parse::<ipnet::IpNet>()
+        .map(|network| network.trunc())
+        .map_err(|_| format!("invalid threat CIDR indicator {value:?}"))
+}
+
+pub fn normalize_threat_cidr(value: &str) -> Result<String, String> {
+    let network = parse_threat_cidr(value)?;
+    if network.prefix_len() == network.max_prefix_len() {
+        Ok(network.network().to_string())
+    } else {
+        Ok(format!("{}/{}", network.network(), network.prefix_len()))
+    }
+}
+
+impl ThreatFirewallConfig {
+    pub fn indicator_count(&self) -> usize {
+        self.ips.len() + self.cidrs.len() + self.ipports.len()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.indicator_count() > MAX_THREAT_FIREWALL_INDICATORS {
+            return Err(format!(
+                "at most {MAX_THREAT_FIREWALL_INDICATORS} numeric threat firewall indicators are supported"
+            ));
+        }
+        for value in &self.ips {
+            if value.len() > 64 || value.trim().parse::<std::net::IpAddr>().is_err() {
+                return Err(format!("invalid threat IP indicator {value:?}"));
+            }
+        }
+        for value in &self.cidrs {
+            if value.len() > 64 {
+                return Err(format!("invalid threat CIDR indicator {value:?}"));
+            }
+            normalize_threat_cidr(value)?;
+        }
+        for value in &self.ipports {
+            parse_threat_ipport(value)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -1552,5 +1664,48 @@ mod tests {
             444,
             Some("/usr/bin/example")
         ));
+    }
+    #[test]
+    fn threat_firewall_validation_and_canonicalization_are_bounded() {
+        let config = crate::ThreatFirewallConfig {
+            enabled: true,
+            revision: 3,
+            ips: vec!["192.0.2.1".into(), "2001:db8::1".into()],
+            cidrs: vec!["198.51.100.0/24".into()],
+            ipports: vec!["192.0.2.2:443".into(), "[2001:db8::2]:8443".into()],
+            domain_indicators: 2,
+        };
+        assert_eq!(config.indicator_count(), 5);
+        config.validate().unwrap();
+        assert_eq!(
+            crate::parse_threat_ipport("192.0.2.2:443").unwrap(),
+            (std::net::IpAddr::from([192, 0, 2, 2]), 443)
+        );
+        assert_eq!(
+            crate::parse_threat_ipport("[2001:db8::2]:8443").unwrap(),
+            ("2001:db8::2".parse::<std::net::IpAddr>().unwrap(), 8443)
+        );
+        assert!(crate::parse_threat_ipport("2001:db8::2:8443").is_err());
+        assert_eq!(
+            crate::normalize_threat_cidr("192.0.2.129/24").unwrap(),
+            "192.0.2.0/24"
+        );
+        assert_eq!(
+            crate::normalize_threat_cidr("192.0.2.129/32").unwrap(),
+            "192.0.2.129"
+        );
+        let canonical_host_cidr = crate::ThreatFirewallConfig {
+            cidrs: vec!["192.0.2.129".into(), "2001:db8::129".into()],
+            ..Default::default()
+        };
+        canonical_host_cidr.validate().unwrap();
+        assert!(crate::normalize_threat_cidr("192.0.2.1/33").is_err());
+
+        let oversized = crate::ThreatFirewallConfig {
+            enabled: true,
+            ips: vec!["192.0.2.1".into(); crate::MAX_THREAT_FIREWALL_INDICATORS + 1],
+            ..Default::default()
+        };
+        assert!(oversized.validate().is_err());
     }
 }

@@ -1,6 +1,6 @@
 use snm_core::{
     FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt, FirewallPromptDecision,
-    FirewallRule, InboundService, TlsInspectionConfig, TlsInspectionStatus,
+    FirewallRule, InboundService, ThreatFirewallConfig, TlsInspectionConfig, TlsInspectionStatus,
 };
 use snm_ipc::{IpcCommand, IpcResult};
 
@@ -85,6 +85,10 @@ pub fn set_forwarding_config(
     config: FirewallForwardingConfig,
 ) -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::SetFirewallForwardingConfig { config })?)
+}
+
+pub fn set_threat_intel(config: ThreatFirewallConfig) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::SetFirewallThreatIntel { config })?)
 }
 
 pub fn confirm_apply() -> Result<FirewallDaemonStatus, String> {

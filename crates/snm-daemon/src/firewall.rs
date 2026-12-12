@@ -348,6 +348,8 @@ struct FirewallConfigState {
     services: Vec<InboundService>,
     #[serde(default)]
     forwarding: FirewallForwardingConfig,
+    #[serde(default)]
+    threat_firewall: snm_core::ThreatFirewallConfig,
 }
 
 impl Default for FirewallConfigState {
@@ -364,6 +366,7 @@ impl Default for FirewallConfigState {
             builtin_rules_seed_version: 0,
             services: snm_core::inbound_service_presets(),
             forwarding: FirewallForwardingConfig::default(),
+            threat_firewall: snm_core::ThreatFirewallConfig::default(),
         }
     }
 }
@@ -426,17 +429,19 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let script = snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
-                snm_fw::LINUX_NFT_TABLE,
-                &config_with_enforceable_rules(config).rules,
-                config.input_policy,
-                &config.services,
-                config.prompt_fail_open,
-                config.mode,
-                &crate::adblock::configured_essential_dns_upstreams(),
-                dns_answers,
-                &config.forwarding,
-            )?;
+            let script =
+                snm_fw::linux::render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+                    snm_fw::LINUX_NFT_TABLE,
+                    &config_with_enforceable_rules(config).rules,
+                    config.input_policy,
+                    &config.services,
+                    config.prompt_fail_open,
+                    config.mode,
+                    &crate::adblock::configured_essential_dns_upstreams(),
+                    dns_answers,
+                    &config.forwarding,
+                    &config.threat_firewall,
+                )?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
         #[cfg(target_os = "macos")]
@@ -1100,8 +1105,9 @@ impl FirewallManager {
             }
         }
         config.forwarding.validate()?;
+        config.threat_firewall.validate()?;
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
+        snm_fw::linux::render_nftables_script_full_with_mode_dns_forwarding_and_threat(
             snm_fw::LINUX_NFT_TABLE,
             &config_with_enforceable_rules(config).rules,
             config.input_policy,
@@ -1111,6 +1117,7 @@ impl FirewallManager {
             &crate::adblock::configured_essential_dns_upstreams(),
             &snm_core::DnsAnswerSnapshot::new(),
             &config.forwarding,
+            &config.threat_firewall,
         )?;
         #[cfg(target_os = "macos")]
         {
@@ -1419,9 +1426,19 @@ impl FirewallManager {
 
     fn replace_config(
         &mut self,
+        next: FirewallConfigState,
+        actor: Actor,
+        action: &str,
+    ) -> Result<(), String> {
+        self.replace_config_with_safe_apply(next, actor, action, true)
+    }
+
+    fn replace_config_with_safe_apply(
+        &mut self,
         mut next: FirewallConfigState,
         actor: Actor,
         action: &str,
+        safe_apply: bool,
     ) -> Result<(), String> {
         next.groups = normalized_rule_groups(next.groups);
         let previous = self.config.clone();
@@ -1438,7 +1455,7 @@ impl FirewallManager {
             &mut self.lifetime_process_seen,
             &mut self.lifetime_process_running,
         );
-        if was_enabled && Self::requires_safe_apply(&self.config) {
+        if was_enabled && safe_apply && Self::requires_safe_apply(&self.config) {
             let rollback_target = previous_pending
                 .as_ref()
                 .map(|pending| pending.previous.clone())
@@ -1447,6 +1464,12 @@ impl FirewallManager {
                 previous: rollback_target,
                 rollback_unix_ms: state::now_unix_ms() + SAFE_APPLY_MS,
             });
+        } else if !safe_apply {
+            // Synchronized threat revisions are derived from an explicit
+            // opt-in policy. They must not create a fresh confirmation
+            // countdown for every feed refresh, but they also must not erase
+            // an unrelated manual rollback that is already pending.
+            self.pending = previous_pending.clone();
         } else {
             self.pending = None;
         }
@@ -1644,6 +1667,17 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.services = services;
         self.replace_config(next, actor, "replace_firewall_inbound_services")
+    }
+
+    pub fn set_threat_firewall(
+        &mut self,
+        threat_firewall: snm_core::ThreatFirewallConfig,
+        actor: Actor,
+    ) -> Result<(), String> {
+        threat_firewall.validate()?;
+        let mut next = self.config.clone();
+        next.threat_firewall = threat_firewall;
+        self.replace_config_with_safe_apply(next, actor, "set_firewall_threat_intel", false)
     }
 
     pub fn set_enabled(&mut self, enabled: bool, actor: Actor) -> Result<(), String> {
@@ -2215,6 +2249,13 @@ impl FirewallManager {
             pending_seconds_remaining: remaining,
             forwarding_detected: forwarding_detected(),
             forwarding: self.config.forwarding.clone(),
+            threat_firewall_enabled: self.config.threat_firewall.enabled,
+            threat_firewall_active: self.active
+                && cfg!(target_os = "linux")
+                && self.config.threat_firewall.enabled
+                && self.config.threat_firewall.indicator_count() > 0,
+            threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
+            threat_firewall_domain_indicators: self.config.threat_firewall.domain_indicators,
             essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
@@ -2251,6 +2292,27 @@ impl FirewallManager {
                         "per-rule hit counters are not implemented by this firewall backend yet"
                             .into(),
                     );
+                }
+                if self.config.threat_firewall.enabled {
+                    if self.config.threat_firewall.domain_indicators > 0 {
+                        warnings.push(format!(
+                            "{} enabled domain threat indicator(s) are matched and shown in Security but are not kernel firewall-enforced yet",
+                            self.config.threat_firewall.domain_indicators
+                        ));
+                    }
+                    if self.config.threat_firewall.indicator_count() > 0 {
+                        warnings.push(
+                            "numeric threat firewall entries are local outbound host drop rules evaluated after high-priority user exceptions and before normal-priority user rules; forwarded traffic, already-established connections, and per-indicator blocked-history attribution are not covered yet"
+                                .into(),
+                        );
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    if self.config.threat_firewall.indicator_count() > 0 {
+                        warnings.push(
+                            "numeric threat firewall enforcement is currently implemented only on Linux; synchronized indicators are stored but not enforced by this backend"
+                                .into(),
+                        );
+                    }
                 }
                 #[cfg(target_os = "windows")]
                 if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
@@ -2416,6 +2478,7 @@ mod tests {
             builtin_rules_seed_version: 1,
             services: Vec::new(),
             forwarding: FirewallForwardingConfig::default(),
+            threat_firewall: snm_core::ThreatFirewallConfig::default(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("duplicate or conflicting"));
@@ -2802,6 +2865,7 @@ mod tests {
             builtin_rules_seed_version: 1,
             services: Vec::new(),
             forwarding: FirewallForwardingConfig::default(),
+            threat_firewall: snm_core::ThreatFirewallConfig::default(),
         };
         assert!(config_with_enforceable_rules(&config).rules.is_empty());
         config

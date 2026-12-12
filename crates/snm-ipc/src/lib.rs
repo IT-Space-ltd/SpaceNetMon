@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use snm_core::{
     AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, EncryptedDnsConfig,
     FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt, FirewallPromptDecision,
-    FirewallRule, IPC_PROTOCOL_VERSION, InboundService, TlsInspectionConfig, TlsInspectionStatus,
+    FirewallRule, IPC_PROTOCOL_VERSION, InboundService, ThreatFirewallConfig, TlsInspectionConfig,
+    TlsInspectionStatus,
 };
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -93,6 +94,9 @@ pub enum IpcCommand {
     },
     SetFirewallForwardingConfig {
         config: FirewallForwardingConfig,
+    },
+    SetFirewallThreatIntel {
+        config: ThreatFirewallConfig,
     },
     TlsInspectionStatus,
     SetTlsInspectionConfig {

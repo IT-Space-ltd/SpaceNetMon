@@ -5559,6 +5559,7 @@ dependencies = [
 name = "snm-fw"
 version = "0.1.0"
 dependencies = [
+ "ipnet",
  "serde_json",
  "snm-core",
  "tempfile",

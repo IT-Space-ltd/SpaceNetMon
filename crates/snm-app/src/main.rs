@@ -2017,6 +2017,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_adblock_status_worker(adblock_tx.clone());
     let (firewall_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
     firewall_ui::start_status_worker(firewall_tx.clone());
+    firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
     let (geo_tx, geo_rx) = unbounded::<Result<String, String>>();
     std::thread::spawn({
         let db = Arc::clone(&db);
@@ -2065,6 +2066,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_favorites(db.get_setting("notify_favorites", "1") != "0");
     app.set_notify_malware(db.get_setting("notify_malware", "1") != "0");
     app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
+    app.set_threat_firewall_enabled(db.get_setting("threat_firewall_enabled", "0") == "1");
+    app.set_threat_firewall_status(
+        if db.get_setting("threat_firewall_enabled", "0") == "1" {
+            "Firewall enforcement: waiting for daemon synchronization"
+        } else {
+            "Firewall enforcement: off; numeric IP/CIDR/IP:port indicators are detection-only"
+        }
+        .into(),
+    );
     app.set_notify_adblock(db.get_setting("notify_adblock", "1") != "0");
     app.set_notify_firewall(db.get_setting("notify_firewall", "1") != "0");
     app.set_notify_dns(db.get_setting("notify_dns", "1") != "0");
@@ -3853,6 +3863,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         let db = Arc::clone(&db);
         move |enabled| db.set_setting("notify_blacklist", if enabled { "1" } else { "0" })
     });
+    app.on_threat_firewall_toggled({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |enabled| {
+            db.set_setting("threat_firewall_enabled", if enabled { "1" } else { "0" });
+            if let Some(app) = weak.upgrade() {
+                app.set_threat_firewall_status(
+                    if enabled {
+                        "Firewall enforcement: synchronizing numeric indicators to daemon"
+                    } else {
+                        "Firewall enforcement: turning off in daemon"
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
     for (set_callback, key) in [
         (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_adblock_changed(f))
@@ -5303,6 +5330,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut seen_adblock_queries = HashSet::<String>::new();
     let mut encrypted_dns_outage_notified = false;
     let mut firewall_daemon_outage_notified = false;
+    let mut threat_sync_error = String::new();
     let mut adblock_daemon_outage_notified = false;
     let mut protection_states_initialized = false;
     let mut last_firewall_enabled = false;
@@ -5384,6 +5412,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             firewall_ui::apply_status(&app, &status, &state.catalog);
                         }
+                        app.set_threat_firewall_status(
+                            if threat_sync_error.is_empty() {
+                                firewall_ui::threat_firewall_status_text(&status)
+                            } else {
+                                format!("Firewall enforcement synchronization failed: {threat_sync_error}")
+                            }
+                            .into(),
+                        );
                         if status.prompt_overflow_count > previous_overflow {
                             let message = format!(
                                 "{} connection(s) have used the fallback action because the firewall prompt queue is full",
@@ -5813,6 +5849,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 }
                         }
                     }
+                    FirewallUiMessage::ThreatSyncError(error) => {
+                        threat_sync_error = error;
+                        if threat_sync_error.is_empty() {
+                            db.log_event(
+                                "security",
+                                "Numeric threat firewall indicators synchronized to the daemon",
+                            );
+                        } else {
+                            let message = format!(
+                                "Firewall enforcement synchronization failed: {threat_sync_error}"
+                            );
+                            db.log_event("security", &message);
+                            app.set_threat_firewall_status(message.into());
+                        }
+                    }
                     FirewallUiMessage::TlsStatus(Ok(status)) => {
                         firewall_ui::apply_tls_status(&app, &status);
                     }
@@ -5842,6 +5893,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_firewall_active(false);
                         app.set_firewall_enabled(false);
                         app.set_firewall_pending_confirmation(false);
+                        if threat_sync_error.is_empty()
+                            && db.get_setting("threat_firewall_enabled", "0") == "1"
+                        {
+                            app.set_threat_firewall_status(
+                                "Firewall enforcement: daemon unavailable; stored daemon policy may still apply until synchronization succeeds"
+                                    .into(),
+                            );
+                        }
                     }
                     FirewallUiMessage::Notice(message) => {
                         db.log_event("firewall", &message);
@@ -7860,7 +7919,7 @@ fn explain_connection_firewall_decision(
                     )
                 } else {
                     format!(
-                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. Threat-list matches are shown in Security but are not yet kernel firewall rules.",
+                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. If numeric threat enforcement is active, enabled IP/CIDR/IP:port indicators are kernel-enforced before normal-priority rules; domain indicators remain detection-only.",
                         conn.remote_ip, conn.remote_port, conn.proto, status.mode
                     )
                 }
@@ -9999,6 +10058,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "All matching is local. Connection data is never uploaded to the feed provider.",
                 ),
                 detail_row(
+                    "Firewall enforcement",
+                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound traffic. High-priority user exceptions run first; domain indicators, forwarded traffic, already-established connections, Windows/macOS enforcement, and per-indicator blocked-history attribution remain explicit limitations.",
+                ),
+                detail_row(
                     "Updates",
                     "URL lists can be refreshed manually or automatically hourly, daily, or weekly. A successful refresh replaces that source's previous entries, and usage count/last-used columns show which indicators actually matched.",
                 ),
@@ -10042,7 +10105,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Feeds",
-                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually. URL refreshes download only indicator lists; connection data is never uploaded.",
+                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
                 ),
                 detail_section("Data and storage"),
                 detail_row(
@@ -10176,7 +10239,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Safe apply"),
                 detail_row(
                     "Thirty-second rollback",
-                    "Restrictive changes are first applied with a daemon-owned rollback timer. Use Confirm apply in Overview while the countdown is visible; otherwise the previous configuration returns even if the GUI closes.",
+                    "Restrictive manual firewall rule, policy, inbound-service, and forwarding changes are first applied with a daemon-owned rollback timer. Use Confirm apply in Overview while the countdown is visible; otherwise the previous configuration returns even if the GUI closes. Opt-in synchronized threat-list revisions are derived policy and do not create a new rollback countdown for every feed refresh.",
                 ),
                 detail_row(
                     "Remote access",
@@ -10185,7 +10248,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
-                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, and exact-application Until-app-exits rules are implemented with backend-specific granularity. Windows/macOS hit counters and these lifetime backends remain unsupported. Complete per-application kernel enforcement, hostname correlation, and threat-list firewall enforcement remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
+                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, and numeric threat-indicator outbound blocks are implemented with backend-specific granularity. Windows/macOS hit counters, threat enforcement, and these lifetime backends remain unsupported. Complete per-application kernel enforcement, hostname/domain threat correlation, forwarded threat enforcement, and per-indicator threat-hit attribution remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
         ),

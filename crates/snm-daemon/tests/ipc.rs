@@ -1710,6 +1710,237 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
 }
 
 #[test]
+fn netns_numeric_threat_indicators_enforce_outbound_drops() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummyth0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummyth0"],
+        vec!["addr", "add", "192.0.3.1/24", "dev", "dummyth0"],
+        vec!["addr", "add", "2001:db8::1/64", "dev", "dummyth0"],
+        vec!["link", "set", "dummyth0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in threat test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let invalid = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision: 1,
+        ipports: vec!["2001:db8::2:443".into()],
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallThreatIntel { config: invalid },
+    )
+    .expect("invalid threat config response");
+    assert!(
+        matches!(response, IpcResult::Error { .. }),
+        "invalid threat config was accepted: {response:?}"
+    );
+
+    let config = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision: 2,
+        ips: vec!["192.0.2.2".into(), "2001:db8::2".into()],
+        // Deliberately overlap the exact IPv4 entry. nftables interval sets
+        // reject overlapping raw elements, so the renderer must aggregate
+        // them into equivalent non-overlapping networks.
+        cidrs: vec!["192.0.2.0/24".into()],
+        ipports: vec!["192.0.3.3:81".into()],
+        domain_indicators: 1,
+    };
+    let response =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetFirewallThreatIntel { config })
+            .expect("threat config response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected threat config response: {response:?}");
+    };
+    assert!(status.threat_firewall_enabled);
+    assert!(!status.threat_firewall_active);
+    assert_eq!(status.threat_firewall_indicators, 4);
+    assert_eq!(status.threat_firewall_domain_indicators, 1);
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+    assert!(status.threat_firewall_active, "threat status: {status:?}");
+
+    // Feed synchronization is derived policy and must not restart the manual
+    // safe-apply countdown on every revision, even when the active firewall is
+    // otherwise restrictive. First create and confirm such a restrictive mode,
+    // then reapply the threat snapshot and verify that no new pending rollback
+    // appears.
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallMode {
+            mode: "silent_deny".into(),
+        },
+    )
+    .expect("set restrictive firewall mode");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected firewall mode response: {response:?}");
+    };
+    assert!(status.pending_confirmation);
+    let response = snm_ipc::request_with_namespace(namespace, IpcCommand::ConfirmFirewallApply)
+        .expect("confirm restrictive firewall mode");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected firewall confirm response: {response:?}");
+    };
+    assert!(!status.pending_confirmation);
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallThreatIntel {
+            config: snm_core::ThreatFirewallConfig {
+                enabled: true,
+                revision: 3,
+                ips: vec!["192.0.2.2".into(), "2001:db8::2".into()],
+                cidrs: vec!["192.0.2.0/24".into()],
+                ipports: vec!["192.0.3.3:81".into()],
+                domain_indicators: 1,
+            },
+        },
+    )
+    .expect("threat config reapply response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected threat reapply response: {response:?}");
+    };
+    assert!(
+        !status.pending_confirmation,
+        "derived threat synchronization created a manual rollback countdown: {status:?}"
+    );
+
+    for endpoint in [
+        "192.0.2.2:80".parse::<std::net::SocketAddr>().unwrap(),
+        "192.0.3.3:81".parse::<std::net::SocketAddr>().unwrap(),
+        "[2001:db8::2]:80".parse::<std::net::SocketAddr>().unwrap(),
+    ] {
+        std::thread::spawn(move || {
+            let _ = std::net::TcpStream::connect_timeout(&endpoint, Duration::from_millis(300));
+        });
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut observed = String::new();
+    while Instant::now() < deadline {
+        let output = Command::new("nft")
+            .args(["list", "table", "inet", "spacenetmon"])
+            .output()
+            .expect("list threat test nftables table");
+        observed = String::from_utf8_lossy(&output.stdout).to_string();
+        let threat_addr_hit = observed.lines().any(|line| {
+            line.contains("ip daddr @snm_threat_ipv4")
+                && line
+                    .split("packets ")
+                    .nth(1)
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .unwrap_or(0)
+                    > 0
+        });
+        let threat_port_hit = observed.lines().any(|line| {
+            line.contains("tcp dport @snm_threat_ipv4_port")
+                && line
+                    .split("packets ")
+                    .nth(1)
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .unwrap_or(0)
+                    > 0
+        });
+        let threat_ipv6_hit = observed.lines().any(|line| {
+            line.contains("ip6 daddr @snm_threat_ipv6")
+                && line
+                    .split("packets ")
+                    .nth(1)
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .and_then(|count| count.parse::<u64>().ok())
+                    .unwrap_or(0)
+                    > 0
+        });
+        if threat_addr_hit && threat_port_hit && threat_ipv6_hit {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        observed
+            .lines()
+            .any(|line| line.contains("ip daddr @snm_threat_ipv4")
+                && line.contains("packets")
+                && !line.contains("packets 0")),
+        "IPv4 threat set did not count a dropped packet:\n{observed}"
+    );
+    assert!(
+        observed
+            .lines()
+            .any(|line| line.contains("tcp dport @snm_threat_ipv4_port")
+                && line.contains("packets")
+                && !line.contains("packets 0")),
+        "IP/port threat set did not count a dropped packet:\n{observed}"
+    );
+    assert!(
+        observed
+            .lines()
+            .any(|line| line.contains("ip6 daddr @snm_threat_ipv6")
+                && line.contains("packets")
+                && !line.contains("packets 0")),
+        "IPv6 threat set did not count a dropped packet:\n{observed}"
+    );
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallThreatIntel {
+            config: snm_core::ThreatFirewallConfig::default(),
+        },
+    )
+    .expect("clear threat config response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected threat clear response: {response:?}");
+    };
+    assert!(!status.threat_firewall_enabled);
+    assert_eq!(status.threat_firewall_indicators, 0);
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon"])
+        .output()
+        .expect("list cleared threat nftables table");
+    let observed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !observed.contains("snm_threat_ipv4"),
+        "cleared threat sets remain in kernel table:\n{observed}"
+    );
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
 fn netns_static_block_rule_reports_exact_rule_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");

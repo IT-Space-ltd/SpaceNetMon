@@ -533,6 +533,13 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::SetFirewallThreatIntel { config } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_threat_firewall(config, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::TlsInspectionStatus => match state.lock() {
             Ok(guard) => IpcResult::TlsInspectionStatus(Box::new(guard.tls.status())),
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),

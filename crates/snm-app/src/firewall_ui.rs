@@ -25,6 +25,7 @@ pub enum FirewallUiMessage {
     AskModeEnabled,
     Status(Result<snm_core::FirewallDaemonStatus, String>),
     TlsStatus(Result<snm_core::TlsInspectionStatus, String>),
+    ThreatSyncError(String),
     ListenSockets(Vec<FirewallListenSocket>),
     Prompts(Vec<snm_core::FirewallPrompt>),
     Notice(String),
@@ -74,6 +75,192 @@ pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
             std::thread::sleep(Duration::from_secs(2));
         }
     });
+}
+
+fn add_threat_firewall_entry(
+    entry: &crate::models::BlacklistEntry,
+    ips: &mut std::collections::BTreeSet<String>,
+    cidrs: &mut std::collections::BTreeSet<String>,
+    ipports: &mut std::collections::BTreeSet<String>,
+    domain_indicators: &mut usize,
+) -> Result<(), String> {
+    match entry.kind.as_str() {
+        "domain" => *domain_indicators += 1,
+        "ip" => {
+            let ip = entry
+                .value
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .map_err(|_| format!("invalid enabled threat IP indicator {:?}", entry.value))?;
+            ips.insert(ip.to_string());
+        }
+        "cidr" => {
+            cidrs.insert(snm_core::normalize_threat_cidr(&entry.value)?);
+        }
+        "ipport" => {
+            let (ip, port) = snm_core::parse_threat_ipport(&entry.value)?;
+            ipports.insert(if ip.is_ipv6() {
+                format!("[{ip}]:{port}")
+            } else {
+                format!("{ip}:{port}")
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn threat_firewall_config_from_db(
+    db: &crate::db::Db,
+    enabled: bool,
+) -> Result<snm_core::ThreatFirewallConfig, String> {
+    let (revision, mut domain_indicators, rows) = db.enabled_threat_firewall_snapshot();
+    if !enabled {
+        return Ok(snm_core::ThreatFirewallConfig {
+            enabled: false,
+            revision,
+            ..Default::default()
+        });
+    }
+    if rows.len() > snm_core::MAX_THREAT_FIREWALL_INDICATORS {
+        return Err(format!(
+            "at most {} raw enabled numeric threat indicators are supported",
+            snm_core::MAX_THREAT_FIREWALL_INDICATORS
+        ));
+    }
+    let mut ips = std::collections::BTreeSet::new();
+    let mut cidrs = std::collections::BTreeSet::new();
+    let mut ipports = std::collections::BTreeSet::new();
+    for (kind, value) in rows {
+        let entry = crate::models::BlacklistEntry {
+            id: 0,
+            kind,
+            value,
+            source: String::new(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        };
+        add_threat_firewall_entry(
+            &entry,
+            &mut ips,
+            &mut cidrs,
+            &mut ipports,
+            &mut domain_indicators,
+        )?;
+    }
+    let config = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision,
+        ips: ips.into_iter().collect(),
+        cidrs: cidrs.into_iter().collect(),
+        ipports: ipports.into_iter().collect(),
+        domain_indicators,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+/// Synchronize the app's enabled numeric threat indicators into the daemon.
+/// The daemon stores the last accepted snapshot, so enforcement survives app
+/// restarts. Updates are full replacement snapshots keyed by the blacklist
+/// revision; there is no implicit per-frame or per-connection synchronization.
+pub fn start_threat_sync_worker(
+    db: Arc<crate::db::Db>,
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+) {
+    std::thread::spawn(move || {
+        let retry_interval = Duration::from_secs(15);
+        let mut synced_key = None::<(bool, u64)>;
+        let mut last_attempt = None::<std::time::Instant>;
+        let mut last_error = String::new();
+        loop {
+            let enabled = db.get_setting("threat_firewall_enabled", "0") == "1";
+            let key = (enabled, db.blacklist_revision());
+            // A disabled default install has never had a threat policy to
+            // clear, so do not noisily probe an unavailable firewall daemon.
+            // Once an enabled snapshot has been accepted, however, remember
+            // that fact; if turning enforcement off fails or the app exits,
+            // the next start keeps retrying the explicit disable instead of
+            // leaving stale daemon-enforced indicators behind.
+            let last_synced = db.get_setting("threat_firewall_last_sync", "");
+            let needs_sync = synced_key != Some(key) && (enabled || last_synced.starts_with("1:"));
+            let retry_due = last_attempt
+                .map(|attempt| attempt.elapsed() >= retry_interval)
+                .unwrap_or(true);
+            if needs_sync && retry_due {
+                last_attempt = Some(std::time::Instant::now());
+                let result = threat_firewall_config_from_db(&db, enabled)
+                    .and_then(firewall_client::set_threat_intel);
+                match result {
+                    Ok(status) => {
+                        synced_key = Some(key);
+                        db.set_setting(
+                            "threat_firewall_last_sync",
+                            &format!("{}:{}", if enabled { 1 } else { 0 }, key.1),
+                        );
+                        if !last_error.is_empty() {
+                            last_error.clear();
+                            let _ = tx.send(FirewallUiMessage::ThreatSyncError(String::new()));
+                        }
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    }
+                    Err(error) => {
+                        if error != last_error {
+                            last_error = error.clone();
+                            let _ = tx.send(FirewallUiMessage::ThreatSyncError(error));
+                        }
+                    }
+                }
+            } else if !needs_sync && synced_key != Some(key) {
+                // Disabled with no previously accepted enabled policy is the
+                // quiescent state; no daemon round-trip is needed.
+                synced_key = Some(key);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    if !status.threat_firewall_enabled {
+        return "Firewall enforcement: off; numeric IP/CIDR/IP:port indicators are detection-only"
+            .into();
+    }
+    let domains = if status.threat_firewall_domain_indicators == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {} domain indicator(s) remain detection-only",
+            status.threat_firewall_domain_indicators
+        )
+    };
+    if status.threat_firewall_indicators == 0 {
+        return format!(
+            "Firewall enforcement: on, but no enabled numeric IP/CIDR/IP:port indicators are currently synchronized{domains}"
+        );
+    }
+    if status.threat_firewall_active {
+        format!(
+            "Firewall enforcement: active on Linux for local outbound traffic, {} numeric indicator(s){domains}",
+            status.threat_firewall_indicators
+        )
+    } else if status.backend != "linux-nftables" {
+        format!(
+            "Firewall enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce it yet{domains}",
+            status.threat_firewall_indicators, status.backend
+        )
+    } else if !status.enabled {
+        format!(
+            "Firewall enforcement: configured for {} numeric indicator(s); starts when the firewall is enabled{domains}",
+            status.threat_firewall_indicators
+        )
+    } else {
+        format!(
+            "Firewall enforcement: configured for {} numeric indicator(s), currently inactive{domains}",
+            status.threat_firewall_indicators
+        )
+    }
 }
 
 fn catalog_port_text(
@@ -3261,6 +3448,46 @@ mod tests {
         ));
         assert!(service.id.starts_with("custom-"));
     }
+    #[test]
+    fn threat_snapshot_extraction_canonicalizes_numeric_entries_and_counts_domains() {
+        let entry = |kind: &str, value: &str| crate::models::BlacklistEntry {
+            id: 1,
+            kind: kind.into(),
+            value: value.into(),
+            source: "test".into(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        };
+        let mut ips = std::collections::BTreeSet::new();
+        let mut cidrs = std::collections::BTreeSet::new();
+        let mut ipports = std::collections::BTreeSet::new();
+        let mut domains = 0_usize;
+        for entry in [
+            entry("domain", "Example.COM"),
+            entry("ip", "192.0.2.1"),
+            entry("cidr", "192.0.2.129/24"),
+            entry("ipport", "[2001:db8::1]:443"),
+        ] {
+            add_threat_firewall_entry(&entry, &mut ips, &mut cidrs, &mut ipports, &mut domains)
+                .unwrap();
+        }
+        assert_eq!(domains, 1);
+        assert!(ips.contains("192.0.2.1"));
+        assert!(cidrs.contains("192.0.2.0/24"));
+        assert!(ipports.contains("[2001:db8::1]:443"));
+        assert!(
+            add_threat_firewall_entry(
+                &entry("ipport", "2001:db8::1:443"),
+                &mut ips,
+                &mut cidrs,
+                &mut ipports,
+                &mut domains,
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn firewall_rule_destinations_and_optional_ports_are_validated() {
         assert_eq!(firewall_rule_destination("any").unwrap(), None);

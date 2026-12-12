@@ -1265,6 +1265,8 @@ slint::slint! {
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
         in-out property <string> blacklist_url_text: "";
+        in-out property <bool> threat_firewall_enabled: false;
+        in-out property <string> threat_firewall_status: "Firewall enforcement: off";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
@@ -1368,6 +1370,7 @@ slint::slint! {
         callback favorite_delete(int);
         callback blacklist_delete(int);
         callback blacklist_toggle(int);
+        callback threat_firewall_toggled(bool);
         callback security_match_clicked(int);
         callback import_blacklist_file();
         callback import_blacklist_url();
@@ -3805,13 +3808,13 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 224px;
+                                                height: 262px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine.";
+                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux firewall enforcement adds local outbound host drop rules for numeric indicators only: high-priority user exceptions run first, normal allow rules do not bypass it, domains remain detection-only, and forwarded traffic and per-indicator blocked-history attribution are not covered yet; already-established connections can continue under the existing connection-tracking behavior.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3839,6 +3842,22 @@ slint::slint! {
                                                         }
                                                         AppButton { text: "Update URL lists now"; clicked => { root.update_blacklists_now(); } }
                                                         Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        NotificationSwitch {
+                                                            text: "Firewall-enforce numeric indicators";
+                                                            checked: root.threat_firewall_enabled;
+                                                            toggled(value) => { root.threat_firewall_enabled = value; root.threat_firewall_toggled(value); }
+                                                        }
+                                                        Text {
+                                                            horizontal-stretch: 1;
+                                                            text: root.threat_firewall_status;
+                                                            color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                            wrap: word-wrap;
+                                                        }
                                                     }
                                                 }
                                             }
