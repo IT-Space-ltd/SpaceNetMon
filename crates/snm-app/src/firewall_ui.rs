@@ -1889,7 +1889,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
     app.set_tls_status_text(format!("{state} · {ca}").into());
     app.set_tls_stats_text(
         format!(
-            "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active · {} HTTP request(s) · {} HTTP blocked",
+            "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active · {} HTTP request(s) · {} HTTP blocked · {} QUIC queued · {} QUIC flows allowed · {} QUIC flows blocked · {} QUIC packets dropped",
             status.inspected_total,
             status.passed_through_total,
             status.blocked_total,
@@ -1897,6 +1897,10 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
             status.active_inspected_connections,
             status.http_requests_total,
             status.http_blocked_total,
+            status.quic_packets_queued,
+            status.quic_flows_allowed,
+            status.quic_flows_blocked,
+            status.quic_packets_dropped,
         )
         .into(),
     );

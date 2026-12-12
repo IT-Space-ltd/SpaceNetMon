@@ -4,8 +4,6 @@ use crate::state::state_dir;
 use snm_core::PortRange;
 use snm_core::TlsInspectionConfig;
 #[cfg(target_os = "linux")]
-use snm_core::TlsQuicMode;
-#[cfg(target_os = "linux")]
 use std::fmt::Write as _;
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -18,6 +16,30 @@ pub const TLS_REDIRECT_TABLE: &str = "spacenetmon_tls";
 pub const TLS_UPSTREAM_MARK: u32 = 0x534e_544c;
 #[cfg(target_os = "linux")]
 static REDIRECT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// How the QUIC/HTTP3 part of the TLS table should be enforced.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuicRule {
+    /// No QUIC rules at all.
+    Disabled,
+    /// Legacy broad UDP/443 reject. This is only a degraded fallback used
+    /// when the userspace scoped classifier cannot run and the configuration
+    /// is not fail-closed; it does not distinguish domains.
+    BroadBlock,
+    /// Queue long-header UDP/443 packets to the userspace classifier, which
+    /// then applies the TLS domain scope per flow. `fail_open` adds the
+    /// kernel `bypass` flag so packets pass when no listener is bound;
+    /// fail-closed configuration omits it so those packets drop instead.
+    Classify { queue_num: u16, fail_open: bool },
+}
+
+#[cfg(target_os = "linux")]
+impl QuicRule {
+    fn wants_rules(self) -> bool {
+        !matches!(self, QuicRule::Disabled)
+    }
+}
 
 #[cfg(target_os = "linux")]
 pub fn redirect_active() -> bool {
@@ -90,7 +112,7 @@ pub fn render_linux_redirect_script(
     forwarded_proxy_port: u16,
     ranges: &[PortRange],
     redirect_tcp: bool,
-    block_quic: bool,
+    quic: QuicRule,
     forwarded_ipv4_sources: &[String],
     forwarded_ipv6_sources: &[String],
 ) -> Result<String, String> {
@@ -102,7 +124,7 @@ pub fn render_linux_redirect_script(
     {
         return Err("unsafe nftables table name for TLS redirection".into());
     }
-    if !redirect_tcp && !block_quic {
+    if !redirect_tcp && !quic.wants_rules() {
         return Err("TLS redirection table would contain no rules".into());
     }
     if redirect_tcp && (proxy_port == 0 || ranges.is_empty() || ranges.len() > 64) {
@@ -211,39 +233,89 @@ pub fn render_linux_redirect_script(
             let _ = writeln!(out, "  }}");
         }
     }
-    if block_quic {
-        let _ = writeln!(out, "  chain quic_output {{");
-        let _ = writeln!(
-            out,
-            "    type filter hook output priority 0; policy accept;"
-        );
-        // QUIC/HTTP3 cannot be intercepted by the initial TCP proxy. Blocking
-        // UDP/443 lets clients fall back to TCP TLS; custom QUIC ports remain
-        // outside this conservative first boundary.
-        let _ = writeln!(out, "    meta nfproto ipv4 udp dport 443 reject");
-        let _ = writeln!(out, "    meta nfproto ipv6 udp dport 443 reject");
-        let _ = writeln!(out, "  }}");
-        if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
-            let _ = writeln!(out, "  chain quic_forward {{");
+    match quic {
+        QuicRule::Disabled => {}
+        QuicRule::BroadBlock => {
+            let _ = writeln!(out, "  chain quic_output {{");
             let _ = writeln!(
                 out,
-                "    type filter hook forward priority 0; policy accept;"
+                "    type filter hook output priority 0; policy accept;"
             );
-            if !forwarded_ipv4_sources.is_empty() {
-                let sources = forwarded_ipv4_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 reject"
-                );
-            }
-            if !forwarded_ipv6_sources.is_empty() {
-                let sources = forwarded_ipv6_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 reject"
-                );
-            }
+            // Degraded broad fallback used only when the scoped classifier is
+            // unavailable: all UDP/443 is rejected so clients fall back to TCP
+            // TLS. Custom QUIC ports remain outside this boundary.
+            let _ = writeln!(out, "    meta nfproto ipv4 udp dport 443 counter reject");
+            let _ = writeln!(out, "    meta nfproto ipv6 udp dport 443 counter reject");
             let _ = writeln!(out, "  }}");
+            if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
+                let _ = writeln!(out, "  chain quic_forward {{");
+                let _ = writeln!(
+                    out,
+                    "    type filter hook forward priority 0; policy accept;"
+                );
+                if !forwarded_ipv4_sources.is_empty() {
+                    let sources = forwarded_ipv4_sources.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 counter reject"
+                    );
+                }
+                if !forwarded_ipv6_sources.is_empty() {
+                    let sources = forwarded_ipv6_sources.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 counter reject"
+                    );
+                }
+                let _ = writeln!(out, "  }}");
+            }
+        }
+        QuicRule::Classify {
+            queue_num,
+            fail_open,
+        } => {
+            // Only the long-header packets of a UDP/443 flow (the client's
+            // Initial flight: first byte 0xC0..=0xDF for v1 Initial/0-RTT and
+            // v2 Initial, or Handshake/Retry types on either version) are
+            // queued to the scoped classifier. Short-header packets of
+            // established flows and non-QUIC UDP/443 traffic pass in-kernel.
+            let bypass = if fail_open { " bypass" } else { "" };
+            let _ = writeln!(out, "  chain quic_output {{");
+            let _ = writeln!(
+                out,
+                "    type filter hook output priority 0; policy accept;"
+            );
+            let _ = writeln!(
+                out,
+                "    meta nfproto ipv4 udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+            );
+            let _ = writeln!(
+                out,
+                "    meta nfproto ipv6 udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+            );
+            let _ = writeln!(out, "  }}");
+            if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
+                let _ = writeln!(out, "  chain quic_forward {{");
+                let _ = writeln!(
+                    out,
+                    "    type filter hook forward priority 0; policy accept;"
+                );
+                if !forwarded_ipv4_sources.is_empty() {
+                    let sources = forwarded_ipv4_sources.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+                    );
+                }
+                if !forwarded_ipv6_sources.is_empty() {
+                    let sources = forwarded_ipv6_sources.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+                    );
+                }
+                let _ = writeln!(out, "  }}");
+            }
         }
     }
     let _ = writeln!(out, "}}");
@@ -287,9 +359,9 @@ pub fn install_redirect(
     config: &TlsInspectionConfig,
     proxy_port: u16,
     forwarded_proxy_port: u16,
+    quic: QuicRule,
 ) -> Result<(), String> {
     let redirect_tcp = config.transparent_enabled;
-    let block_quic = config.quic_mode == TlsQuicMode::Block;
     let ranges = if redirect_tcp {
         port_ranges_for_redirect(config)?
     } else {
@@ -302,7 +374,7 @@ pub fn install_redirect(
         forwarded_proxy_port,
         &ranges,
         redirect_tcp,
-        block_quic,
+        quic,
         &forwarded_ipv4_sources,
         &forwarded_ipv6_sources,
     )?;
@@ -364,7 +436,7 @@ mod tests {
                 },
             ],
             true,
-            false,
+            QuicRule::Disabled,
             &[],
             &[],
         )
@@ -383,13 +455,67 @@ mod tests {
 
     #[test]
     fn quic_block_can_render_without_tcp_redirect() {
-        let script =
-            render_linux_redirect_script(TLS_REDIRECT_TABLE, 0, 0, &[], false, true, &[], &[])
-                .unwrap();
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            0,
+            0,
+            &[],
+            false,
+            QuicRule::BroadBlock,
+            &[],
+            &[],
+        )
+        .unwrap();
         assert!(script.contains("chain quic_output"));
-        assert!(script.contains("meta nfproto ipv4 udp dport 443 reject"));
-        assert!(script.contains("meta nfproto ipv6 udp dport 443 reject"));
+        assert!(script.contains("meta nfproto ipv4 udp dport 443 counter reject"));
+        assert!(script.contains("meta nfproto ipv6 udp dport 443 counter reject"));
         assert!(!script.contains("redirect to"));
+    }
+
+    #[test]
+    fn scoped_quic_classification_queues_only_long_headers() {
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            0,
+            0,
+            &[],
+            false,
+            QuicRule::Classify {
+                queue_num: 104,
+                fail_open: false,
+            },
+            &["192.0.2.10".into()],
+            &["2001:db8:2::/48".into()],
+        )
+        .unwrap();
+        assert!(script.contains(
+            "meta nfproto ipv4 udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104"
+        ));
+        assert!(!script.contains("bypass"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 192.0.2.10 } udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104"
+        ));
+        // Short-header packets of established flows must not be queued.
+        assert!(!script.contains("udp dport 443 counter reject"));
+        // Fail-open mode adds the kernel bypass flag.
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            0,
+            0,
+            &[],
+            false,
+            QuicRule::Classify {
+                queue_num: 104,
+                fail_open: true,
+            },
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(script.contains("queue num 104 bypass"));
     }
 
     #[test]
@@ -400,7 +526,7 @@ mod tests {
             18081,
             &[PortRange::single(443)],
             true,
-            true,
+            QuicRule::BroadBlock,
             &["192.0.2.10".into(), "198.51.100.0/24".into()],
             &["2001:db8:2::/48".into()],
         )
@@ -424,11 +550,11 @@ mod tests {
         assert!(script.contains("meta nfproto ipv6 tcp dport 18081 drop"));
         assert!(script.contains("type filter hook forward priority 0"));
         assert!(script.contains(
-            "meta nfproto ipv4 ip saddr { 192.0.2.10, 198.51.100.0/24 } udp dport 443 reject"
+            "meta nfproto ipv4 ip saddr { 192.0.2.10, 198.51.100.0/24 } udp dport 443 counter reject"
         ));
-        assert!(
-            script.contains("meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } udp dport 443 reject")
-        );
+        assert!(script.contains(
+            "meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } udp dport 443 counter reject"
+        ));
     }
 
     #[test]

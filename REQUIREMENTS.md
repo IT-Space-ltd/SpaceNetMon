@@ -160,14 +160,14 @@ Enforced on Linux today:
 - Kernel hit counters for ordinary rules plus synchronous userspace hit attribution for per-application rules, persisted across daemon restarts
 - Rule lifetimes `Once`, `UntilAppExits`, `UntilReboot`, and timed expirations; Windows/macOS reject the lifetimes they cannot honor instead of storing no-op rules
 - Numeric threat indicators as aggregated nftables interval sets covering local outbound, inbound, and routed/forwarded traffic
-- Transparent TLS redirection for local IPv4/IPv6 TCP plus configured forwarded source addresses/CIDRs through a dedicated prerouting chain; optional broad UDP/443 QUIC blocking for the local machine and configured forwarded sources
+- Transparent TLS redirection for local IPv4/IPv6 TCP plus configured forwarded source addresses/CIDRs through a dedicated prerouting chain; optional scoped QUIC/HTTP3 enforcement on UDP/443 that decrypts the Initial ClientHello, applies the TLS domain/application scope plus adblock/threat blocking per flow, and drops unclassifiable Initials fail-safe
 - TLS application scope attributes accepted sockets to canonical `/proc/<pid>/exe` executables, with optional exact interpreted-script narrowing and SHA-256 executable/script content pins (best-effort, Linux-local only)
 
 Partial or path-scoped behavior, stated honestly:
 
 - Threat domain enforcement applies only on daemon-controlled paths: the filtering resolver when it is active for adblock/encrypted DNS, and TLS inspection for inspected SNI/HTTP host names. Direct-IP traffic, clients using other resolvers, uninspected protocols, and routed devices whose DNS does not pass through the daemon remain outside domain enforcement
 - Hostname firewall rules use bounded DNS-answer and certificate-validated TLS correlations; first connections raced before correlation and bypassed resolvers are uncovered. Unauthenticated SNI/HTTP Host strings are never used as positive enforcement evidence
-- QUIC blocking is broad UDP/443 dropping intended to force TCP fallback, not per-domain HTTP/3 inspection
+- QUIC/HTTP3 handling is a domain-scoped gate, not interception: nftables queues only long-header UDP/443 packets to an NFQUEUE worker that decrypts Initials with the public RFC 9001 initial keys, reassembles the ClientHello CRYPTO stream, and allows out-of-scope/never-intercepted flows while dropping Inspect/Block-scoped and adblock/threat-blocked SNIs. QUIC application data is never decrypted; unclassifiable Initials drop fail-safe and non-Linux platforms store the mode unenforced
 - HTTP/2 blocking is per-stream: blocked requests are suppressed, answered with a forged 403, and later client frames on the stream are dropped with flow-control credit; unrelated streams on the same connection continue. After the first suppression, upstream-bound header blocks are re-encoded without dynamic-table references to preserve HPACK correctness; protocol or decoder failures while diverged close the connection fail-safe
 - Forwarded-device TLS enrollment is source IP/CIDR scoped; it is not DHCP/hostname/MAC identity and is not spoof-proof
 - Linux per-application enforcement is userspace NFQUEUE attribution, not kernel cgroup enforcement; per-application Reject and ICMP/raw-socket attribution remain unsupported and are rejected explicitly

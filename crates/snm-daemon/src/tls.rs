@@ -150,6 +150,11 @@ pub struct TlsInspectionManager {
     stats: Arc<TlsProxyStats>,
     filter_runtime: FilterRuntime,
     proxy: Option<TlsProxyControl>,
+    #[cfg(target_os = "linux")]
+    quic_classifier: Option<crate::quic::QuicClassifier>,
+    /// The scoped QUIC classifier could not start and nftables fell back to
+    /// broad UDP/443 rejection (only possible when fail-open).
+    quic_broad_fallback: bool,
     redirect_active: bool,
     forwarded_active: bool,
     last_error: String,
@@ -174,6 +179,9 @@ impl TlsInspectionManager {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime,
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),
@@ -238,17 +246,22 @@ impl TlsInspectionManager {
             http_requests_total: self.stats.http_requests_total.load(Ordering::Relaxed),
             http_blocked_total: self.stats.http_blocked_total.load(Ordering::Relaxed),
             recent_http: self.stats.recent_http_entries(),
+            quic_packets_queued: self.stats.quic_packets_queued.load(Ordering::Relaxed),
+            quic_flows_allowed: self.stats.quic_flows_allowed.load(Ordering::Relaxed),
+            quic_flows_blocked: self.stats.quic_flows_blocked.load(Ordering::Relaxed),
+            quic_packets_dropped: self.stats.quic_packets_dropped.load(Ordering::Relaxed),
             last_error: {
                 let mut diagnostic = if self.last_error.is_empty() && self.proxy.is_some() {
+                    let quic_note = self.quic_status_note();
                     if self.config.transparent_enabled && self.redirect_active {
-                        "Transparent IPv4+IPv6 redirection is active; per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
-                            .into()
+                        format!("Transparent IPv4+IPv6 redirection is active; {quic_note}")
                     } else if self.config.transparent_enabled {
                         "Transparent redirection is configured but inactive; explicit CONNECT proxying remains available"
                             .into()
                     } else {
-                        "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled. QUIC blocking is local-machine wide and applies only to UDP/443."
-                            .into()
+                        format!(
+                            "TLS interception is active through the explicit CONNECT proxy; transparent redirection is disabled. {quic_note}"
+                        )
                     }
                 } else {
                     self.last_error.clone()
@@ -304,6 +317,28 @@ impl TlsInspectionManager {
                 }
                 diagnostic
             },
+        }
+    }
+
+    /// Honest one-line description of the QUIC/HTTP3 enforcement state.
+    fn quic_status_note(&self) -> String {
+        if self.config.quic_mode != snm_core::TlsQuicMode::Block {
+            return "per-domain/custom-port QUIC selection remains outside the current enforcement boundary"
+                .into();
+        }
+        if !cfg!(target_os = "linux") {
+            return "QUIC/HTTP3 blocking is stored but not enforced on this platform".into();
+        }
+        #[cfg(target_os = "linux")]
+        if self.quic_classifier.is_some() {
+            return "scoped QUIC/HTTP3 classification is active on UDP/443: Inspect/Block-scoped and adblock/threat-blocked domains drop, other HTTP/3 flows pass, and unclassifiable QUIC Initials drop fail-safe"
+                .into();
+        }
+        if self.quic_broad_fallback {
+            "QUIC/HTTP3 enforcement degraded to broad UDP/443 blocking because the scoped classifier is unavailable"
+                .into()
+        } else {
+            "QUIC/HTTP3 classification is configured but no enforcement rules are active".into()
         }
     }
 
@@ -472,6 +507,47 @@ impl TlsInspectionManager {
                 }
                 let forwarding_effective = forwarding_requested && forwarding_error.is_none();
                 let quic_block = self.config.quic_mode == snm_core::TlsQuicMode::Block;
+                // Start the scoped classifier before nftables installs queue
+                // rules so the NFQUEUE listener is already bound. fail-closed
+                // configuration aborts when classification is unavailable;
+                // fail-open degrades to legacy broad UDP/443 rejection.
+                #[cfg(target_os = "linux")]
+                let mut quic_error = None;
+                #[cfg(target_os = "linux")]
+                let quic_rule = if quic_block {
+                    match crate::quic::QuicClassifier::start(
+                        self.config.clone(),
+                        self.filter_runtime.clone(),
+                        Arc::clone(&self.stats),
+                        !self.config.fail_closed,
+                    ) {
+                        Ok(classifier) => {
+                            self.quic_classifier = Some(classifier);
+                            self.quic_broad_fallback = false;
+                            tls_redirect::QuicRule::Classify {
+                                queue_num: crate::quic::QUIC_QUEUE_NUM,
+                                fail_open: !self.config.fail_closed,
+                            }
+                        }
+                        Err(e) => {
+                            if self.config.fail_closed {
+                                control.stop();
+                                let message = format!(
+                                    "scoped QUIC/HTTP3 classification is required by the fail-closed configuration but could not start: {e}"
+                                );
+                                self.last_error = message.clone();
+                                return Err(message);
+                            }
+                            self.quic_broad_fallback = true;
+                            quic_error = Some(format!(
+                                "scoped QUIC/HTTP3 classification could not start ({e}); degraded to broad UDP/443 blocking"
+                            ));
+                            tls_redirect::QuicRule::BroadBlock
+                        }
+                    }
+                } else {
+                    tls_redirect::QuicRule::Disabled
+                };
                 if transparent_effective || quic_block {
                     let proxy_port = control
                         .endpoint
@@ -502,11 +578,19 @@ impl TlsInspectionManager {
                         &redirect_config,
                         proxy_port,
                         forwarded_proxy_port,
+                        #[cfg(target_os = "linux")]
+                        quic_rule,
                     ) {
                         Ok(()) => {
                             self.redirect_active = transparent_effective;
                             self.forwarded_active = forwarding_effective;
-                            if let Some(message) = ipv6_transparent_error.or(forwarding_error) {
+                            #[cfg(target_os = "linux")]
+                            let install_diagnostic = ipv6_transparent_error
+                                .or(forwarding_error)
+                                .or(quic_error.clone());
+                            #[cfg(not(target_os = "linux"))]
+                            let install_diagnostic = ipv6_transparent_error.or(forwarding_error);
+                            if let Some(message) = install_diagnostic {
                                 self.last_error = message;
                             } else {
                                 self.last_error.clear();
@@ -547,6 +631,13 @@ impl TlsInspectionManager {
     }
 
     fn stop_proxy(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            // Unbind the classifier before deleting the queue rules so held
+            // packets receive their verdict from the worker, not kernel GC.
+            self.quic_classifier = None;
+        }
+        self.quic_broad_fallback = false;
         let clear_result = tls_redirect::clear_redirect();
         self.redirect_active = false;
         self.forwarded_active = false;
@@ -809,6 +900,9 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),
@@ -842,6 +936,9 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),
@@ -893,6 +990,9 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),
@@ -936,6 +1036,9 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),
@@ -1017,6 +1120,9 @@ mod tests {
             stats: Arc::new(TlsProxyStats::default()),
             filter_runtime: FilterRuntime::default(),
             proxy: None,
+            #[cfg(target_os = "linux")]
+            quic_classifier: None,
+            quic_broad_fallback: false,
             redirect_active: false,
             forwarded_active: false,
             last_error: String::new(),

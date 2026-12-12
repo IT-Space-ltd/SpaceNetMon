@@ -1173,9 +1173,20 @@ pub enum TlsQuicMode {
     /// Do not interfere with QUIC/HTTP3. Such traffic is not inspected.
     #[default]
     PassThrough,
-    /// Block QUIC/HTTP3 on UDP/443 so clients may fall back to TCP TLS. The
-    /// initial Linux implementation is local-machine wide rather than scoped
-    /// per domain because nftables cannot dynamically evaluate TLS scope names.
+    /// Domain-scoped QUIC/HTTP3 control on UDP/443. On Linux, long-header
+    /// packets of new UDP/443 flows are diverted to a bounded NFQUEUE where
+    /// the daemon decrypts QUIC Initial packets (public-by-design RFC 9001
+    /// initial keys), reassembles the ClientHello, and drops the flow only
+    /// when the extracted SNI resolves to an Inspect/Block TLS scope entry or
+    /// an adblock/threat block. Flows whose verified SNI is never-intercepted,
+    /// pass-through scoped, or out of scope keep working over HTTP/3.
+    /// QUIC Initials that cannot be classified (unsupported version,
+    /// undecryptable, or incomplete ClientHello) are dropped fail-safe; when
+    /// the userspace classifier is unavailable, fail-closed configuration
+    /// aborts TLS setup while fail-open configuration degrades to the legacy
+    /// broad UDP/443 reject and reports the degradation. On other platforms
+    /// this mode remains stored but unenforced. This is not HTTP/3 payload
+    /// inspection: QUIC application data is never decrypted or proxied.
     Block,
 }
 
@@ -1613,6 +1624,28 @@ pub fn tls_scope_entry_matches(
     }
 }
 
+/// Resolve the inspection action for a TLS connection destination. A matching
+/// Block entry wins immediately; otherwise the last matching enabled entry
+/// decides, and flows outside every entry default to pass-through.
+pub fn tls_scope_action(
+    config: &TlsInspectionConfig,
+    host: &str,
+    port: u16,
+    application: Option<&TlsApplicationIdentity>,
+) -> TlsInspectionAction {
+    let mut selected = TlsInspectionAction::PassThrough;
+    for entry in &config.scope {
+        if !tls_scope_entry_matches(entry, host, port, application) {
+            continue;
+        }
+        if entry.action == TlsInspectionAction::Block {
+            return TlsInspectionAction::Block;
+        }
+        selected = entry.action;
+    }
+    selected
+}
+
 pub fn tls_domain_matches(rule: &str, host: &str) -> bool {
     let rule = normalize_tls_domain(rule);
     let host = normalize_tls_domain(host);
@@ -1669,6 +1702,21 @@ pub struct TlsInspectionStatus {
     pub http_requests_total: u64,
     #[serde(default)]
     pub http_blocked_total: u64,
+    /// Long-header UDP/443 packets handed to the scoped QUIC classifier.
+    #[serde(default)]
+    pub quic_packets_queued: u64,
+    /// QUIC flows allowed because their verified SNI is outside the inspected
+    /// and blocked scope (including never-intercepted domains).
+    #[serde(default)]
+    pub quic_flows_allowed: u64,
+    /// QUIC flows dropped because their verified SNI is Inspect/Block scoped
+    /// or adblock/threat blocked, forcing a fall back to inspectable TCP.
+    #[serde(default)]
+    pub quic_flows_blocked: u64,
+    /// Long-header packets dropped because the QUIC flow could not be
+    /// classified fail-safely (undecryptable/unsupported/incomplete).
+    #[serde(default)]
+    pub quic_packets_dropped: u64,
     #[serde(default)]
     pub recent_http: Vec<TlsHttpMetadataEntry>,
     pub last_error: String,

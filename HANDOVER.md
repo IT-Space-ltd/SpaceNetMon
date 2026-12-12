@@ -55,7 +55,7 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 
 ### Documentation alignment (DOC01)
 
-- `REQUIREMENTS.md` no longer calls firewall enforcement a v1 non-goal. It now has an "Enforcement daemon and platform status" section distinguishing implemented Linux nftables/NFQUEUE/TLS enforcement, partial or path-scoped behavior (domain threat enforcement scope, hostname-correlation gaps, broad QUIC blocking, whole-connection HTTP/2 blocking, source-scoped forwarded devices, userspace per-application attribution), and compile-only unvalidated Windows WFP/macOS pf backends. Remaining non-goals are listed explicitly.
+- `REQUIREMENTS.md` no longer calls firewall enforcement a v1 non-goal. It now has an "Enforcement daemon and platform status" section distinguishing implemented Linux nftables/NFQUEUE/TLS enforcement, partial or path-scoped behavior (domain threat enforcement scope, hostname-correlation gaps, scoped Initial-classification QUIC gating, whole-connection HTTP/2 blocking, source-scoped forwarded devices, userspace per-application attribution), and compile-only unvalidated Windows WFP/macOS pf backends. Remaining non-goals are listed explicitly.
 - `README.md` daemon section updated: firewall enforcement, Ask prompts, per-application rules, hit counters, threat sets, and TLS inspection are described as implemented on Linux; only kernel-level DNS-bypass redirection remains later-phase work.
 - `AGENTS.md` snm-fw description updated to reflect Linux enforcement with compile-checked Windows/macOS backends.
 
@@ -108,7 +108,7 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - On Linux, when transparent redirection is active, forwarded traffic from those source addresses/networks is redirected in a dedicated nftables NAT prerouting chain for the explicitly bounded TLS scope ports. Because prerouting `redirect` rewrites to the inbound interface address rather than loopback, the proxy uses a separate ephemeral transparent-only wildcard listener for the required address families. The generated table includes an input guard so only configured sources can reach that ephemeral port, and the application layer independently closes any connection without NAT original-destination state, so the wildcard listener is not a direct CONNECT proxy.
 - Forwarded interception supports the same domain/action/never-intercept/pass-through/HTTP metadata pipeline as local transparent interception. Forwarded flows deliberately cannot match application-scoped TLS entries because they are not locally attributable processes. Source entries are network-layer scoping only, not DHCP/hostname/MAC identity or spoof-proof device identity.
 - If the required forwarding listener cannot be bound, forwarded-device redirection is not partially installed. Fail-open mode keeps local/explicit proxying active with an explicit diagnostic; fail-closed mode treats it as startup failure. Windows/macOS entries remain stored but explicitly unenforced.
-- Source-scoped forwarded UDP/443 QUIC blocking is rendered when QUIC blocking and forwarded-device inspection are active. It remains broad UDP/443 blocking, not HTTP/3 interception.
+- Source-scoped forwarded UDP/443 QUIC long-header packets are queued to the same scoped classifier when QUIC gating and forwarded-device inspection are active. It remains a domain-scoped first-flight gate, not HTTP/3 interception.
 - Routed namespace integration coverage creates separate client/server network namespaces and verifies IPv4 and IPv6 forwarded non-TLS traffic pass through the proxy to the original destination, configured-source UDP/443 is rejected while an unconfigured source still reaches a UDP echo server, an unconfigured TCP source is not redirected, and the forwarded transparent-only listener does not answer direct CONNECT use.
 
 ### Firewall backend correctness/visibility
@@ -177,9 +177,10 @@ Priority should be given to reducing silent/major enforcement limitations rather
    - It is not a generic all-device discovery/enrollment feature; routed sources must be configured explicitly.
    - If the IPv6 loopback listener cannot be bound, transparent mode is explicitly inactive rather than silently IPv4-only.
 
-4. **QUIC blocking is broad UDP/443 blocking.**
-   - It is not per-domain HTTP/3 inspection.
-   - `TlsQuicMode::Block` can force fallback to TCP but affects the local machine broadly and configured forwarded sources when active.
+4. **QUIC/HTTP3 is a scoped first-flight gate, not interception.**
+   - `TlsQuicMode::Block` queues only long-header UDP/443 packets (the client Initial flight) to an NFQUEUE worker that decrypts them with public-by-design RFC 9001 initial keys, reassembles the ClientHello CRYPTO stream across coalesced/multi-packet Initials, and applies the TLS domain/application scope plus adblock/threat blocking per verified SNI. Out-of-scope and never-intercepted flows are released and HTTP/3 keeps working; Inspect/Block-scoped SNIs drop so clients fall back to inspectable TCP.
+   - Undecryptable, unsupported-version, malformed, or incomplete-hello Initials drop fail-safe (bounded 300 ms hold). Fail-open configuration renders the kernel `bypass` flag and degrades to legacy broad UDP/443 rejection when the classifier cannot start; fail-closed configuration treats a missing classifier as startup failure. Windows/macOS store the mode unenforced.
+   - QUIC application data is never decrypted and there is no HTTP/3 proxy; custom QUIC ports remain outside the boundary.
 
 5. **HTTP/2 blocking is per-stream after TLS02.**
    - Blocked request header blocks are suppressed before reaching upstream; the client gets a forged HEADERS `:status 403`+END_STREAM on that stream only. Suppressed DATA is compensated by injected connection- and stream-level WINDOW_UPDATE credit.
@@ -244,6 +245,7 @@ These are good next implementation candidates, but choose one coherent piece and
 - `crates/snm-daemon/src/tls.rs` — CA lifecycle, TLS manager, leaf issuance policy.
 - `crates/snm-daemon/src/tls_proxy.rs` — CONNECT proxy, transparent interception, MITM, HTTP/1 and HTTP/2 metadata inspection.
 - `crates/snm-daemon/src/tls_redirect.rs` — Linux nftables transparent redirection/QUIC control.
+- `crates/snm-daemon/src/quic.rs` — Linux scoped QUIC/HTTP3 NFQUEUE classifier: Initial decrypt via rustls initial keys, CRYPTO reassembly, SNI-scoped verdicts.
 - `crates/snm-fw/src/windows.rs` — Windows WFP backend.
 - `crates/snm-fw/src/macos.rs` — macOS pf backend.
 - `crates/snm-fw/src/linux.rs` — Linux nftables/NFQUEUE-oriented backend.

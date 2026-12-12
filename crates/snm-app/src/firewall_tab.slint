@@ -860,7 +860,7 @@ export component FirewallTab inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4/IPv6 TCP on this machine plus explicitly configured routed device sources; HTTP/1 and HTTP/2 header metadata can be inspected, while HTTP/3/QUIC interception is not implemented.";
+                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4/IPv6 TCP on this machine plus explicitly configured routed device sources; HTTP/1 and HTTP/2 header metadata can be inspected. HTTP/3/QUIC is not intercepted; on Linux the QUIC gate decrypts only the public Initial ClientHello to apply the same scope.";
                                 color: #ffd7dc.transparentize(0.12);
                                 font-size: 10.5px;
                                 wrap: word-wrap;
@@ -895,8 +895,8 @@ export component FirewallTab inherits Rectangle {
                                 height: 30px;
                                 spacing: 8px;
                                 CheckBox { width: 270px; text: "Transparent IPv4+IPv6 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
-                                CheckBox { width: 178px; text: "Block QUIC/HTTP3 (all UDP 443)"; checked <=> root.tls_quic_block; }
-                                Text { horizontal-stretch: 1; text: "Experimental. QUIC blocking covers local UDP/443 and configured forwarded-device sources, helping clients fall back to inspectable TCP TLS; custom QUIC ports are not covered."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
+                                CheckBox { width: 178px; text: "Gate QUIC/HTTP3 by TLS scope (Linux)"; checked <=> root.tls_quic_block; }
+                                Text { horizontal-stretch: 1; text: "Experimental. On Linux, QUIC Initials on UDP/443 are classified by SNI: Inspect/Block-scoped and adblock/threat-blocked domains drop (clients fall back to TCP TLS), other HTTP/3 passes; unclassifiable Initials drop fail-safe. Other platforms store the setting unenforced."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }

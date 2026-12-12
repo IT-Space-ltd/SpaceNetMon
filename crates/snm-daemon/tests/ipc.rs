@@ -2668,3 +2668,236 @@ fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
         "{cleanup:?}"
     );
 }
+
+/// Craft a minimal QUIC v1 Initial packet whose CRYPTO stream carries a
+/// ClientHello with the given SNI, using the public RFC 9001 initial keys.
+/// This is the same construction as the daemon's unit tests and exercises
+/// the real userspace classifier end to end.
+#[cfg(target_os = "linux")]
+fn craft_quic_initial(sni: &str) -> Vec<u8> {
+    let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256
+        .tls13()
+        .expect("TLS 1.3 suite")
+        .quic_suite()
+        .expect("QUIC initial suite");
+    let dcid = [0x5au8; 8];
+    let scid = [0x33u8; 4];
+    let keys = suite.keys(&dcid, rustls::Side::Client, rustls::quic::Version::V1);
+    // ClientHello body.
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x03, 0x03]);
+    body.extend_from_slice(&[0x42; 32]);
+    body.push(0);
+    body.extend_from_slice(&[0, 2, 0x13, 0x01]);
+    body.extend_from_slice(&[1, 0]);
+    let host = sni.as_bytes();
+    let mut extensions = Vec::new();
+    let mut sni_ext = Vec::new();
+    sni_ext.extend_from_slice(&(host.len() as u16 + 3).to_be_bytes());
+    sni_ext.push(0);
+    sni_ext.extend_from_slice(&(host.len() as u16).to_be_bytes());
+    sni_ext.extend_from_slice(host);
+    extensions.extend_from_slice(&0u16.to_be_bytes());
+    extensions.extend_from_slice(&(sni_ext.len() as u16).to_be_bytes());
+    extensions.extend_from_slice(&sni_ext);
+    extensions.extend_from_slice(&43u16.to_be_bytes());
+    extensions.extend_from_slice(&3u16.to_be_bytes());
+    extensions.extend_from_slice(&[2, 0x03, 0x04]);
+    body.extend_from_slice(&(extensions.len() as u16).to_be_bytes());
+    body.extend_from_slice(&extensions);
+    let mut hello = vec![0x01u8];
+    hello.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+    hello.extend_from_slice(&body);
+    // Single CRYPTO frame covering the whole ClientHello.
+    let mut frames = Vec::new();
+    frames.push(0x06u8);
+    write_quic_varint(&mut frames, 0);
+    write_quic_varint(&mut frames, hello.len() as u64);
+    frames.extend_from_slice(&hello);
+    frames.push(0x01);
+    // Header: long header, Initial, 4-byte packet number.
+    let pn_len = 4usize;
+    let mut header = vec![0xc0u8 | (pn_len as u8 - 1)];
+    header.extend_from_slice(&1u32.to_be_bytes());
+    header.push(dcid.len() as u8);
+    header.extend_from_slice(&dcid);
+    header.push(scid.len() as u8);
+    header.extend_from_slice(&scid);
+    write_quic_varint(&mut header, 0);
+    write_quic_varint(&mut header, (pn_len + frames.len() + 16) as u64);
+    let pn_offset = header.len();
+    header.extend_from_slice(&0u32.to_be_bytes());
+    let mut payload = frames;
+    let tag = keys
+        .local
+        .packet
+        .encrypt_in_place(0, &header, &mut payload)
+        .expect("encrypt initial");
+    payload.extend_from_slice(tag.as_ref());
+    let mut packet = header;
+    packet.extend_from_slice(&payload);
+    let sample = packet[pn_offset + 4..pn_offset + 4 + 16].to_vec();
+    let mut first_byte = packet[0];
+    let mut pn_bytes = [0u8; 4];
+    pn_bytes.copy_from_slice(&packet[pn_offset..pn_offset + 4]);
+    keys.local
+        .header
+        .encrypt_in_place(&sample, &mut first_byte, &mut pn_bytes)
+        .expect("protect header");
+    packet[0] = first_byte;
+    packet[pn_offset..pn_offset + 4].copy_from_slice(&pn_bytes);
+    packet
+}
+
+#[cfg(target_os = "linux")]
+fn write_quic_varint(out: &mut Vec<u8>, value: u64) {
+    match value {
+        0..=63 => out.push(value as u8),
+        64..=16383 => out.extend_from_slice(&(value as u16 | 0x4000).to_be_bytes()),
+        16384..=1_073_741_823 => out.extend_from_slice(&(value as u32 | 0x8000_0000).to_be_bytes()),
+        _ => out.extend_from_slice(&(value | 0xc000_0000_0000_0000).to_be_bytes()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    let lo = Command::new("ip")
+        .args(["link", "set", "lo", "up"])
+        .output()
+        .expect("ip link set lo up");
+    assert!(
+        lo.status.success(),
+        "ip link set lo up failed: {}",
+        String::from_utf8_lossy(&lo.stderr)
+    );
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.quic_mode = snm_core::TlsQuicMode::Block;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+        ..Default::default()
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set scoped QUIC config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("list TLS nft table");
+    let table = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && table.contains("queue flags bypass to 104"),
+        "expected scoped QUIC queue rules: {table} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Non-QUIC UDP/443 traffic is not queued and passes the output chain.
+    let listener = std::net::UdpSocket::bind("127.0.0.1:443").expect("bind UDP listener");
+    listener
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .expect("set read timeout");
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind UDP sender");
+    sender
+        .send_to(b"not-a-quic-packet", "127.0.0.1:443")
+        .expect("send non-QUIC datagram");
+    let mut buf = [0u8; 2048];
+    let (len, _) = listener
+        .recv_from(&mut buf)
+        .expect("recv non-QUIC datagram");
+    assert_eq!(&buf[..len], b"not-a-quic-packet");
+
+    // An out-of-scope SNI keeps working: the Initial is verified, the flow
+    // is accepted, and the held packet is released to the listener.
+    let initial = craft_quic_initial("unscoped.example");
+    let allowed = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind allowed sender");
+    allowed
+        .send_to(&initial, "127.0.0.1:443")
+        .expect("send allowed Initial");
+    let (len, _) = listener
+        .recv_from(&mut buf)
+        .expect("allowed Initial was not released");
+    assert_eq!(&buf[..len], initial.as_slice());
+
+    // An Inspect-scoped SNI is dropped so the client falls back to TCP.
+    let blocked = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind blocked sender");
+    blocked
+        .send_to(&craft_quic_initial("example.com"), "127.0.0.1:443")
+        .expect("send blocked Initial");
+    assert!(
+        listener.recv_from(&mut buf).is_err(),
+        "scoped Initial should have been dropped"
+    );
+
+    // An undecryptable long-header packet drops fail-safe.
+    let undecryptable = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind junk sender");
+    let mut junk = craft_quic_initial("junk.example");
+    let last = junk.len() - 1;
+    junk[last] ^= 0x40;
+    undecryptable
+        .send_to(&junk, "127.0.0.1:443")
+        .expect("send undecryptable Initial");
+    assert!(
+        listener.recv_from(&mut buf).is_err(),
+        "undecryptable Initial should have been dropped"
+    );
+
+    std::thread::sleep(Duration::from_millis(300));
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(
+        status.quic_packets_queued >= 3,
+        "queued counter: {}",
+        status.quic_packets_queued
+    );
+    assert!(
+        status.quic_flows_allowed >= 1,
+        "allowed counter: {}",
+        status.quic_flows_allowed
+    );
+    assert!(
+        status.quic_flows_blocked >= 1,
+        "blocked counter: {}",
+        status.quic_flows_blocked
+    );
+    assert!(
+        status.quic_packets_dropped >= 1,
+        "dropped counter: {}",
+        status.quic_packets_dropped
+    );
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("check TLS nft table cleanup");
+    assert!(!output.status.success(), "TLS nft table was not removed");
+}

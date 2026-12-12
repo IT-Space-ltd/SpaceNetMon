@@ -10,7 +10,6 @@ use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::filter::{DomainDecision, normalize_query_name};
 use snm_core::{
     TlsHttpMetadataEntry, TlsInspectionAction, TlsInspectionConfig, tls_domain_matches,
-    tls_scope_entry_matches,
 };
 use snm_dns::resolver::FilterRuntime;
 use std::collections::{HashSet, VecDeque};
@@ -30,6 +29,16 @@ pub struct TlsProxyStats {
     pub never_intercept_total: AtomicU64,
     pub http_requests_total: AtomicU64,
     pub http_blocked_total: AtomicU64,
+    /// QUIC/HTTP3 packets diverted into the scoped NFQUEUE classifier.
+    pub quic_packets_queued: AtomicU64,
+    /// QUIC flows accepted after their ClientHello SNI proved out-of-scope.
+    pub quic_flows_allowed: AtomicU64,
+    /// QUIC flows dropped because their SNI is Inspect/Block-scoped or
+    /// adblock/threat-blocked.
+    pub quic_flows_blocked: AtomicU64,
+    /// QUIC packets dropped because classification could not produce a
+    /// verified SNI (unclassifiable, malformed, timed-out).
+    pub quic_packets_dropped: AtomicU64,
     recent_http: Mutex<VecDeque<TlsHttpMetadataEntry>>,
 }
 
@@ -192,7 +201,7 @@ pub fn start_listener(
         .map(|addr| addr.to_string());
     let mut forwarded_proxy_port = None;
     let mut forwarded_bind_error = None;
-    let mut forwarded_listeners = Vec::new();
+    let mut forwarded_listeners: Vec<(TcpListener, bool)> = Vec::new();
     #[cfg(target_os = "linux")]
     {
         // Forwarded prerouting REDIRECT rewrites to the inbound interface
@@ -301,7 +310,7 @@ fn proxy_loop(
 /// application entry asks for them, so path-only configurations keep the
 /// existing cheap attribution.
 #[cfg(target_os = "linux")]
-fn application_identity_requirements(config: &TlsInspectionConfig) -> (bool, bool) {
+pub(crate) fn application_identity_requirements(config: &TlsInspectionConfig) -> (bool, bool) {
     let mut script = false;
     let mut hashes = false;
     for entry in config.scope.iter().filter(|entry| {
@@ -314,7 +323,7 @@ fn application_identity_requirements(config: &TlsInspectionConfig) -> (bool, boo
 }
 
 #[cfg(target_os = "linux")]
-fn process_identity_for_tcp_flow(
+pub(crate) fn process_identity_for_tcp_flow(
     process_local: SocketAddr,
     remote: SocketAddr,
     collect_script: bool,
@@ -717,30 +726,38 @@ fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
         }
     }
 
-    let body = &handshake[4..];
+    (true, tls_client_hello_body_sni(&handshake[4..]))
+}
+
+/// Extract the normalized SNI host from a complete TLS ClientHello handshake
+/// body. The parser is intentionally limited to the documented fields and
+/// never trusts the SNI as a network fact beyond proxy/scope policy
+/// selection. Shared by the TCP proxy's record-layer parser and the scoped
+/// QUIC classifier's CRYPTO-stream parser.
+pub(crate) fn tls_client_hello_body_sni(body: &[u8]) -> Option<String> {
     let mut pos = 2 + 32;
     if body.len() < pos + 1 {
-        return (true, None);
+        return None;
     }
     let session_len = usize::from(body[pos]);
     pos += 1 + session_len;
     if body.len() < pos + 2 {
-        return (true, None);
+        return None;
     }
     let cipher_len = usize::from(u16::from_be_bytes([body[pos], body[pos + 1]]));
     pos += 2 + cipher_len;
     if body.len() < pos + 1 {
-        return (true, None);
+        return None;
     }
     let compression_len = usize::from(body[pos]);
     pos += 1 + compression_len;
     if body.len() < pos + 2 {
-        return (true, None);
+        return None;
     }
     let extensions_len = usize::from(u16::from_be_bytes([body[pos], body[pos + 1]]));
     pos += 2;
     if body.len() < pos + extensions_len {
-        return (true, None);
+        return None;
     }
     let extensions_end = pos + extensions_len;
     while pos + 4 <= extensions_end {
@@ -748,7 +765,7 @@ fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
         let len = usize::from(u16::from_be_bytes([body[pos + 2], body[pos + 3]]));
         pos += 4;
         if pos + len > extensions_end {
-            return (true, None);
+            return None;
         }
         let extension = &body[pos..pos + len];
         pos += len;
@@ -764,14 +781,14 @@ fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
             continue;
         }
         let Ok(name) = std::str::from_utf8(&extension[5..5 + name_len]) else {
-            return (true, None);
+            return None;
         };
         let normalized = snm_core::normalize_tls_domain(name);
         if !normalized.is_empty() {
-            return (true, Some(normalized));
+            return Some(normalized);
         }
     }
-    (true, None)
+    None
 }
 
 fn peek_client_hello_sni(stream: &TcpStream) -> Option<String> {
@@ -924,17 +941,7 @@ fn decision(
     port: u16,
     application: Option<&snm_core::TlsApplicationIdentity>,
 ) -> TlsInspectionAction {
-    let mut selected = TlsInspectionAction::PassThrough;
-    for entry in &config.scope {
-        if !tls_scope_entry_matches(entry, host, port, application) {
-            continue;
-        }
-        if entry.action == TlsInspectionAction::Block {
-            return TlsInspectionAction::Block;
-        }
-        selected = entry.action;
-    }
-    selected
+    snm_core::tls_scope_action(config, host, port, application)
 }
 
 #[derive(Debug)]
@@ -1273,7 +1280,7 @@ fn now_unix_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn adblock_block_reason(filter_runtime: &FilterRuntime, host: &str) -> Option<String> {
+pub(crate) fn adblock_block_reason(filter_runtime: &FilterRuntime, host: &str) -> Option<String> {
     let normalized = normalize_query_name(host)?;
     let decision = filter_runtime.protection_decision_normalized(&normalized);
     match decision {
