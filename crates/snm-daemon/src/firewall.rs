@@ -16,6 +16,10 @@ const BLOCKED_HISTORY_KEY: &str = "firewall_blocked_history_v1";
 const MAX_BLOCKED_HISTORY: usize = 100;
 const SAFE_APPLY_MS: u64 = 30_000;
 const ONCE_KERNEL_HIT_EXPIRY_GRACE_MS: u64 = 1_000;
+/// Minimum spacing between DNS-correlation-driven kernel reapplies. The
+/// first changed snapshot applies synchronously; further changes inside the
+/// interval stay pending for the maintenance poll, bounding `nft` churn.
+const DNS_CORRELATION_APPLY_MIN_INTERVAL_MS: u64 = 100;
 
 fn default_prompt_fail_open() -> bool {
     true
@@ -684,6 +688,8 @@ pub struct FirewallManager {
     rollback_count: u64,
     dns_answers: snm_core::DnsAnswerSnapshot,
     dns_answer_revision: u64,
+    dns_apply_pending: bool,
+    dns_apply_not_before_unix_ms: u64,
     other_ruleset: String,
     other_ruleset_scanned_at: Option<Instant>,
     executor: Box<dyn FirewallExecutor>,
@@ -914,6 +920,8 @@ impl FirewallManager {
             rollback_count: 0,
             dns_answers: snm_core::DnsAnswerSnapshot::new(),
             dns_answer_revision: 0,
+            dns_apply_pending: false,
+            dns_apply_not_before_unix_ms: 0,
             other_ruleset: String::new(),
             other_ruleset_scanned_at: None,
             executor,
@@ -2194,20 +2202,40 @@ impl FirewallManager {
         }
     }
 
-    /// Receives fresh address correlations from the local DNS resolver. Only
-    /// hostname-backed rules trigger a kernel reapply; ordinary numeric rules
-    /// are completely unaffected by resolver traffic.
+    /// Receives fresh address correlations from the local DNS resolver and
+    /// certificate-validated TLS observations. Only hostname-backed rules
+    /// trigger a kernel reapply; ordinary numeric rules are completely
+    /// unaffected by resolver traffic.
+    ///
+    /// The first changed snapshot applies immediately so the correlation is
+    /// in the kernel before the triggering DNS response/TLS flow proceeds.
+    /// Bursts coalesce to at most one reapply per
+    /// `DNS_CORRELATION_APPLY_MIN_INTERVAL_MS`; deferred snapshots stay
+    /// pending and are picked up by the next maintenance-poll or observer
+    /// call once the interval elapses, keeping the apply rate bounded under
+    /// hostile or pathological resolver churn.
     pub fn update_dns_answers(&mut self, revision: u64, answers: snm_core::DnsAnswerSnapshot) {
-        if revision == self.dns_answer_revision && answers == self.dns_answers {
+        if !(revision == self.dns_answer_revision && answers == self.dns_answers) {
+            self.dns_answer_revision = revision;
+            self.dns_answers = answers;
+            self.dns_apply_pending = true;
+        }
+        if !self.dns_apply_pending {
             return;
         }
-        self.dns_answer_revision = revision;
-        self.dns_answers = answers;
-        if self.config.enabled
-            && self.uses_dns_correlated_rules()
-            && let Err(e) = self.apply_current()
-        {
-            self.last_error = e;
+        if !(self.config.enabled && self.uses_dns_correlated_rules()) {
+            self.dns_apply_pending = false;
+            return;
+        }
+        let now = state::now_unix_ms();
+        if now < self.dns_apply_not_before_unix_ms {
+            return;
+        }
+        self.dns_apply_not_before_unix_ms =
+            now.saturating_add(DNS_CORRELATION_APPLY_MIN_INTERVAL_MS);
+        match self.apply_current() {
+            Ok(()) => self.dns_apply_pending = false,
+            Err(e) => self.last_error = e,
         }
     }
 
@@ -2359,15 +2387,20 @@ mod tests {
 
     struct FakeExecutor {
         calls: Arc<Mutex<Vec<String>>>,
+        answer_snapshots: Arc<Mutex<Vec<snm_core::DnsAnswerSnapshot>>>,
     }
 
     impl FirewallExecutor for FakeExecutor {
         fn apply(
             &mut self,
             _config: &FirewallConfigState,
-            _dns_answers: &snm_core::DnsAnswerSnapshot,
+            dns_answers: &snm_core::DnsAnswerSnapshot,
         ) -> Result<(), String> {
             self.calls.lock().unwrap().push("apply".into());
+            self.answer_snapshots
+                .lock()
+                .unwrap()
+                .push(dns_answers.clone());
             Ok(())
         }
 
@@ -2389,6 +2422,7 @@ mod tests {
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
                 calls: Arc::clone(&calls),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
             }),
             false,
         );
@@ -2783,6 +2817,7 @@ mod tests {
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
                 calls: Arc::clone(&calls),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
             }),
             false,
         );
@@ -2935,5 +2970,121 @@ mod tests {
         }
         assert_eq!(history.len(), MAX_BLOCKED_HISTORY);
         assert_eq!(history[0].destination, "192.0.2.149");
+    }
+
+    #[test]
+    fn dns_correlation_applies_synchronously_and_coalesces_bursts() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-dns-correlation-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let snapshots = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+                answer_snapshots: Arc::clone(&snapshots),
+            }),
+            false,
+        );
+        let actor = state::local_cli_actor();
+        manager.set_enabled(true, actor.clone()).unwrap();
+        manager
+            .set_rules(
+                vec![FirewallRule {
+                    id: "host".into(),
+                    enabled: true,
+                    action: RuleAction::Block,
+                    direction: RuleDirection::Outbound,
+                    remote_host: Some("blocked.example.test".into()),
+                    ..Default::default()
+                }],
+                actor,
+            )
+            .unwrap();
+        let baseline = calls.lock().unwrap().len();
+
+        // The first changed snapshot applies immediately — this is the call
+        // the correlation observer makes before the DNS response or
+        // validated TLS plaintext proceeds, so the client's first connection
+        // after the answer is already covered by the kernel ruleset.
+        let mut answers = snm_core::DnsAnswerSnapshot::new();
+        answers.insert(
+            "blocked.example.test".into(),
+            vec![std::net::IpAddr::from([192, 0, 2, 77])],
+        );
+        manager.update_dns_answers(1, answers.clone());
+        assert_eq!(calls.lock().unwrap().len(), baseline + 1);
+        assert_eq!(
+            snapshots.lock().unwrap().last().unwrap(),
+            &answers,
+            "the correlation snapshot must reach the kernel apply path"
+        );
+        // The observed address expands the dormant hostname rule in the
+        // rendered nftables ruleset.
+        let script = snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
+            snm_fw::LINUX_NFT_TABLE,
+            &manager.config.rules,
+            manager.config.input_policy,
+            &manager.config.services,
+            manager.config.prompt_fail_open,
+            manager.config.mode,
+            &crate::adblock::configured_essential_dns_upstreams(),
+            &manager.dns_answers,
+        )
+        .unwrap();
+        assert!(script.contains("ip daddr 192.0.2.77"));
+
+        // Bursts coalesce: a second change inside the interval is stored and
+        // stays pending rather than spawning another kernel reapply.
+        let mut wider = answers.clone();
+        wider.insert(
+            "blocked.example.test".into(),
+            vec![
+                std::net::IpAddr::from([192, 0, 2, 77]),
+                std::net::IpAddr::from([192, 0, 2, 78]),
+            ],
+        );
+        manager.update_dns_answers(2, wider.clone());
+        assert_eq!(calls.lock().unwrap().len(), baseline + 1);
+        assert_eq!(manager.dns_answers, wider);
+        // The deferred snapshot is applied by the next maintenance-poll or
+        // observer call once the interval has elapsed.
+        manager.dns_apply_not_before_unix_ms = 0;
+        manager.update_dns_answers(2, wider.clone());
+        assert_eq!(calls.lock().unwrap().len(), baseline + 2);
+
+        // An unchanged snapshot with nothing pending never reapplies.
+        manager.update_dns_answers(2, wider);
+        assert_eq!(calls.lock().unwrap().len(), baseline + 2);
+
+        // Removing the hostname rule stops correlation-driven applies and
+        // drops any pending state.
+        manager
+            .set_rules(
+                vec![FirewallRule {
+                    id: "plain".into(),
+                    enabled: true,
+                    action: RuleAction::Block,
+                    direction: RuleDirection::Outbound,
+                    remote_host: Some("192.0.2.10".into()),
+                    ..Default::default()
+                }],
+                state::local_cli_actor(),
+            )
+            .unwrap();
+        let settled = calls.lock().unwrap().len();
+        let mut removed = snm_core::DnsAnswerSnapshot::new();
+        removed.insert(
+            "gone.example.test".into(),
+            vec![std::net::IpAddr::from([192, 0, 2, 90])],
+        );
+        manager.update_dns_answers(3, removed);
+        assert_eq!(calls.lock().unwrap().len(), settled);
+        assert!(!manager.dns_apply_pending);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

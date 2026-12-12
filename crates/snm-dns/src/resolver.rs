@@ -147,6 +147,15 @@ impl DnsStatistics {
 pub type DnsAnswerSnapshot = snm_core::DnsAnswerSnapshot;
 const MAX_DNS_ANSWER_NAMES: usize = 4096;
 
+/// Address family selected for a partial negative-answer eviction. A NODATA
+/// answer to an A query invalidates only IPv4 correlations; the name may
+/// still hold valid IPv6 answers (and vice versa for AAAA queries).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerFamily {
+    V4,
+    V6,
+}
+
 #[derive(Default)]
 struct DnsAnswerCache {
     entries: BTreeMap<String, BTreeMap<IpAddr, u64>>,
@@ -173,12 +182,37 @@ impl DnsAnswerCache {
         before != after
     }
 
-    fn record_batch(&mut self, observations: &[(String, IpAddr, u64)]) {
-        let now = now_unix_ms();
-        if self.prune_expired(now) {
+    /// Remove correlations invalidated by an authoritative negative answer.
+    /// `None` (NXDOMAIN) drops the whole entry; `Some(family)` (NODATA) drops
+    /// only addresses of that family. Returns whether the snapshot changed.
+    fn evict(&mut self, name: &str, family: Option<AnswerFamily>) -> bool {
+        let changed = match family {
+            None => self.entries.remove(name).is_some(),
+            Some(family) => {
+                let Some(addresses) = self.entries.get_mut(name) else {
+                    return false;
+                };
+                let before = addresses.len();
+                addresses.retain(|address, _| match family {
+                    AnswerFamily::V4 => address.is_ipv6(),
+                    AnswerFamily::V6 => address.is_ipv4(),
+                });
+                let removed = addresses.len() != before;
+                if addresses.is_empty() {
+                    self.entries.remove(name);
+                }
+                removed
+            }
+        };
+        if changed {
             self.revision = self.revision.wrapping_add(1);
         }
-        let mut changed = false;
+        changed
+    }
+
+    fn record_batch(&mut self, observations: &[(String, IpAddr, u64)]) -> bool {
+        let now = now_unix_ms();
+        let mut changed = self.prune_expired(now);
         for (name, address, expires) in observations {
             if name.is_empty() || name.len() > 253 || *expires <= now {
                 continue;
@@ -210,6 +244,7 @@ impl DnsAnswerCache {
         if changed {
             self.revision = self.revision.wrapping_add(1);
         }
+        changed
     }
 
     fn snapshot(&mut self) -> (u64, DnsAnswerSnapshot) {
@@ -253,6 +288,7 @@ pub struct FilterRuntime {
     stats: Arc<Mutex<DnsStatistics>>,
     encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
     answer_cache: Arc<Mutex<DnsAnswerCache>>,
+    answer_observer: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     filtering_enabled: Arc<AtomicBool>,
     paused_until_unix_ms: Arc<AtomicU64>,
 }
@@ -271,6 +307,7 @@ impl FilterRuntime {
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
             encrypted_status: Arc::new(Mutex::new(EncryptedDnsRuntimeStatus::default())),
             answer_cache: Arc::new(Mutex::new(DnsAnswerCache::default())),
+            answer_observer: Arc::new(Mutex::new(None)),
             filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
         }
@@ -419,9 +456,59 @@ impl FilterRuntime {
         self.record_dns_answers(&[(name, address, expires)]);
     }
 
+    /// Register a synchronous observer invoked — without the answer-cache
+    /// lock held — whenever recorded observations change the answer snapshot.
+    /// The daemon uses it to push hostname correlations into the firewall
+    /// before the triggering DNS response is returned or validated TLS
+    /// plaintext is forwarded, so the kernel ruleset already covers the
+    /// client's first connection after an answer. The observer must be
+    /// reentrancy-safe and bounded: it runs on resolver and TLS proxy worker
+    /// threads. Notifications skipped because the observer is absent are
+    /// covered by the daemon's periodic maintenance poll.
+    pub fn set_answer_observer(&self, observer: Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut slot) = self.answer_observer.lock() {
+            *slot = Some(observer);
+        }
+    }
+
+    fn notify_answers_changed(&self) {
+        let observer = self
+            .answer_observer
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned());
+        if let Some(observer) = observer {
+            observer();
+        }
+    }
+
+    /// Drop correlations for `name` after an authoritative negative answer.
+    /// `family` restricts the eviction to one address family for NODATA
+    /// answers; `None` (NXDOMAIN) removes the whole entry. Cache TTL expiry
+    /// remains the fallback; negative answers stop stale addresses from
+    /// matching hostname rules before their original TTL elapses.
+    fn evict_dns_answer(&self, name: &str, family: Option<AnswerFamily>) {
+        if name.is_empty() {
+            return;
+        }
+        let changed = self
+            .answer_cache
+            .lock()
+            .map(|mut cache| cache.evict(name, family))
+            .unwrap_or(false);
+        if changed {
+            self.notify_answers_changed();
+        }
+    }
+
     fn record_dns_answers(&self, observations: &[(String, IpAddr, u64)]) {
-        if let Ok(mut cache) = self.answer_cache.lock() {
-            cache.record_batch(observations);
+        let changed = self
+            .answer_cache
+            .lock()
+            .map(|mut cache| cache.record_batch(observations))
+            .unwrap_or(false);
+        if changed {
+            self.notify_answers_changed();
         }
     }
 
@@ -895,11 +982,44 @@ struct ForwardedPacket {
 fn record_response_answers(
     response_packet: &[u8],
     normalized_query_name: &str,
+    query_type: RecordType,
     runtime: &FilterRuntime,
 ) {
     let Ok(response) = Message::from_vec(response_packet) else {
         return;
     };
+    // Authoritative negative answers invalidate correlations immediately
+    // instead of letting stale addresses match hostname rules until their
+    // original TTL elapses. NXDOMAIN removes the whole entry; an address
+    // query answered with no records of that family (NODATA) removes only
+    // that family's addresses. SERVFAIL and other transient responses never
+    // evict: upstream hiccups must not silently drop enforcement coverage.
+    if !normalized_query_name.is_empty() {
+        match response.metadata.response_code {
+            ResponseCode::NXDomain => {
+                runtime.evict_dns_answer(normalized_query_name, None);
+            }
+            ResponseCode::NoError => {
+                let family = match query_type {
+                    RecordType::A => Some(AnswerFamily::V4),
+                    RecordType::AAAA => Some(AnswerFamily::V6),
+                    _ => None,
+                };
+                if let Some(family) = family {
+                    let has_family_record =
+                        response.answers.iter().any(|record| match record.data {
+                            RData::A(_) => family == AnswerFamily::V4,
+                            RData::AAAA(_) => family == AnswerFamily::V6,
+                            _ => false,
+                        });
+                    if !has_family_record {
+                        runtime.evict_dns_answer(normalized_query_name, Some(family));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     let now = now_unix_ms();
     let mut observations = Vec::new();
     for record in &response.answers {
@@ -982,7 +1102,12 @@ fn forward_packet(
 
     match upstream_result {
         Ok(response_packet) => {
-            record_response_answers(&response_packet, normalized_name, runtime);
+            let query_type = request
+                .queries
+                .first()
+                .map(|query| query.query_type())
+                .unwrap_or(RecordType::A);
+            record_response_answers(&response_packet, normalized_name, query_type, runtime);
             if let Some((blocked, pattern, list_id)) =
                 cname_filtered_response(&response_packet, request, runtime, config)
             {
@@ -1378,13 +1503,159 @@ mod tests {
             RData::A(A::new(192, 0, 2, 10)),
         ));
         let runtime = FilterRuntime::default();
-        record_response_answers(&response.to_vec().unwrap(), "www.example.test", &runtime);
+        record_response_answers(
+            &response.to_vec().unwrap(),
+            "www.example.test",
+            RecordType::A,
+            &runtime,
+        );
         let (revision, snapshot) = runtime.dns_answer_snapshot();
         assert!(revision > 0);
         assert_eq!(
             snapshot.get("www.example.test"),
             Some(&vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10))])
         );
+    }
+
+    #[test]
+    fn answer_observer_fires_only_when_the_snapshot_changes() {
+        let runtime = FilterRuntime::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::new(AtomicBool::new(false));
+        runtime.set_answer_observer({
+            let calls = Arc::clone(&calls);
+            let observed = Arc::clone(&observed);
+            let runtime = runtime.clone();
+            Arc::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                // The cache is already updated (and not locked by the
+                // notifier) when the observer runs on the recording thread.
+                let (_, snapshot) = runtime.dns_answer_snapshot();
+                if snapshot.contains_key("sync.example.test") {
+                    observed.store(true, Ordering::SeqCst);
+                }
+            })
+        });
+        runtime.record_authenticated_answer(
+            "sync.example.test",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 30)),
+            Duration::from_secs(60),
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(observed.load(Ordering::SeqCst));
+        // Rejected observations (IP literals, zero lifetimes) never change
+        // the snapshot and must not trigger a firewall reapply.
+        runtime.record_authenticated_answer(
+            "192.0.2.31",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 31)),
+            Duration::from_secs(60),
+        );
+        runtime.record_authenticated_answer(
+            "sync.example.test",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 32)),
+            Duration::ZERO,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn negative_answers_evict_correlations_immediately() {
+        let runtime = FilterRuntime::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        runtime.set_answer_observer({
+            let calls = Arc::clone(&calls);
+            Arc::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        let query_name = hickory_proto::rr::Name::from_ascii("moved.example.test.").unwrap();
+        let mut positive = test_message();
+        positive
+            .set_id(1)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NoError);
+        positive.add_answer(Record::from_rdata(
+            query_name.clone(),
+            300,
+            RData::A(A::new(192, 0, 2, 40)),
+        ));
+        positive.add_answer(Record::from_rdata(
+            query_name.clone(),
+            300,
+            RData::AAAA(AAAA::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0x40)),
+        ));
+        record_response_answers(
+            &positive.to_vec().unwrap(),
+            "moved.example.test",
+            RecordType::A,
+            &runtime,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert_eq!(snapshot["moved.example.test"].len(), 2);
+
+        // A NODATA answer to an AAAA query drops only the IPv6 correlation.
+        let mut nodata = test_message();
+        nodata
+            .set_id(2)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NoError);
+        record_response_answers(
+            &nodata.to_vec().unwrap(),
+            "moved.example.test",
+            RecordType::AAAA,
+            &runtime,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert_eq!(
+            snapshot["moved.example.test"],
+            vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 40))]
+        );
+
+        // A NODATA answer to a TXT query says nothing about addresses and
+        // must not evict; neither may a transient SERVFAIL.
+        let mut txt = test_message();
+        txt.set_id(3)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NoError);
+        record_response_answers(
+            &txt.to_vec().unwrap(),
+            "moved.example.test",
+            RecordType::TXT,
+            &runtime,
+        );
+        let mut servfail = test_message();
+        servfail
+            .set_id(4)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::ServFail);
+        record_response_answers(
+            &servfail.to_vec().unwrap(),
+            "moved.example.test",
+            RecordType::A,
+            &runtime,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert_eq!(snapshot["moved.example.test"].len(), 1);
+
+        // NXDOMAIN removes the whole entry so a deleted name stops matching
+        // hostname rules before its original TTL elapses.
+        let mut nxdomain = test_message();
+        nxdomain
+            .set_id(5)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NXDomain);
+        record_response_answers(
+            &nxdomain.to_vec().unwrap(),
+            "moved.example.test",
+            RecordType::A,
+            &runtime,
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert!(!snapshot.contains_key("moved.example.test"));
     }
 
     #[test]

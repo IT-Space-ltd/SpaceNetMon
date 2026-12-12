@@ -21,6 +21,28 @@ pub fn run_server() -> io::Result<()> {
 pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result<()> {
     let shutdown = shutdown.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
     let state = Arc::new(Mutex::new(DaemonState::load()));
+    // Push changed DNS/TLS hostname correlations into the firewall
+    // synchronously. The resolver records answers before its response reaches
+    // the client and TLS inspection records them before plaintext is
+    // forwarded, so — while the state lock is uncontended — hostname rules
+    // are already in the kernel for the client's first connection after an
+    // answer. `try_lock` keeps the resolver/TLS record paths free of
+    // lock-ordering hazards; a skipped notification is picked up by the
+    // maintenance loop's 100 ms snapshot poll below.
+    {
+        let weak = Arc::downgrade(&state);
+        if let Ok(guard) = state.lock() {
+            guard.adblock.set_answer_observer(Arc::new(move || {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(mut guard) = state.try_lock() {
+                    let (dns_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
+                    guard.firewall.update_dns_answers(dns_revision, dns_answers);
+                }
+            }));
+        }
+    }
     let maintenance = {
         let state = Arc::clone(&state);
         let shutdown = Arc::clone(&shutdown);
