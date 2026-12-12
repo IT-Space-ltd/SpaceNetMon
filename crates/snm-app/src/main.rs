@@ -2091,6 +2091,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         .into(),
     );
+    app.set_threat_forward_exceptions_text(db.get_setting("threat_forward_exceptions", "").into());
     app.set_notify_adblock(db.get_setting("notify_adblock", "1") != "0");
     app.set_notify_firewall(db.get_setting("notify_firewall", "1") != "0");
     app.set_notify_dns(db.get_setting("notify_dns", "1") != "0");
@@ -3892,6 +3893,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "Threat enforcement: turning off in daemon"
                     }
                     .into(),
+                );
+            }
+        }
+    });
+    app.on_threat_forward_exceptions_changed({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |text| {
+            // The raw text is stored so the field is never silently lost; the
+            // threat-sync worker validates entries when building the daemon
+            // snapshot and surfaces parse failures in the status text.
+            db.set_setting("threat_forward_exceptions", text.trim());
+            if let Some(app) = weak.upgrade()
+                && db.get_setting("threat_firewall_enabled", "0") == "1"
+            {
+                app.set_threat_firewall_status(
+                    "Threat enforcement: synchronizing routed exceptions to daemon".into(),
                 );
             }
         }
@@ -10098,7 +10116,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Firewall enforcement",
-                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound, inbound, and routed/forwarded traffic. High-priority user exceptions apply to host output first; user inbound rules are inbound exceptions; routed traffic has no per-device exceptions yet. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established connections, Windows/macOS numeric enforcement, and per-indicator blocked-history attribution remain explicit limitations. Personal adblock allows are explicit exceptions.",
+                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound, inbound, and routed/forwarded traffic. High-priority user exceptions apply to host output first; user inbound rules are inbound exceptions; the Routed exceptions field exempts only forwarded traffic from listed `network [| if=<interface>] [| mac=<on-link MAC>]` sources from threat drops and never weakens local enforcement or the forwarding policy. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established connections, Windows/macOS numeric enforcement, and per-indicator blocked-history attribution remain explicit limitations. Personal adblock allows are explicit exceptions.",
                 ),
                 detail_row(
                     "Updates",

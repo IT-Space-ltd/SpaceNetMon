@@ -2105,6 +2105,7 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
         ipports: vec!["192.0.3.3:81".into()],
         domains: vec!["evil.test".into()],
         domain_indicators: 1,
+        forward_exceptions: Vec::new(),
     };
     let response =
         snm_ipc::request_with_namespace(namespace, IpcCommand::SetFirewallThreatIntel { config })
@@ -2175,6 +2176,7 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
                 ipports: vec!["192.0.3.3:81".into()],
                 domains: vec!["evil.test".into()],
                 domain_indicators: 1,
+                forward_exceptions: Vec::new(),
             },
         },
     )
@@ -2525,6 +2527,358 @@ fn netns_numeric_threat_indicators_enforce_forwarded_drops() {
         IpcCommand::SetFirewallEnabled { enabled: false },
     )
     .expect("disable firewall after forwarded threat test");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
+fn netns_routed_threat_forward_exceptions_bypass_only_configured_sources() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_ns(pid: u32, args: &[&str]) -> String {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn wait_for_netns(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+    fn echo_round_trip(pid: u32, source: &str, destination: &str) -> String {
+        let pid = pid.to_string();
+        let command = format!(
+            "printf ping | timeout 2 nc -w 1 -s {source} {destination} 443 2>/dev/null || true"
+        );
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run forwarded client");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+
+    run(&["ip", "link", "set", "lo", "up"]);
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "90"]);
+    let server_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "90"]);
+    wait_for_netns(client_ns.pid());
+    wait_for_netns(server_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let server_pid = server_ns.pid().to_string();
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "vthexrcli",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "vthexcli",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "vthexrsrv",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "vthexsrv",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "vthexcli",
+        "netns",
+        client_pid.as_str(),
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "vthexsrv",
+        "netns",
+        server_pid.as_str(),
+    ]);
+    for args in [
+        vec!["ip", "addr", "add", "192.0.4.1/24", "dev", "vthexrcli"],
+        vec!["ip", "addr", "add", "203.0.114.1/24", "dev", "vthexrsrv"],
+        vec!["ip", "link", "set", "vthexrcli", "up"],
+        vec!["ip", "link", "set", "vthexrsrv", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "192.0.4.10/24", "dev", "vthexcli"],
+        vec!["ip", "addr", "add", "192.0.4.11/24", "dev", "vthexcli"],
+        vec!["ip", "addr", "add", "192.0.4.12/24", "dev", "vthexcli"],
+        vec!["ip", "addr", "add", "192.0.4.14/24", "dev", "vthexcli"],
+        vec!["ip", "link", "set", "vthexcli", "up"],
+        vec!["ip", "route", "add", "default", "via", "192.0.4.1"],
+    ] {
+        run_ns(client_ns.pid(), &args);
+    }
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "203.0.114.20/24", "dev", "vthexsrv"],
+        vec!["ip", "addr", "add", "203.0.114.21/24", "dev", "vthexsrv"],
+        vec!["ip", "link", "set", "vthexsrv", "up"],
+        vec!["ip", "route", "add", "default", "via", "203.0.114.1"],
+    ] {
+        run_ns(server_ns.pid(), &args);
+    }
+    let client_mac = run_ns(
+        client_ns.pid(),
+        &["ip", "-o", "link", "show", "dev", "vthexcli"],
+    )
+    .split("link/ether ")
+    .nth(1)
+    .and_then(|rest| rest.split_whitespace().next())
+    .expect("client veth MAC")
+    .to_string();
+    let _echo = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP-LISTEN:443,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.4.11", "203.0.114.21"),
+        "ping",
+        "routed control destination did not pass before threat enforcement"
+    );
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    // Non-base networks and unknown qualifiers must fail closed at the API.
+    let invalid = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision: 1,
+        ips: vec!["203.0.114.20".into()],
+        forward_exceptions: vec!["192.0.4.10/24".into()],
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallThreatIntel { config: invalid },
+    )
+    .expect("invalid routed exception response");
+    assert!(
+        matches!(response, IpcResult::Error { .. }),
+        "invalid routed threat exception was accepted: {response:?}"
+    );
+
+    let config = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision: 2,
+        ips: vec!["203.0.114.20".into()],
+        // .10 is a plain source-address exception, .12 is pinned to the
+        // router-side input interface and the client's on-link MAC, and .14
+        // pins an interface that does not exist and must keep dropping.
+        forward_exceptions: vec![
+            "192.0.4.10".into(),
+            format!("192.0.4.12 | if=vthexrcli | mac={client_mac}"),
+            "192.0.4.14 | if=missing0".into(),
+        ],
+        ..Default::default()
+    };
+    let response =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetFirewallThreatIntel { config })
+            .expect("routed exception threat config response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected routed exception config response: {response:?}");
+    };
+    assert_eq!(status.threat_firewall_forward_exceptions, 3);
+    assert!(
+        status
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("routed threat exception")),
+        "routed threat exceptions should surface an explicit status warning: {:?}",
+        status.warnings
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall for routed exception test");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+    assert!(status.threat_firewall_active);
+
+    // Configured sources bypass only the routed threat drop; every other
+    // source to the same indicator is still dropped, and non-threat
+    // destinations are unaffected.
+    for (source, expected, note) in [
+        (
+            "192.0.4.10",
+            "ping",
+            "plain exception did not bypass the threat drop",
+        ),
+        (
+            "192.0.4.11",
+            "",
+            "unconfigured source was not threat-dropped",
+        ),
+        (
+            "192.0.4.12",
+            "ping",
+            "interface/MAC-pinned exception did not bypass the threat drop",
+        ),
+        (
+            "192.0.4.14",
+            "",
+            "exception pinned to a missing interface still bypassed the drop",
+        ),
+    ] {
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, "203.0.114.20"),
+            expected,
+            "{note}"
+        );
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, "203.0.114.21"),
+            "ping",
+            "non-threat forwarded destination from {source} was dropped"
+        );
+    }
+
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon"])
+        .output()
+        .expect("list routed exception nftables table");
+    let observed = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        observed.contains("jump snm_threat_forward"),
+        "forward chain lacks the threat sub-chain jump:\n{observed}"
+    );
+    for expected in [
+        "ip saddr 192.0.4.10 counter",
+        "ip saddr 192.0.4.12 counter",
+        "iifname \"vthexrcli\"",
+        "ether saddr",
+        "iifname \"missing0\" ip saddr 192.0.4.14 counter",
+        "queue to 107",
+    ] {
+        assert!(
+            observed.contains(expected),
+            "missing {expected:?}:\n{observed}"
+        );
+    }
+    for source in ["192.0.4.10", "192.0.4.12", "192.0.4.14"] {
+        assert!(
+            observed.lines().any(|line| {
+                line.contains(&format!("ip saddr {source}")) && line.trim_end().ends_with("return")
+            }),
+            "routed exception for {source} is not a return rule:\n{observed}"
+        );
+    }
+
+    // Enabling a restrictive forwarding policy must still terminate excepted
+    // sources: exceptions return before the threat drops only and never
+    // bypass the configured forwarding policy tail.
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallForwardingConfig {
+            config: snm_core::FirewallForwardingConfig {
+                enabled: true,
+                policy: snm_core::ForwardingPolicy::Drop,
+                zones: Vec::new(),
+            },
+        },
+    )
+    .expect("enable restrictive forwarding policy");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected forwarding config response: {response:?}");
+    };
+    assert!(
+        status.pending_confirmation,
+        "restrictive forwarding change should start a safe-apply countdown: {status:?}"
+    );
+    let response = snm_ipc::request_with_namespace(namespace, IpcCommand::ConfirmFirewallApply)
+        .expect("confirm forwarding policy apply");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    for source in ["192.0.4.10", "192.0.4.12"] {
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, "203.0.114.21"),
+            "",
+            "routed threat exception {source} bypassed the forwarding Drop policy"
+        );
+    }
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallForwardingConfig {
+            config: snm_core::FirewallForwardingConfig::default(),
+        },
+    )
+    .expect("restore default forwarding config");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.4.10", "203.0.114.20"),
+        "ping",
+        "plain exception did not bypass the threat drop after restoring the default policy"
+    );
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall after routed exception test");
     assert!(
         matches!(cleanup, IpcResult::FirewallStatus(_)),
         "{cleanup:?}"

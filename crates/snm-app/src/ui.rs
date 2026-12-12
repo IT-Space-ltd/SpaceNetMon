@@ -1267,6 +1267,7 @@ slint::slint! {
         in-out property <string> blacklist_url_text: "";
         in-out property <bool> threat_firewall_enabled: false;
         in-out property <string> threat_firewall_status: "Threat enforcement: off";
+        in-out property <string> threat_forward_exceptions_text: "";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
@@ -1371,6 +1372,7 @@ slint::slint! {
         callback blacklist_delete(int);
         callback blacklist_toggle(int);
         callback threat_firewall_toggled(bool);
+        callback threat_forward_exceptions_changed(string);
         callback security_match_clicked(int);
         callback import_blacklist_file();
         callback import_blacklist_url();
@@ -3808,13 +3810,13 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 262px;
+                                                height: 318px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux enforcement drops numeric indicators for local outbound, inbound, and routed traffic. When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions, but routed traffic has no per-device exceptions. Established connections and per-indicator blocked-history attribution are not covered yet.";
+                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux enforcement drops numeric indicators for local outbound, inbound, and routed traffic. When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions. Optional routed exceptions below skip threat drops only for forwarded traffic from the listed sources — they never weaken local enforcement or the forwarding policy. Established connections and per-indicator blocked-history attribution are not covered yet.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3858,6 +3860,23 @@ slint::slint! {
                                                             vertical-alignment: center;
                                                             wrap: word-wrap;
                                                         }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 7px;
+                                                        Text { width: 118px; text: "Routed exceptions"; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 13px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            horizontal-stretch: 1;
+                                                            height: 30px;
+                                                            placeholder-text: "source IP/CIDR [| if=eth0 | mac=02:11:22:33:44:55], comma separated";
+                                                            text <=> root.threat_forward_exceptions_text;
+                                                            edited(text) => { root.threat_forward_exceptions_changed(text); }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: "Linux only: forwarded (routed) traffic from these sources skips threat drops; the forwarding policy and local enforcement still apply. `if=`/`mac=` pins tighten matching but are not spoof-proof device identity.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.35);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
                                                     }
                                                 }
                                             }

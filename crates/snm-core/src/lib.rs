@@ -576,6 +576,11 @@ pub struct FirewallDaemonStatus {
     pub threat_firewall_domain_indicators: usize,
     #[serde(default)]
     pub threat_firewall_domains: usize,
+    /// Number of configured routed/forwarded source exceptions that skip
+    /// numeric threat drops in the forward chain only (Linux). Zero when none
+    /// are configured; entries are stored but unenforced on other backends.
+    #[serde(default)]
+    pub threat_firewall_forward_exceptions: usize,
     /// Kernel-attributed per-indicator hit deltas since the previous status
     /// read (Linux NFQUEUE correlation). Empty when threat enforcement is
     /// off, when the attribution engine is unavailable, or on backends
@@ -596,6 +601,7 @@ pub struct FirewallDaemonStatus {
 pub const MAX_THREAT_FIREWALL_INDICATORS: usize = 100_000;
 pub const MAX_THREAT_FIREWALL_DOMAINS: usize = 500_000;
 pub const MAX_THREAT_FIREWALL_DOMAIN_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_THREAT_FORWARD_EXCEPTIONS: usize = 64;
 
 /// Threat-intelligence indicators synchronized explicitly from the application
 /// into the privileged daemon. Numeric indicators are firewall-enforced; domain
@@ -617,6 +623,15 @@ pub struct ThreatFirewallConfig {
     pub domains: Vec<String>,
     #[serde(default)]
     pub domain_indicators: usize,
+    /// Opt-in routed/forwarded source exceptions. Each entry uses the
+    /// forwarded-source grammar `network [| if=<interface>]
+    /// [| mac=<aa:bb:cc:dd:ee:ff>]` and exempts only traffic forwarded through
+    /// the host from matching numeric threat drops. Local outbound and
+    /// inbound threat enforcement is unaffected, and exceptions never bypass
+    /// the configured forwarding policy tail. They cannot weaken blocking
+    /// silently: entries are user-configured, bounded, and status-visible.
+    #[serde(default)]
+    pub forward_exceptions: Vec<String>,
 }
 
 pub fn parse_threat_ipport(value: &str) -> Result<(std::net::IpAddr, u16), String> {
@@ -748,6 +763,22 @@ impl ThreatFirewallConfig {
             if normalized != *value {
                 return Err(format!(
                     "threat domain indicator {value:?} is not canonical (expected {normalized:?})"
+                ));
+            }
+        }
+        if self.forward_exceptions.len() > MAX_THREAT_FORWARD_EXCEPTIONS {
+            return Err(format!(
+                "at most {MAX_THREAT_FORWARD_EXCEPTIONS} routed threat forward exceptions are supported"
+            ));
+        }
+        let mut exception_networks = std::collections::BTreeSet::new();
+        for value in &self.forward_exceptions {
+            let entry = parse_threat_forward_exception(value)?;
+            let normalized = entry.network.to_string();
+            if !exception_networks.insert(normalized) {
+                return Err(format!(
+                    "routed threat exception network {} is enrolled more than once; combine `| if=`/`| mac=` pins on a single entry",
+                    entry.network
                 ));
             }
         }
@@ -1356,13 +1387,15 @@ fn validate_tls_domain_name(value: &str) -> Result<(), String> {
     }
 }
 
-/// A parsed `forwarded_devices` entry: an exact IPv4/IPv6 source address or
-/// network-base CIDR, optionally pinned to an inbound interface name and/or
-/// the on-link source MAC forwarded traffic must arrive with. Pins are
-/// enforced only by the Linux nftables renderer; they tighten identity beyond
-/// spoofable source-address matching but are not proof of device identity.
+/// A parsed routed/forwarded source selector: an exact IPv4/IPv6 source
+/// address or network-base CIDR, optionally pinned to an inbound interface
+/// name and/or the on-link source MAC forwarded traffic must arrive with.
+/// Pins are enforced only by the Linux nftables renderers; they tighten
+/// identity beyond spoofable source-address matching but are not proof of
+/// device identity. The same grammar serves TLS `forwarded_devices` entries
+/// and routed threat-firewall exception entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TlsForwardedDevice {
+pub struct ForwardedSourceEntry {
     pub network: ipnet::IpNet,
     /// Inbound interface the traffic must arrive on (nftables `iifname`).
     pub interface: Option<String>,
@@ -1372,7 +1405,7 @@ pub struct TlsForwardedDevice {
     pub mac: Option<[u8; 6]>,
 }
 
-impl TlsForwardedDevice {
+impl ForwardedSourceEntry {
     /// Canonical `network | if=name | mac=aa:bb:cc:dd:ee:ff` form.
     pub fn canonical(&self) -> String {
         let mut out = if self.network.prefix_len() == self.network.max_prefix_len() {
@@ -1386,27 +1419,29 @@ impl TlsForwardedDevice {
         }
         if let Some(mac) = &self.mac {
             out.push_str(" | mac=");
-            out.push_str(&format_tls_forwarded_mac(mac));
+            out.push_str(&format_forwarded_source_mac(mac));
         }
         out
     }
 
     pub fn mac_string(&self) -> Option<String> {
-        self.mac.as_ref().map(format_tls_forwarded_mac)
+        self.mac.as_ref().map(format_forwarded_source_mac)
     }
 }
 
-pub fn format_tls_forwarded_mac(mac: &[u8; 6]) -> String {
+pub fn format_forwarded_source_mac(mac: &[u8; 6]) -> String {
     format!(
         "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
     )
 }
 
-fn parse_tls_forwarded_network(value: &str) -> Result<ipnet::IpNet, String> {
+fn parse_forwarded_source_network(value: &str, kind: &str) -> Result<ipnet::IpNet, String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 64 {
-        return Err("forwarded TLS devices must be non-empty IP addresses or CIDR networks of at most 64 characters".into());
+        return Err(format!(
+            "{kind} must be a non-empty IP address or CIDR network of at most 64 characters"
+        ));
     }
     if let Ok(ip) = value.parse::<std::net::IpAddr>() {
         return Ok(match ip {
@@ -1415,17 +1450,17 @@ fn parse_tls_forwarded_network(value: &str) -> Result<ipnet::IpNet, String> {
         });
     }
     let network = value.parse::<ipnet::IpNet>().map_err(|_| {
-        format!("forwarded TLS device {value:?} must be an exact IPv4/IPv6 address or CIDR network")
+        format!("{kind} {value:?} must be an exact IPv4/IPv6 address or CIDR network")
     })?;
     if network != network.trunc() {
         return Err(format!(
-            "forwarded TLS device network {value:?} must use the network base address"
+            "{kind} network {value:?} must use the network base address"
         ));
     }
     Ok(network)
 }
 
-fn parse_tls_forwarded_interface(value: &str) -> Result<String, String> {
+fn parse_forwarded_source_interface(value: &str, kind: &str) -> Result<String, String> {
     let valid = !value.is_empty()
         && value.len() <= 15
         && value
@@ -1435,15 +1470,13 @@ fn parse_tls_forwarded_interface(value: &str) -> Result<String, String> {
         Ok(value.to_string())
     } else {
         Err(format!(
-            "forwarded TLS device interface {value:?} must be a Linux interface name of at most 15 characters (letters, digits, '.', '_' or '-')"
+            "{kind} interface {value:?} must be a Linux interface name of at most 15 characters (letters, digits, '.', '_' or '-')"
         ))
     }
 }
 
-fn parse_tls_forwarded_mac(value: &str) -> Result<[u8; 6], String> {
-    let invalid = || {
-        format!("forwarded TLS device MAC {value:?} must be a unicast address aa:bb:cc:dd:ee:ff")
-    };
+fn parse_forwarded_source_mac(value: &str, kind: &str) -> Result<[u8; 6], String> {
+    let invalid = || format!("{kind} MAC {value:?} must be a unicast address aa:bb:cc:dd:ee:ff");
     let octets: Vec<&str> = value.split(':').collect();
     if octets.len() != 6
         || octets
@@ -1462,57 +1495,68 @@ fn parse_tls_forwarded_mac(value: &str) -> Result<[u8; 6], String> {
     Ok(mac)
 }
 
-/// Parse a `forwarded_devices` entry of the form
+/// Parse a routed-source entry of the form
 /// `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]` (qualifiers in any
-/// order). Plain address/CIDR entries remain valid and are source-address
-/// scoped only.
-pub fn parse_tls_forwarded_device_entry(value: &str) -> Result<TlsForwardedDevice, String> {
+/// order). `kind` is the lowercase singular noun used in validation errors
+/// ("forwarded TLS device", "routed threat exception"). Plain address/CIDR
+/// entries remain valid and are source-address scoped only.
+fn parse_forwarded_source_entry(value: &str, kind: &str) -> Result<ForwardedSourceEntry, String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 128 {
-        return Err(
-            "forwarded TLS devices must be non-empty entries of at most 128 characters".into(),
-        );
+        return Err(format!(
+            "{kind} must be a non-empty entry of at most 128 characters"
+        ));
     }
     let mut parts = value.split('|');
-    let network = parse_tls_forwarded_network(parts.next().unwrap_or_default())?;
+    let network = parse_forwarded_source_network(parts.next().unwrap_or_default(), kind)?;
     let mut interface = None;
     let mut mac = None;
     for part in parts {
         let part = part.trim();
         let Some((key, qualifier)) = part.split_once('=') else {
             return Err(format!(
-                "forwarded TLS device qualifier {part:?} must be `if=<interface>` or `mac=<aa:bb:cc:dd:ee:ff>`"
+                "{kind} qualifier {part:?} must be `if=<interface>` or `mac=<aa:bb:cc:dd:ee:ff>`"
             ));
         };
         match key.trim().to_ascii_lowercase().as_str() {
             "if" | "iif" | "interface" => {
                 if interface.is_some() {
-                    return Err(format!(
-                        "forwarded TLS device {value:?} pins more than one interface"
-                    ));
+                    return Err(format!("{kind} {value:?} pins more than one interface"));
                 }
-                interface = Some(parse_tls_forwarded_interface(qualifier.trim())?);
+                interface = Some(parse_forwarded_source_interface(qualifier.trim(), kind)?);
             }
             "mac" | "ether" | "hwaddr" => {
                 if mac.is_some() {
-                    return Err(format!(
-                        "forwarded TLS device {value:?} pins more than one MAC address"
-                    ));
+                    return Err(format!("{kind} {value:?} pins more than one MAC address"));
                 }
-                mac = Some(parse_tls_forwarded_mac(qualifier.trim())?);
+                mac = Some(parse_forwarded_source_mac(qualifier.trim(), kind)?);
             }
             other => {
                 return Err(format!(
-                    "unknown forwarded TLS device qualifier {other:?}; expected `if=` or `mac=`"
+                    "unknown {kind} qualifier {other:?}; expected `if=` or `mac=`"
                 ));
             }
         }
     }
-    Ok(TlsForwardedDevice {
+    Ok(ForwardedSourceEntry {
         network,
         interface,
         mac,
     })
+}
+
+/// Parse a `forwarded_devices` entry of the form
+/// `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]` (qualifiers in any
+/// order). Plain address/CIDR entries remain valid and are source-address
+/// scoped only.
+pub fn parse_tls_forwarded_device_entry(value: &str) -> Result<ForwardedSourceEntry, String> {
+    parse_forwarded_source_entry(value, "forwarded TLS device")
+}
+
+/// Parse a routed threat-firewall exception entry using the forwarded-source
+/// grammar `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]`.
+pub fn parse_threat_forward_exception(value: &str) -> Result<ForwardedSourceEntry, String> {
+    parse_forwarded_source_entry(value, "routed threat exception")
 }
 
 /// Validate a `forwarded_devices` entry (including any `if=`/`mac=` pins) and
@@ -2295,6 +2339,7 @@ mod tests {
             ipports: vec!["192.0.2.2:443".into(), "[2001:db8::2]:8443".into()],
             domains: vec!["evil.test".into()],
             domain_indicators: 2,
+            forward_exceptions: Vec::new(),
         };
         assert_eq!(config.indicator_count(), 5);
         config.validate().unwrap();
@@ -2352,5 +2397,47 @@ mod tests {
         let mut byte_oversized_domains = crate::ThreatFirewallConfig::default();
         byte_oversized_domains.domains = vec![long_domain; 130_000];
         assert!(byte_oversized_domains.validate().is_err());
+    }
+
+    #[test]
+    fn threat_forward_exceptions_use_the_pinned_forwarded_source_grammar() {
+        let entry =
+            crate::parse_threat_forward_exception("192.0.2.0/24 | if=lan0 | mac=02:11:22:33:44:55")
+                .unwrap();
+        assert_eq!(entry.network.to_string(), "192.0.2.0/24");
+        assert_eq!(entry.interface.as_deref(), Some("lan0"));
+        assert_eq!(entry.mac_string().as_deref(), Some("02:11:22:33:44:55"));
+        assert_eq!(
+            entry.canonical(),
+            "192.0.2.0/24 | if=lan0 | mac=02:11:22:33:44:55"
+        );
+        let host = crate::parse_threat_forward_exception("2001:db8::10").unwrap();
+        assert_eq!(host.canonical(), "2001:db8::10");
+        assert!(crate::parse_threat_forward_exception("192.0.2.10/24").is_err());
+        assert!(crate::parse_threat_forward_exception("192.0.2.10 | zone=lan").is_err());
+        assert!(crate::parse_threat_forward_exception("router.example").is_err());
+
+        let config = crate::ThreatFirewallConfig {
+            enabled: true,
+            forward_exceptions: vec![
+                "192.0.2.10".into(),
+                "10.0.0.0/8 | if=lan0".into(),
+                "2001:db8:2::/48 | mac=02:11:22:33:44:55".into(),
+            ],
+            ..Default::default()
+        };
+        config.validate().unwrap();
+
+        let mut duplicated = config.clone();
+        duplicated
+            .forward_exceptions
+            .push("192.0.2.10 | if=wan0".into());
+        assert!(duplicated.validate().is_err());
+
+        let oversized = crate::ThreatFirewallConfig {
+            forward_exceptions: vec!["192.0.2.10".into(); crate::MAX_THREAT_FORWARD_EXCEPTIONS + 1],
+            ..Default::default()
+        };
+        assert!(oversized.validate().is_err());
     }
 }

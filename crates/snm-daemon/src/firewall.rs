@@ -636,6 +636,47 @@ fn firewall_rule_warnings(rules: &[FirewallRule]) -> Vec<String> {
     warnings
 }
 
+/// Linux advisory notes for routed threat-exception identity pins, mirroring
+/// the forwarded-TLS-device advisory model: unpinned entries are source-
+/// address scope only (spoofable on a shared segment), `if=` pins match
+/// nothing while the interface is absent, and a `mac=` pin on a multi-host
+/// network matches only the immediate link-layer sender. These surface
+/// misconfiguration risk without changing enforcement.
+#[cfg(target_os = "linux")]
+fn routed_threat_exception_notes(exceptions: &[String]) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut unpinned = 0_usize;
+    for value in exceptions {
+        let Ok(entry) = snm_core::parse_threat_forward_exception(value) else {
+            continue;
+        };
+        if entry.interface.is_none() && entry.mac.is_none() {
+            unpinned += 1;
+        }
+        if let Some(interface) = &entry.interface
+            && !std::path::Path::new("/sys/class/net")
+                .join(interface)
+                .exists()
+        {
+            notes.push(format!(
+                "routed threat exception {value:?} pins interface {interface:?}, which does not currently exist; the entry matches nothing until the interface appears"
+            ));
+        }
+        if entry.mac.is_some() && entry.network.prefix_len() != entry.network.max_prefix_len() {
+            notes.push(format!(
+                "routed threat exception network {} pins an on-link MAC; this matches the immediate link-layer sender (the last-hop router for routed traffic), not each device behind it",
+                entry.network
+            ));
+        }
+    }
+    if unpinned > 0 {
+        notes.push(format!(
+            "{unpinned} routed threat exception(s) have no `if=`/`mac=` pin and are source-address scope only — not spoof-proof device identity"
+        ));
+    }
+    notes
+}
+
 fn blocked_history_key(event: &FirewallBlockedConnection) -> String {
     format!(
         "{}|{}|{}|{}|{}|{}|{}|{}",
@@ -2366,6 +2407,11 @@ impl FirewallManager {
             threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
             threat_firewall_domain_indicators: self.config.threat_firewall.domain_indicators,
             threat_firewall_domains: self.config.threat_firewall.domains.len(),
+            threat_firewall_forward_exceptions: self
+                .config
+                .threat_firewall
+                .forward_exceptions
+                .len(),
             threat_indicator_hits: {
                 #[cfg(target_os = "linux")]
                 {
@@ -2426,6 +2472,21 @@ impl FirewallManager {
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(
                             "numeric threat firewall entries are local outbound, new inbound, and routed/forwarded drop rules attributed to covering indicators on Linux; user inbound rules are inbound exceptions, host high-priority user exceptions do not apply to routed traffic, and already-established connections are not covered"
+                                .into(),
+                        );
+                    }
+                    if !self.config.threat_firewall.forward_exceptions.is_empty() {
+                        let count = self.config.threat_firewall.forward_exceptions.len();
+                        warnings.push(format!(
+                            "{count} routed threat exception(s) are configured: forwarded traffic from those explicit source entries skips numeric threat drops only; local outbound/inbound enforcement and the configured forwarding policy still apply"
+                        ));
+                        #[cfg(target_os = "linux")]
+                        warnings.extend(routed_threat_exception_notes(
+                            &self.config.threat_firewall.forward_exceptions,
+                        ));
+                        #[cfg(not(target_os = "linux"))]
+                        warnings.push(
+                            "routed threat exceptions are stored but not enforced by this backend; numeric threat enforcement itself is Linux-only"
                                 .into(),
                         );
                     }

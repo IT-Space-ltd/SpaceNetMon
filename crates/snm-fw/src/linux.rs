@@ -761,12 +761,19 @@ pub const THREAT_OUTPUT_QUEUE_NUM: u16 = 105;
 pub const THREAT_INPUT_QUEUE_NUM: u16 = 106;
 pub const THREAT_FORWARD_QUEUE_NUM: u16 = 107;
 
+/// nftables chain jumped from the forward hook that holds routed/forwarded
+/// numeric threat drops. User-configured source exceptions render as early
+/// `return` rules inside it, so they skip only the threat verdicts and still
+/// fall back into the forward base chain's ICMPv6 acceptance and forwarding
+/// policy tail.
+pub const THREAT_FORWARD_CHAIN: &str = "snm_threat_forward";
+
 fn render_threat_firewall(
     threat: &ThreatFirewallConfig,
-) -> Result<(String, Vec<String>, Vec<String>, Vec<String>), String> {
+) -> Result<(String, Vec<String>, Vec<String>, String), String> {
     threat.validate()?;
     if !threat.enabled || threat.indicator_count() == 0 {
-        return Ok((String::new(), Vec::new(), Vec::new(), Vec::new()));
+        return Ok((String::new(), Vec::new(), Vec::new(), String::new()));
     }
     let mut ipv4 = std::collections::BTreeSet::new();
     let mut ipv6 = std::collections::BTreeSet::new();
@@ -915,7 +922,51 @@ fn render_threat_firewall(
         &mut input_rules,
         &mut forward_rules,
     );
-    Ok((definitions, output_rules, input_rules, forward_rules))
+
+    // Routed threat enforcement lives in a dedicated jumped chain so explicit
+    // per-source exceptions can `return` before the drops: an exception skips
+    // only the threat verdicts and the packet continues through the forward
+    // base chain's remaining rules and configured forwarding policy. This
+    // cannot silently weaken the forwarding policy the way a terminal
+    // `accept` in the base chain would.
+    let mut forward_chain = String::new();
+    forward_chain.push_str("  chain snm_threat_forward {\n");
+    for value in &threat.forward_exceptions {
+        let entry = snm_core::parse_threat_forward_exception(value)?;
+        forward_chain.push_str(&threat_forward_exception_line(&entry)?);
+    }
+    for line in &forward_rules {
+        forward_chain.push_str(line);
+    }
+    forward_chain.push_str("  }\n");
+    Ok((definitions, output_rules, input_rules, forward_chain))
+}
+
+fn threat_forward_exception_line(entry: &snm_core::ForwardedSourceEntry) -> Result<String, String> {
+    let mut line = String::from("    ");
+    if let Some(interface) = &entry.interface {
+        validate_interface(interface)?;
+        let _ = write!(line, "meta iifname \"{interface}\" ");
+    }
+    if let Some(mac) = &entry.mac {
+        let _ = write!(
+            line,
+            "ether saddr {} ",
+            snm_core::format_forwarded_source_mac(mac)
+        );
+    }
+    let family = match entry.network {
+        ipnet::IpNet::V4(_) => "ip",
+        ipnet::IpNet::V6(_) => "ip6",
+    };
+    let network = entry.network;
+    let source = if network.prefix_len() == network.max_prefix_len() {
+        network.network().to_string()
+    } else {
+        format!("{}/{}", network.network(), network.prefix_len())
+    };
+    let _ = writeln!(line, "{family} saddr {source} counter return");
+    Ok(line)
 }
 
 fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String, String> {
@@ -945,14 +996,14 @@ fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String,
 fn append_forwarding_chain(
     out: &mut String,
     forwarding: &FirewallForwardingConfig,
-    threat_forward_rules: &[String],
+    threat_forward_chain: &str,
 ) -> Result<(), String> {
     // Threat enforcement is independent of the configurable forwarding
     // policy: when the host routes traffic, numeric indicators must not become
     // effective only because the user also enabled SpaceNetMon's forwarding
     // accounting/policy feature. Without that feature the chain still ends in
     // accept after the threat drops.
-    if !forwarding.enabled && threat_forward_rules.is_empty() {
+    if !forwarding.enabled && threat_forward_chain.is_empty() {
         return Ok(());
     }
     forwarding.validate()?;
@@ -969,8 +1020,8 @@ fn append_forwarding_chain(
             let _ = writeln!(out, "    oifname {interfaces} counter");
         }
     }
-    for line in threat_forward_rules {
-        out.push_str(line);
+    if !threat_forward_chain.is_empty() {
+        let _ = writeln!(out, "    counter jump {THREAT_FORWARD_CHAIN}");
     }
     out.push_str(
         "    meta l4proto ipv6-icmp accept
@@ -993,6 +1044,7 @@ fn append_forwarding_chain(
         "  }
 ",
     );
+    out.push_str(threat_forward_chain);
     Ok(())
 }
 
@@ -1039,7 +1091,7 @@ pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
     // always rendered for Drop/Reject. For Drop that verdict is a non-bypassing
     // userspace logging queue; if no listener exists the kernel drops the
     // packet, preserving the restrictive policy while allowing attribution.
-    let (threat_definitions, threat_rules, threat_input_rules, threat_forward_rules) =
+    let (threat_definitions, threat_rules, threat_input_rules, threat_forward_chain) =
         render_threat_firewall(threat)?;
     let mut out = format!(
         "# generated by SpaceNetMon; other nftables tables are not touched
@@ -1157,7 +1209,7 @@ pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
         }
     }
     out.push_str("  }\n");
-    append_forwarding_chain(&mut out, forwarding, &threat_forward_rules)?;
+    append_forwarding_chain(&mut out, forwarding, &threat_forward_chain)?;
     out.push_str("}\n");
     Ok(out)
 }
@@ -2017,6 +2069,7 @@ mod tests {
             ipports: vec!["192.0.2.20:443".into(), "[2001:db8::20]:8443".into()],
             domains: Vec::new(),
             domain_indicators: 3,
+            forward_exceptions: Vec::new(),
         };
         let rule = FirewallRule {
             id: "ordinary".into(),
@@ -2144,10 +2197,12 @@ mod tests {
             )
             .unwrap()
         };
-        fn forward_section(script: &str) -> &str {
-            let start = script.find("  chain forward {").expect("forward chain");
+        fn chain_section<'a>(script: &'a str, name: &str) -> &'a str {
+            let start = script
+                .find(&format!("  chain {name} {{"))
+                .unwrap_or_else(|| panic!("chain {name}"));
             let rest = &script[start..];
-            let end = rest.find("\n  }\n").expect("forward chain end") + "\n  }\n".len();
+            let end = rest.find("\n  }\n").expect("chain end") + "\n  }\n".len();
             &rest[..end]
         }
 
@@ -2155,18 +2210,21 @@ mod tests {
         // forwarding accounting/policy feature, but that feature's terminal
         // policy must not become active merely because threat sets exist.
         let script = render(&FirewallForwardingConfig::default());
-        let forward = forward_section(&script);
-        assert!(forward.contains(&format!(
+        let forward = chain_section(&script, "forward");
+        assert!(forward.contains("counter jump snm_threat_forward"));
+        let threat_forward = chain_section(&script, "snm_threat_forward");
+        assert!(threat_forward.contains(&format!(
             "ip daddr @snm_threat_ipv4 counter queue num {THREAT_FORWARD_QUEUE_NUM}"
         )));
-        assert!(forward.contains(&format!(
+        assert!(threat_forward.contains(&format!(
             "ip6 daddr @snm_threat_ipv6 counter queue num {THREAT_FORWARD_QUEUE_NUM}"
         )));
-        assert!(forward.contains(&format!(
+        assert!(threat_forward.contains(&format!(
             "tcp dport @snm_threat_ipv4_port counter queue num {THREAT_FORWARD_QUEUE_NUM}"
         )));
         assert!(!forward.lines().any(|line| line == "    counter drop"));
         assert!(!forward.lines().any(|line| line == "    counter reject"));
+        assert!(!threat_forward.lines().any(|line| line.contains("return")));
 
         let forwarding = FirewallForwardingConfig {
             enabled: true,
@@ -2180,14 +2238,114 @@ mod tests {
             }],
         };
         let script = render(&forwarding);
-        let forward = forward_section(&script);
+        let forward = chain_section(&script, "forward");
         let zone_pos = forward.find("iifname \"eth0\" counter").unwrap();
-        let threat_pos = forward.find("ip daddr @snm_threat_ipv4").unwrap();
+        let threat_pos = forward.find("counter jump snm_threat_forward").unwrap();
         let icmp_pos = forward.find("meta l4proto ipv6-icmp accept").unwrap();
         let policy_byte_pos = forward.find("\n    counter drop\n").unwrap();
         assert!(zone_pos < threat_pos);
         assert!(threat_pos < icmp_pos);
         assert!(icmp_pos < policy_byte_pos);
+    }
+
+    #[test]
+    fn routed_threat_forward_exceptions_return_before_drops_and_keep_the_policy_tail() {
+        let threat = ThreatFirewallConfig {
+            enabled: true,
+            revision: 9,
+            ips: vec!["203.0.113.20".into()],
+            ipports: vec!["203.0.113.30:443".into()],
+            forward_exceptions: vec![
+                "192.0.2.10".into(),
+                "10.9.0.0/16 | if=lan0".into(),
+                "2001:db8:9::/48 | if=uplink | mac=02:00:00:00:00:09".into(),
+                "198.51.100.0/24 | mac=02:00:00:00:00:08".into(),
+            ],
+            ..Default::default()
+        };
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Drop,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["eth0".into()],
+                note: String::new(),
+            }],
+        };
+        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+            LINUX_NFT_TABLE,
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            true,
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &forwarding,
+            &threat,
+        )
+        .unwrap();
+        let start = script
+            .find("  chain snm_threat_forward {")
+            .expect("threat forward chain");
+        let rest = &script[start..];
+        let end = rest.find("\n  }\n").expect("chain end") + "\n  }\n".len();
+        let chain = &rest[..end];
+        // Exception `return` rules resume the forward base chain after the
+        // jump, so they skip only the threat drops and never bypass the
+        // configured forwarding Drop policy tail.
+        let last_exception = chain
+            .rfind("counter return")
+            .expect("at least one routed exception");
+        let first_drop = chain
+            .find(&format!("queue num {THREAT_FORWARD_QUEUE_NUM}"))
+            .expect("threat forward drop");
+        assert!(last_exception < first_drop);
+        for expected in [
+            "    ip saddr 192.0.2.10 counter return",
+            "    meta iifname \"lan0\" ip saddr 10.9.0.0/16 counter return",
+            "    meta iifname \"uplink\" ether saddr 02:00:00:00:00:09 ip6 saddr 2001:db8:9::/48 counter return",
+            "    ether saddr 02:00:00:00:00:08 ip saddr 198.51.100.0/24 counter return",
+        ] {
+            assert!(chain.contains(expected), "missing {expected:?}:\n{chain}");
+        }
+        assert!(!chain.contains("accept"));
+        assert!(!chain.contains(" drop\n"));
+
+        // Local outbound/inbound threat enforcement is unaffected by routed
+        // exceptions: no exception addresses appear outside the jumped chain.
+        let output_start = script.find("  chain output {").expect("output chain");
+        let output_rest = &script[output_start..];
+        let output_end = output_rest.find("\n  }\n").expect("output chain end") + "\n  }\n".len();
+        let output = &output_rest[..output_end];
+        assert!(output.contains(&format!(
+            "ip daddr @snm_threat_ipv4 counter queue num {THREAT_OUTPUT_QUEUE_NUM}"
+        )));
+        assert!(!output.contains("192.0.2.10"));
+        assert!(!output.contains("counter return"));
+
+        // Invalid exception entries are rejected at render validation.
+        let invalid = ThreatFirewallConfig {
+            forward_exceptions: vec!["192.0.2.10/24".into()],
+            ..threat
+        };
+        assert!(
+            render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+                LINUX_NFT_TABLE,
+                &[],
+                FirewallInputPolicy::AllowAll,
+                &[],
+                true,
+                FirewallMode::SilentAllow,
+                &[],
+                &snm_core::DnsAnswerSnapshot::new(),
+                &forwarding,
+                &invalid,
+            )
+            .is_err()
+        );
     }
 
     #[test]

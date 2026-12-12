@@ -112,15 +112,36 @@ fn add_threat_firewall_entry(
     Ok(())
 }
 
+/// Parse the user's routed/forwarded threat-exception setting into canonical
+/// `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]` entries.
+fn threat_forward_exceptions_from_setting(text: &str) -> Result<Vec<String>, String> {
+    let mut exceptions = Vec::new();
+    for value in text
+        .split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let canonical = snm_core::parse_threat_forward_exception(value)?.canonical();
+        if !exceptions.contains(&canonical) {
+            exceptions.push(canonical);
+        }
+    }
+    exceptions.sort();
+    Ok(exceptions)
+}
+
 fn threat_firewall_config_from_db(
     db: &crate::db::Db,
     enabled: bool,
 ) -> Result<snm_core::ThreatFirewallConfig, String> {
     let (revision, domain_indicators, rows, domain_rows) = db.enabled_threat_firewall_snapshot();
+    let forward_exceptions =
+        threat_forward_exceptions_from_setting(&db.get_setting("threat_forward_exceptions", ""))?;
     if !enabled {
         return Ok(snm_core::ThreatFirewallConfig {
             enabled: false,
             revision,
+            forward_exceptions,
             ..Default::default()
         });
     }
@@ -169,6 +190,7 @@ fn threat_firewall_config_from_db(
         ipports: ipports.into_iter().collect(),
         domains: domains.into_iter().collect(),
         domain_indicators,
+        forward_exceptions,
     };
     config.validate()?;
     Ok(config)
@@ -184,12 +206,16 @@ pub fn start_threat_sync_worker(
 ) {
     std::thread::spawn(move || {
         let retry_interval = Duration::from_secs(15);
-        let mut synced_key = None::<(bool, u64)>;
+        let mut synced_key = None::<(bool, u64, String)>;
         let mut last_attempt = None::<std::time::Instant>;
         let mut last_error = String::new();
         loop {
             let enabled = db.get_setting("threat_firewall_enabled", "0") == "1";
-            let key = (enabled, db.blacklist_revision());
+            let key = (
+                enabled,
+                db.blacklist_revision(),
+                db.get_setting("threat_forward_exceptions", ""),
+            );
             // A disabled default install has never had a threat policy to
             // clear, so do not noisily probe an unavailable firewall daemon.
             // Once an enabled snapshot has been accepted, however, remember
@@ -197,7 +223,8 @@ pub fn start_threat_sync_worker(
             // the next start keeps retrying the explicit disable instead of
             // leaving stale daemon-enforced indicators behind.
             let last_synced = db.get_setting("threat_firewall_last_sync", "");
-            let needs_sync = synced_key != Some(key) && (enabled || last_synced.starts_with("1:"));
+            let needs_sync =
+                synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
             let retry_due = last_attempt
                 .map(|attempt| attempt.elapsed() >= retry_interval)
                 .unwrap_or(true);
@@ -207,11 +234,11 @@ pub fn start_threat_sync_worker(
                     .and_then(firewall_client::set_threat_intel);
                 match result {
                     Ok(status) => {
-                        synced_key = Some(key);
                         db.set_setting(
                             "threat_firewall_last_sync",
                             &format!("{}:{}", if enabled { 1 } else { 0 }, key.1),
                         );
+                        synced_key = Some(key);
                         if !last_error.is_empty() {
                             last_error.clear();
                             let _ = tx.send(FirewallUiMessage::ThreatSyncError(String::new()));
@@ -225,7 +252,7 @@ pub fn start_threat_sync_worker(
                         }
                     }
                 }
-            } else if !needs_sync && synced_key != Some(key) {
+            } else if !needs_sync && synced_key.as_ref() != Some(&key) {
                 // Disabled with no previously accepted enabled policy is the
                 // quiescent state; no daemon round-trip is needed.
                 synced_key = Some(key);
@@ -253,24 +280,32 @@ pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> S
             "Threat enforcement: on, but no enabled numeric IP/CIDR/IP:port indicators are currently synchronized{domains}"
         );
     }
+    let exceptions = if status.threat_firewall_forward_exceptions == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {} routed source exception(s) skip threat drops for forwarded traffic only",
+            status.threat_firewall_forward_exceptions
+        )
+    };
     if status.threat_firewall_active {
         format!(
-            "Threat enforcement: numeric firewall active on Linux for local outbound, inbound, and routed traffic, {} numeric indicator(s), per-indicator hits attributed to feed rows{domains}",
+            "Threat enforcement: numeric firewall active on Linux for local outbound, inbound, and routed traffic, {} numeric indicator(s), per-indicator hits attributed to feed rows{domains}{exceptions}",
             status.threat_firewall_indicators
         )
     } else if status.backend != "linux-nftables" {
         format!(
-            "Threat enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce numeric indicators yet{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce numeric indicators yet{domains}{exceptions}",
             status.threat_firewall_indicators, status.backend
         )
     } else if !status.enabled {
         format!(
-            "Threat enforcement: configured for {} numeric indicator(s); numeric firewall enforcement starts when the firewall is enabled{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s); numeric firewall enforcement starts when the firewall is enabled{domains}{exceptions}",
             status.threat_firewall_indicators
         )
     } else {
         format!(
-            "Threat enforcement: configured for {} numeric indicator(s), numeric firewall currently inactive{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s), numeric firewall currently inactive{domains}{exceptions}",
             status.threat_firewall_indicators
         )
     }
