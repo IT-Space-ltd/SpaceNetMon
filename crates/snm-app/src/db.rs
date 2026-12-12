@@ -312,11 +312,13 @@ impl Db {
         );
     }
 
-    /// Read the revision and enabled numeric threat indicators while holding
-    /// the database mutex, so a firewall synchronization pass does not mix rows
-    /// from different feed updates. Domain rows are counted only; they are not
-    /// claimed to be kernel-enforceable.
-    pub fn enabled_threat_firewall_snapshot(&self) -> (u64, usize, Vec<(String, String)>) {
+    /// Read the revision and enabled threat indicators while holding the
+    /// database mutex, so an enforcement synchronization pass does not mix rows
+    /// from different feed updates. Numeric and domain rows use independent
+    /// bounded queries so one large category cannot starve the other.
+    pub fn enabled_threat_firewall_snapshot(
+        &self,
+    ) -> (u64, usize, Vec<(String, String)>, Vec<String>) {
         let conn = self.lock();
         let revision = conn
             .query_row(
@@ -339,18 +341,33 @@ impl Db {
             .max(0) as usize;
         let mut stmt = match conn.prepare(
             "SELECT kind,value FROM blacklists
-             WHERE enabled!=0 AND kind IN ('ip','cidr','ipport') ORDER BY id LIMIT 100001",
+             WHERE enabled!=0 AND kind IN ('ip','cidr','ipport') ORDER BY id LIMIT ?1",
         ) {
             Ok(stmt) => stmt,
-            Err(_) => return (revision, domain_count, Vec::new()),
+            Err(_) => return (revision, domain_count, Vec::new(), Vec::new()),
         };
         let rows = stmt
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
+            .query_map(
+                params![(snm_core::MAX_THREAT_FIREWALL_INDICATORS + 1) as u32],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default();
-        (revision, domain_count, rows)
+        let mut domain_stmt = match conn.prepare(
+            "SELECT value FROM blacklists
+             WHERE enabled!=0 AND kind='domain' ORDER BY id LIMIT ?1",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return (revision, domain_count, rows, Vec::new()),
+        };
+        let domains = domain_stmt
+            .query_map(
+                params![(snm_core::MAX_THREAT_FIREWALL_DOMAINS + 1) as u32],
+                |row| row.get::<_, String>(0),
+            )
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default();
+        (revision, domain_count, rows, domains)
     }
 
     pub fn blacklist_revision(&self) -> u64 {

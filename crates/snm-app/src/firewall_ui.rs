@@ -82,10 +82,12 @@ fn add_threat_firewall_entry(
     ips: &mut std::collections::BTreeSet<String>,
     cidrs: &mut std::collections::BTreeSet<String>,
     ipports: &mut std::collections::BTreeSet<String>,
-    domain_indicators: &mut usize,
+    domains: &mut std::collections::BTreeSet<String>,
 ) -> Result<(), String> {
     match entry.kind.as_str() {
-        "domain" => *domain_indicators += 1,
+        "domain" => {
+            domains.insert(snm_core::normalize_threat_domain(&entry.value)?);
+        }
         "ip" => {
             let ip = entry
                 .value
@@ -114,7 +116,7 @@ fn threat_firewall_config_from_db(
     db: &crate::db::Db,
     enabled: bool,
 ) -> Result<snm_core::ThreatFirewallConfig, String> {
-    let (revision, mut domain_indicators, rows) = db.enabled_threat_firewall_snapshot();
+    let (revision, domain_indicators, rows, domain_rows) = db.enabled_threat_firewall_snapshot();
     if !enabled {
         return Ok(snm_core::ThreatFirewallConfig {
             enabled: false,
@@ -131,6 +133,22 @@ fn threat_firewall_config_from_db(
     let mut ips = std::collections::BTreeSet::new();
     let mut cidrs = std::collections::BTreeSet::new();
     let mut ipports = std::collections::BTreeSet::new();
+    let mut domains = std::collections::BTreeSet::new();
+    if domain_rows.len() > snm_core::MAX_THREAT_FIREWALL_DOMAINS {
+        return Err(format!(
+            "at most {} raw enabled threat domain indicators are supported",
+            snm_core::MAX_THREAT_FIREWALL_DOMAINS
+        ));
+    }
+    // Feed snapshots are best-effort security data. Rows accepted by the
+    // importer but rejected by the stricter enforcement canonicalizer (for
+    // example overlong or empty DNS labels) must not prevent the remaining
+    // hundreds of thousands of valid indicators from synchronizing.
+    for value in domain_rows {
+        if let Ok(domain) = snm_core::normalize_threat_domain(&value) {
+            domains.insert(domain);
+        }
+    }
     for (kind, value) in rows {
         let entry = crate::models::BlacklistEntry {
             id: 0,
@@ -141,13 +159,7 @@ fn threat_firewall_config_from_db(
             usage_count: 0,
             last_used: 0,
         };
-        add_threat_firewall_entry(
-            &entry,
-            &mut ips,
-            &mut cidrs,
-            &mut ipports,
-            &mut domain_indicators,
-        )?;
+        add_threat_firewall_entry(&entry, &mut ips, &mut cidrs, &mut ipports, &mut domains)?;
     }
     let config = snm_core::ThreatFirewallConfig {
         enabled: true,
@@ -155,13 +167,14 @@ fn threat_firewall_config_from_db(
         ips: ips.into_iter().collect(),
         cidrs: cidrs.into_iter().collect(),
         ipports: ipports.into_iter().collect(),
+        domains: domains.into_iter().collect(),
         domain_indicators,
     };
     config.validate()?;
     Ok(config)
 }
 
-/// Synchronize the app's enabled numeric threat indicators into the daemon.
+/// Synchronize the app's enabled threat indicators into the daemon.
 /// The daemon stores the last accepted snapshot, so enforcement survives app
 /// restarts. Updates are full replacement snapshots keyed by the blacklist
 /// revision; there is no implicit per-frame or per-connection synchronization.
@@ -224,40 +237,40 @@ pub fn start_threat_sync_worker(
 
 pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
     if !status.threat_firewall_enabled {
-        return "Firewall enforcement: off; numeric IP/CIDR/IP:port indicators are detection-only"
+        return "Threat enforcement: off; IP/CIDR/IP:port/domain indicators are detection-only"
             .into();
     }
     let domains = if status.threat_firewall_domain_indicators == 0 {
         String::new()
     } else {
         format!(
-            "; {} domain indicator(s) remain detection-only",
-            status.threat_firewall_domain_indicators
+            "; {} unique domain indicator(s) synchronized from {} enabled row(s) for daemon DNS/TLS paths",
+            status.threat_firewall_domains, status.threat_firewall_domain_indicators
         )
     };
     if status.threat_firewall_indicators == 0 {
         return format!(
-            "Firewall enforcement: on, but no enabled numeric IP/CIDR/IP:port indicators are currently synchronized{domains}"
+            "Threat enforcement: on, but no enabled numeric IP/CIDR/IP:port indicators are currently synchronized{domains}"
         );
     }
     if status.threat_firewall_active {
         format!(
-            "Firewall enforcement: active on Linux for local outbound and routed traffic, {} numeric indicator(s){domains}",
+            "Threat enforcement: numeric firewall active on Linux for local outbound and routed traffic, {} numeric indicator(s){domains}",
             status.threat_firewall_indicators
         )
     } else if status.backend != "linux-nftables" {
         format!(
-            "Firewall enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce it yet{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce numeric indicators yet{domains}",
             status.threat_firewall_indicators, status.backend
         )
     } else if !status.enabled {
         format!(
-            "Firewall enforcement: configured for {} numeric indicator(s); starts when the firewall is enabled{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s); numeric firewall enforcement starts when the firewall is enabled{domains}",
             status.threat_firewall_indicators
         )
     } else {
         format!(
-            "Firewall enforcement: configured for {} numeric indicator(s), currently inactive{domains}",
+            "Threat enforcement: configured for {} numeric indicator(s), numeric firewall currently inactive{domains}",
             status.threat_firewall_indicators
         )
     }
@@ -3462,7 +3475,7 @@ mod tests {
         let mut ips = std::collections::BTreeSet::new();
         let mut cidrs = std::collections::BTreeSet::new();
         let mut ipports = std::collections::BTreeSet::new();
-        let mut domains = 0_usize;
+        let mut domains = std::collections::BTreeSet::new();
         for entry in [
             entry("domain", "Example.COM"),
             entry("ip", "192.0.2.1"),
@@ -3472,7 +3485,8 @@ mod tests {
             add_threat_firewall_entry(&entry, &mut ips, &mut cidrs, &mut ipports, &mut domains)
                 .unwrap();
         }
-        assert_eq!(domains, 1);
+        assert_eq!(domains.len(), 1);
+        assert!(domains.contains("example.com"));
         assert!(ips.contains("192.0.2.1"));
         assert!(cidrs.contains("192.0.2.0/24"));
         assert!(ipports.contains("[2001:db8::1]:443"));

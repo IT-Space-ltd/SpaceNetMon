@@ -564,6 +564,27 @@ impl AdblockManager {
         Ok(())
     }
 
+    /// Replace the independently owned threat-intelligence domain index. The
+    /// rules use suffix semantics, matching the application-side detector:
+    /// an indicator matches the exact name and its subdomains. `u32::MAX` is
+    /// reserved so query-log list ids cannot collide with adblock subscriptions.
+    pub fn replace_threat_domains(&mut self, domains: &[String]) {
+        let rules = domains
+            .iter()
+            .enumerate()
+            .map(|(index, domain)| DomainFilterRule {
+                name: domain.clone(),
+                kind: DomainPatternKind::DomainSuffix,
+                action: FilterRuleAction::Block,
+                origin: FilterRuleOrigin::ThreatIntel,
+                list_id: u32::MAX,
+                line: index as u32 + 1,
+            })
+            .collect::<Vec<_>>();
+        self.runtime
+            .replace_threat_index(CompiledDomainIndex::compile(&rules));
+    }
+
     pub fn filter_runtime(&self) -> FilterRuntime {
         self.runtime.clone()
     }
@@ -585,8 +606,9 @@ impl AdblockManager {
                 origin: None,
             };
         };
-        let index = self.runtime.index();
-        let decision = index.decide_normalized(&name);
+        let decision = self
+            .runtime
+            .protection_decision_normalized_with_adblock_active(&name, true);
         let (decision_text, pattern, list_id, line, origin) = match decision {
             DomainDecision::Allow(m) => (
                 "allowed",

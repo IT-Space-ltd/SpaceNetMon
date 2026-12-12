@@ -2069,9 +2069,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_threat_firewall_enabled(db.get_setting("threat_firewall_enabled", "0") == "1");
     app.set_threat_firewall_status(
         if db.get_setting("threat_firewall_enabled", "0") == "1" {
-            "Firewall enforcement: waiting for daemon synchronization"
+            "Threat enforcement: waiting for daemon synchronization"
         } else {
-            "Firewall enforcement: off; numeric IP/CIDR/IP:port indicators are detection-only"
+            "Threat enforcement: off; IP/CIDR/IP:port/domain indicators are detection-only"
         }
         .into(),
     );
@@ -3871,9 +3871,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(app) = weak.upgrade() {
                 app.set_threat_firewall_status(
                     if enabled {
-                        "Firewall enforcement: synchronizing numeric indicators to daemon"
+                        "Threat enforcement: synchronizing indicators to daemon"
                     } else {
-                        "Firewall enforcement: turning off in daemon"
+                        "Threat enforcement: turning off in daemon"
                     }
                     .into(),
                 );
@@ -5897,7 +5897,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             && db.get_setting("threat_firewall_enabled", "0") == "1"
                         {
                             app.set_threat_firewall_status(
-                                "Firewall enforcement: daemon unavailable; stored daemon policy may still apply until synchronization succeeds"
+                                "Threat enforcement: daemon unavailable; stored daemon policy may still apply until synchronization succeeds"
                                     .into(),
                             );
                         }
@@ -7919,7 +7919,7 @@ fn explain_connection_firewall_decision(
                     )
                 } else {
                     format!(
-                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. If numeric threat enforcement is active, enabled IP/CIDR/IP:port indicators are kernel-enforced before normal-priority rules; domain indicators remain detection-only.",
+                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. If numeric threat enforcement is active, enabled IP/CIDR/IP:port indicators are kernel-enforced before normal-priority rules; domain indicators are enforced only on active daemon resolver/TLS-inspection paths, not in this numeric firewall decision.",
                         conn.remote_ip, conn.remote_port, conn.proto, status.mode
                     )
                 }
@@ -10059,7 +10059,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Firewall enforcement",
-                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound and routed/forwarded traffic. High-priority user exceptions apply to host output first; routed traffic has no per-device exceptions yet. Domain indicators, already-established connections, Windows/macOS enforcement, and per-indicator blocked-history attribution remain explicit limitations.",
+                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound and routed/forwarded traffic. High-priority user exceptions apply to host output first; routed traffic has no per-device exceptions yet. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established connections, Windows/macOS numeric enforcement, and per-indicator blocked-history attribution remain explicit limitations. Personal adblock allows are explicit exceptions.",
                 ),
                 detail_row(
                     "Updates",

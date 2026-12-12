@@ -41,6 +41,7 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                         dns_maintenance_ticks = 0;
                         guard.adblock.ensure_system_dns();
                     }
+                    guard.sync_threat_domain_runtime(false);
                     let (dns_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
                     guard.firewall.update_dns_answers(dns_revision, dns_answers);
                     guard.firewall.tick();
@@ -445,7 +446,10 @@ fn dispatch(
         },
         IpcCommand::SetFirewallEnabled { enabled } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_enabled(enabled, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => {
+                    guard.sync_threat_domain_runtime(false);
+                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                }
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -535,7 +539,10 @@ fn dispatch(
         },
         IpcCommand::SetFirewallThreatIntel { config } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_threat_firewall(config, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => {
+                    guard.sync_threat_domain_runtime(true);
+                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                }
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -587,7 +594,10 @@ fn dispatch(
         },
         IpcCommand::RollbackFirewallApply => match state.lock() {
             Ok(mut guard) => match guard.firewall.rollback_apply(actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => {
+                    guard.sync_threat_domain_runtime(false);
+                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                }
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -702,6 +712,7 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
         if let Err(e) = guard.firewall.recovery_disable() {
             warnings.push(format!("could not disable firewall policy: {e}"));
         }
+        guard.sync_threat_domain_runtime(false);
         let mut tls_config = guard.tls.config();
         tls_config.enabled = false;
         if let Err(e) = guard.tls.set_config(tls_config, actor.clone()) {

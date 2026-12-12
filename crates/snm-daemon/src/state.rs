@@ -21,6 +21,7 @@ pub struct DaemonState {
     pub adblock: crate::adblock::AdblockManager,
     pub firewall: crate::firewall::FirewallManager,
     pub tls: crate::tls::TlsInspectionManager,
+    threat_domain_sync_key: Option<(bool, bool, u64, usize)>,
 }
 
 impl DaemonState {
@@ -31,13 +32,29 @@ impl DaemonState {
         });
         let adblock = crate::adblock::AdblockManager::load();
         let tls_runtime = adblock.filter_runtime();
-        Self {
+        let mut state = Self {
             config,
             started_unix_ms: now_unix_ms(),
             adblock,
             firewall: crate::firewall::FirewallManager::load(),
             tls: crate::tls::TlsInspectionManager::load(tls_runtime),
+            threat_domain_sync_key: None,
+        };
+        state.sync_threat_domain_runtime(true);
+        state
+    }
+
+    /// Keep the resolver/TLS shared runtime synchronized with the persisted
+    /// firewall threat policy. The key is cheap to evaluate in the maintenance
+    /// loop; compiling the domain FST happens only when policy state changes.
+    pub fn sync_threat_domain_runtime(&mut self, force: bool) {
+        let key = self.firewall.threat_domain_sync_key();
+        if !force && self.threat_domain_sync_key == Some(key) {
+            return;
         }
+        let domains = self.firewall.threat_runtime_domains();
+        self.adblock.replace_threat_domains(&domains);
+        self.threat_domain_sync_key = Some(key);
     }
 }
 

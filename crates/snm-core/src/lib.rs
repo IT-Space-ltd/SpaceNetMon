@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 8;
+pub const IPC_PROTOCOL_VERSION: u16 = 9;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -563,6 +563,8 @@ pub struct FirewallDaemonStatus {
     #[serde(default)]
     pub threat_firewall_domain_indicators: usize,
     #[serde(default)]
+    pub threat_firewall_domains: usize,
+    #[serde(default)]
     pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
     pub last_error: String,
     #[serde(default)]
@@ -574,10 +576,13 @@ pub struct FirewallDaemonStatus {
 }
 
 pub const MAX_THREAT_FIREWALL_INDICATORS: usize = 100_000;
+pub const MAX_THREAT_FIREWALL_DOMAINS: usize = 500_000;
+pub const MAX_THREAT_FIREWALL_DOMAIN_BYTES: usize = 24 * 1024 * 1024;
 
-/// Numeric threat-intelligence indicators synchronized explicitly from the
-/// application into the privileged daemon. Domain indicators are counted for
-/// status but are not claimed to be firewall-enforced by this numeric slice.
+/// Threat-intelligence indicators synchronized explicitly from the application
+/// into the privileged daemon. Numeric indicators are firewall-enforced; domain
+/// indicators are enforced on the daemon-controlled DNS/TLS inspection paths
+/// when those paths are active.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ThreatFirewallConfig {
     #[serde(default)]
@@ -590,6 +595,8 @@ pub struct ThreatFirewallConfig {
     pub cidrs: Vec<String>,
     #[serde(default)]
     pub ipports: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
     #[serde(default)]
     pub domain_indicators: usize,
 }
@@ -648,6 +655,36 @@ pub fn normalize_threat_cidr(value: &str) -> Result<String, String> {
     }
 }
 
+/// Canonicalize a threat-feed domain using the same suffix semantics as the
+/// application-side detection matcher: exact name plus subdomains. Wildcard
+/// prefixes and trailing root dots are input conveniences, not distinct rule
+/// types. Single-label names remain detection-only because they are too
+/// ambiguous for enforcement.
+pub fn normalize_threat_domain(value: &str) -> Result<String, String> {
+    let normalized = value
+        .trim()
+        .trim_end_matches('.')
+        .trim_start_matches("*.")
+        .to_ascii_lowercase();
+    let valid = !normalized.is_empty()
+        && normalized.len() <= 253
+        && normalized.contains('.')
+        && normalized
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        && normalized.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.as_bytes()[0].is_ascii_alphanumeric()
+                && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+        });
+    if valid {
+        Ok(normalized)
+    } else {
+        Err(format!("invalid threat domain indicator {value:?}"))
+    }
+}
+
 impl ThreatFirewallConfig {
     pub fn indicator_count(&self) -> usize {
         self.ips.len() + self.cidrs.len() + self.ipports.len()
@@ -672,6 +709,29 @@ impl ThreatFirewallConfig {
         }
         for value in &self.ipports {
             parse_threat_ipport(value)?;
+        }
+        if self.domains.len() > MAX_THREAT_FIREWALL_DOMAINS {
+            return Err(format!(
+                "at most {MAX_THREAT_FIREWALL_DOMAINS} threat firewall domain indicators are supported"
+            ));
+        }
+        let domain_bytes = self
+            .domains
+            .iter()
+            .map(|domain| domain.len())
+            .sum::<usize>();
+        if domain_bytes > MAX_THREAT_FIREWALL_DOMAIN_BYTES {
+            return Err(format!(
+                "threat firewall domains exceed the {MAX_THREAT_FIREWALL_DOMAIN_BYTES}-byte synchronization budget"
+            ));
+        }
+        for value in &self.domains {
+            let normalized = normalize_threat_domain(value)?;
+            if normalized != *value {
+                return Err(format!(
+                    "threat domain indicator {value:?} is not canonical (expected {normalized:?})"
+                ));
+            }
         }
         Ok(())
     }
@@ -1673,6 +1733,7 @@ mod tests {
             ips: vec!["192.0.2.1".into(), "2001:db8::1".into()],
             cidrs: vec!["198.51.100.0/24".into()],
             ipports: vec!["192.0.2.2:443".into(), "[2001:db8::2]:8443".into()],
+            domains: vec!["evil.test".into()],
             domain_indicators: 2,
         };
         assert_eq!(config.indicator_count(), 5);
@@ -1700,6 +1761,16 @@ mod tests {
         };
         canonical_host_cidr.validate().unwrap();
         assert!(crate::normalize_threat_cidr("192.0.2.1/33").is_err());
+        assert_eq!(
+            crate::normalize_threat_domain("*.Example.TEST.").unwrap(),
+            "example.test"
+        );
+        assert!(crate::normalize_threat_domain("localhost").is_err());
+        let noncanonical_domain = crate::ThreatFirewallConfig {
+            domains: vec!["Example.TEST".into()],
+            ..Default::default()
+        };
+        assert!(noncanonical_domain.validate().is_err());
 
         let oversized = crate::ThreatFirewallConfig {
             enabled: true,
@@ -1707,5 +1778,19 @@ mod tests {
             ..Default::default()
         };
         assert!(oversized.validate().is_err());
+        let oversized_domains = crate::ThreatFirewallConfig {
+            enabled: true,
+            domains: vec!["evil.test".into(); crate::MAX_THREAT_FIREWALL_DOMAINS + 1],
+            ..Default::default()
+        };
+        assert!(oversized_domains.validate().is_err());
+        let long_domain = format!(
+            "{}.example",
+            (0..3).map(|_| "a".repeat(63)).collect::<Vec<_>>().join(".")
+        );
+        assert!(long_domain.len() <= 253);
+        let mut byte_oversized_domains = crate::ThreatFirewallConfig::default();
+        byte_oversized_domains.domains = vec![long_domain; 130_000];
+        assert!(byte_oversized_domains.validate().is_err());
     }
 }

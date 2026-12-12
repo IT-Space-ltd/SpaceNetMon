@@ -1761,6 +1761,7 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
         // them into equivalent non-overlapping networks.
         cidrs: vec!["192.0.2.0/24".into()],
         ipports: vec!["192.0.3.3:81".into()],
+        domains: vec!["evil.test".into()],
         domain_indicators: 1,
     };
     let response =
@@ -1784,6 +1785,20 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
     };
     assert!(status.active, "firewall did not become active: {status:?}");
     assert!(status.threat_firewall_active, "threat status: {status:?}");
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "sub.evil.test".into(),
+        },
+    )
+    .expect("threat domain test response");
+    let IpcResult::DomainTest(result) = response else {
+        panic!("unexpected threat domain test response: {response:?}");
+    };
+    assert_eq!(result.decision, "blocked");
+    assert_eq!(result.origin.as_deref(), Some("ThreatIntel"));
+    assert_eq!(result.matched_pattern.as_deref(), Some("evil.test"));
 
     // Feed synchronization is derived policy and must not restart the manual
     // safe-apply countdown on every revision, even when the active firewall is
@@ -1816,6 +1831,7 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
                 ips: vec!["192.0.2.2".into(), "2001:db8::2".into()],
                 cidrs: vec!["192.0.2.0/24".into()],
                 ipports: vec!["192.0.3.3:81".into()],
+                domains: vec!["evil.test".into()],
                 domain_indicators: 1,
             },
         },
@@ -1919,6 +1935,17 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
     };
     assert!(!status.threat_firewall_enabled);
     assert_eq!(status.threat_firewall_indicators, 0);
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::TestDomain {
+            domain: "sub.evil.test".into(),
+        },
+    )
+    .expect("cleared threat domain test response");
+    let IpcResult::DomainTest(result) = response else {
+        panic!("unexpected cleared threat domain test response: {response:?}");
+    };
+    assert_eq!(result.decision, "forwarded");
     let output = Command::new("nft")
         .args(["list", "table", "inet", "spacenetmon"])
         .output()

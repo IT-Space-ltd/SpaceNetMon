@@ -1964,6 +1964,7 @@ mod tests {
                 "2001:db8::30".into(),
             ],
             ipports: vec!["192.0.2.20:443".into(), "[2001:db8::20]:8443".into()],
+            domains: Vec::new(),
             domain_indicators: 3,
         };
         let rule = FirewallRule {

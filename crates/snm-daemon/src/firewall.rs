@@ -2174,6 +2174,26 @@ impl FirewallManager {
         })
     }
 
+    pub fn threat_domain_sync_key(&self) -> (bool, bool, u64, usize) {
+        (
+            self.config.enabled,
+            self.config.threat_firewall.enabled,
+            self.config.threat_firewall.revision,
+            self.config.threat_firewall.domains.len(),
+        )
+    }
+
+    /// Domains selected for daemon-controlled DNS/TLS enforcement. They are
+    /// tied to the firewall master switch so recovery/disable-all cannot leave
+    /// domain protection active after numeric firewall enforcement is removed.
+    pub fn threat_runtime_domains(&self) -> Vec<String> {
+        if self.config.enabled && self.config.threat_firewall.enabled {
+            self.config.threat_firewall.domains.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Receives fresh address correlations from the local DNS resolver. Only
     /// hostname-backed rules trigger a kernel reapply; ordinary numeric rules
     /// are completely unaffected by resolver traffic.
@@ -2256,6 +2276,7 @@ impl FirewallManager {
                 && self.config.threat_firewall.indicator_count() > 0,
             threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
             threat_firewall_domain_indicators: self.config.threat_firewall.domain_indicators,
+            threat_firewall_domains: self.config.threat_firewall.domains.len(),
             essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
@@ -2295,10 +2316,10 @@ impl FirewallManager {
                 }
                 if self.config.threat_firewall.enabled {
                     if self.config.threat_firewall.domain_indicators > 0 {
-                        warnings.push(format!(
-                            "{} enabled domain threat indicator(s) are matched and shown in Security but are not kernel firewall-enforced yet",
-                            self.config.threat_firewall.domain_indicators
-                        ));
+                        warnings.push(
+                            "domain threat indicators are enforced only when the daemon resolver or TLS-inspection path is active; direct-IP connections, clients using other DNS resolvers, and traffic outside TLS inspection remain covered only by numeric indicators or detection"
+                                .into(),
+                        );
                     }
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(

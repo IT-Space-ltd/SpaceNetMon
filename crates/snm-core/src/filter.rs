@@ -11,6 +11,10 @@ pub enum FilterRuleOrigin {
     Personal,
     /// Entries received from a downloaded or imported subscription.
     Subscription,
+    /// High-confidence threat-intelligence indicators synchronized by the
+    /// application firewall policy. These are kept in a separate runtime index;
+    /// the origin is retained for query logs and TLS/DNS block explanations.
+    ThreatIntel,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -477,6 +481,7 @@ pub struct CompiledDomainIndex {
     safety_allow: RuleSpace,
     personal_allow: RuleSpace,
     personal_block: RuleSpace,
+    threat_blocks: RuleSpace,
     subscription_exceptions: RuleSpace,
     subscription_blocks: RuleSpace,
     pub domain_rule_count: usize,
@@ -512,6 +517,7 @@ impl CompiledDomainIndex {
         let mut safety_allow = Vec::new();
         let mut personal_allow = Vec::new();
         let mut personal_block = Vec::new();
+        let mut threat_blocks = Vec::new();
         let mut subscription_exceptions = Vec::new();
         let mut subscription_blocks = Vec::new();
         for rule in rules {
@@ -525,6 +531,13 @@ impl CompiledDomainIndex {
                 (FilterRuleOrigin::Subscription, FilterRuleAction::Block) => {
                     &mut subscription_blocks
                 }
+                // Threat-intelligence rules are compiled into their own runtime
+                // index, so their precedence relative to adblock rules is applied
+                // by FilterRuntime rather than by these subscription spaces.
+                (FilterRuleOrigin::ThreatIntel, FilterRuleAction::Block) => &mut threat_blocks,
+                (FilterRuleOrigin::ThreatIntel, FilterRuleAction::Allow) => {
+                    &mut subscription_exceptions
+                }
                 // A malformed safety block must not be capable of blocking the
                 // resolver itself; keep it in the lowest-precedence space.
                 (FilterRuleOrigin::Safety, FilterRuleAction::Block) => &mut subscription_blocks,
@@ -534,16 +547,19 @@ impl CompiledDomainIndex {
         index.safety_allow = RuleSpace::build(&safety_allow);
         index.personal_allow = RuleSpace::build(&personal_allow);
         index.personal_block = RuleSpace::build(&personal_block);
+        index.threat_blocks = RuleSpace::build(&threat_blocks);
         index.subscription_exceptions = RuleSpace::build(&subscription_exceptions);
         index.subscription_blocks = RuleSpace::build(&subscription_blocks);
         index.domain_rule_count = index.safety_allow.source_len()
             + index.personal_allow.source_len()
             + index.personal_block.source_len()
+            + index.threat_blocks.source_len()
             + index.subscription_exceptions.source_len()
             + index.subscription_blocks.source_len();
         index.redundant_rule_count = index.safety_allow.redundant_rules
             + index.personal_allow.redundant_rules
             + index.personal_block.redundant_rules
+            + index.threat_blocks.redundant_rules
             + index.subscription_exceptions.redundant_rules
             + index.subscription_blocks.redundant_rules;
         index
@@ -585,6 +601,18 @@ impl CompiledDomainIndex {
                 kind,
                 FilterRuleAction::Block,
                 FilterRuleOrigin::Personal,
+                list_id,
+                line,
+            ));
+        }
+        if let Some((suffix_len, kind, list_id, line)) = self.threat_blocks.lookup(normalized_name)
+        {
+            return DomainDecision::Block(domain_match(
+                normalized_name,
+                suffix_len,
+                kind,
+                FilterRuleAction::Block,
+                FilterRuleOrigin::ThreatIntel,
                 list_id,
                 line,
             ));

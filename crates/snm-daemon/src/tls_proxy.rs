@@ -1093,16 +1093,23 @@ fn now_unix_ms() -> u64 {
 }
 
 fn adblock_block_reason(filter_runtime: &FilterRuntime, host: &str) -> Option<String> {
-    if !filter_runtime.filtering_active() {
-        return None;
-    }
     let normalized = normalize_query_name(host)?;
-    let decision = filter_runtime.index().decide_normalized(&normalized);
+    let decision = filter_runtime.protection_decision_normalized(&normalized);
     match decision {
-        DomainDecision::Block(matched) => Some(format!(
-            "blocked by {:?} adblock rule {:?} (line {})",
-            matched.origin, matched.pattern, matched.line
-        )),
+        DomainDecision::Block(matched) => {
+            let source = if matches!(
+                matched.origin,
+                snm_core::filter::FilterRuleOrigin::ThreatIntel
+            ) {
+                "threat-intelligence"
+            } else {
+                "adblock"
+            };
+            Some(format!(
+                "blocked by {:?} {source} rule {:?} (line {})",
+                matched.origin, matched.pattern, matched.line
+            ))
+        }
         DomainDecision::Allow(_) | DomainDecision::Forward => None,
     }
 }
@@ -2217,6 +2224,35 @@ mod tests {
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
         assert!(entries[0].detail.contains("adblock rule"));
+    }
+
+    #[test]
+    fn http1_host_blocked_by_threat_rules_even_when_adblock_is_paused() {
+        use snm_core::filter::{
+            CompiledDomainIndex, DomainFilterRule, DomainPatternKind, FilterRuleAction,
+            FilterRuleOrigin,
+        };
+        let runtime = FilterRuntime::default();
+        runtime.set_filtering_enabled(false);
+        runtime.replace_threat_index(CompiledDomainIndex::compile(&[DomainFilterRule {
+            name: "evil.example".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::ThreatIntel,
+            list_id: u32::MAX,
+            line: 1,
+        }]));
+        let runtime_check = runtime.clone();
+        assert!(matches!(
+            runtime_check.protection_decision_normalized("sub.evil.example"),
+            DomainDecision::Block(_)
+        ));
+        let (mut inspector, stats) = inspector(runtime);
+        assert!(inspector.feed(b"GET /login HTTP/1.1\r\nHost: sub.evil.example\r\n\r\n"));
+        assert_eq!(stats.http_blocked_total.load(Ordering::Relaxed), 1);
+        let entries = stats.recent_http_entries();
+        assert_eq!(entries[0].decision, "blocked");
+        assert!(entries[0].detail.contains("threat-intelligence rule"));
     }
 
     #[test]

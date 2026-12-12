@@ -1266,7 +1266,7 @@ slint::slint! {
         in-out property <[NetworkRow]> lan_device_rows: [];
         in-out property <string> blacklist_url_text: "";
         in-out property <bool> threat_firewall_enabled: false;
-        in-out property <string> threat_firewall_status: "Firewall enforcement: off";
+        in-out property <string> threat_firewall_status: "Threat enforcement: off";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
@@ -3814,7 +3814,7 @@ slint::slint! {
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux firewall enforcement drops numeric indicators for local outbound and routed traffic. High-priority host exceptions run first, but routed traffic has no per-device exceptions yet. Domains remain detection-only; already-established connections and per-indicator blocked-history attribution are not covered yet.";
+                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux enforcement drops numeric indicators for local outbound and routed traffic. When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric host rules, but routed traffic has no per-device exceptions. Established connections and per-indicator blocked-history attribution are not covered yet.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3846,7 +3846,7 @@ slint::slint! {
                                                     HorizontalLayout {
                                                         spacing: 8px;
                                                         NotificationSwitch {
-                                                            text: "Firewall-enforce numeric indicators";
+                                                            text: "Firewall/DNS-enforce threat indicators";
                                                             checked: root.threat_firewall_enabled;
                                                             toggled(value) => { root.threat_firewall_enabled = value; root.threat_firewall_toggled(value); }
                                                         }

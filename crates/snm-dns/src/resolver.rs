@@ -3,7 +3,7 @@ use hickory_proto::op::{Message, MessageType, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA};
 use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
-use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch};
+use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch, FilterRuleOrigin};
 use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
@@ -249,6 +249,7 @@ fn now_unix_ms() -> u64 {
 #[derive(Clone)]
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
+    threat_index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     stats: Arc<Mutex<DnsStatistics>>,
     encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
     answer_cache: Arc<Mutex<DnsAnswerCache>>,
@@ -266,6 +267,7 @@ impl FilterRuntime {
     pub fn new(index: CompiledDomainIndex) -> Self {
         Self {
             index: Arc::new(RwLock::new(Arc::new(index))),
+            threat_index: Arc::new(RwLock::new(Arc::new(CompiledDomainIndex::default()))),
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
             encrypted_status: Arc::new(Mutex::new(EncryptedDnsRuntimeStatus::default())),
             answer_cache: Arc::new(Mutex::new(DnsAnswerCache::default())),
@@ -287,6 +289,66 @@ impl FilterRuntime {
             .read()
             .map(|guard| Arc::clone(&guard))
             .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
+    }
+
+    /// Atomically swaps the threat-intelligence domain index independently of
+    /// adblock subscriptions. Threat protection must not disappear when a user
+    /// pauses adblock filtering, and adblock list reloads must not erase threat
+    /// indicators owned by the firewall policy.
+    pub fn replace_threat_index(&self, index: CompiledDomainIndex) {
+        if let Ok(mut guard) = self.threat_index.write() {
+            *guard = Arc::new(index);
+        }
+    }
+
+    pub fn threat_index(&self) -> Arc<CompiledDomainIndex> {
+        self.threat_index
+            .read()
+            .map(|guard| Arc::clone(&guard))
+            .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
+    }
+
+    /// Combined domain decision for DNS and TLS-inspection enforcement.
+    /// Built-in safety and explicit personal adblock allows are user/system
+    /// exceptions. Subscription exceptions do not weaken high-confidence
+    /// threat-intelligence blocks. Threat blocks remain active independently
+    /// of the adblock filtering pause switch; ordinary adblock decisions still
+    /// honor that switch.
+    pub fn protection_decision_normalized(&self, normalized_name: &str) -> DomainDecision {
+        self.protection_decision_normalized_with_adblock_active(
+            normalized_name,
+            self.filtering_active(),
+        )
+    }
+
+    /// Variant used by the domain tester, which intentionally evaluates adblock
+    /// list contents even when live filtering is disabled. Threat rules need no
+    /// special override because their index is empty whenever firewall threat
+    /// enforcement is inactive.
+    pub fn protection_decision_normalized_with_adblock_active(
+        &self,
+        normalized_name: &str,
+        adblock_active: bool,
+    ) -> DomainDecision {
+        let index = self.index();
+        let adblock_decision = index.decide_normalized(normalized_name);
+        if let DomainDecision::Allow(matched) = &adblock_decision
+            && matches!(
+                matched.origin,
+                FilterRuleOrigin::Safety | FilterRuleOrigin::Personal
+            )
+        {
+            return adblock_decision;
+        }
+        let threat_index = self.threat_index();
+        if let DomainDecision::Block(matched) = threat_index.decide_normalized(normalized_name) {
+            return DomainDecision::Block(matched);
+        }
+        if adblock_active {
+            adblock_decision
+        } else {
+            DomainDecision::Forward
+        }
     }
 
     pub fn pause_until(&self, unix_ms: u64) {
@@ -696,12 +758,7 @@ fn process_query_packet(
         return forward_packet(packet, &request, runtime, config, name).map(|r| r.packet);
     }
 
-    let index = runtime.index();
-    let decision = if runtime.filtering_active() {
-        index.decide_normalized(name)
-    } else {
-        DomainDecision::Forward
-    };
+    let decision = runtime.protection_decision_normalized(name);
     let blocked = matches!(decision, DomainDecision::Block(_));
     let matched = match decision {
         DomainDecision::Allow(m) => Some(m),
@@ -1005,7 +1062,6 @@ fn cname_filtered_response(
 ) -> Option<(Message, String, u32)> {
     let response = Message::from_vec(response_packet).ok()?;
     let query = request.queries.first()?.clone();
-    let index = runtime.index();
     let mut cname_match = None;
     for record in &response.answers {
         let target = match &record.data {
@@ -1016,8 +1072,7 @@ fn cname_filtered_response(
         if let Some(target) = target {
             let mut buf = [0u8; 254];
             if let Some(name) = normalized_name_into(target, &mut buf)
-                && runtime.filtering_active()
-                && let DomainDecision::Block(matched) = index.decide_normalized(name)
+                && let DomainDecision::Block(matched) = runtime.protection_decision_normalized(name)
             {
                 cname_match = Some((matched.pattern.to_string(), matched.list_id));
                 break;
@@ -1150,6 +1205,115 @@ mod tests {
         .unwrap();
         let response = Message::from_vec(&response).unwrap();
         assert_eq!(response.response_code(), ResponseCode::NXDomain);
+    }
+
+    fn runtime_with_threat_test() -> FilterRuntime {
+        let rules = vec![DomainFilterRule {
+            name: "evil.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::ThreatIntel,
+            list_id: u32::MAX,
+            line: 1,
+        }];
+        let runtime = FilterRuntime::default();
+        runtime.replace_threat_index(CompiledDomainIndex::compile(&rules));
+        runtime
+    }
+
+    #[test]
+    fn threat_domains_block_even_when_adblock_filtering_is_disabled() {
+        let runtime = runtime_with_threat_test();
+        runtime.set_filtering_enabled(false);
+        let response = process_query_packet(
+            &query_packet(17, "sub.evil.test.", RecordType::A),
+            &runtime,
+            &DnsResolverConfig::default(),
+        )
+        .unwrap();
+        let response = Message::from_vec(&response).unwrap();
+        assert_eq!(response.response_code(), ResponseCode::NoError);
+        assert!(
+            matches!(response.answers()[0].data(), RData::A(ip) if ip.0 == Ipv4Addr::UNSPECIFIED)
+        );
+        assert_eq!(runtime.stats().blocked_total, 1);
+        assert_eq!(
+            runtime.stats().recent_queries[0].matched_pattern.as_deref(),
+            Some("evil.test")
+        );
+    }
+
+    #[test]
+    fn personal_allow_is_an_explicit_exception_to_threat_domains() {
+        let runtime = runtime_with_threat_test();
+        let personal = vec![DomainFilterRule {
+            name: "evil.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Allow,
+            origin: FilterRuleOrigin::Personal,
+            list_id: 0,
+            line: 1,
+        }];
+        runtime.replace_index(CompiledDomainIndex::compile(&personal));
+        assert!(matches!(
+            runtime.protection_decision_normalized("sub.evil.test"),
+            DomainDecision::Allow(_)
+        ));
+    }
+
+    #[test]
+    fn subscription_allow_does_not_override_threat_domains() {
+        let runtime = runtime_with_threat_test();
+        let subscription = vec![DomainFilterRule {
+            name: "evil.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Allow,
+            origin: FilterRuleOrigin::Subscription,
+            list_id: 2,
+            line: 1,
+        }];
+        runtime.replace_index(CompiledDomainIndex::compile(&subscription));
+        let decision = runtime.protection_decision_normalized("sub.evil.test");
+        assert!(
+            matches!(decision, DomainDecision::Block(matched) if matched.origin == FilterRuleOrigin::ThreatIntel)
+        );
+    }
+
+    #[test]
+    fn threat_cname_target_is_checked_in_upstream_response() {
+        let runtime = runtime_with_threat_test();
+        let mut request = test_message();
+        request.set_id(23);
+        let query_name = hickory_proto::rr::Name::from_ascii("allowed.test.").unwrap();
+        request.add_query(hickory_proto::op::Query::query(
+            query_name.clone(),
+            RecordType::A,
+        ));
+        let mut upstream = test_message();
+        upstream
+            .set_id(23)
+            .set_message_type(MessageType::Response)
+            .set_response_code(ResponseCode::NoError)
+            .add_query(hickory_proto::op::Query::query(
+                query_name.clone(),
+                RecordType::A,
+            ));
+        upstream.add_answer(Record::from_rdata(
+            query_name,
+            30,
+            RData::CNAME(hickory_proto::rr::rdata::CNAME(
+                hickory_proto::rr::Name::from_ascii("cdn.evil.test.").unwrap(),
+            )),
+        ));
+        let filtered = cname_filtered_response(
+            &upstream.to_vec().unwrap(),
+            &request,
+            &runtime,
+            &DnsResolverConfig::default(),
+        )
+        .expect("threat CNAME should be blocked");
+        assert_eq!(filtered.1, "evil.test");
+        assert_eq!(filtered.2, u32::MAX);
     }
 
     #[test]
