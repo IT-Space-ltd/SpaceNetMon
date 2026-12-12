@@ -1,8 +1,9 @@
 #![cfg(target_os = "windows")]
 
+use crate::windows_plan::{PlannedWfpFilter, WindowsFilterLayer, WindowsPlannedCondition};
 use snm_core::{
     FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
-    InboundService, RuleAction, RuleDirection,
+    InboundService, RuleAction, RuleDirection, ThreatFirewallConfig,
 };
 use std::net::IpAddr;
 use std::ptr;
@@ -165,6 +166,10 @@ struct ConditionStorage {
 
 impl ConditionStorage {
     fn push_v4(&mut self, ip: std::net::Ipv4Addr, bits: u8) {
+        self.push_v4_field(FWPM_CONDITION_IP_REMOTE_ADDRESS, ip, bits);
+    }
+
+    fn push_v4_field(&mut self, field: GUID, ip: std::net::Ipv4Addr, bits: u8) {
         let mask = if bits == 0 {
             0
         } else {
@@ -179,13 +184,17 @@ impl ConditionStorage {
         value.r#type = FWP_V4_ADDR_MASK;
         value.Anonymous.v4AddrMask = ptr;
         self.conditions.push(FWPM_FILTER_CONDITION0 {
-            fieldKey: FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            fieldKey: field,
             matchType: FWP_MATCH_EQUAL,
             conditionValue: value,
         });
     }
 
     fn push_v6(&mut self, ip: std::net::Ipv6Addr, bits: u8) {
+        self.push_v6_field(FWPM_CONDITION_IP_REMOTE_ADDRESS, ip, bits);
+    }
+
+    fn push_v6_field(&mut self, field: GUID, ip: std::net::Ipv6Addr, bits: u8) {
         self.v6.push(Box::new(FWP_V6_ADDR_AND_MASK {
             addr: ip.octets(),
             prefixLength: bits,
@@ -195,7 +204,7 @@ impl ConditionStorage {
         value.r#type = FWP_V6_ADDR_MASK;
         value.Anonymous.v6AddrMask = ptr;
         self.conditions.push(FWPM_FILTER_CONDITION0 {
-            fieldKey: FWPM_CONDITION_IP_REMOTE_ADDRESS,
+            fieldKey: field,
             matchType: FWP_MATCH_EQUAL,
             conditionValue: value,
         });
@@ -384,9 +393,83 @@ fn layer_for(outbound: bool, family_v6: bool) -> GUID {
     }
 }
 
+fn planned_layer_guid(layer: WindowsFilterLayer) -> GUID {
+    match layer {
+        WindowsFilterLayer::AleAuthConnectV4 => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+        WindowsFilterLayer::AleAuthConnectV6 => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+        WindowsFilterLayer::AleAuthRecvAcceptV4 => FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+        WindowsFilterLayer::AleAuthRecvAcceptV6 => FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+        WindowsFilterLayer::IpForwardV4 => FWPM_LAYER_IPFORWARD_V4,
+        WindowsFilterLayer::IpForwardV6 => FWPM_LAYER_IPFORWARD_V6,
+    }
+}
+
+/// Render one platform-neutral planned condition into WFP filter conditions.
+/// An `IngressInterface` pin resolves the interface name to its index; the
+/// caller decides whether a resolution failure skips or aborts the filter.
+fn push_planned_condition(
+    storage: &mut ConditionStorage,
+    condition: &WindowsPlannedCondition,
+) -> Result<(), String> {
+    match condition {
+        WindowsPlannedCondition::RemoteAddress(network)
+        | WindowsPlannedCondition::SourceAddress(network)
+        | WindowsPlannedCondition::DestinationAddress(network) => {
+            let field = match condition {
+                WindowsPlannedCondition::RemoteAddress(_) => FWPM_CONDITION_IP_REMOTE_ADDRESS,
+                WindowsPlannedCondition::SourceAddress(_) => FWPM_CONDITION_IP_SOURCE_ADDRESS,
+                WindowsPlannedCondition::DestinationAddress(_) => {
+                    FWPM_CONDITION_IP_DESTINATION_ADDRESS
+                }
+                _ => unreachable!(),
+            };
+            match network {
+                ipnet::IpNet::V4(net) => storage.push_v4_field(field, net.addr(), net.prefix_len()),
+                ipnet::IpNet::V6(net) => storage.push_v6_field(field, net.addr(), net.prefix_len()),
+            }
+        }
+        WindowsPlannedCondition::RemotePort(port) => storage.push_port_range(
+            FWPM_CONDITION_IP_REMOTE_PORT,
+            snm_core::PortRange::single(*port),
+        ),
+        WindowsPlannedCondition::DestinationPort(port) => storage.push_port_range(
+            FWPM_CONDITION_IP_DESTINATION_PORT,
+            snm_core::PortRange::single(*port),
+        ),
+        WindowsPlannedCondition::IngressInterface(name) => {
+            storage.push_interface_index(interface_index(name)?)
+        }
+    }
+    Ok(())
+}
+
+/// What was installed for the last numeric threat plan: counting metadata the
+/// daemon reports in firewall status so partial coverage is never silent.
+#[derive(Clone, Debug, Default)]
+pub struct WindowsThreatDiagnostics {
+    /// Aggregated network/IP:port entries with rendered filters.
+    pub enforced_entries: usize,
+    /// Entries beyond `MAX_WINDOWS_THREAT_INDICATORS` that are not enforced.
+    pub truncated_entries: usize,
+    /// Enforced entries plus exceptions that produced no installed filter
+    /// (for example an `if=` pin whose interface name did not resolve).
+    pub dropped_filters: Vec<String>,
+    /// Routed exceptions deliberately not rendered (MAC pins, Drop tail).
+    pub skipped_exceptions: Vec<String>,
+    /// Number of installed threat filters (drops plus exception permits).
+    pub installed_filters: usize,
+}
+
 pub struct WindowsWfpFirewall {
     engine: HANDLE,
     filters: Vec<u64>,
+    /// filterId → owning object (`rule:<id>`, `service:<id>`,
+    /// `policy:<name>`, `threat:<direction>:<kind>:<value>`). WFP
+    /// classification-drop net events report `matchedFilterId`; this map is
+    /// the correlation substrate for rule/threat hit attribution once a net
+    /// event subscriber is wired into the daemon.
+    filter_owners: Vec<(u64, String)>,
+    threat: Option<WindowsThreatDiagnostics>,
     active: bool,
 }
 
@@ -395,6 +478,8 @@ impl Default for WindowsWfpFirewall {
         Self {
             engine: ptr::null_mut(),
             filters: Vec::new(),
+            filter_owners: Vec::new(),
+            threat: None,
             active: false,
         }
     }
@@ -488,17 +573,18 @@ impl WindowsWfpFirewall {
         )
     }
 
-    fn add_filter(&mut self, filter: &FWPM_FILTER0) -> Result<(), String> {
+    fn add_filter(&mut self, filter: &FWPM_FILTER0) -> Result<u64, String> {
         let mut id = 0u64;
         let result = unsafe { FwpmFilterAdd0(self.engine, filter, ptr::null_mut(), &mut id) };
         if result == ERROR_SUCCESS {
             self.filters.push(id);
-            Ok(())
+            Ok(id)
         } else {
             Err(format!("add WFP filter failed with Windows error {result}"))
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_config(
         &mut self,
         rules: &[FirewallRule],
@@ -508,6 +594,7 @@ impl WindowsWfpFirewall {
         essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
         forwarding: &FirewallForwardingConfig,
+        threat: &ThreatFirewallConfig,
     ) -> Result<(), String> {
         if matches!(mode, FirewallMode::Ask) {
             return Err(
@@ -534,6 +621,7 @@ impl WindowsWfpFirewall {
             essential_dns_upstreams,
             dns,
             forwarding,
+            threat,
         );
         if outcome.is_ok() {
             if let Err(error) = check(
@@ -542,16 +630,19 @@ impl WindowsWfpFirewall {
             ) {
                 let _ = unsafe { FwpmTransactionAbort0(self.engine) };
                 self.filters.clear();
+                self.filter_owners.clear();
                 return Err(error);
             }
             self.active = true;
         } else {
             let _ = unsafe { FwpmTransactionAbort0(self.engine) };
             self.filters.clear();
+            self.filter_owners.clear();
         }
         outcome
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_config_inside_transaction(
         &mut self,
         rules: &[FirewallRule],
@@ -561,6 +652,7 @@ impl WindowsWfpFirewall {
         essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
         dns: &snm_core::DnsAnswerSnapshot,
         forwarding: &FirewallForwardingConfig,
+        threat: &ThreatFirewallConfig,
     ) -> Result<(), String> {
         self.install_provider()?;
         // DNS upstreams are connectivity essentials. They deliberately sit
@@ -568,7 +660,7 @@ impl WindowsWfpFirewall {
         // cannot sever the resolver path needed for hostname-rule expansion.
         for upstream in essential_dns_upstreams {
             for rule in essential_dns_upstream_rules(upstream)? {
-                self.add_rule_filters(&rule, dns, u64::MAX / 2)?;
+                self.add_rule_filters(&rule, dns, crate::windows_plan::WFP_WEIGHT_ESSENTIALS)?;
             }
         }
         let ordered_rules = snm_core::ordered_firewall_rules(rules)
@@ -578,9 +670,17 @@ impl WindowsWfpFirewall {
         let rule_count = ordered_rules.len() as u64;
         for (index, rule) in ordered_rules.into_iter().enumerate() {
             // WFP evaluates higher weights first. Encode the shared firewall
-            // precedence order explicitly; service allows stay below user rules
-            // and default-deny filters stay at weight zero.
-            let weight = 1000u64 + rule_count.saturating_sub(index as u64);
+            // precedence order explicitly in priority bands so numeric threat
+            // drops sit between high-priority user exceptions (above) and
+            // normal user rules (below), mirroring the Linux output chain.
+            // Service allows stay below user rules and default-deny filters
+            // stay at weight zero.
+            let band = if matches!(rule.priority, snm_core::RulePriority::High) {
+                crate::windows_plan::WFP_WEIGHT_RULE_HIGH
+            } else {
+                crate::windows_plan::WFP_WEIGHT_RULE_NORMAL
+            };
+            let weight = band + rule_count.saturating_sub(index as u64);
             self.add_rule_filters(rule, dns, weight)?;
         }
         for service in inbound_services.iter().filter(|service| service.enabled) {
@@ -604,6 +704,99 @@ impl WindowsWfpFirewall {
                     );
                 }
             }
+        }
+        self.add_threat_filters(threat, forwarding)?;
+        Ok(())
+    }
+
+    /// Install the planned numeric threat enforcement filters. WFP has no
+    /// set object, so each aggregated indicator is one block filter per
+    /// direction at ALE and IPFORWARD layers with deterministic filter keys
+    /// and attribution metadata for net-event correlation.
+    fn add_threat_filters(
+        &mut self,
+        threat: &ThreatFirewallConfig,
+        forwarding: &FirewallForwardingConfig,
+    ) -> Result<(), String> {
+        let plan = crate::windows_plan::plan_windows_threat_enforcement(threat, forwarding)?;
+        let mut diagnostics = WindowsThreatDiagnostics {
+            enforced_entries: plan.enforced_entries,
+            truncated_entries: plan.truncated_entries,
+            dropped_filters: Vec::new(),
+            skipped_exceptions: plan.skipped_exceptions.clone(),
+            installed_filters: 0,
+        };
+        for planned in &plan.filters {
+            self.add_planned_threat_filter(planned, &mut diagnostics)?;
+        }
+        diagnostics.installed_filters = plan
+            .filters
+            .len()
+            .saturating_sub(diagnostics.dropped_filters.len());
+        self.threat = Some(diagnostics);
+        Ok(())
+    }
+
+    fn add_planned_threat_filter(
+        &mut self,
+        planned: &PlannedWfpFilter,
+        diagnostics: &mut WindowsThreatDiagnostics,
+    ) -> Result<(), String> {
+        let mut storage = ConditionStorage::default();
+        for condition in &planned.conditions {
+            match push_planned_condition(&mut storage, condition) {
+                Ok(()) => {}
+                // An `if=` pin that cannot resolve must not silently broaden
+                // the exception to a plain source match: skip the permit
+                // entirely (fail-closed, more blocking) and report it.
+                Err(error) if planned.permit => {
+                    diagnostics.dropped_filters.push(format!(
+                        "{} ({error})",
+                        planned
+                            .attribution
+                            .as_ref()
+                            .map_or_else(|| planned.name.clone(), |owner| owner.value.clone())
+                    ));
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let mut name = wide(&planned.name);
+        let mut description = wide(if planned.permit {
+            "SpaceNetMon routed threat-firewall source exception"
+        } else {
+            "SpaceNetMon synchronized threat-intelligence drop"
+        });
+        let mut filter = FWPM_FILTER0::default();
+        filter.filterKey =
+            GUID::from_u128(crate::windows_plan::windows_filter_key(&planned.key_seed));
+        filter.displayData.name = name.as_mut_ptr();
+        filter.displayData.description = description.as_mut_ptr();
+        let mut provider_key_for_filter = PROVIDER_KEY;
+        filter.providerKey = &mut provider_key_for_filter;
+        filter.layerKey = planned_layer_guid(planned.layer);
+        filter.subLayerKey = SUBLAYER_KEY;
+        filter.numFilterConditions = storage.conditions.len() as u32;
+        filter.filterCondition = if storage.conditions.is_empty() {
+            ptr::null_mut()
+        } else {
+            storage.conditions.as_mut_ptr()
+        };
+        filter.action.r#type = if planned.permit {
+            FWP_ACTION_PERMIT
+        } else {
+            FWP_ACTION_BLOCK
+        };
+        let mut weight_value = planned.weight;
+        filter.weight.r#type = FWP_UINT64;
+        filter.weight.Anonymous.uint64 = &mut weight_value;
+        let id = self.add_filter(&filter)?;
+        if let Some(owner) = &planned.attribution {
+            self.filter_owners.push((
+                id,
+                format!("threat:{}:{}:{}", owner.direction, owner.kind, owner.value),
+            ));
         }
         Ok(())
     }
@@ -765,7 +958,8 @@ impl WindowsWfpFirewall {
                     let mut weight_value = weight;
                     filter.weight.r#type = FWP_UINT64;
                     filter.weight.Anonymous.uint64 = &mut weight_value;
-                    self.add_filter(&filter)?;
+                    let id = self.add_filter(&filter)?;
+                    self.filter_owners.push((id, format!("rule:{}", rule.id)));
                 }
             }
         }
@@ -823,7 +1017,15 @@ impl WindowsWfpFirewall {
             filter.weight.r#type = FWP_UINT64;
             filter.weight.Anonymous.uint64 = &mut weight_value;
             filter.action.r#type = FWP_ACTION_BLOCK;
-            self.add_filter(&filter)?;
+            let id = self.add_filter(&filter)?;
+            self.filter_owners.push((
+                id,
+                if outbound {
+                    "policy:default-outbound".into()
+                } else {
+                    "policy:default-inbound".into()
+                },
+            ));
         }
         Ok(())
     }
@@ -841,7 +1043,9 @@ impl WindowsWfpFirewall {
             filter.weight.r#type = FWP_UINT64;
             filter.weight.Anonymous.uint64 = &mut weight_value;
             filter.action.r#type = FWP_ACTION_BLOCK;
-            self.add_filter(&filter)?;
+            let id = self.add_filter(&filter)?;
+            self.filter_owners
+                .push((id, "policy:forwarding-drop".into()));
         }
         Ok(())
     }
@@ -871,6 +1075,8 @@ impl WindowsWfpFirewall {
             unsafe { FwpmEngineClose0(self.engine) };
             self.engine = ptr::null_mut();
         }
+        self.filter_owners.clear();
+        self.threat = None;
         self.active = false;
         if errors.is_empty() {
             Ok(())
@@ -881,6 +1087,19 @@ impl WindowsWfpFirewall {
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Diagnostics for the numeric threat plan of the most recent successful
+    /// apply (bounded enforcement, truncation, skipped exceptions).
+    /// `None` when no apply has installed threat filters.
+    pub fn threat_diagnostics(&self) -> Option<&WindowsThreatDiagnostics> {
+        self.threat.as_ref()
+    }
+
+    /// filterId → owning rule/policy/threat indicator, the correlation map
+    /// needed to turn WFP classification net events into hit counts.
+    pub fn filter_hit_owners(&self) -> &[(u64, String)] {
+        &self.filter_owners
     }
 }
 

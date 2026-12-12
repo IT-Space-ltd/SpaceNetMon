@@ -417,6 +417,12 @@ trait FirewallExecutor: Send {
         dns_answers: &snm_core::DnsAnswerSnapshot,
     ) -> Result<(), String>;
     fn clear(&mut self) -> Result<(), String>;
+    /// Extra backend enforcement diagnostics surfaced as status warnings
+    /// (for example bounded/truncated enforcement reports from the WFP
+    /// backend). The platform executor overrides this where applicable.
+    fn backend_warnings(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[derive(Default)]
@@ -475,6 +481,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
                 &config.forwarding,
+                &config.threat_firewall,
             )
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -493,6 +500,31 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         return self.windows.clear_all();
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         Ok(())
+    }
+
+    fn backend_warnings(&self) -> Vec<String> {
+        #[cfg(not(target_os = "windows"))]
+        return Vec::new();
+        #[cfg(target_os = "windows")]
+        {
+            let mut warnings = Vec::new();
+            if let Some(diagnostics) = self.windows.threat_diagnostics() {
+                if diagnostics.truncated_entries > 0 {
+                    warnings.push(format!(
+                        "Windows WFP numeric threat enforcement is bounded to {} aggregated entries per apply; {} synchronized indicator(s) are stored but not firewall-enforced and remain covered by detection and the daemon DNS/TLS paths",
+                        snm_fw::windows_plan::MAX_WINDOWS_THREAT_INDICATORS,
+                        diagnostics.truncated_entries
+                    ));
+                }
+                for entry in &diagnostics.skipped_exceptions {
+                    warnings.push(format!("routed threat exception is not enforced: {entry}"));
+                }
+                for entry in &diagnostics.dropped_filters {
+                    warnings.push(format!("planned WFP filter was not installed: {entry}"));
+                }
+            }
+            warnings
+        }
     }
 }
 
@@ -1200,8 +1232,14 @@ impl FirewallManager {
                         .into(),
                 );
             }
-            // WFP object creation needs live interface/application lookups and
-            // is therefore validated by the backend apply call itself.
+            // The threat filter plan is host-independent: validate it here so
+            // invalid or unenforceable indicator/exception configuration fails
+            // at edit time rather than inside the WFP transaction. Interface
+            // resolution and object creation remain validated by apply itself.
+            snm_fw::windows_plan::plan_windows_threat_enforcement(
+                &config.threat_firewall,
+                &config.forwarding,
+            )?;
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         return Err("firewall enforcement is not implemented on this platform yet".into());
@@ -2401,7 +2439,7 @@ impl FirewallManager {
             forwarding: self.config.forwarding.clone(),
             threat_firewall_enabled: self.config.threat_firewall.enabled,
             threat_firewall_active: self.active
-                && cfg!(target_os = "linux")
+                && cfg!(any(target_os = "linux", target_os = "windows"))
                 && self.config.threat_firewall.enabled
                 && self.config.threat_firewall.indicator_count() > 0,
             threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
@@ -2469,9 +2507,24 @@ impl FirewallManager {
                                 .into(),
                         );
                     }
+                    #[cfg(target_os = "linux")]
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(
                             "numeric threat firewall entries are local outbound, new inbound, and routed/forwarded drop rules attributed to covering indicators on Linux; user inbound rules are inbound exceptions, host high-priority user exceptions do not apply to routed traffic, and already-established connections are not covered"
+                                .into(),
+                        );
+                    }
+                    #[cfg(target_os = "windows")]
+                    if self.config.threat_firewall.indicator_count() > 0 {
+                        warnings.push(format!(
+                            "numeric threat firewall entries are enforced on Windows as bounded per-indicator WFP drop filters (at most {} aggregated entries) for local outbound, inbound, and routed/forwarded traffic; high-priority user rules outrank outbound drops while all user rules outrank inbound drops, ALE-layer drops classify new flows so already-established local connections are not covered while IPFORWARD drops classify every routed packet, per-indicator hit attribution is not implemented because WFP has no inline counters and classification net events are not wired yet, and the backend is compile-checked but not runtime-validated",
+                            snm_fw::windows_plan::MAX_WINDOWS_THREAT_INDICATORS
+                        ));
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                    if self.config.threat_firewall.indicator_count() > 0 {
+                        warnings.push(
+                            "numeric threat firewall enforcement is currently implemented only on Linux and Windows; synchronized indicators are stored but not enforced by this backend"
                                 .into(),
                         );
                     }
@@ -2484,9 +2537,14 @@ impl FirewallManager {
                         warnings.extend(routed_threat_exception_notes(
                             &self.config.threat_firewall.forward_exceptions,
                         ));
-                        #[cfg(not(target_os = "linux"))]
+                        #[cfg(target_os = "windows")]
                         warnings.push(
-                            "routed threat exceptions are stored but not enforced by this backend; numeric threat enforcement itself is Linux-only"
+                            "routed threat exceptions are enforced as higher-weight WFP permit filters at forward layers only while the forwarding tail accepts traffic; `if=` pins match the ingress interface index, `mac=` pins cannot be matched at Windows forward layers and those entries are skipped fail-closed"
+                                .into(),
+                        );
+                        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                        warnings.push(
+                            "routed threat exceptions are stored but not enforced by this backend; numeric threat enforcement itself is not implemented on this platform"
                                 .into(),
                         );
                     }
@@ -2499,13 +2557,6 @@ impl FirewallManager {
                             "numeric threat drops are enforced, but per-indicator hit attribution is temporarily unavailable: {error}"
                         ));
                     }
-                    #[cfg(not(target_os = "linux"))]
-                    if self.config.threat_firewall.indicator_count() > 0 {
-                        warnings.push(
-                            "numeric threat firewall enforcement is currently implemented only on Linux; synchronized indicators are stored but not enforced by this backend"
-                                .into(),
-                        );
-                    }
                 }
                 #[cfg(target_os = "windows")]
                 if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
@@ -2514,6 +2565,7 @@ impl FirewallManager {
                             .into(),
                     );
                 }
+                warnings.extend(self.executor.backend_warnings());
                 warnings
             },
         }

@@ -289,11 +289,22 @@ pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> S
         )
     };
     if status.threat_firewall_active {
-        format!(
-            "Threat enforcement: numeric firewall active on Linux for local outbound, inbound, and routed traffic, {} numeric indicator(s), per-indicator hits attributed to feed rows{domains}{exceptions}",
-            status.threat_firewall_indicators
-        )
-    } else if status.backend != "linux-nftables" {
+        let detail = match status.backend.as_str() {
+            "linux-nftables" => format!(
+                "numeric firewall active on Linux for local outbound, inbound, and routed traffic, {} numeric indicator(s), per-indicator hits attributed to feed rows",
+                status.threat_firewall_indicators
+            ),
+            "windows-wfp" => format!(
+                "numeric firewall active on Windows via bounded WFP drop filters for local outbound, inbound, and routed traffic, {} numeric indicator(s); per-indicator hit attribution is not implemented and this backend is compile-checked but not runtime-validated",
+                status.threat_firewall_indicators
+            ),
+            backend => format!(
+                "numeric firewall active via the {backend} backend, {} numeric indicator(s)",
+                status.threat_firewall_indicators
+            ),
+        };
+        format!("Threat enforcement: {detail}{domains}{exceptions}")
+    } else if !matches!(status.backend.as_str(), "linux-nftables" | "windows-wfp") {
         format!(
             "Threat enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce numeric indicators yet{domains}{exceptions}",
             status.threat_firewall_indicators, status.backend

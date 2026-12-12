@@ -577,14 +577,17 @@ pub struct FirewallDaemonStatus {
     #[serde(default)]
     pub threat_firewall_domains: usize,
     /// Number of configured routed/forwarded source exceptions that skip
-    /// numeric threat drops in the forward chain only (Linux). Zero when none
-    /// are configured; entries are stored but unenforced on other backends.
+    /// numeric threat drops in the forward chain only (Linux nftables return
+    /// lines; Windows higher-weight IPFORWARD permits while the forwarding
+    /// tail accepts). Zero when none are configured; entries are stored but
+    /// unenforced on other backends.
     #[serde(default)]
     pub threat_firewall_forward_exceptions: usize,
     /// Kernel-attributed per-indicator hit deltas since the previous status
     /// read (Linux NFQUEUE correlation). Empty when threat enforcement is
     /// off, when the attribution engine is unavailable, or on backends
-    /// without numeric threat enforcement.
+    /// without hit attribution (Windows enforces numeric indicators but has
+    /// no per-indicator hit counters).
     #[serde(default)]
     pub threat_indicator_hits: Vec<ThreatIndicatorHit>,
     #[serde(default)]

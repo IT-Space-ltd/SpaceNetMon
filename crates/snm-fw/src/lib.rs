@@ -2,6 +2,9 @@ pub mod linux;
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
+/// Filter planning for the WFP backend. Not Windows-gated so the threat
+/// enforcement semantics are unit-tested on development hosts.
+pub mod windows_plan;
 
 use snm_core::FirewallRule;
 
