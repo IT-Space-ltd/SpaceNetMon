@@ -1219,7 +1219,12 @@ fn rendered_windows_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> Str
         "SpaceNetMon Windows WFP policy projection\n\
          WFP is object-based rather than file-based, so there is no exact text ruleset to render.\n\
          Backend: {} · active: {} · input policy: {} · mode: {}\n\
-         The daemon owns its provider/sublayer and creates ALE connect/recv-accept filters.\n\n",
+         The daemon owns its provider/sublayer and creates ALE connect/recv-accept filters.\n\
+         Outbound Reject rules are enforced as immediate socket-call refusals (an ALE block fails the\n\
+         connect/send call inside the calling process); on Windows that is identical to outbound Block.\n\
+         Ask mode, Prompt rules, inbound Reject, script-scoped rules, and once/until-app-exits\n\
+         lifetimes are unsupported and are rejected at edit time; executable SHA-256 pins are verified\n\
+         against the on-disk binary at each apply and unverified pins leave the rule unenforced.\n\n",
         status.backend, status.active, status.input_policy, status.mode
     );
     let rules = enforceable_status_rules(status);
@@ -1228,8 +1233,15 @@ fn rendered_windows_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> Str
         rules.iter().filter(|rule| rule.enabled).count()
     ));
     for rule in rules.iter().filter(|rule| rule.enabled) {
+        let reject_note = if matches!(rule.action, snm_core::RuleAction::Reject)
+            && matches!(rule.direction, snm_core::RuleDirection::Outbound)
+        {
+            " (reject: immediate refusal)"
+        } else {
+            ""
+        };
         text.push_str(&format!(
-            "- {:?} {:?} {:?} destination={} ports={} program={} user={} interface={}\n",
+            "- {:?} {:?} {:?} destination={} ports={} program={} user={} interface={}{}\n",
             rule.action,
             rule.direction,
             rule.protocol.as_deref().unwrap_or("any"),
@@ -1238,6 +1250,7 @@ fn rendered_windows_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> Str
             rule.program.as_deref().unwrap_or("any"),
             rule.user.as_deref().unwrap_or("any"),
             rule.interface.as_deref().unwrap_or("any"),
+            reject_note,
         ));
     }
     text.push_str(&format!(

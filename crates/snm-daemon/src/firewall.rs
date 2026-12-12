@@ -523,6 +523,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                     warnings.push(format!("planned WFP filter was not installed: {entry}"));
                 }
             }
+            warnings.extend(self.windows.rule_warnings().iter().cloned());
             warnings
         }
     }
@@ -1226,6 +1227,28 @@ impl FirewallManager {
         }
         #[cfg(target_os = "windows")]
         {
+            if matches!(config.mode, FirewallMode::Ask) {
+                return Err(
+                    "Windows Ask mode is unsupported: userspace WFP filters cannot hold pending packets like Linux NFQUEUE — prompting needs a kernel callout driver that SpaceNetMon does not install; use SilentDeny to refuse unmatched outbound traffic"
+                        .into(),
+                );
+            }
+            // Rule forms the WFP backend cannot express are rejected at edit
+            // time with precise reasons rather than failing the next apply.
+            // Only rules that would actually render (enabled, in an enabled
+            // group, unexpired) are checked.
+            for rule in config_with_enforceable_rules(config)
+                .rules
+                .iter()
+                .filter(|rule| rule.enabled)
+            {
+                if let Err(error) = snm_fw::windows_plan::windows_rule_support(rule) {
+                    return Err(format!(
+                        "firewall rule {:?} cannot be enforced on Windows: {error}",
+                        rule.id
+                    ));
+                }
+            }
             if matches!(config.input_policy, FirewallInputPolicy::Reject) {
                 return Err(
                     "Windows WFP cannot emit TCP resets/ICMP unreachable responses at ALE layers; input Reject policy is unsupported"

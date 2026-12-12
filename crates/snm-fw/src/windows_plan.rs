@@ -9,7 +9,10 @@
 //! backend remains compile-checked rather than runtime-validated.
 
 use ipnet::IpNet;
-use snm_core::{FirewallForwardingConfig, ForwardingPolicy, ThreatFirewallConfig};
+use snm_core::{
+    FirewallForwardingConfig, FirewallRule, ForwardingPolicy, RuleAction, RuleDirection,
+    RuleLifetime, ThreatFirewallConfig,
+};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
@@ -136,6 +139,109 @@ pub fn windows_filter_key(seed: &str) -> u128 {
     // RFC 4122 variant bits: 10 in the top bits of data4[0] (u128 bits 63..62).
     keyed = (keyed & !(0b11u128 << 62)) | (0b10u128 << 62);
     keyed
+}
+
+/// The WFP filter action an enforceable user rule resolves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsRuleAction {
+    /// `FWP_ACTION_PERMIT`.
+    Permit,
+    /// `FWP_ACTION_BLOCK`. Outbound `Reject` resolves here too: ALE
+    /// classification runs synchronously inside the caller's
+    /// connect/sendto socket call, so a block verdict fails the call
+    /// immediately — the strongest refusal userspace WFP can express, and
+    /// it happens before any packet reaches the wire.
+    Block,
+}
+
+/// Decide whether one user rule can be enforced by the WFP backend and the
+/// action its filters must carry.
+///
+/// Userspace WFP filters cannot pend classification the way Linux NFQUEUE
+/// verdicts hold packets, cannot inject TCP resets or ICMP unreachable
+/// messages toward remote peers, and match application identity only as a
+/// process-image path (`ALE_APP_ID` via `FwpmGetAppIdFromFileName0`). Rule
+/// forms that would need any of those therefore fail here with a precise
+/// reason instead of silently degrading. The check is host-independent so
+/// the same contract applies at daemon edit-time validation and inside the
+/// apply transaction; only the WFP object creation in `windows.rs` is
+/// Windows-only.
+pub fn windows_rule_support(rule: &FirewallRule) -> Result<WindowsRuleAction, String> {
+    if matches!(rule.action, RuleAction::Prompt) {
+        return Err(
+            "interactive prompt rules need held classification; userspace WFP cannot pend packets like Linux NFQUEUE and SpaceNetMon does not install a kernel callout driver"
+                .into(),
+        );
+    }
+    if matches!(
+        rule.lifetime,
+        RuleLifetime::Once | RuleLifetime::UntilAppExits
+    ) {
+        return Err(
+            "once and until-app-exits lifetimes need runtime hit/process tracking that only the Linux backend implements"
+                .into(),
+        );
+    }
+    if rule.program_script.is_some() || rule.program_script_sha256.is_some() {
+        return Err(
+            "WFP application identity (ALE_APP_ID) covers only the process image executable; interpreted-script identity cannot be scoped or pinned"
+                .into(),
+        );
+    }
+    match rule.action {
+        RuleAction::Allow => Ok(WindowsRuleAction::Permit),
+        RuleAction::Block => Ok(WindowsRuleAction::Block),
+        RuleAction::Reject => {
+            if matches!(rule.direction, RuleDirection::Outbound) {
+                Ok(WindowsRuleAction::Block)
+            } else {
+                Err(
+                    "userspace WFP cannot emit TCP resets/ICMP unreachable messages to remote peers; inbound Reject is unsupported — use Block instead"
+                        .into(),
+                )
+            }
+        }
+        RuleAction::Prompt => unreachable!(),
+    }
+}
+
+/// WFP application identity is a process-image path match; there is no
+/// content-hash filter condition. A `program_sha256` pin can therefore only
+/// be honored by verifying the executable content each time the filters are
+/// installed. Returns `Some(reason)` when the pin does not verify and the
+/// rule must stay unenforced, `None` when the pin verifies or the rule
+/// carries no pin. Verification is apply-time only: a binary replaced
+/// between applies keeps its stale path match until the next apply.
+pub fn windows_program_pin_error(rule: &FirewallRule) -> Option<String> {
+    let (Some(program), Some(expected)) = (rule.program.as_deref(), rule.program_sha256.as_deref())
+    else {
+        return None;
+    };
+    match sha256_file_hex(program) {
+        Some(actual) if actual.eq_ignore_ascii_case(expected) => None,
+        Some(_) => Some(format!(
+            "the executable at {program:?} no longer matches the pinned SHA-256 identity"
+        )),
+        None => Some(format!(
+            "the pinned executable {program:?} cannot be read for SHA-256 verification"
+        )),
+    }
+}
+
+fn sha256_file_hex(path: &str) -> Option<String> {
+    use sha2::Digest;
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
 }
 
 fn canonical_network(network: IpNet) -> String {
@@ -648,5 +754,103 @@ mod tests {
         // RFC 4122 variant (10xx) and version-5 nibble.
         assert_eq!((key_a >> 62) & 0b11, 0b10);
         assert_eq!((key_a >> 76) & 0xF, 5);
+    }
+
+    fn rule(action: RuleAction, direction: RuleDirection) -> FirewallRule {
+        FirewallRule {
+            id: "rule".into(),
+            enabled: true,
+            action,
+            direction,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn outbound_reject_resolves_to_ale_block_but_inbound_reject_fails() {
+        assert_eq!(
+            windows_rule_support(&rule(RuleAction::Reject, RuleDirection::Outbound)).unwrap(),
+            WindowsRuleAction::Block
+        );
+        for direction in [RuleDirection::Inbound, RuleDirection::Both] {
+            let error = windows_rule_support(&rule(RuleAction::Reject, direction)).unwrap_err();
+            assert!(error.contains("inbound Reject"), "{error}");
+        }
+        assert_eq!(
+            windows_rule_support(&rule(RuleAction::Allow, RuleDirection::Both)).unwrap(),
+            WindowsRuleAction::Permit
+        );
+        assert_eq!(
+            windows_rule_support(&rule(RuleAction::Block, RuleDirection::Inbound)).unwrap(),
+            WindowsRuleAction::Block
+        );
+    }
+
+    #[test]
+    fn unexpressible_rule_forms_fail_with_precise_reasons() {
+        let mut prompt = rule(RuleAction::Prompt, RuleDirection::Outbound);
+        assert!(
+            windows_rule_support(&prompt)
+                .unwrap_err()
+                .contains("pend packets")
+        );
+        prompt.action = RuleAction::Allow;
+        prompt.lifetime = RuleLifetime::Once;
+        assert!(windows_rule_support(&prompt).unwrap_err().contains("once"));
+        prompt.lifetime = RuleLifetime::UntilAppExits;
+        assert!(
+            windows_rule_support(&prompt)
+                .unwrap_err()
+                .contains("until-app-exits")
+        );
+        prompt.lifetime = RuleLifetime::Permanent;
+        prompt.program = Some("C:\\Tools\\python.exe".into());
+        prompt.program_script = Some("C:\\Tools\\agent.py".into());
+        assert!(
+            windows_rule_support(&prompt)
+                .unwrap_err()
+                .contains("interpreted-script")
+        );
+        prompt.program_script = None;
+        prompt.program_script_sha256 = Some("ab".repeat(32));
+        assert!(
+            windows_rule_support(&prompt)
+                .unwrap_err()
+                .contains("interpreted-script")
+        );
+        // A plain executable hash pin is not a support failure: the pin is
+        // verified at apply time by windows_program_pin_error instead.
+        prompt.program_script_sha256 = None;
+        prompt.program_sha256 = Some("ab".repeat(32));
+        assert!(windows_rule_support(&prompt).is_ok());
+    }
+
+    #[test]
+    fn program_sha256_pins_verify_against_executable_content() {
+        use sha2::Digest;
+        let directory = tempfile::tempdir().unwrap();
+        let program = directory.path().join("tool.exe");
+        std::fs::write(&program, b"portable executable bytes").unwrap();
+        let program = program.to_string_lossy().to_string();
+        let expected = format!("{:x}", sha2::Sha256::digest(b"portable executable bytes"));
+        let mut pinned = rule(RuleAction::Block, RuleDirection::Outbound);
+        pinned.program = Some(program.clone());
+        assert!(windows_program_pin_error(&pinned).is_none());
+        pinned.program_sha256 = Some(expected.clone());
+        assert!(windows_program_pin_error(&pinned).is_none());
+        pinned.program_sha256 = Some(expected.to_uppercase());
+        assert!(windows_program_pin_error(&pinned).is_none());
+        pinned.program_sha256 = Some("ab".repeat(32));
+        assert!(
+            windows_program_pin_error(&pinned)
+                .unwrap()
+                .contains("no longer matches")
+        );
+        pinned.program = Some(format!("{program}.missing"));
+        assert!(
+            windows_program_pin_error(&pinned)
+                .unwrap()
+                .contains("cannot be read")
+        );
     }
 }

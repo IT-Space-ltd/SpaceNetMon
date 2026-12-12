@@ -5561,6 +5561,7 @@ version = "0.1.0"
 dependencies = [
  "ipnet",
  "serde_json",
+ "sha2",
  "snm-core",
  "tempfile",
  "windows-sys 0.61.2",

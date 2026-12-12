@@ -469,6 +469,11 @@ pub struct WindowsWfpFirewall {
     /// the correlation substrate for rule/threat hit attribution once a net
     /// event subscriber is wired into the daemon.
     filter_owners: Vec<(u64, String)>,
+    /// Rules the last apply deliberately left unenforced (for example a
+    /// `program_sha256` pin that did not verify against the on-disk
+    /// executable). Enforcement never silently broadens a pinned rule to a
+    /// plain path match; the daemon surfaces these as status warnings.
+    rule_warnings: Vec<String>,
     threat: Option<WindowsThreatDiagnostics>,
     active: bool,
 }
@@ -479,6 +484,7 @@ impl Default for WindowsWfpFirewall {
             engine: ptr::null_mut(),
             filters: Vec::new(),
             filter_owners: Vec::new(),
+            rule_warnings: Vec::new(),
             threat: None,
             active: false,
         }
@@ -598,7 +604,8 @@ impl WindowsWfpFirewall {
     ) -> Result<(), String> {
         if matches!(mode, FirewallMode::Ask) {
             return Err(
-                "Windows Ask mode requires drop-event monitoring and is not implemented yet".into(),
+                "Windows Ask mode is unsupported: userspace WFP filters cannot hold pending packets like Linux NFQUEUE — prompting needs a kernel callout driver that SpaceNetMon does not install; use SilentDeny to refuse unmatched outbound traffic"
+                    .into(),
             );
         }
         if matches!(input_policy, FirewallInputPolicy::Reject) {
@@ -631,6 +638,7 @@ impl WindowsWfpFirewall {
                 let _ = unsafe { FwpmTransactionAbort0(self.engine) };
                 self.filters.clear();
                 self.filter_owners.clear();
+                self.rule_warnings.clear();
                 return Err(error);
             }
             self.active = true;
@@ -638,6 +646,7 @@ impl WindowsWfpFirewall {
             let _ = unsafe { FwpmTransactionAbort0(self.engine) };
             self.filters.clear();
             self.filter_owners.clear();
+            self.rule_warnings.clear();
         }
         outcome
     }
@@ -807,35 +816,24 @@ impl WindowsWfpFirewall {
         dns: &snm_core::DnsAnswerSnapshot,
         weight: u64,
     ) -> Result<(), String> {
-        if matches!(rule.action, RuleAction::Prompt) {
-            return Err("Windows prompt rules are not implemented yet".into());
-        }
-        if matches!(
-            rule.lifetime,
-            snm_core::RuleLifetime::Once | snm_core::RuleLifetime::UntilAppExits
-        ) {
-            return Err(
-                "once and until-app-exits firewall rule lifetimes are not implemented by the Windows WFP backend"
-                    .into(),
-            );
-        }
-        if rule.program_script.is_some() {
-            return Err(
-                "script-scoped Windows WFP rules cannot identify the interpreted script and are unsupported"
-                    .into(),
-            );
-        }
-        if matches!(rule.action, RuleAction::Reject) {
-            return Err(
-                "WFP cannot emit TCP resets/ICMP rejects at ALE layers; Reject rules are unsupported on Windows"
-                    .into(),
-            );
-        }
-        let action = match rule.action {
-            RuleAction::Allow => FWP_ACTION_PERMIT,
-            RuleAction::Block => FWP_ACTION_BLOCK,
-            RuleAction::Reject | RuleAction::Prompt => unreachable!(),
+        let action = match crate::windows_plan::windows_rule_support(rule)
+            .map_err(|error| format!("firewall rule {:?}: {error}", rule.id))?
+        {
+            crate::windows_plan::WindowsRuleAction::Permit => FWP_ACTION_PERMIT,
+            crate::windows_plan::WindowsRuleAction::Block => FWP_ACTION_BLOCK,
         };
+        // A SHA-256 executable pin cannot be a WFP condition: ALE_APP_ID is
+        // a process-image path match. The pin is therefore verified against
+        // the on-disk executable at apply time; a rule whose pin does not
+        // verify stays unenforced and is reported rather than broadened to a
+        // plain path match.
+        if let Some(reason) = crate::windows_plan::windows_program_pin_error(rule) {
+            self.rule_warnings.push(format!(
+                "firewall rule {:?} stays unenforced: {reason}",
+                rule.id
+            ));
+            return Ok(());
+        }
         let symbolic_destination = rule
             .remote_host
             .as_deref()
@@ -1076,6 +1074,7 @@ impl WindowsWfpFirewall {
             self.engine = ptr::null_mut();
         }
         self.filter_owners.clear();
+        self.rule_warnings.clear();
         self.threat = None;
         self.active = false;
         if errors.is_empty() {
@@ -1100,6 +1099,13 @@ impl WindowsWfpFirewall {
     /// needed to turn WFP classification net events into hit counts.
     pub fn filter_hit_owners(&self) -> &[(u64, String)] {
         &self.filter_owners
+    }
+
+    /// Rules the last apply deliberately left unenforced, with reasons.
+    /// Currently limited to `program_sha256` pins that did not verify
+    /// against the on-disk executable at apply time.
+    pub fn rule_warnings(&self) -> &[String] {
+        &self.rule_warnings
     }
 }
 
