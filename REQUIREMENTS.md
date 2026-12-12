@@ -161,7 +161,7 @@ Enforced on Linux today:
 - Rule lifetimes `Once`, `UntilAppExits`, `UntilReboot`, and timed expirations; Windows/macOS reject the lifetimes they cannot honor instead of storing no-op rules
 - Numeric threat indicators as aggregated nftables interval sets covering local outbound, inbound, and routed/forwarded traffic
 - Transparent TLS redirection for local IPv4/IPv6 TCP plus configured forwarded source addresses/CIDRs through a dedicated prerouting chain; optional broad UDP/443 QUIC blocking for the local machine and configured forwarded sources
-- TLS application scope attributes accepted sockets to canonical `/proc/<pid>/exe` executables (best-effort, Linux-local only)
+- TLS application scope attributes accepted sockets to canonical `/proc/<pid>/exe` executables, with optional exact interpreted-script narrowing and SHA-256 executable/script content pins (best-effort, Linux-local only)
 
 Partial or path-scoped behavior, stated honestly:
 

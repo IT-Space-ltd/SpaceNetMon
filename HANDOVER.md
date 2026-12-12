@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `379484` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `19385` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -90,9 +90,10 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 ### Linux TLS application-scope enforcement
 
 - Application-scoped TLS entries are now enforced for locally attributed Linux TCP processes in both the explicit CONNECT proxy and transparent interception path. Linux attribution correlates the accepted socket tuple through the kernel socket table and `/proc/<pid>/exe`; canonical executable identity is passed through scope decisioning into leaf issuance. Unidentified processes do not match application scope.
+- TLS application identity now reuses the firewall prompt process model: `TlsApplicationIdentity` carries the canonical interpreter executable plus the resolved canonical script path for recognized interpreters (python/node/ruby/perl/php/lua/deno/bun/pwsh; `-m`/`-c`/`-e`/`--eval` forms have no pinnable script identity and match only interpreter-only entries). Scope entries optionally carry `application_script` plus SHA-256 pins (`application_sha256`, `application_script_sha256`); the executable pin is hashed through `/proc/<pid>/exe` so it binds the running inode, and a changed or unhashable pinned program simply falls outside the entry — TLS has no re-prompt path. Script resolution and hashing only run when an enabled application entry requires them, so path-only configurations keep the previous cheap attribution.
 - Leaf issuance independently rechecks application scope and never-intercept constraints before signing. Leaf cache keys include application identity when an application-scope entry is relevant, preventing a cert cached for one process context from being reused for another.
 - Transparent redirection validation and Linux nftables port ranges now accept explicitly ported application scopes. nftables still redirects all local IPv4/IPv6 TCP traffic on those ports; the proxy then enforces per-process scope and passes nonmatching applications through. This is not kernel-level per-application redirection.
-- The Firewall/TLS UI can edit comma-separated inspected application executable paths on port 443. Paths are canonicalized and must exist as files. Windows/macOS entries remain stored but explicitly unenforced pending platform process-attribution implementations.
+- The Firewall/TLS UI edits comma-separated inspected application executable paths on port 443, with `executable | script` syntax for script-pinned entries. Paths are canonicalized and must exist as files; content-hash pins remain expert daemon configuration only. Windows/macOS entries remain stored but explicitly unenforced pending platform process-attribution implementations.
 
 ### Linux dual-stack transparent TLS redirection
 
@@ -156,7 +157,7 @@ Priority should be given to reducing silent/major enforcement limitations rather
 
 1. **Application scope is Linux-local and best-effort only.**
    - Linux explicit CONNECT and transparent TCP flows are attributed to the connecting process through socket-table/procfs correlation. Unidentified processes, forwarded-device flows, and processes whose sockets cannot be correlated do not match application scope.
-   - The scope identity is an exact canonical executable path only; it is not inode/hash-pinned like firewall prompt rules, and script executables are represented by their interpreter rather than the script path.
+   - The scope identity is the canonical interpreter executable plus optional exact script path and SHA-256 pins. Script pinning is pathname-based rather than inode-pinned (the script fd is not kept open), `python -m`/inline-command invocations have no pinnable script, and hash-pinned entries silently fall outside scope when content changes or cannot be read — there is no prompt path to re-authorize.
    - Windows/macOS entries are validated/preserved but explicitly reported as unenforced until platform attribution is implemented.
 
 2. **Forwarded-device TLS inspection is Linux-only and source-network scoped.**

@@ -213,6 +213,7 @@ fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
             end: 443,
         }],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -653,6 +654,7 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -750,6 +752,7 @@ fn netns_transparent_application_block_uses_local_process_attribution() {
         value: executable,
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -865,6 +868,7 @@ fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -971,6 +975,7 @@ fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() 
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -1083,6 +1088,7 @@ fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
         value: executable,
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -1183,6 +1189,7 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,
@@ -1519,6 +1526,7 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let result = snm_ipc::request_with_namespace(
         namespace,

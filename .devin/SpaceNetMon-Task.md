@@ -21,7 +21,7 @@ Rules for the agent working this file:
 | ID | Task | Status | Attempts | Notes |
 |----|------|--------|----------|-------|
 | DOC01 | Align requirements/roadmap documentation with implemented enforcement reality | done | 1 | REQUIREMENTS.md gained an enforcement platform-status section (Linux-enforced, path-scoped, compile-only Win/macOS, remaining non-goals); README daemon section and AGENTS.md snm-fw line realigned; verified cargo fmt --check and cargo check --workspace via run-capped |
-| TLS01 | Strengthen Linux TLS application-scope identity for scripts and executable pinning | pending | 0 | current scope is exact executable path only; scripts resolve to interpreter and no hash/inode pinning exists |
+| TLS01 | Strengthen Linux TLS application-scope identity for scripts and executable pinning | done | 2 | Linux TLS application scope now carries canonical interpreter executable plus optional exact script path and SHA-256 executable/script pins, reusing the firewall prompt identity model; executable / script UI syntax added; verified fmt, workspace check/tests, windows snm-fw check, release build |
 | TLS02 | Implement correct HTTP/2 stream-level blocking semantics | pending | 0 | current HTTP/2 blocking terminates the whole multiplexed connection after forged 403 |
 | TLS03 | Reduce broad QUIC UDP/443 blocking or implement honest scoped HTTP/3 handling | pending | 0 | current QUIC control is broad local/forwarded-source UDP/443 blocking, not per-domain HTTP/3 inspection |
 | TLS04 | Improve forwarded-device identity beyond source IP/CIDR where possible | pending | 0 | current routed TLS enrollment is source-network scoped and not DHCP/MAC/interface identity or spoof-proof |

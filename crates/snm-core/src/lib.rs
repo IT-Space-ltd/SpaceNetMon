@@ -1179,6 +1179,25 @@ pub enum TlsQuicMode {
     Block,
 }
 
+/// Locally attributed process identity used for TLS application-scope
+/// matching. The platform attribution layer (Linux procfs/netstat correlation)
+/// builds this once per accepted connection; all paths are canonical. Hash
+/// fields are populated only when a configured scope entry requires them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TlsApplicationIdentity {
+    /// Canonical executable path (`/proc/<pid>/exe` on Linux). For interpreted
+    /// programs this is the interpreter, not the script.
+    pub executable_path: String,
+    /// Canonical script path when the executable is a recognized interpreter
+    /// running a script file. `None` for direct binaries and for interpreter
+    /// invocations that do not name a pinnable script (`-m`, `-c`, `-e`).
+    pub script_path: Option<String>,
+    /// SHA-256 of the executing executable image.
+    pub executable_sha256: Option<String>,
+    /// SHA-256 of the interpreted script file.
+    pub script_sha256: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TlsInspectionScopeEntry {
     pub id: String,
@@ -1190,10 +1209,34 @@ pub struct TlsInspectionScopeEntry {
     pub action: TlsInspectionAction,
     /// Domain name for domain scope, or executable path for application scope.
     pub value: String,
+    /// Interpreted-script identity for application scope. When set, the
+    /// attributed process must resolve to this exact canonical script path in
+    /// addition to `value` matching its interpreter executable. Meaningless
+    /// for domain scope and rejected there.
+    #[serde(default)]
+    pub application_script: Option<String>,
+    /// Optional SHA-256 pin for `application_script` content. A script whose
+    /// content no longer matches simply falls outside this scope entry; there
+    /// is no prompt path in TLS inspection.
+    #[serde(default)]
+    pub application_script_sha256: Option<String>,
+    /// Optional SHA-256 pin for the `value` executable image itself.
+    #[serde(default)]
+    pub application_sha256: Option<String>,
     #[serde(default)]
     pub ports: Vec<PortRange>,
     #[serde(default)]
     pub note: String,
+}
+
+fn validate_tls_sha256_pin(id: &str, field: &str, hash: &str) -> Result<(), String> {
+    if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "TLS application scope {id:?} has an invalid {field} SHA-256 pin"
+        ))
+    }
 }
 
 impl TlsInspectionScopeEntry {
@@ -1211,6 +1254,16 @@ impl TlsInspectionScopeEntry {
                 self.id
             ));
         }
+        if self.kind != TlsInspectionScopeKind::Application
+            && (self.application_script.is_some()
+                || self.application_script_sha256.is_some()
+                || self.application_sha256.is_some())
+        {
+            return Err(format!(
+                "TLS scope entry {:?} carries application-identity fields but is not an application scope",
+                self.id
+            ));
+        }
         match self.kind {
             TlsInspectionScopeKind::Domain => validate_tls_domain_name(&self.value),
             TlsInspectionScopeKind::Application => {
@@ -1218,13 +1271,32 @@ impl TlsInspectionScopeEntry {
                     || self.value.len() > 1024
                     || self.value.contains('\0')
                 {
-                    Err(format!(
+                    return Err(format!(
                         "TLS application scope {:?} has an invalid executable path",
                         self.id
-                    ))
-                } else {
-                    Ok(())
+                    ));
                 }
+                if let Some(script) = self.application_script.as_deref()
+                    && (script.trim().is_empty() || script.len() > 1024 || script.contains('\0'))
+                {
+                    return Err(format!(
+                        "TLS application scope {:?} has an invalid script path",
+                        self.id
+                    ));
+                }
+                if self.application_script_sha256.is_some() && self.application_script.is_none() {
+                    return Err(format!(
+                        "TLS application scope {:?} pins a script hash without a script path",
+                        self.id
+                    ));
+                }
+                if let Some(hash) = self.application_sha256.as_deref() {
+                    validate_tls_sha256_pin(&self.id, "executable", hash)?;
+                }
+                if let Some(hash) = self.application_script_sha256.as_deref() {
+                    validate_tls_sha256_pin(&self.id, "script", hash)?;
+                }
+                Ok(())
             }
         }
     }
@@ -1478,11 +1550,53 @@ pub fn tls_scope_covers_port(config: &TlsInspectionConfig, port: u16) -> bool {
     })
 }
 
+fn tls_application_scope_matches(
+    entry: &TlsInspectionScopeEntry,
+    application: Option<&TlsApplicationIdentity>,
+) -> bool {
+    let Some(identity) = application else {
+        return false;
+    };
+    if identity.executable_path != entry.value {
+        return false;
+    }
+    // A pinned executable that changed, or whose content cannot be hashed,
+    // never inherits the scope entry. TLS inspection has no re-prompt path, so
+    // the flow simply falls outside this entry.
+    if let Some(expected) = entry.application_sha256.as_deref()
+        && !identity
+            .executable_sha256
+            .as_deref()
+            .is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+    {
+        return false;
+    }
+    match (
+        entry.application_script.as_deref(),
+        identity.script_path.as_deref(),
+    ) {
+        // Path-only application entries keep their existing meaning: the
+        // interpreter executable matches every program it runs, including
+        // direct binaries and unresolvable interpreter invocations.
+        (None, _) => true,
+        (Some(expected), Some(actual)) if expected == actual => entry
+            .application_script_sha256
+            .as_deref()
+            .is_none_or(|expected| {
+                identity
+                    .script_sha256
+                    .as_deref()
+                    .is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+            }),
+        (Some(_), _) => false,
+    }
+}
+
 pub fn tls_scope_entry_matches(
     entry: &TlsInspectionScopeEntry,
     host: &str,
     port: u16,
-    application_path: Option<&str>,
+    application: Option<&TlsApplicationIdentity>,
 ) -> bool {
     if !entry.enabled
         || (!entry.ports.is_empty()
@@ -1495,9 +1609,7 @@ pub fn tls_scope_entry_matches(
     }
     match entry.kind {
         TlsInspectionScopeKind::Domain => tls_domain_matches(&entry.value, host),
-        TlsInspectionScopeKind::Application => {
-            application_path.is_some_and(|path| path == entry.value)
-        }
+        TlsInspectionScopeKind::Application => tls_application_scope_matches(entry, application),
     }
 }
 
@@ -1700,17 +1812,21 @@ mod tests {
             ports: vec![crate::PortRange::single(443)],
             ..Default::default()
         };
+        let identity = |path: &str| crate::TlsApplicationIdentity {
+            executable_path: path.into(),
+            ..Default::default()
+        };
         assert!(crate::tls_scope_entry_matches(
             &app,
             "anything.example",
             443,
-            Some("/usr/bin/example")
+            Some(&identity("/usr/bin/example"))
         ));
         assert!(!crate::tls_scope_entry_matches(
             &app,
             "anything.example",
             443,
-            Some("/usr/bin/other")
+            Some(&identity("/usr/bin/other"))
         ));
         assert!(!crate::tls_scope_entry_matches(
             &app,
@@ -1722,8 +1838,168 @@ mod tests {
             &app,
             "anything.example",
             444,
-            Some("/usr/bin/example")
+            Some(&identity("/usr/bin/example"))
         ));
+    }
+
+    #[test]
+    fn tls_application_scope_can_pin_interpreted_script_identity() {
+        let entry = TlsInspectionScopeEntry {
+            id: "script".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/python3".into(),
+            application_script: Some("/opt/app/main.py".into()),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        };
+        let python = |script: Option<&str>| crate::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            script_path: script.map(str::to_string),
+            ..Default::default()
+        };
+        assert!(crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&python(Some("/opt/app/main.py")))
+        ));
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&python(Some("/opt/app/other.py")))
+        ));
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&python(None))
+        ));
+        let other = crate::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python2".into(),
+            script_path: Some("/opt/app/main.py".into()),
+            ..Default::default()
+        };
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&other)
+        ));
+
+        // Path-only entries keep matching interpreted processes so existing
+        // configurations are not weakened by script-aware identity.
+        let interpreter_only = TlsInspectionScopeEntry {
+            id: "interpreter".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/python3".into(),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        };
+        assert!(crate::tls_scope_entry_matches(
+            &interpreter_only,
+            "anything.example",
+            443,
+            Some(&python(Some("/opt/app/other.py")))
+        ));
+    }
+
+    #[test]
+    fn tls_application_scope_hash_pins_must_match_exactly() {
+        let mut entry = TlsInspectionScopeEntry {
+            id: "pinned".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/python3".into(),
+            application_script: Some("/opt/app/main.py".into()),
+            application_script_sha256: Some("b".repeat(64)),
+            application_sha256: Some("a".repeat(64)),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        };
+        let identity = crate::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            script_path: Some("/opt/app/main.py".into()),
+            executable_sha256: Some("a".repeat(64)),
+            script_sha256: Some("b".repeat(64)),
+        };
+        assert!(crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&identity)
+        ));
+        entry.application_script_sha256 = Some("B".repeat(64));
+        assert!(crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&identity)
+        ));
+        let mut changed = identity.clone();
+        changed.script_sha256 = Some("c".repeat(64));
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&changed)
+        ));
+        let mut unhashed = identity.clone();
+        unhashed.script_sha256 = None;
+        entry.application_script_sha256 = Some("b".repeat(64));
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&unhashed)
+        ));
+        let mut changed_exe = identity;
+        changed_exe.executable_sha256 = Some("d".repeat(64));
+        assert!(!crate::tls_scope_entry_matches(
+            &entry,
+            "anything.example",
+            443,
+            Some(&changed_exe)
+        ));
+    }
+
+    #[test]
+    fn tls_application_identity_fields_are_validated() {
+        let mut entry = TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Application,
+            value: "/usr/bin/example".into(),
+            ..Default::default()
+        };
+        assert!(entry.validate().is_ok());
+        entry.application_script = Some("/opt/app/main.py".into());
+        assert!(entry.validate().is_ok());
+        entry.application_script_sha256 = Some("f".repeat(64));
+        assert!(entry.validate().is_ok());
+        entry.application_sha256 = Some("e".repeat(64));
+        assert!(entry.validate().is_ok());
+        entry.application_script_sha256 = Some("not-a-hash".into());
+        assert!(entry.validate().is_err());
+        entry.application_script_sha256 = Some("f".repeat(64));
+        entry.application_script = None;
+        assert!(entry.validate().is_err());
+        entry.application_script_sha256 = None;
+        entry.application_script = Some(" ".into());
+        assert!(entry.validate().is_err());
+        let mut domain = TlsInspectionScopeEntry {
+            id: "domain".into(),
+            enabled: true,
+            kind: crate::TlsInspectionScopeKind::Domain,
+            value: "example.com".into(),
+            application_script: Some("/opt/app/main.py".into()),
+            ..Default::default()
+        };
+        assert!(domain.validate().is_err());
+        domain.application_script = None;
+        assert!(domain.validate().is_ok());
     }
     #[test]
     fn threat_firewall_validation_and_canonicalization_are_bounded() {

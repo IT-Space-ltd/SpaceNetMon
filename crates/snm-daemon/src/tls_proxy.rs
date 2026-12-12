@@ -296,8 +296,30 @@ fn proxy_loop(
     }
 }
 
+/// Which optional identity fields application-scoped TLS entries require.
+/// Script resolution and content hashing only run when at least one enabled
+/// application entry asks for them, so path-only configurations keep the
+/// existing cheap attribution.
 #[cfg(target_os = "linux")]
-fn process_path_for_tcp_flow(process_local: SocketAddr, remote: SocketAddr) -> Option<String> {
+fn application_identity_requirements(config: &TlsInspectionConfig) -> (bool, bool) {
+    let mut script = false;
+    let mut hashes = false;
+    for entry in config.scope.iter().filter(|entry| {
+        entry.enabled && entry.kind == snm_core::TlsInspectionScopeKind::Application
+    }) {
+        script |= entry.application_script.is_some() || entry.application_script_sha256.is_some();
+        hashes |= entry.application_sha256.is_some() || entry.application_script_sha256.is_some();
+    }
+    (script, hashes)
+}
+
+#[cfg(target_os = "linux")]
+fn process_identity_for_tcp_flow(
+    process_local: SocketAddr,
+    remote: SocketAddr,
+    collect_script: bool,
+    collect_hashes: bool,
+) -> Option<snm_core::TlsApplicationIdentity> {
     use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
     let sockets = netstat2::get_sockets_info(
         AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
@@ -316,26 +338,67 @@ fn process_path_for_tcp_flow(process_local: SocketAddr, remote: SocketAddr) -> O
             ProtocolSocketInfo::Udp(_) => false,
         })?;
     let pid = socket.associated_pids.first().copied()?;
-    let path = std::fs::read_link(format!("/proc/{pid}/exe"))
+    let executable_path = std::fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
-        .map(|path| path.to_string_lossy().into_owned())?;
-    Some(path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())
+        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())?;
+    let script_path = collect_script
+        .then(|| crate::firewall_prompt::command_interpreter_script(pid, &executable_path))
+        .flatten();
+    // Hash through the procfs executable link rather than the canonical path:
+    // like per-application firewall rules, this pins the inode actually
+    // executing instead of a same-path replacement file.
+    let executable_sha256 = collect_hashes
+        .then(|| crate::firewall_prompt::sha256_file(&format!("/proc/{pid}/exe")))
+        .flatten();
+    let script_sha256 = collect_hashes
+        .then(|| {
+            script_path
+                .as_deref()
+                .and_then(crate::firewall_prompt::sha256_file)
+        })
+        .flatten();
+    Some(snm_core::TlsApplicationIdentity {
+        executable_path,
+        script_path,
+        executable_sha256,
+        script_sha256,
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
-fn process_path_for_tcp_flow(_process_local: SocketAddr, _remote: SocketAddr) -> Option<String> {
+fn application_identity_requirements(_config: &TlsInspectionConfig) -> (bool, bool) {
+    (false, false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_identity_for_tcp_flow(
+    _process_local: SocketAddr,
+    _remote: SocketAddr,
+    _collect_script: bool,
+    _collect_hashes: bool,
+) -> Option<snm_core::TlsApplicationIdentity> {
     None
 }
 
-fn explicit_proxy_process_path(client: &TcpStream) -> Option<String> {
+fn explicit_proxy_process_identity(
+    client: &TcpStream,
+    config: &TlsInspectionConfig,
+) -> Option<snm_core::TlsApplicationIdentity> {
     let process_local = client.peer_addr().ok()?;
     let proxy_endpoint = client.local_addr().ok()?;
-    process_path_for_tcp_flow(process_local, proxy_endpoint)
+    let (script, hashes) = application_identity_requirements(config);
+    process_identity_for_tcp_flow(process_local, proxy_endpoint, script, hashes)
 }
 
-fn transparent_proxy_process_path(client: &TcpStream, original: SocketAddr) -> Option<String> {
+fn transparent_proxy_process_identity(
+    client: &TcpStream,
+    original: SocketAddr,
+    config: &TlsInspectionConfig,
+) -> Option<snm_core::TlsApplicationIdentity> {
     let process_local = client.peer_addr().ok()?;
-    process_path_for_tcp_flow(process_local, original)
+    let (script, hashes) = application_identity_requirements(config);
+    process_identity_for_tcp_flow(process_local, original, script, hashes)
 }
 
 const VALIDATED_TLS_ANSWER_LIFETIME: Duration = Duration::from_secs(5 * 60);
@@ -392,8 +455,8 @@ fn handle_client(
         let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
         return;
     };
-    let application_path = explicit_proxy_process_path(&client);
-    let action = decision(&config, &host, port, application_path.as_deref());
+    let application = explicit_proxy_process_identity(&client, &config);
+    let action = decision(&config, &host, port, application.as_ref());
     if action == TlsInspectionAction::Block {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -462,7 +525,7 @@ fn handle_client(
             client,
             host,
             port,
-            application_path.clone(),
+            application.clone(),
             issuer,
             filter_runtime,
             config.store_headers,
@@ -755,8 +818,8 @@ fn handle_transparent_client(
     clear_socket_timeouts(&client);
     let host = sni.unwrap_or_else(|| original.ip().to_string());
     let port = original.port();
-    let application_path = transparent_proxy_process_path(&client, original);
-    let action = decision(&config, &host, port, application_path.as_deref());
+    let application = transparent_proxy_process_identity(&client, original, &config);
+    let action = decision(&config, &host, port, application.as_ref());
     let block_reason = if action == TlsInspectionAction::Block {
         Some("blocked by TLS inspection scope".to_string())
     } else {
@@ -814,7 +877,7 @@ fn handle_transparent_client(
             client,
             host,
             port,
-            application_path.clone(),
+            application.clone(),
             issuer,
             filter_runtime,
             config.store_headers,
@@ -859,11 +922,11 @@ fn decision(
     config: &TlsInspectionConfig,
     host: &str,
     port: u16,
-    application_path: Option<&str>,
+    application: Option<&snm_core::TlsApplicationIdentity>,
 ) -> TlsInspectionAction {
     let mut selected = TlsInspectionAction::PassThrough;
     for entry in &config.scope {
-        if !tls_scope_entry_matches(entry, host, port, application_path) {
+        if !tls_scope_entry_matches(entry, host, port, application) {
             continue;
         }
         if entry.action == TlsInspectionAction::Block {
@@ -879,7 +942,7 @@ struct DynamicResolver {
     issuer: TlsLeafIssuer,
     connect_host: String,
     port: u16,
-    application_path: Option<String>,
+    application: Option<snm_core::TlsApplicationIdentity>,
 }
 
 impl ResolvesServerCert for DynamicResolver {
@@ -889,7 +952,7 @@ impl ResolvesServerCert for DynamicResolver {
             .unwrap_or(self.connect_host.as_str())
             .to_string();
         self.issuer
-            .issue_certified_key(&host, self.port, self.application_path.as_deref())
+            .issue_certified_key(&host, self.port, self.application.as_ref())
             .ok()
     }
 }
@@ -898,7 +961,7 @@ fn mitm_connect_established(
     client: TcpStream,
     host: String,
     port: u16,
-    application_path: Option<String>,
+    application: Option<snm_core::TlsApplicationIdentity>,
     issuer: TlsLeafIssuer,
     filter_runtime: FilterRuntime,
     store_headers: bool,
@@ -912,7 +975,7 @@ fn mitm_connect_established(
         .alpn_protocol()
         .map(|protocol| protocol.to_vec());
     let Ok((downstream_conn, downstream_sock, downstream_close)) =
-        accept_client_tls(client, &host, port, application_path, issuer, upstream_alpn)
+        accept_client_tls(client, &host, port, application, issuer, upstream_alpn)
     else {
         return;
     };
@@ -963,7 +1026,7 @@ fn accept_client_tls(
     client: TcpStream,
     connect_host: &str,
     port: u16,
-    application_path: Option<String>,
+    application: Option<snm_core::TlsApplicationIdentity>,
     issuer: TlsLeafIssuer,
     alpn: Option<Vec<u8>>,
 ) -> Result<(ServerConnection, TcpStream, TcpStream), String> {
@@ -971,7 +1034,7 @@ fn accept_client_tls(
         issuer,
         connect_host: connect_host.to_string(),
         port,
-        application_path,
+        application,
     };
     let mut config = ServerConfig::builder()
         .with_no_client_auth()
@@ -2572,6 +2635,7 @@ mod tests {
             value: "example.com".into(),
             ports: vec![snm_core::PortRange::single(upstream_addr.port())],
             note: String::new(),
+            ..Default::default()
         });
         let stats = Arc::new(TlsProxyStats::default());
         let handler_stats = Arc::clone(&stats);
@@ -2612,6 +2676,7 @@ mod tests {
             value: "example.com".into(),
             ports: vec![snm_core::PortRange::single(443)],
             note: String::new(),
+            ..Default::default()
         });
         let stats = Arc::new(TlsProxyStats::default());
         let control =
@@ -2650,6 +2715,7 @@ mod tests {
             value: "example.com".into(),
             ports: vec![snm_core::PortRange::single(upstream_addr.port())],
             note: String::new(),
+            ..Default::default()
         });
         let stats = Arc::new(TlsProxyStats::default());
         let handler_stats = Arc::clone(&stats);
@@ -2750,20 +2816,37 @@ mod tests {
             action: TlsInspectionAction::Inspect,
             value: path.into(),
             ports: vec![snm_core::PortRange::single(443)],
-            note: String::new(),
+            ..Default::default()
         });
         config
+    }
+
+    fn exe_identity(path: &str) -> snm_core::TlsApplicationIdentity {
+        snm_core::TlsApplicationIdentity {
+            executable_path: path.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn application_scope_decision_requires_exact_attributed_process() {
         let config = application_scope_config("/usr/bin/example");
         assert_eq!(
-            decision(&config, "unrelated.example", 443, Some("/usr/bin/example")),
+            decision(
+                &config,
+                "unrelated.example",
+                443,
+                Some(&exe_identity("/usr/bin/example"))
+            ),
             TlsInspectionAction::Inspect
         );
         assert_eq!(
-            decision(&config, "unrelated.example", 443, Some("/usr/bin/other")),
+            decision(
+                &config,
+                "unrelated.example",
+                443,
+                Some(&exe_identity("/usr/bin/other"))
+            ),
             TlsInspectionAction::PassThrough
         );
         assert_eq!(
@@ -2771,7 +2854,12 @@ mod tests {
             TlsInspectionAction::PassThrough
         );
         assert_eq!(
-            decision(&config, "unrelated.example", 444, Some("/usr/bin/example")),
+            decision(
+                &config,
+                "unrelated.example",
+                444,
+                Some(&exe_identity("/usr/bin/example"))
+            ),
             TlsInspectionAction::PassThrough
         );
     }
@@ -2781,13 +2869,80 @@ mod tests {
         let mut config = application_scope_config("/usr/bin/example");
         config.scope[0].action = TlsInspectionAction::Block;
         assert_eq!(
-            decision(&config, "example.com", 443, Some("/usr/bin/example")),
+            decision(
+                &config,
+                "example.com",
+                443,
+                Some(&exe_identity("/usr/bin/example"))
+            ),
             TlsInspectionAction::Block
         );
         assert_eq!(
             decision(&config, "example.com", 443, None),
             TlsInspectionAction::PassThrough
         );
+    }
+
+    #[test]
+    fn application_script_scope_decision_requires_exact_script_identity() {
+        let mut config = application_scope_config("/usr/bin/python3");
+        config.scope[0].application_script = Some("/opt/app/main.py".into());
+        let python = |script: Option<&str>| snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            script_path: script.map(str::to_string),
+            ..Default::default()
+        };
+        assert_eq!(
+            decision(
+                &config,
+                "anything.example",
+                443,
+                Some(&python(Some("/opt/app/main.py")))
+            ),
+            TlsInspectionAction::Inspect
+        );
+        assert_eq!(
+            decision(
+                &config,
+                "anything.example",
+                443,
+                Some(&python(Some("/opt/app/other.py")))
+            ),
+            TlsInspectionAction::PassThrough
+        );
+        assert_eq!(
+            decision(&config, "anything.example", 443, Some(&python(None))),
+            TlsInspectionAction::PassThrough
+        );
+
+        // A path-only interpreter entry remains a broader scope than the
+        // script-pinned entry, so both can coexist without ambiguity.
+        let interpreter_only = application_scope_config("/usr/bin/python3");
+        assert_eq!(
+            decision(
+                &interpreter_only,
+                "anything.example",
+                443,
+                Some(&python(Some("/opt/app/other.py")))
+            ),
+            TlsInspectionAction::Inspect
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn application_identity_requirements_follow_scope_fields() {
+        let (script, hashes) = application_identity_requirements(&application_scope_config("/a"));
+        assert!(!script && !hashes);
+        let mut config = application_scope_config("/a");
+        config.scope[0].application_script = Some("/s".into());
+        assert_eq!(application_identity_requirements(&config), (true, false));
+        config.scope[0].application_script_sha256 = Some("f".repeat(64));
+        assert_eq!(application_identity_requirements(&config), (true, true));
+        config.scope[0].application_script = None;
+        config.scope[0].application_script_sha256 = None;
+        config.scope[0].application_sha256 = Some("e".repeat(64));
+        assert_eq!(application_identity_requirements(&config), (false, true));
     }
 
     #[cfg(target_os = "linux")]
@@ -2803,7 +2958,11 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        assert_eq!(explicit_proxy_process_path(&accepted), Some(expected));
+        let config = TlsInspectionConfig::default();
+        let identity = explicit_proxy_process_identity(&accepted, &config).unwrap();
+        assert_eq!(identity.executable_path, expected);
+        assert_eq!(identity.script_path, None);
+        assert_eq!(identity.executable_sha256, None);
         drop(accepted);
         drop(client);
     }
@@ -2820,13 +2979,75 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        assert_eq!(
-            transparent_proxy_process_path(&accepted, original),
-            Some(expected)
-        );
+        let identity = transparent_proxy_process_identity(
+            &accepted,
+            original,
+            &TlsInspectionConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(identity.executable_path, expected);
         drop(accepted);
         drop(client);
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn interpreter_socket_attribution_resolves_script_identity() {
+        use sha2::Digest;
+        let Ok(python) = std::fs::canonicalize("/usr/bin/python3") else {
+            eprintln!("skipping: /usr/bin/python3 is unavailable");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("snm-tls-script-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("client.py");
+        std::fs::write(
+            &script,
+            "import socket,sys,time\ns=socket.create_connection((sys.argv[1],int(sys.argv[2])))\ns.sendall(b'x')\ntime.sleep(15)\n",
+        )
+        .unwrap();
+        let script = std::fs::canonicalize(&script).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut child = std::process::Command::new(&python)
+            .arg(&script)
+            .arg("127.0.0.1")
+            .arg(addr.port().to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn python script client");
+        let (accepted, _) = listener.accept().unwrap();
+        let identity = process_identity_for_tcp_flow(
+            accepted.peer_addr().unwrap(),
+            accepted.local_addr().unwrap(),
+            true,
+            true,
+        )
+        .expect("attribute python script connection");
+        let expected_exe = std::fs::canonicalize(format!("/proc/{}/exe", child.id()))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(identity.executable_path, expected_exe);
+        assert_eq!(
+            identity.script_path.as_deref(),
+            Some(script.to_string_lossy().as_ref())
+        );
+        let expected_script_hash = format!(
+            "{:x}",
+            sha2::Sha256::digest(std::fs::read(&script).unwrap())
+        );
+        assert_eq!(
+            identity.script_sha256.as_deref(),
+            Some(expected_script_hash.as_str())
+        );
+        assert!(identity.executable_sha256.is_some());
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(accepted);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn explicit_proxy_blocks_application_scoped_attributed_process() {

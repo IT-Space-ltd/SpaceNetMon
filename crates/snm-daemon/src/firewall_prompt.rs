@@ -129,7 +129,7 @@ struct ProcessIdentity {
     user: Option<String>,
 }
 
-fn sha256_file(path: &str) -> Option<String> {
+pub(crate) fn sha256_file(path: &str) -> Option<String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     let mut hasher = Sha256::new();
@@ -144,7 +144,7 @@ fn sha256_file(path: &str) -> Option<String> {
     Some(format!("{:x}", hasher.finalize()))
 }
 
-fn command_interpreter_script(pid: u32, executable: &str) -> Option<String> {
+pub(crate) fn command_interpreter_script(pid: u32, executable: &str) -> Option<String> {
     let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let args = bytes
         .split(|byte| *byte == 0)

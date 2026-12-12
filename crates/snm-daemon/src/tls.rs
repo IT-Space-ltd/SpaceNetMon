@@ -59,19 +59,21 @@ impl TlsLeafIssuer {
         &self,
         host: &str,
         port: u16,
-        application_path: Option<&str>,
+        application: Option<&snm_core::TlsApplicationIdentity>,
     ) -> Result<Arc<CertifiedKey>, String> {
-        let application_path = application_path.filter(|path| {
+        let application = application.filter(|identity| {
             self.config.scope.iter().any(|entry| {
                 entry.action == snm_core::TlsInspectionAction::Inspect
                     && entry.kind == snm_core::TlsInspectionScopeKind::Application
-                    && tls_scope_entry_matches(entry, host, port, Some(path))
+                    && tls_scope_entry_matches(entry, host, port, Some(identity))
             })
         });
         let cache_key = format!(
             "{}\u{1f}{port}\u{1f}{}",
             snm_core::normalize_tls_domain(host),
-            application_path.unwrap_or("")
+            application
+                .map(tls_application_identity_key)
+                .unwrap_or_default()
         );
         if let Ok(cache) = self.cache.lock()
             && let Some(cached) = cache.get(&cache_key)
@@ -85,7 +87,7 @@ impl TlsLeafIssuer {
             &self.stats,
             host,
             port,
-            application_path,
+            application,
         )?;
         let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
         #[allow(deprecated)]
@@ -123,6 +125,7 @@ pub(crate) fn test_leaf_issuer() -> (TlsLeafIssuer, String, String, String) {
         value: "example.com".into(),
         ports: vec![snm_core::PortRange::single(443)],
         note: String::new(),
+        ..Default::default()
     });
     let stats = Arc::new(TlsProxyStats::default());
     let (leaf_cert, leaf_key) =
@@ -262,7 +265,7 @@ impl TlsInspectionManager {
                 if application_scopes != 0 {
                     if cfg!(target_os = "linux") {
                         unenforced.push(format!(
-                            "{application_scopes} application-scoped TLS entries use Linux local-process executable attribution; unidentified or forwarded-device processes do not match them"
+                            "{application_scopes} application-scoped TLS entries use Linux local-process executable/script attribution; unidentified or forwarded-device processes do not match them"
                         ));
                     } else {
                         unenforced.push(format!(
@@ -569,13 +572,23 @@ impl TlsInspectionManager {
     }
 }
 
+fn tls_application_identity_key(identity: &snm_core::TlsApplicationIdentity) -> String {
+    format!(
+        "{}\u{1e}{}\u{1e}{}\u{1e}{}",
+        identity.executable_path,
+        identity.script_path.as_deref().unwrap_or(""),
+        identity.executable_sha256.as_deref().unwrap_or(""),
+        identity.script_sha256.as_deref().unwrap_or("")
+    )
+}
+
 fn issue_leaf_material(
     ca_key_pem: &str,
     config: &TlsInspectionConfig,
     stats: &TlsProxyStats,
     host: &str,
     port: u16,
-    application_path: Option<&str>,
+    application: Option<&snm_core::TlsApplicationIdentity>,
 ) -> Result<(rcgen::Certificate, KeyPair), String> {
     let host = snm_core::normalize_tls_domain(host);
     if host.is_empty() || host.contains('*') {
@@ -591,7 +604,7 @@ fn issue_leaf_material(
     }
     let in_scope = config.scope.iter().any(|entry| {
         entry.action == snm_core::TlsInspectionAction::Inspect
-            && tls_scope_entry_matches(entry, &host, port, application_path)
+            && tls_scope_entry_matches(entry, &host, port, application)
     });
     if !in_scope {
         return Err("flow is outside the configured TLS inspection scope".into());
@@ -620,11 +633,25 @@ fn issue_leaf_material(
 #[cfg(target_os = "linux")]
 fn normalize_application_scope_paths(config: &mut TlsInspectionConfig) {
     for entry in &mut config.scope {
-        if entry.kind == snm_core::TlsInspectionScopeKind::Application
-            && let Ok(path) = fs::canonicalize(&entry.value)
-        {
+        if entry.kind != snm_core::TlsInspectionScopeKind::Application {
+            continue;
+        }
+        if let Ok(path) = fs::canonicalize(&entry.value) {
             entry.value = path.to_string_lossy().into_owned();
         }
+        if let Some(script) = entry.application_script.as_deref()
+            && let Ok(path) = fs::canonicalize(script)
+        {
+            entry.application_script = Some(path.to_string_lossy().into_owned());
+        }
+        entry.application_sha256 = entry
+            .application_sha256
+            .as_deref()
+            .map(str::to_ascii_lowercase);
+        entry.application_script_sha256 = entry
+            .application_script_sha256
+            .as_deref()
+            .map(str::to_ascii_lowercase);
     }
 }
 
@@ -806,6 +833,7 @@ mod tests {
             value: "/usr/bin/example".into(),
             ports: Vec::new(),
             note: String::new(),
+            ..Default::default()
         });
         config.forwarded_devices.push("192.0.2.10".into());
         let manager = TlsInspectionManager {
@@ -820,7 +848,7 @@ mod tests {
         };
         let diagnostic = manager.status().last_error;
         if cfg!(target_os = "linux") {
-            assert!(diagnostic.contains("Linux local-process executable attribution"));
+            assert!(diagnostic.contains("Linux local-process executable/script attribution"));
         } else {
             assert!(diagnostic.contains(
                 "application-scoped TLS entries are stored but not enforced on this platform"
@@ -857,6 +885,7 @@ mod tests {
                 end: 443,
             }],
             note: String::new(),
+            ..Default::default()
         });
         let mut manager = TlsInspectionManager {
             config,
@@ -899,6 +928,7 @@ mod tests {
             value: "/usr/bin/example".into(),
             ports: vec![snm_core::PortRange::single(443)],
             note: String::new(),
+            ..Default::default()
         });
         let mut manager = TlsInspectionManager {
             config,
@@ -910,17 +940,25 @@ mod tests {
             forwarded_active: false,
             last_error: String::new(),
         };
+        let example = snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/example".into(),
+            ..Default::default()
+        };
+        let other_exe = snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/other".into(),
+            ..Default::default()
+        };
         let issuer = manager.leaf_issuer().unwrap();
         let first = issuer
-            .issue_certified_key("anything.example", 443, Some("/usr/bin/example"))
+            .issue_certified_key("anything.example", 443, Some(&example))
             .unwrap();
         let second = issuer
-            .issue_certified_key("anything.example", 443, Some("/usr/bin/example"))
+            .issue_certified_key("anything.example", 443, Some(&example))
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         assert!(
             issuer
-                .issue_certified_key("anything.example", 443, Some("/usr/bin/other"))
+                .issue_certified_key("anything.example", 443, Some(&other_exe))
                 .is_err()
         );
 
@@ -935,13 +973,14 @@ mod tests {
                 value: "/usr/bin/other".into(),
                 ports: vec![snm_core::PortRange::single(443)],
                 note: String::new(),
+                ..Default::default()
             });
         let issuer = manager.leaf_issuer().unwrap();
         let first = issuer
-            .issue_certified_key("anything.example", 443, Some("/usr/bin/example"))
+            .issue_certified_key("anything.example", 443, Some(&example))
             .unwrap();
         let other = issuer
-            .issue_certified_key("anything.example", 443, Some("/usr/bin/other"))
+            .issue_certified_key("anything.example", 443, Some(&other_exe))
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &other));
         assert!(
@@ -951,7 +990,82 @@ mod tests {
         );
         assert!(
             issuer
-                .issue_certified_key("anything.example", 444, Some("/usr/bin/example"))
+                .issue_certified_key("anything.example", 444, Some(&example))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn leaf_signing_enforces_application_scope_script_identity() {
+        let ca = generate_ca(&[]).unwrap();
+        let mut config = TlsInspectionConfig::default();
+        config.enabled = true;
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "script-app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/python3".into(),
+            application_script: Some("/opt/app/main.py".into()),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        });
+        let mut manager = TlsInspectionManager {
+            config,
+            ca: Some(ca),
+            stats: Arc::new(TlsProxyStats::default()),
+            filter_runtime: FilterRuntime::default(),
+            proxy: None,
+            redirect_active: false,
+            forwarded_active: false,
+            last_error: String::new(),
+        };
+        let pinned = snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            script_path: Some("/opt/app/main.py".into()),
+            ..Default::default()
+        };
+        let other_script = snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            script_path: Some("/opt/app/other.py".into()),
+            ..Default::default()
+        };
+        let interpreter_only = snm_core::TlsApplicationIdentity {
+            executable_path: "/usr/bin/python3".into(),
+            ..Default::default()
+        };
+        let issuer = manager.leaf_issuer().unwrap();
+        assert!(
+            issuer
+                .issue_certified_key("anything.example", 443, Some(&pinned))
+                .is_ok()
+        );
+        // A different script on the same interpreter, and a bare interpreter
+        // invocation, are outside the script-pinned scope entry.
+        assert!(
+            issuer
+                .issue_certified_key("anything.example", 443, Some(&other_script))
+                .is_err()
+        );
+        assert!(
+            issuer
+                .issue_certified_key("anything.example", 443, Some(&interpreter_only))
+                .is_err()
+        );
+        // Distinct script identities get distinct leaf cache keys.
+        manager.config.scope[0].application_script = Some("/opt/app/other.py".into());
+        let issuer = manager.leaf_issuer().unwrap();
+        let first = issuer
+            .issue_certified_key("anything.example", 443, Some(&other_script))
+            .unwrap();
+        let second = issuer
+            .issue_certified_key("anything.example", 443, Some(&other_script))
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(
+            issuer
+                .issue_certified_key("anything.example", 443, Some(&pinned))
                 .is_err()
         );
     }

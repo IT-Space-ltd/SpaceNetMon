@@ -1686,14 +1686,17 @@ fn tls_ui_app_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
                 && entry.kind == snm_core::TlsInspectionScopeKind::Application
                 && entry.action == snm_core::TlsInspectionAction::Inspect
         })
-        .map(|entry| entry.value.clone())
+        .map(|entry| match entry.application_script.as_deref() {
+            Some(script) => format!("{} | {script}", entry.value),
+            None => entry.value.clone(),
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn tls_application_scope_id(value: &str) -> String {
+fn tls_application_scope_id(value: &str, script: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(value.as_bytes());
+    let digest = Sha256::digest(format!("{value}|{}", script.unwrap_or_default()).as_bytes());
     format!(
         "ui-app-{}",
         digest[..8]
@@ -1750,36 +1753,59 @@ fn tls_config_from_ui(
             value,
             ports: vec![snm_core::PortRange::single(443)],
             note: "configured in the TLS inspection UI".into(),
+            ..Default::default()
         });
     }
     let mut applications = split_tls_names(&app.get_tls_app_scope_text());
     applications.sort();
     applications.dedup();
-    let mut canonical_applications = Vec::new();
-    for value in applications {
-        let value = std::fs::canonicalize(&value).map_err(|e| {
-            format!("TLS application scope {value:?} is not an accessible executable path: {e}")
+    let canonical_file = |value: &str, what: &str| -> Result<String, String> {
+        let path = std::fs::canonicalize(value).map_err(|e| {
+            format!("TLS application scope {value:?} is not an accessible {what} path: {e}")
         })?;
-        if !value.is_file() {
+        if !path.is_file() {
             return Err(format!(
                 "TLS application scope {:?} is not a file",
-                value.display()
+                path.display()
             ));
         }
-        let value = value.to_string_lossy().into_owned();
-        if !canonical_applications.contains(&value) {
-            canonical_applications.push(value);
+        Ok(path.to_string_lossy().into_owned())
+    };
+    let mut canonical_applications: Vec<(String, Option<String>)> = Vec::new();
+    for value in applications {
+        // `executable | script` pins an interpreted script to its canonical
+        // interpreter path, matching the firewall program/script model.
+        let (executable, script) = match value.split_once('|') {
+            Some((executable, script)) => {
+                let executable = executable.trim();
+                let script = script.trim();
+                if executable.is_empty() || script.is_empty() || script.contains('|') {
+                    return Err(format!(
+                        "TLS application scope {value:?} must be an executable path or `executable | script`"
+                    ));
+                }
+                (
+                    canonical_file(executable, "executable")?,
+                    Some(canonical_file(script, "script")?),
+                )
+            }
+            None => (canonical_file(&value, "executable")?, None),
+        };
+        if !canonical_applications.contains(&(executable.clone(), script.clone())) {
+            canonical_applications.push((executable, script));
         }
     }
-    for value in canonical_applications {
+    for (value, script) in canonical_applications {
         config.scope.push(snm_core::TlsInspectionScopeEntry {
-            id: tls_application_scope_id(&value),
+            id: tls_application_scope_id(&value, script.as_deref()),
             enabled: true,
             kind: snm_core::TlsInspectionScopeKind::Application,
             action: snm_core::TlsInspectionAction::Inspect,
             value,
+            application_script: script,
             ports: vec![snm_core::PortRange::single(443)],
             note: "configured in the TLS inspection UI".into(),
+            ..Default::default()
         });
     }
     let mut never = split_tls_names(&app.get_tls_never_intercept_text());
@@ -3601,13 +3627,25 @@ mod tests {
         let path = "/usr/bin/example";
         let mut config = snm_core::TlsInspectionConfig::default();
         config.scope.push(snm_core::TlsInspectionScopeEntry {
-            id: tls_application_scope_id(path),
+            id: tls_application_scope_id(path, None),
             enabled: true,
             kind: snm_core::TlsInspectionScopeKind::Application,
             action: snm_core::TlsInspectionAction::Inspect,
             value: path.into(),
             ports: vec![snm_core::PortRange::single(443)],
             note: String::new(),
+            ..Default::default()
+        });
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: tls_application_scope_id("/usr/bin/python3", Some("/opt/tool/main.py")),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "/usr/bin/python3".into(),
+            application_script: Some("/opt/tool/main.py".into()),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
         });
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "expert-app".into(),
@@ -3617,8 +3655,16 @@ mod tests {
             value: "/usr/bin/expert".into(),
             ports: vec![snm_core::PortRange::single(443)],
             note: String::new(),
+            ..Default::default()
         });
-        assert_eq!(tls_ui_app_scope_text(&config), path);
-        assert!(tls_application_scope_id(path).len() <= 96);
+        assert_eq!(
+            tls_ui_app_scope_text(&config),
+            "/usr/bin/example, /usr/bin/python3 | /opt/tool/main.py"
+        );
+        assert!(tls_application_scope_id(path, None).len() <= 96);
+        assert_ne!(
+            tls_application_scope_id("/usr/bin/python3", None),
+            tls_application_scope_id("/usr/bin/python3", Some("/opt/tool/main.py"))
+        );
     }
 }
