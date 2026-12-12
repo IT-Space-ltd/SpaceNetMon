@@ -149,6 +149,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - Windows and macOS reject `Once`/`UntilAppExits` explicitly rather than storing silent no-op rules. The firewall editor and details rule dialog expose both choices; the editor validates that `Until app exits` has an application identity before IPC submission.
 - Namespace integration coverage now verifies both kernel-hit `Once` expiry and natural exit of a hash-pinned Python script for `Until app exits`, in addition to unit coverage for baselines/process state. The explicit commands use `unshare -Urn env SNM_TEST_NETNS=1 target/debug/deps/ipc-<hash> <test-name> --nocapture` after `cargo test -p snm-daemon --test ipc --no-run`.
 
+### HTTP/2 per-stream blocking (TLS02)
+
+- `HttpStreamInspector` is now an active filter returning `InspectOutcome { forward, inject, close }` per input chunk instead of a passive observer; `copy_plaintext` takes a `CopyHook` (`Plain`/`Inspect`/`Splice`). HTTP/1 behavior is unchanged (whole-connection 403 + close).
+- HTTP/2 request header blocks are buffered until END_HEADERS, decoded for inspection, then relayed verbatim while undiverged, re-encoded once a block was suppressed, or dropped when the stream is blocked. Blocked streams get a forged HEADERS `:status 403`+END_STREAM to the client; subsequent client DATA on them is dropped with injected connection- and stream-level WINDOW_UPDATE credit; RST_STREAM/WINDOW_UPDATE on them are dropped upstream, PRIORITY still forwards (legal on idle streams).
+- Forged frames reach the client through an `Arc<Mutex<Vec<u8>>>` queue consumed by the upstream→client copy thread, which splices them only at `H2BoundaryTracker`-verified frame boundaries outside header-block sequences (it also flushes while idle via the existing 2 ms nonblocking-read spin).
+- Post-divergence HPACK bridging uses `h2_encode_header_block`: static-table indexed or literal-without-indexing fields only, chunked into ≤16 KiB HEADERS+CONTINUATION frames, preserving END_STREAM and HEADERS priority fields and dropping padding. `H2_STATIC_TABLE` carries the correct RFC 7541 names (the vendored decoder table's index-15 name predates final RFC naming; decoding is unaffected but re-encoding needs the real name).
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.
@@ -174,8 +181,10 @@ Priority should be given to reducing silent/major enforcement limitations rather
    - It is not per-domain HTTP/3 inspection.
    - `TlsQuicMode::Block` can force fallback to TCP but affects the local machine broadly and configured forwarded sources when active.
 
-5. **HTTP/2 blocking terminates the connection after a forged 403.**
-   - Correct fail-safe behavior, but not ideal for multiplexed connections. Improving this requires per-stream filtering/RST semantics, not just cosmetic changes.
+5. **HTTP/2 blocking is per-stream after TLS02.**
+   - Blocked request header blocks are suppressed before reaching upstream; the client gets a forged HEADERS `:status 403`+END_STREAM on that stream only. Suppressed DATA is compensated by injected connection- and stream-level WINDOW_UPDATE credit.
+   - Suppression breaks client-encoder/upstream-decoder HPACK parity, so post-suppression header blocks are decoded and re-encoded with only static-table references and literal-without-indexing fields (the vendored `hpack_patched` table has an outdated index-15 name; `H2_STATIC_TABLE` in `tls_proxy.rs` carries the RFC 7541 names). Any protocol/decode failure while diverged closes the connection rather than risking upstream header misdecoding.
+   - Forged frames and credit reach the client through a queue spliced by `H2BoundaryTracker` at RFC 7540-safe frame boundaries (never inside a HEADERS/PUSH_PROMISE+CONTINUATION sequence).
 
 6. **TLS upstream validation is platform-native through rustls-platform-verifier.**
    - Keep it that way; do not weaken certificate verification.

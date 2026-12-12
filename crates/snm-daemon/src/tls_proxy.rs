@@ -13,7 +13,7 @@ use snm_core::{
     tls_scope_entry_matches,
 };
 use snm_dns::resolver::FilterRuntime;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -993,11 +993,18 @@ fn mitm_connect_established(
         sock: upstream_sock,
     }));
 
+    // For HTTP/2 connections, forged responses and flow-control credit are
+    // handed to the upstream->client copy thread through this queue so they
+    // can be spliced at RFC 7540-safe frame boundaries.
+    let inject_queue =
+        (inspector_alpn.as_deref() == Some(b"h2")).then(|| Arc::new(Mutex::new(Vec::<u8>::new())));
+
     let first = {
         let downstream = Arc::clone(&downstream);
         let upstream = Arc::clone(&upstream);
         let downstream_close = downstream_close.try_clone().ok();
         let upstream_close = upstream_close.try_clone().ok();
+        let inject_queue = inject_queue.clone();
         thread::spawn(move || {
             let inspector = HttpStreamInspector::new(
                 host.clone(),
@@ -1006,7 +1013,14 @@ fn mitm_connect_established(
                 stats,
                 inspector_alpn.as_deref(),
             );
-            copy_plaintext(downstream, upstream, Some(inspector));
+            copy_plaintext(
+                downstream,
+                upstream,
+                CopyHook::Inspect {
+                    inspector,
+                    inject: inject_queue,
+                },
+            );
             close_pair(downstream_close, upstream_close);
         })
     };
@@ -1014,7 +1028,14 @@ fn mitm_connect_established(
         let downstream = Arc::clone(&downstream);
         let upstream = Arc::clone(&upstream);
         thread::spawn(move || {
-            copy_plaintext(upstream, downstream, None);
+            let hook = match inject_queue {
+                Some(queue) => CopyHook::Splice {
+                    tracker: H2BoundaryTracker::new(),
+                    queue,
+                },
+                None => CopyHook::Plain,
+            };
+            copy_plaintext(upstream, downstream, hook);
             close_pair(Some(downstream_close), Some(upstream_close));
         })
     };
@@ -1100,13 +1121,65 @@ struct TlsEndpointState {
     sock: TcpStream,
 }
 
+/// Per-connection copy behavior for one plaintext direction of an MITM
+/// tunnel.
+enum CopyHook {
+    /// Verbatim copy with no HTTP awareness.
+    Plain,
+    /// Client->upstream plaintext filtered by the HTTP inspector. `inject`
+    /// is the shared queue handing forged downstream bytes to the other copy
+    /// direction on HTTP/2 connections.
+    Inspect {
+        inspector: HttpStreamInspector,
+        inject: Option<Arc<Mutex<Vec<u8>>>>,
+    },
+    /// Upstream->client plaintext where locally generated HTTP/2 frames are
+    /// spliced in only at RFC 7540-safe frame boundaries.
+    Splice {
+        tracker: H2BoundaryTracker,
+        queue: Arc<Mutex<Vec<u8>>>,
+    },
+}
+
+fn take_queued(queue: &Mutex<Vec<u8>>) -> Vec<u8> {
+    queue
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+fn write_endpoint(endpoint: &Arc<Mutex<TlsEndpointState>>, bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    let Ok(mut endpoint) = endpoint.lock() else {
+        return false;
+    };
+    let TlsEndpointState { conn, sock } = &mut *endpoint;
+    conn.writer()
+        .write_all(bytes)
+        .and_then(|()| conn.complete_io(sock).map(|_| ()))
+        .is_ok()
+}
+
 fn copy_plaintext(
     src: Arc<Mutex<TlsEndpointState>>,
     dst: Arc<Mutex<TlsEndpointState>>,
-    mut inspector: Option<HttpStreamInspector>,
+    mut hook: CopyHook,
 ) {
     let mut buf = [0u8; 16 * 1024];
     loop {
+        // Flush queued forged frames whenever the upstream->client stream is
+        // at a safe boundary; this also covers idle connections because the
+        // nonblocking read below spins.
+        if let CopyHook::Splice { tracker, queue } = &mut hook
+            && tracker.at_safe_point()
+        {
+            let pending = take_queued(queue);
+            if !pending.is_empty() && !write_endpoint(&dst, &pending) {
+                break;
+            }
+        }
         let read_result = {
             let Ok(mut src) = src.lock() else { break };
             let TlsEndpointState { conn, sock } = &mut *src;
@@ -1123,27 +1196,54 @@ fn copy_plaintext(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
-        if inspector
-            .as_mut()
-            .is_some_and(|inspector| inspector.feed(&buf[..n]))
-        {
-            if let Some(response) = inspector
-                .as_ref()
-                .and_then(HttpStreamInspector::forbidden_response)
-            {
-                write_tls_plaintext(&src, &response);
+        match &mut hook {
+            CopyHook::Plain => {
+                if !write_endpoint(&dst, &buf[..n]) {
+                    break;
+                }
             }
-            break;
-        }
-        let write_result = {
-            let Ok(mut dst) = dst.lock() else { break };
-            let TlsEndpointState { conn, sock } = &mut *dst;
-            conn.writer()
-                .write_all(&buf[..n])
-                .and_then(|()| conn.complete_io(sock).map(|_| ()))
-        };
-        if write_result.is_err() {
-            break;
+            CopyHook::Inspect { inspector, inject } => {
+                let outcome = inspector.filter(&buf[..n]);
+                if !outcome.inject.is_empty() {
+                    match inject {
+                        Some(queue) => {
+                            if let Ok(mut queue) = queue.lock() {
+                                queue.extend_from_slice(&outcome.inject);
+                            }
+                        }
+                        None => write_tls_plaintext(&src, &outcome.inject),
+                    }
+                }
+                if !outcome.forward.is_empty() && !write_endpoint(&dst, &outcome.forward) {
+                    break;
+                }
+                if outcome.close {
+                    break;
+                }
+            }
+            CopyHook::Splice { tracker, queue } => {
+                let safe = tracker.scan(&buf[..n]);
+                match safe {
+                    Some(offset) => {
+                        let pending = take_queued(queue);
+                        if pending.is_empty() {
+                            if !write_endpoint(&dst, &buf[..n]) {
+                                break;
+                            }
+                        } else if !(write_endpoint(&dst, &buf[..offset])
+                            && write_endpoint(&dst, &pending)
+                            && write_endpoint(&dst, &buf[offset..n]))
+                        {
+                            break;
+                        }
+                    }
+                    None => {
+                        if !write_endpoint(&dst, &buf[..n]) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
     close_notify(&dst);
@@ -1196,13 +1296,7 @@ fn adblock_block_reason(filter_runtime: &FilterRuntime, host: &str) -> Option<St
 }
 
 fn write_tls_plaintext(endpoint: &Arc<Mutex<TlsEndpointState>>, bytes: &[u8]) {
-    if let Ok(mut endpoint) = endpoint.lock() {
-        let TlsEndpointState { conn, sock } = &mut *endpoint;
-        let _ = conn
-            .writer()
-            .write_all(bytes)
-            .and_then(|()| conn.complete_io(sock).map(|_| ()));
-    }
+    let _ = write_endpoint(endpoint, bytes);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1391,6 +1485,11 @@ impl Http1StreamInspector {
         blocked
     }
 
+    fn forbidden_response(&self) -> Vec<u8> {
+        b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 39\r\nConnection: close\r\n\r\nSpaceNetMon blocked this HTTP request.\n"
+            .to_vec()
+    }
+
     fn record_request(&mut self, request: &HttpRequestHead) -> bool {
         let host = if request.host.is_empty() {
             self.connect_host.clone()
@@ -1433,6 +1532,18 @@ impl Http1StreamInspector {
     }
 }
 
+/// Result of filtering one chunk of client-to-upstream plaintext.
+#[derive(Default)]
+struct InspectOutcome {
+    /// Plaintext bytes permitted to continue toward the upstream server.
+    forward: Vec<u8>,
+    /// Locally generated bytes to deliver to the client: forged responses and
+    /// HTTP/2 flow-control credit for suppressed frames.
+    inject: Vec<u8>,
+    /// Terminate the whole connection once pending output is written.
+    close: bool,
+}
+
 enum HttpStreamInspector {
     Http1(Http1StreamInspector),
     Http2(Http2StreamInspector),
@@ -1454,20 +1565,22 @@ impl HttpStreamInspector {
         }
     }
 
-    fn feed(&mut self, data: &[u8]) -> bool {
+    /// Filter one chunk of client-to-upstream plaintext. HTTP/1 keeps its
+    /// historical whole-connection semantics; HTTP/2 can suppress individual
+    /// streams while keeping the multiplexed connection alive.
+    fn filter(&mut self, data: &[u8]) -> InspectOutcome {
         match self {
-            Self::Http1(inspector) => inspector.feed(data),
-            Self::Http2(inspector) => inspector.feed(data),
-        }
-    }
-
-    fn forbidden_response(&self) -> Option<Vec<u8>> {
-        match self {
-            Self::Http1(_) => Some(
-                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 39\r\nConnection: close\r\n\r\nSpaceNetMon blocked this HTTP request.\n"
-                    .to_vec(),
-            ),
-            Self::Http2(inspector) => inspector.forbidden_response(),
+            Self::Http1(inspector) => {
+                let mut outcome = InspectOutcome::default();
+                if inspector.feed(data) {
+                    outcome.inject = inspector.forbidden_response();
+                    outcome.close = true;
+                } else {
+                    outcome.forward.extend_from_slice(data);
+                }
+                outcome
+            }
+            Self::Http2(inspector) => inspector.filter(data),
         }
     }
 }
@@ -1479,6 +1592,21 @@ enum H2ReadState {
     Payload,
 }
 
+/// What the filter does with the payload bytes of one HTTP/2 frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum H2FrameAction {
+    /// Echo the frame header and payload verbatim toward the upstream.
+    Forward,
+    /// Buffer the frame as part of a header block; emission is decided once
+    /// the block completes with END_HEADERS.
+    Capture,
+    /// Drop the frame (blocked stream that upstream never opened).
+    Drop,
+    /// Drop the frame and compensate the client with connection- and
+    /// stream-level WINDOW_UPDATE credit for the suppressed payload.
+    DropCredited,
+}
+
 struct H2FrameRead {
     length: usize,
     kind: u8,
@@ -1486,14 +1614,39 @@ struct H2FrameRead {
     stream_id: u32,
     payload: Vec<u8>,
     consumed: usize,
-    capture: bool,
+    action: H2FrameAction,
 }
 
+/// One in-flight client->upstream header block, kept as raw fragments for
+/// verbatim re-emission plus the concatenated stripped fragment for HPACK
+/// decoding.
 struct H2HeaderBlock {
     stream_id: u32,
-    bytes: Vec<u8>,
+    /// (kind, flags, raw payload) of each HEADERS/CONTINUATION fragment.
+    raw: Vec<(u8, u8, Vec<u8>)>,
+    /// Concatenated header-block fragment bytes with padding and priority
+    /// fields removed.
+    fragment: Vec<u8>,
+    /// END_STREAM carried on the initial HEADERS frame.
+    end_stream: bool,
+    /// The 5-byte priority fields when FLAG_PRIORITY was present.
+    priority: Option<[u8; 5]>,
 }
 
+/// HTTP/2 client->upstream filter. Requests are normally relayed verbatim.
+/// When a request is blocked, only that stream is suppressed: the client
+/// receives a forged `403` HEADERS+END_STREAM response, later frames on the
+/// stream are dropped, and suppressed DATA payload is compensated with
+/// WINDOW_UPDATE credit so the client's send window stays consistent.
+///
+/// Suppressing a header block breaks HPACK parity: the client encoder's
+/// dynamic table no longer matches the upstream decoder's, so raw client
+/// blocks may reference entries upstream never received. Once `diverged`,
+/// every later header block is decoded and re-encoded using only
+/// static-table references and literal-without-indexing fields, which never
+/// depend on or mutate the upstream dynamic table. Any protocol or decoder
+/// failure while diverged closes the connection rather than risking
+/// upstream header misdecoding.
 struct Http2StreamInspector {
     recorder: Http1StreamInspector,
     decoder: hpack_patched::Decoder<'static>,
@@ -1501,14 +1654,19 @@ struct Http2StreamInspector {
     preface_pos: usize,
     header_bytes: Vec<u8>,
     frame: Option<H2FrameRead>,
-    active_headers: Option<H2HeaderBlock>,
-    blocked_stream_id: Option<u32>,
+    block: Option<H2HeaderBlock>,
+    blocked_streams: HashSet<u32>,
+    diverged: bool,
     protocol_done: bool,
 }
 
 impl Http2StreamInspector {
     const PREFACE: &'static [u8; 24] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     const MAX_HEADER_BLOCK: usize = 64 * 1024;
+    /// Peers are never allowed to advertise a smaller max frame size, so
+    /// re-encoded header blocks are chunked at the RFC 7540 default.
+    const MAX_EMIT_PAYLOAD: usize = 16 * 1024;
+    const MAX_BLOCKED_STREAMS: usize = 1024;
 
     fn new(recorder: Http1StreamInspector) -> Self {
         Self {
@@ -1518,18 +1676,21 @@ impl Http2StreamInspector {
             preface_pos: 0,
             header_bytes: Vec::with_capacity(9),
             frame: None,
-            active_headers: None,
-            blocked_stream_id: None,
+            block: None,
+            blocked_streams: HashSet::new(),
+            diverged: false,
             protocol_done: false,
         }
     }
 
-    /// Inspect HTTP/2 cleartext passively. Header blocks are decoded only when
-    /// complete; DATA and control-frame payloads are consumed byte-for-byte
-    /// without being stored.
-    fn feed(&mut self, data: &[u8]) -> bool {
+    /// Filter HTTP/2 cleartext. Until the first blocked stream all bytes are
+    /// forwarded verbatim; blocked streams are suppressed per-stream and the
+    /// connection survives.
+    fn filter(&mut self, data: &[u8]) -> InspectOutcome {
+        let mut outcome = InspectOutcome::default();
         if self.protocol_done {
-            return false;
+            outcome.forward.extend_from_slice(data);
+            return outcome;
         }
         let mut pos = 0usize;
         while pos < data.len() {
@@ -1538,8 +1699,13 @@ impl Http2StreamInspector {
                     let expected = Self::PREFACE[self.preface_pos];
                     if data[pos] != expected {
                         self.protocol_done = true;
-                        return false;
+                        outcome
+                            .forward
+                            .extend_from_slice(&Self::PREFACE[..self.preface_pos]);
+                        outcome.forward.extend_from_slice(&data[pos..]);
+                        return outcome;
                     }
+                    outcome.forward.push(data[pos]);
                     self.preface_pos += 1;
                     pos += 1;
                     if self.preface_pos == Self::PREFACE.len() {
@@ -1563,7 +1729,10 @@ impl Http2StreamInspector {
                             self.header_bytes[8],
                         ]);
                         self.header_bytes.clear();
-                        let capture = matches!(kind, 0x1 | 0x9);
+                        let action = self.frame_action(kind, stream_id);
+                        if action == H2FrameAction::Forward {
+                            push_frame_header(&mut outcome.forward, length, kind, flags, stream_id);
+                        }
                         self.frame = Some(H2FrameRead {
                             length,
                             kind,
@@ -1571,164 +1740,594 @@ impl Http2StreamInspector {
                             stream_id,
                             payload: Vec::new(),
                             consumed: 0,
-                            capture,
+                            action,
                         });
                         self.state = H2ReadState::Payload;
                     }
                 }
                 H2ReadState::Payload => {
-                    let Some(frame) = self.frame.as_mut() else {
-                        self.state = H2ReadState::FrameHeader;
-                        continue;
+                    enum Step {
+                        Advance,
+                        Fail,
+                    }
+                    let step = {
+                        let Some(frame) = self.frame.as_mut() else {
+                            self.state = H2ReadState::FrameHeader;
+                            continue;
+                        };
+                        let remaining = frame.length.saturating_sub(frame.consumed);
+                        let take = remaining.min(data.len() - pos);
+                        match frame.action {
+                            H2FrameAction::Forward => {
+                                outcome.forward.extend_from_slice(&data[pos..pos + take]);
+                                frame.consume(take);
+                                pos += take;
+                                Step::Advance
+                            }
+                            H2FrameAction::Capture => {
+                                let capacity =
+                                    Self::MAX_HEADER_BLOCK.saturating_sub(frame.payload.len());
+                                if take > capacity {
+                                    // Losing part of a header block makes all
+                                    // later HPACK state unsafe to interpret.
+                                    frame.payload.extend_from_slice(&data[pos..pos + capacity]);
+                                    pos += capacity;
+                                    Step::Fail
+                                } else {
+                                    frame.payload.extend_from_slice(&data[pos..pos + take]);
+                                    frame.consume(take);
+                                    pos += take;
+                                    Step::Advance
+                                }
+                            }
+                            H2FrameAction::Drop | H2FrameAction::DropCredited => {
+                                frame.consume(take);
+                                pos += take;
+                                Step::Advance
+                            }
+                        }
                     };
-                    let remaining = frame.length.saturating_sub(frame.consumed);
-                    if remaining == 0 {
-                        let frame = self.frame.take().unwrap();
-                        self.state = H2ReadState::FrameHeader;
-                        if self.finish_frame(frame) {
-                            return true;
+                    match step {
+                        Step::Fail => {
+                            if self.fail(&mut outcome.forward) {
+                                outcome.close = true;
+                                return outcome;
+                            }
+                            outcome.forward.extend_from_slice(&data[pos..]);
+                            return outcome;
                         }
-                        continue;
-                    }
-                    let take = remaining.min(data.len() - pos);
-                    if frame.capture && frame.payload.len() < Self::MAX_HEADER_BLOCK {
-                        let capacity = Self::MAX_HEADER_BLOCK - frame.payload.len();
-                        frame
-                            .payload
-                            .extend_from_slice(&data[pos..pos + take.min(capacity)]);
-                        if take > capacity {
-                            // Losing part of a header block makes all later HPACK
-                            // state unsafe to interpret. Stop inspecting rather
-                            // than emitting incorrect metadata.
-                            self.protocol_done = true;
-                            return false;
-                        }
-                    }
-                    frame.consume(take);
-                    pos += take;
-                    if frame.consumed == frame.length {
-                        let frame = self.frame.take().unwrap();
-                        self.state = H2ReadState::FrameHeader;
-                        if self.finish_frame(frame) {
-                            return true;
+                        Step::Advance => {
+                            if self
+                                .frame
+                                .as_ref()
+                                .is_some_and(|frame| frame.consumed >= frame.length)
+                            {
+                                let frame = self.frame.take().unwrap();
+                                self.state = H2ReadState::FrameHeader;
+                                if self.finish_frame(frame, &mut outcome) {
+                                    outcome.close = true;
+                                    return outcome;
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        outcome
+    }
+
+    /// Decide how a completed frame header is handled. Header-block frames
+    /// are always captured so suppression and re-encoding stay atomic; all
+    /// other frames forward verbatim unless they belong to a blocked stream.
+    fn frame_action(&self, kind: u8, stream_id: u32) -> H2FrameAction {
+        const TYPE_DATA: u8 = 0x0;
+        const TYPE_HEADERS: u8 = 0x1;
+        const TYPE_PRIORITY: u8 = 0x2;
+        const TYPE_CONTINUATION: u8 = 0x9;
+        match kind {
+            TYPE_HEADERS | TYPE_CONTINUATION => H2FrameAction::Capture,
+            _ => {
+                if self.diverged && stream_id != 0 && self.blocked_streams.contains(&stream_id) {
+                    match kind {
+                        // DATA is flow-controlled: suppression must be
+                        // compensated with WINDOW_UPDATE credit toward the
+                        // client or its connection-level send window stalls.
+                        TYPE_DATA => H2FrameAction::DropCredited,
+                        // PRIORITY is legal on idle and unknown streams.
+                        TYPE_PRIORITY => H2FrameAction::Forward,
+                        // RST_STREAM/WINDOW_UPDATE/unknown frames on a stream
+                        // upstream never opened would be connection errors.
+                        _ => H2FrameAction::Drop,
+                    }
+                } else {
+                    H2FrameAction::Forward
+                }
+            }
+        }
+    }
+
+    /// Inspection can no longer keep byte or HPACK parity. While undiverged
+    /// the failure degrades to verbatim pass-through of the buffered frame
+    /// bytes, matching the previous passive-inspector behavior; once diverged
+    /// the connection must close because raw client header blocks could
+    /// silently misdecode upstream.
+    fn fail(&mut self, forward: &mut Vec<u8>) -> bool {
+        if self.diverged {
+            return true;
+        }
+        self.protocol_done = true;
+        if let Some(block) = self.block.take() {
+            emit_raw_block(forward, &block);
+        }
+        if let Some(frame) = self.frame.take()
+            && frame.action == H2FrameAction::Capture
+        {
+            push_frame_header(
+                forward,
+                frame.length,
+                frame.kind,
+                frame.flags,
+                frame.stream_id,
+            );
+            forward.extend_from_slice(&frame.payload);
+        }
+        self.state = H2ReadState::FrameHeader;
         false
     }
 
-    fn finish_frame(&mut self, frame: H2FrameRead) -> bool {
+    /// Same as `fail` but the just-completed captured frame is emitted too.
+    fn fail_with_frame(&mut self, frame: H2FrameRead, forward: &mut Vec<u8>) -> bool {
+        if self.diverged {
+            return true;
+        }
+        self.protocol_done = true;
+        if let Some(block) = self.block.take() {
+            emit_raw_block(forward, &block);
+        }
+        push_frame_header(
+            forward,
+            frame.length,
+            frame.kind,
+            frame.flags,
+            frame.stream_id,
+        );
+        forward.extend_from_slice(&frame.payload);
+        self.state = H2ReadState::FrameHeader;
+        false
+    }
+
+    fn finish_frame(&mut self, frame: H2FrameRead, outcome: &mut InspectOutcome) -> bool {
         const TYPE_HEADERS: u8 = 0x1;
         const TYPE_CONTINUATION: u8 = 0x9;
+        const FLAG_END_STREAM: u8 = 0x1;
         const FLAG_END_HEADERS: u8 = 0x4;
         const FLAG_PADDED: u8 = 0x8;
         const FLAG_PRIORITY: u8 = 0x20;
 
-        if frame.kind != TYPE_CONTINUATION && self.active_headers.is_some() {
-            self.protocol_done = true;
-            return false;
+        match frame.action {
+            H2FrameAction::DropCredited => {
+                push_window_update(&mut outcome.inject, 0, frame.length);
+                push_window_update(&mut outcome.inject, frame.stream_id, frame.length);
+                return false;
+            }
+            H2FrameAction::Forward | H2FrameAction::Drop => return false,
+            H2FrameAction::Capture => {}
+        }
+
+        if frame.kind != TYPE_CONTINUATION && self.block.is_some() {
+            return self.fail_with_frame(frame, &mut outcome.forward);
         }
         match frame.kind {
             TYPE_HEADERS => {
                 if frame.stream_id == 0 || frame.stream_id % 2 == 0 {
-                    self.protocol_done = true;
-                    return false;
+                    return self.fail_with_frame(frame, &mut outcome.forward);
                 }
                 let mut payload = frame.payload.as_slice();
                 let mut pad_len = 0usize;
                 if frame.flags & FLAG_PADDED != 0 {
                     let Some((&pad, rest)) = payload.split_first() else {
-                        self.protocol_done = true;
-                        return false;
+                        return self.fail_with_frame(frame, &mut outcome.forward);
                     };
                     pad_len = usize::from(pad);
                     payload = rest;
                 }
+                let mut priority = None;
                 if frame.flags & FLAG_PRIORITY != 0 {
                     if payload.len() < 5 {
-                        self.protocol_done = true;
-                        return false;
+                        return self.fail_with_frame(frame, &mut outcome.forward);
                     }
+                    priority = Some(<[u8; 5]>::try_from(&payload[..5]).unwrap());
                     payload = &payload[5..];
                 }
                 if payload.len() < pad_len {
-                    self.protocol_done = true;
-                    return false;
+                    return self.fail_with_frame(frame, &mut outcome.forward);
                 }
-                let fragment = &payload[..payload.len() - pad_len];
+                let fragment = payload[..payload.len() - pad_len].to_vec();
+                let block = H2HeaderBlock {
+                    stream_id: frame.stream_id,
+                    raw: vec![(frame.kind, frame.flags, frame.payload)],
+                    fragment,
+                    end_stream: frame.flags & FLAG_END_STREAM != 0,
+                    priority,
+                };
                 if frame.flags & FLAG_END_HEADERS != 0 {
-                    self.decode_header_block(frame.stream_id, fragment)
-                } else {
-                    self.active_headers = Some(H2HeaderBlock {
-                        stream_id: frame.stream_id,
-                        bytes: fragment.to_vec(),
-                    });
-                    false
+                    return self.finish_block(block, outcome);
                 }
+                self.block = Some(block);
+                false
             }
             TYPE_CONTINUATION => {
-                let Some(mut active) = self.active_headers.take() else {
-                    self.protocol_done = true;
-                    return false;
+                let Some(mut block) = self.block.take() else {
+                    return self.fail_with_frame(frame, &mut outcome.forward);
                 };
-                if active.stream_id != frame.stream_id {
-                    self.protocol_done = true;
-                    return false;
+                if block.stream_id != frame.stream_id {
+                    self.block = Some(block);
+                    return self.fail_with_frame(frame, &mut outcome.forward);
                 }
-                if active.bytes.len() + frame.payload.len() > Self::MAX_HEADER_BLOCK {
-                    self.protocol_done = true;
-                    return false;
+                if block.fragment.len() + frame.payload.len() > Self::MAX_HEADER_BLOCK {
+                    self.block = Some(block);
+                    return self.fail_with_frame(frame, &mut outcome.forward);
                 }
-                active.bytes.extend_from_slice(&frame.payload);
+                block.fragment.extend_from_slice(&frame.payload);
+                block.raw.push((frame.kind, frame.flags, frame.payload));
                 if frame.flags & FLAG_END_HEADERS != 0 {
-                    self.decode_header_block(active.stream_id, &active.bytes)
-                } else {
-                    self.active_headers = Some(active);
-                    false
+                    return self.finish_block(block, outcome);
                 }
+                self.block = Some(block);
+                false
             }
             _ => false,
         }
     }
 
-    fn decode_header_block(&mut self, stream_id: u32, block: &[u8]) -> bool {
-        let Ok(headers) = self.decoder.decode(block) else {
-            self.protocol_done = true;
-            return false;
+    /// A complete header block was captured: decode it (keeping our HPACK
+    /// state in sync with the client encoder), then suppress, re-encode, or
+    /// relay it verbatim depending on block and divergence state.
+    fn finish_block(&mut self, block: H2HeaderBlock, outcome: &mut InspectOutcome) -> bool {
+        let headers = match self.decoder.decode(&block.fragment) {
+            Ok(headers) => headers,
+            Err(_) => {
+                if self.diverged {
+                    return true;
+                }
+                self.protocol_done = true;
+                emit_raw_block(&mut outcome.forward, &block);
+                self.state = H2ReadState::FrameHeader;
+                return false;
+            }
         };
-        let Some(request) = parse_h2_request_headers(&headers, self.recorder.store_headers) else {
+        if self.blocked_streams.contains(&block.stream_id) {
+            // Trailers on a blocked stream: decoding kept our HPACK state
+            // consistent; upstream never sees the stream.
             return false;
-        };
-        let blocked = self.recorder.record_request(&request);
-        if blocked {
-            self.blocked_stream_id = Some(stream_id);
         }
-        blocked
-    }
-
-    fn forbidden_response(&self) -> Option<Vec<u8>> {
-        let stream_id = self.blocked_stream_id?;
-        // Literal-without-indexing does not mutate or depend on the downstream
-        // HPACK dynamic table. Static-table name index 8 is `:status`.
-        let payload = [0x08, 0x03, b'4', b'0', b'3'];
-        let mut response = vec![
-            0,
-            0,
-            payload.len() as u8,
-            0x1, // HEADERS
-            0x5, // END_HEADERS | END_STREAM
-        ];
-        response.extend_from_slice(&(stream_id & 0x7fff_ffff).to_be_bytes());
-        response.extend_from_slice(&payload);
-        Some(response)
+        let request = parse_h2_request_headers(&headers, self.recorder.store_headers);
+        let blocked = request
+            .as_ref()
+            .is_some_and(|request| self.recorder.record_request(request));
+        if blocked {
+            if self.blocked_streams.len() >= Self::MAX_BLOCKED_STREAMS {
+                return true;
+            }
+            self.blocked_streams.insert(block.stream_id);
+            self.diverged = true;
+            outcome
+                .inject
+                .extend_from_slice(&h2_forbidden_frame(block.stream_id));
+            return false;
+        }
+        if self.diverged {
+            emit_reencoded_block(
+                &mut outcome.forward,
+                &block,
+                headers.iter().map(|(n, v)| (n.as_slice(), v.as_slice())),
+            );
+        } else {
+            emit_raw_block(&mut outcome.forward, &block);
+        }
+        false
     }
 }
 
 impl H2FrameRead {
     fn consume(&mut self, take: usize) {
         self.consumed = self.consumed.saturating_add(take);
+    }
+}
+
+fn push_frame_header(out: &mut Vec<u8>, length: usize, kind: u8, flags: u8, stream_id: u32) {
+    out.extend_from_slice(&[
+        ((length >> 16) & 0xff) as u8,
+        ((length >> 8) & 0xff) as u8,
+        (length & 0xff) as u8,
+        kind,
+        flags,
+    ]);
+    out.extend_from_slice(&(stream_id & 0x7fff_ffff).to_be_bytes());
+}
+
+fn push_window_update(out: &mut Vec<u8>, stream_id: u32, increment: usize) {
+    let increment = (increment as u64).min(0x7fff_ffff) as u32;
+    if increment == 0 {
+        return;
+    }
+    push_frame_header(out, 4, 0x8, 0, stream_id);
+    out.extend_from_slice(&increment.to_be_bytes());
+}
+
+fn emit_raw_block(out: &mut Vec<u8>, block: &H2HeaderBlock) {
+    for (kind, flags, payload) in &block.raw {
+        push_frame_header(out, payload.len(), *kind, *flags, block.stream_id);
+        out.extend_from_slice(payload);
+    }
+}
+
+/// Re-encode a decoded header block toward the upstream after HPACK parity
+/// was broken by suppression. END_STREAM and priority metadata are
+/// preserved; padding is dropped, which is semantically safe.
+fn emit_reencoded_block<'a, I>(out: &mut Vec<u8>, block: &H2HeaderBlock, headers: I)
+where
+    I: IntoIterator<Item = (&'a [u8], &'a [u8])>,
+{
+    const TYPE_HEADERS: u8 = 0x1;
+    const TYPE_CONTINUATION: u8 = 0x9;
+    const FLAG_END_STREAM: u8 = 0x1;
+    const FLAG_END_HEADERS: u8 = 0x4;
+    const FLAG_PRIORITY: u8 = 0x20;
+
+    let mut encoded = Vec::with_capacity(block.fragment.len());
+    h2_encode_header_block(headers, &mut encoded);
+    let priority_len = if block.priority.is_some() { 5 } else { 0 };
+    let first_take = encoded
+        .len()
+        .min(Http2StreamInspector::MAX_EMIT_PAYLOAD - priority_len);
+    let mut flags = 0;
+    if block.end_stream {
+        flags |= FLAG_END_STREAM;
+    }
+    if first_take == encoded.len() {
+        flags |= FLAG_END_HEADERS;
+    }
+    if block.priority.is_some() {
+        flags |= FLAG_PRIORITY;
+    }
+    push_frame_header(
+        out,
+        priority_len + first_take,
+        TYPE_HEADERS,
+        flags,
+        block.stream_id,
+    );
+    if let Some(priority) = &block.priority {
+        out.extend_from_slice(priority);
+    }
+    out.extend_from_slice(&encoded[..first_take]);
+    let mut pos = first_take;
+    while pos < encoded.len() {
+        let take = (encoded.len() - pos).min(Http2StreamInspector::MAX_EMIT_PAYLOAD);
+        let last = pos + take == encoded.len();
+        push_frame_header(
+            out,
+            take,
+            TYPE_CONTINUATION,
+            if last { FLAG_END_HEADERS } else { 0 },
+            block.stream_id,
+        );
+        out.extend_from_slice(&encoded[pos..pos + take]);
+        pos += take;
+    }
+}
+
+/// The forged per-stream rejection sent to the client. Uses the same
+/// table-independent encoding as upstream-bound re-encoded blocks, so it is
+/// also safe to splice into the downstream HPACK stream.
+fn h2_forbidden_frame(stream_id: u32) -> Vec<u8> {
+    let mut payload = Vec::new();
+    h2_encode_header_block([(b":status".as_slice(), b"403".as_slice())], &mut payload);
+    let mut frame = Vec::new();
+    push_frame_header(&mut frame, payload.len(), 0x1, 0x5, stream_id);
+    frame.extend_from_slice(&payload);
+    frame
+}
+
+/// RFC 7541 Appendix A static table for re-encoding. Note this differs from
+/// the bundled `hpack_patched` table at index 15, which carries an old
+/// draft name; upstream peers must see the final RFC name.
+const H2_STATIC_TABLE: &[(&[u8], &[u8])] = &[
+    (b":authority", b""),
+    (b":method", b"GET"),
+    (b":method", b"POST"),
+    (b":path", b"/"),
+    (b":path", b"/index.html"),
+    (b":scheme", b"http"),
+    (b":scheme", b"https"),
+    (b":status", b"200"),
+    (b":status", b"204"),
+    (b":status", b"206"),
+    (b":status", b"304"),
+    (b":status", b"400"),
+    (b":status", b"404"),
+    (b":status", b"500"),
+    (b"accept-charset", b""),
+    (b"accept-encoding", b"gzip, deflate"),
+    (b"accept-language", b""),
+    (b"accept-ranges", b""),
+    (b"accept", b""),
+    (b"access-control-allow-origin", b""),
+    (b"age", b""),
+    (b"allow", b""),
+    (b"authorization", b""),
+    (b"cache-control", b""),
+    (b"content-disposition", b""),
+    (b"content-encoding", b""),
+    (b"content-language", b""),
+    (b"content-length", b""),
+    (b"content-location", b""),
+    (b"content-range", b""),
+    (b"content-type", b""),
+    (b"cookie", b""),
+    (b"date", b""),
+    (b"etag", b""),
+    (b"expect", b""),
+    (b"expires", b""),
+    (b"from", b""),
+    (b"host", b""),
+    (b"if-match", b""),
+    (b"if-modified-since", b""),
+    (b"if-none-match", b""),
+    (b"if-range", b""),
+    (b"if-unmodified-since", b""),
+    (b"last-modified", b""),
+    (b"link", b""),
+    (b"location", b""),
+    (b"max-forwards", b""),
+    (b"proxy-authenticate", b""),
+    (b"proxy-authorization", b""),
+    (b"range", b""),
+    (b"referer", b""),
+    (b"refresh", b""),
+    (b"retry-after", b""),
+    (b"server", b""),
+    (b"set-cookie", b""),
+    (b"strict-transport-security", b""),
+    (b"transfer-encoding", b""),
+    (b"user-agent", b""),
+    (b"vary", b""),
+    (b"via", b""),
+    (b"www-authenticate", b""),
+];
+
+fn h2_static_index(name: &[u8], value: &[u8]) -> Option<usize> {
+    H2_STATIC_TABLE
+        .iter()
+        .position(|&(n, v)| n == name && v == value)
+        .map(|i| i + 1)
+}
+
+fn h2_static_name_index(name: &[u8]) -> Option<usize> {
+    H2_STATIC_TABLE
+        .iter()
+        .position(|&(n, _)| n == name)
+        .map(|i| i + 1)
+}
+
+/// HPACK integer encoding (RFC 7541 section 5.1).
+fn h2_encode_integer(out: &mut Vec<u8>, mut value: usize, prefix_bits: u8, flags: u8) {
+    let mask = (1usize << prefix_bits) - 1;
+    if value < mask {
+        out.push(flags | value as u8);
+        return;
+    }
+    out.push(flags | mask as u8);
+    value -= mask;
+    while value >= 128 {
+        out.push(((value & 0x7f) as u8) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+/// HPACK string literal without Huffman coding (RFC 7541 section 5.2).
+fn h2_encode_string(out: &mut Vec<u8>, value: &[u8]) {
+    h2_encode_integer(out, value.len(), 7, 0x00);
+    out.extend_from_slice(value);
+}
+
+/// Encode a decoded header block using only representations that neither
+/// reference nor mutate the dynamic table: indexed static-table entries and
+/// literal-without-indexing fields. The output is therefore safe to emit
+/// toward the upstream after suppressed client blocks broke HPACK parity.
+fn h2_encode_header_block<'a, I>(headers: I, out: &mut Vec<u8>)
+where
+    I: IntoIterator<Item = (&'a [u8], &'a [u8])>,
+{
+    for (name, value) in headers {
+        if let Some(index) = h2_static_index(name, value) {
+            h2_encode_integer(out, index, 7, 0x80);
+        } else if let Some(index) = h2_static_name_index(name) {
+            h2_encode_integer(out, index, 4, 0x00);
+            h2_encode_string(out, value);
+        } else {
+            out.push(0x00);
+            h2_encode_string(out, name);
+            h2_encode_string(out, value);
+        }
+    }
+}
+
+/// Tracks HTTP/2 frame boundaries on the upstream->client direction so that
+/// locally generated frames (forged stream responses and flow-control
+/// credit) are only spliced where RFC 7540 permits: at a frame boundary and
+/// never inside a HEADERS/PUSH_PROMISE + CONTINUATION sequence, which must
+/// be delivered contiguously.
+struct H2BoundaryTracker {
+    /// Partial 9-byte frame header accumulated so far.
+    header: Vec<u8>,
+    /// Remaining payload bytes of the current frame.
+    payload_left: usize,
+    /// A HEADERS/PUSH_PROMISE whose CONTINUATION sequence is still open.
+    in_header_block: bool,
+}
+
+impl H2BoundaryTracker {
+    fn new() -> Self {
+        Self {
+            header: Vec::with_capacity(9),
+            payload_left: 0,
+            in_header_block: false,
+        }
+    }
+
+    /// The current stream position is between frames and outside any
+    /// header-block sequence: injected frames may be written here.
+    fn at_safe_point(&self) -> bool {
+        self.payload_left == 0 && self.header.is_empty() && !self.in_header_block
+    }
+
+    /// Consume `data` and return the first offset within it at which locally
+    /// generated frames may be spliced, if any.
+    fn scan(&mut self, data: &[u8]) -> Option<usize> {
+        const FLAG_END_HEADERS: u8 = 0x4;
+        const TYPE_HEADERS: u8 = 0x1;
+        const TYPE_PUSH_PROMISE: u8 = 0x5;
+        const TYPE_CONTINUATION: u8 = 0x9;
+
+        let mut first = None;
+        let mut pos = 0usize;
+        while pos < data.len() {
+            if self.payload_left == 0 {
+                if self.header.is_empty() && !self.in_header_block && first.is_none() {
+                    first = Some(pos);
+                }
+                let take = (9 - self.header.len()).min(data.len() - pos);
+                self.header.extend_from_slice(&data[pos..pos + take]);
+                pos += take;
+                if self.header.len() == 9 {
+                    let length = ((self.header[0] as usize) << 16)
+                        | ((self.header[1] as usize) << 8)
+                        | self.header[2] as usize;
+                    let kind = self.header[3];
+                    let flags = self.header[4];
+                    self.header.clear();
+                    match kind {
+                        TYPE_HEADERS | TYPE_PUSH_PROMISE => {
+                            self.in_header_block = flags & FLAG_END_HEADERS == 0;
+                        }
+                        TYPE_CONTINUATION if flags & FLAG_END_HEADERS != 0 => {
+                            self.in_header_block = false;
+                        }
+                        _ => {}
+                    }
+                    self.payload_left = length;
+                }
+            } else {
+                let take = self.payload_left.min(data.len() - pos);
+                self.payload_left -= take;
+                pos += take;
+            }
+        }
+        first
     }
 }
 
@@ -2260,11 +2859,13 @@ mod tests {
     #[test]
     fn http1_metadata_is_parsed_across_fragmented_headers() {
         let (mut inspector, stats) = inspector(FilterRuntime::default());
-        assert!(!inspector.feed(b"GET /ind"));
+        assert!(!inspector.filter(b"GET /ind").close);
         assert!(
-            !inspector.feed(
-                b"ex.html HTTP/1.1\r\nHost: Example.com:443\r\nAuthorization: secret\r\n\r\n"
-            )
+            !inspector
+                .filter(
+                    b"ex.html HTTP/1.1\r\nHost: Example.com:443\r\nAuthorization: secret\r\n\r\n"
+                )
+                .close
         );
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
@@ -2280,7 +2881,7 @@ mod tests {
         let (mut inspector, stats) = inspector(FilterRuntime::default());
         let request = b"POST /chunked HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\nGET /after HTTP/1.1\r\nHost: example.com\r\n\r\n";
         for byte in request {
-            assert!(!inspector.feed(&[*byte]));
+            assert!(!inspector.filter(&[*byte]).close);
         }
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 2);
         let entries = stats.recent_http_entries();
@@ -2291,12 +2892,20 @@ mod tests {
     #[test]
     fn http1_parser_skips_fixed_and_chunked_bodies_before_pipelined_requests() {
         let (mut inspector, stats) = inspector(FilterRuntime::default());
-        assert!(!inspector.feed(
-            b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nWikiGET /next HTTP/1.1\r\nHost: example.com\r\n\r\n"
-        ));
-        assert!(!inspector.feed(
-            b"POST /chunked HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\nGET /after HTTP/1.1\r\nHost: example.com\r\n\r\n"
-        ));
+        assert!(
+            !inspector
+                .filter(
+                    b"POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nWikiGET /next HTTP/1.1\r\nHost: example.com\r\n\r\n"
+                )
+                .close
+        );
+        assert!(
+            !inspector
+                .filter(
+                    b"POST /chunked HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\nGET /after HTTP/1.1\r\nHost: example.com\r\n\r\n"
+                )
+                .close
+        );
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 4);
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].target, "/after");
@@ -2311,7 +2920,11 @@ mod tests {
         let parsed = parse_filter_list("||ads.example^\n", 7, FilterRuleOrigin::Subscription);
         let runtime = FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules));
         let (mut inspector, stats) = inspector(runtime);
-        assert!(inspector.feed(b"GET /tracker HTTP/1.1\r\nHost: ads.example\r\n\r\n"));
+        assert!(
+            inspector
+                .filter(b"GET /tracker HTTP/1.1\r\nHost: ads.example\r\n\r\n")
+                .close
+        );
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         assert_eq!(stats.http_blocked_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
@@ -2341,7 +2954,11 @@ mod tests {
             DomainDecision::Block(_)
         ));
         let (mut inspector, stats) = inspector(runtime);
-        assert!(inspector.feed(b"GET /login HTTP/1.1\r\nHost: sub.evil.example\r\n\r\n"));
+        assert!(
+            inspector
+                .filter(b"GET /login HTTP/1.1\r\nHost: sub.evil.example\r\n\r\n")
+                .close
+        );
         assert_eq!(stats.http_blocked_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
@@ -2355,7 +2972,7 @@ mod tests {
             &b"POST /a HTTP/1.1\r\nHost: example.com\r\nContent-Length: nope\r\n\r\n"[..],
         ] {
             let (mut inspector, stats) = inspector(FilterRuntime::default());
-            assert!(!inspector.feed(request));
+            assert!(!inspector.filter(request).close);
             assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 0);
         }
     }
@@ -2363,21 +2980,24 @@ mod tests {
     #[test]
     fn http1_token_methods_with_punctuation_are_parsed() {
         let (mut inspector, stats) = inspector(FilterRuntime::default());
-        assert!(!inspector.feed(b"M-SEARCH * HTTP/1.1\r\nHost: example.com\r\n\r\n"));
+        assert!(
+            !inspector
+                .filter(b"M-SEARCH * HTTP/1.1\r\nHost: example.com\r\n\r\n")
+                .close
+        );
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         assert_eq!(stats.recent_http_entries()[0].method, "M-SEARCH");
     }
 
     #[test]
     fn http1_forbidden_response_content_length_matches_body() {
-        let inspector = HttpStreamInspector::new(
+        let inspector = Http1StreamInspector::new(
             "example.com".into(),
             FilterRuntime::default(),
             false,
             Arc::new(TlsProxyStats::default()),
-            None,
         );
-        let response = inspector.forbidden_response().unwrap();
+        let response = inspector.forbidden_response();
         let split = response
             .windows(4)
             .position(|window| window == b"\r\n\r\n")
@@ -2414,18 +3034,26 @@ mod tests {
     }
 
     fn h2_request_bytes(authority: &str, path: &str, split_block: bool) -> Vec<u8> {
+        let mut out = Http2StreamInspector::PREFACE.to_vec();
+        out.extend_from_slice(&h2_frame(0x4, 0, 0, &[])); // client SETTINGS
+        out.extend_from_slice(&h2_request_frames(1, authority, path, split_block));
+        out
+    }
+
+    /// HEADERS(+CONTINUATION) frames for one GET request on `stream_id`
+    /// without the connection preface/SETTINGS.
+    fn h2_request_frames(stream_id: u32, authority: &str, path: &str, split: bool) -> Vec<u8> {
         let mut block = vec![0x82]; // :method: GET, static table index 2
         block.extend_from_slice(&h2_literal_without_indexing(1, authority));
         let mut path_header = vec![0x04, path.len() as u8];
         path_header.extend_from_slice(path.as_bytes());
-        let mut out = Http2StreamInspector::PREFACE.to_vec();
-        out.extend_from_slice(&h2_frame(0x4, 0, 0, &[])); // client SETTINGS
-        if split_block {
-            out.extend_from_slice(&h2_frame(0x1, 0, 1, &block));
-            out.extend_from_slice(&h2_frame(0x9, 0x4, 1, &path_header));
+        let mut out = Vec::new();
+        if split {
+            out.extend_from_slice(&h2_frame(0x1, 0, stream_id, &block));
+            out.extend_from_slice(&h2_frame(0x9, 0x4, stream_id, &path_header));
         } else {
             block.extend_from_slice(&path_header);
-            out.extend_from_slice(&h2_frame(0x1, 0x4, 1, &block));
+            out.extend_from_slice(&h2_frame(0x1, 0x4, stream_id, &block));
         }
         out
     }
@@ -2479,7 +3107,7 @@ mod tests {
         let (mut inspector, stats) = h2_inspector(FilterRuntime::default());
         let bytes = h2_request_bytes("example.com", "/h2-path", true);
         for byte in &bytes {
-            assert!(!inspector.feed(&[*byte]));
+            assert!(!inspector.filter(&[*byte]).close);
         }
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
@@ -2504,7 +3132,7 @@ mod tests {
         let mut bytes = Http2StreamInspector::PREFACE.to_vec();
         bytes.extend_from_slice(&h2_frame(0x1, 0x4 | 0x8 | 0x20, 1, &payload));
         for byte in &bytes {
-            assert!(!inspector.feed(&[*byte]));
+            assert!(!inspector.filter(&[*byte]).close);
         }
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
@@ -2524,7 +3152,7 @@ mod tests {
             let mut bytes = Http2StreamInspector::PREFACE.to_vec();
             bytes.extend_from_slice(&h2_frame(0x1, 0x4, 1, &block));
             for byte in &bytes {
-                assert!(!inspector.feed(&[*byte]));
+                assert!(!inspector.filter(&[*byte]).close);
             }
             if let HttpStreamInspector::Http2(h2) = &inspector {
                 assert!(h2.protocol_done);
@@ -2534,29 +3162,277 @@ mod tests {
         }
     }
 
-    #[test]
-    fn http2_host_blocked_by_adblock_rules_is_not_forwarded() {
+    fn blocking_h2_runtime() -> FilterRuntime {
         use snm_core::filter::{CompiledDomainIndex, FilterRuleOrigin, parse_filter_list};
         let parsed = parse_filter_list("||ads.example^\n", 7, FilterRuleOrigin::Subscription);
-        let runtime = FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules));
-        let (mut inspector, stats) = h2_inspector(runtime);
+        FilterRuntime::new(CompiledDomainIndex::compile(&parsed.domain_rules))
+    }
+
+    /// Feed bytes through the h2 filter, accumulating forward/inject output
+    /// and returning whether any chunk requested a connection close.
+    fn h2_feed(inspector: &mut HttpStreamInspector, bytes: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
+        let mut forward = Vec::new();
+        let mut inject = Vec::new();
+        let mut close = false;
+        for chunk in bytes.chunks(97) {
+            let outcome = inspector.filter(chunk);
+            forward.extend_from_slice(&outcome.forward);
+            inject.extend_from_slice(&outcome.inject);
+            close |= outcome.close;
+        }
+        (forward, inject, close)
+    }
+
+    /// Parse raw HTTP/2 frames into (kind, flags, stream_id, payload).
+    fn h2_parse_frames(bytes: &[u8]) -> Vec<(u8, u8, u32, Vec<u8>)> {
+        let mut frames = Vec::new();
+        let mut pos = 0usize;
+        while pos + 9 <= bytes.len() {
+            let length = ((bytes[pos] as usize) << 16)
+                | ((bytes[pos + 1] as usize) << 8)
+                | bytes[pos + 2] as usize;
+            let kind = bytes[pos + 3];
+            let flags = bytes[pos + 4];
+            let stream_id = u32::from_be_bytes([
+                bytes[pos + 5] & 0x7f,
+                bytes[pos + 6],
+                bytes[pos + 7],
+                bytes[pos + 8],
+            ]);
+            frames.push((
+                kind,
+                flags,
+                stream_id,
+                bytes[pos + 9..pos + 9 + length].to_vec(),
+            ));
+            pos += 9 + length;
+        }
+        assert_eq!(pos, bytes.len(), "trailing partial frame");
+        frames
+    }
+
+    #[test]
+    fn http2_host_blocked_by_adblock_rules_is_suppressed_per_stream() {
+        let (mut inspector, stats) = h2_inspector(blocking_h2_runtime());
         let bytes = h2_request_bytes("ads.example", "/tracker", false);
         let (last, prefix) = bytes.split_last().unwrap();
         for byte in prefix {
-            assert!(!inspector.feed(&[*byte]));
+            let outcome = inspector.filter(&[*byte]);
+            assert!(!outcome.close);
+            assert!(outcome.inject.is_empty());
         }
-        assert!(inspector.feed(&[*last]));
+        let outcome = inspector.filter(&[*last]);
+        // Only the stream is terminated; the multiplexed connection stays up.
+        assert!(!outcome.close);
         assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 1);
         assert_eq!(stats.http_blocked_total.load(Ordering::Relaxed), 1);
         let entries = stats.recent_http_entries();
         assert_eq!(entries[0].decision, "blocked");
         assert_eq!(entries[0].host, "ads.example");
-        let response = inspector.forbidden_response().unwrap();
+        let response = outcome.inject;
         assert_eq!(&response[..9], &[0, 0, 5, 0x1, 0x5, 0, 0, 0, 1]);
         assert_eq!(&response[9..], &[0x08, 0x03, b'4', b'0', b'3']);
         let mut decoder = hpack_patched::Decoder::new();
         let headers = decoder.decode(&response[9..]).unwrap();
         assert_eq!(headers, vec![(b":status".to_vec(), b"403".to_vec())]);
+    }
+
+    #[test]
+    fn http2_blocked_stream_never_reaches_upstream_but_other_streams_do() {
+        let (mut inspector, stats) = h2_inspector(blocking_h2_runtime());
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_frame(0x4, 0, 0, &[]));
+        // A healthy request on stream 1, a blocked one on stream 3, and a
+        // post-block request on stream 5.
+        bytes.extend_from_slice(&h2_request_frames(1, "example.com", "/ok", false));
+        bytes.extend_from_slice(&h2_request_frames(3, "ads.example", "/tracker", true));
+        bytes.extend_from_slice(&h2_frame(0x0, 0x1, 3, b"late-data"));
+        bytes.extend_from_slice(&h2_request_frames(5, "example.com", "/after", false));
+        let (forward, inject, close) = h2_feed(&mut inspector, &bytes);
+        assert!(!close);
+        assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 3);
+        assert_eq!(stats.http_blocked_total.load(Ordering::Relaxed), 1);
+
+        // Upstream-bound stream: preface + SETTINGS + the two allowed request
+        // HEADERS frames only; nothing references blocked stream 3.
+        assert!(forward.starts_with(Http2StreamInspector::PREFACE));
+        let frames = h2_parse_frames(&forward[Http2StreamInspector::PREFACE.len()..]);
+        assert_eq!(frames[0].0, 0x4);
+        let stream_kinds: Vec<(u8, u32)> = frames[1..].iter().map(|f| (f.0, f.2)).collect();
+        assert_eq!(
+            stream_kinds,
+            vec![(0x1, 1), (0x1, 5)],
+            "blocked stream 3 frames must not reach upstream"
+        );
+
+        // The stream-5 HEADERS was re-encoded after divergence: decoding it
+        // with a fresh decoder that has seen only the upstream-bound bytes
+        // must still yield the request headers.
+        let mut upstream_decoder = hpack_patched::Decoder::new();
+        let mut decoded = Vec::new();
+        for (kind, flags, _stream, payload) in &frames[1..] {
+            assert_eq!(*kind, 0x1);
+            assert_ne!(*flags & 0x4, 0, "header block must fit one frame");
+            decoded = upstream_decoder.decode(payload).unwrap();
+        }
+        let names: Vec<&[u8]> = decoded.iter().map(|(n, _)| n.as_slice()).collect();
+        assert_eq!(
+            names,
+            [
+                b":method".as_slice(),
+                b":authority".as_slice(),
+                b":path".as_slice()
+            ]
+        );
+
+        // Client-bound output: exactly one forged 403 for stream 3 plus
+        // connection- and stream-level credit for the suppressed DATA frame.
+        let client_frames = h2_parse_frames(&inject);
+        assert_eq!(client_frames.len(), 3);
+        assert_eq!((client_frames[0].0, client_frames[0].2), (0x1, 3));
+        assert_eq!(client_frames[0].1, 0x5); // END_HEADERS | END_STREAM
+        assert_eq!(client_frames[1].0, 0x8);
+        assert_eq!(client_frames[1].2, 0);
+        assert_eq!(
+            client_frames[1].3,
+            9u32.to_be_bytes(),
+            "connection credit for 9 suppressed DATA bytes"
+        );
+        assert_eq!((client_frames[2].0, client_frames[2].2), (0x8, 3));
+        assert_eq!(client_frames[2].3, 9u32.to_be_bytes());
+    }
+
+    #[test]
+    fn http2_blocked_stream_control_frames_are_dropped_upstream() {
+        let (mut inspector, _) = h2_inspector(blocking_h2_runtime());
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_request_frames(1, "ads.example", "/x", false));
+        // Frames a client may still send on the stream until it sees the 403.
+        bytes.extend_from_slice(&h2_frame(0x3, 0, 1, &0x8u32.to_be_bytes())); // RST_STREAM
+        bytes.extend_from_slice(&h2_frame(0x8, 0, 1, &0x400u32.to_be_bytes())); // WINDOW_UPDATE
+        bytes.extend_from_slice(&h2_frame(0x2, 0, 1, &[0, 0, 0, 0, 10])); // PRIORITY
+        let (forward, _, close) = h2_feed(&mut inspector, &bytes);
+        assert!(!close);
+        let frames = h2_parse_frames(&forward[Http2StreamInspector::PREFACE.len()..]);
+        // RST_STREAM/WINDOW_UPDATE on the never-opened upstream stream are
+        // dropped; PRIORITY is legal on idle streams and passes through.
+        let kinds: Vec<u8> = frames.iter().map(|f| f.0).collect();
+        assert_eq!(kinds, [0x2]);
+    }
+
+    #[test]
+    fn http2_diverged_dynamic_table_references_are_reencoded_safely() {
+        // The client encoder indexes a custom header into its dynamic table
+        // on the blocked stream; the next stream references that entry. The
+        // re-encoded upstream bytes must not contain the dynamic reference.
+        let (mut inspector, _) = h2_inspector(blocking_h2_runtime());
+        let mut client_encoder = hpack_patched::Encoder::new();
+        let block1 = client_encoder.encode(
+            [
+                (b":method".as_slice(), b"GET".as_slice()),
+                (b":authority".as_slice(), b"ads.example".as_slice()),
+                (b":path".as_slice(), b"/tracker".as_slice()),
+                (b"x-tag".as_slice(), b"abc".as_slice()),
+            ]
+            .into_iter(),
+        );
+        let block3 = client_encoder.encode(
+            [
+                (b":method".as_slice(), b"GET".as_slice()),
+                (b":authority".as_slice(), b"example.com".as_slice()),
+                (b":path".as_slice(), b"/ok".as_slice()),
+                (b"x-tag".as_slice(), b"abc".as_slice()),
+            ]
+            .into_iter(),
+        );
+        // Sanity: the second encoding must actually use a dynamic-table
+        // reference for `x-tag` (index 62 encodes as 0x80|62 = 0xbe),
+        // otherwise this test proves nothing.
+        assert!(block3.contains(&0xbe));
+
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_frame(0x1, 0x5, 1, &block1)); // HEADERS+END_STREAM
+        bytes.extend_from_slice(&h2_frame(0x1, 0x5, 3, &block3));
+        let (forward, _, close) = h2_feed(&mut inspector, &bytes);
+        assert!(!close);
+
+        // Simulate the upstream decoder: it only ever sees `forward` bytes.
+        let mut upstream_decoder = hpack_patched::Decoder::new();
+        let frames = h2_parse_frames(&forward[Http2StreamInspector::PREFACE.len()..]);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].2, 3);
+        let headers = upstream_decoder.decode(&frames[0].3).unwrap();
+        assert_eq!(
+            headers,
+            vec![
+                (b":method".to_vec(), b"GET".to_vec()),
+                (b":authority".to_vec(), b"example.com".to_vec()),
+                (b":path".to_vec(), b"/ok".to_vec()),
+                (b"x-tag".to_vec(), b"abc".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn http2_malformed_frame_after_divergence_closes_connection() {
+        let (mut inspector, _) = h2_inspector(blocking_h2_runtime());
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_request_frames(1, "ads.example", "/x", false));
+        let (_, _, close) = h2_feed(&mut inspector, &bytes);
+        assert!(!close);
+        // A HEADERS frame on an even stream id is a protocol error; after
+        // divergence raw pass-through is no longer safe, so the connection
+        // must close rather than relay possibly desynchronizing bytes.
+        let (_, _, close) = h2_feed(&mut inspector, &h2_frame(0x1, 0x4, 2, &[0x82]));
+        assert!(close);
+    }
+
+    #[test]
+    fn http2_malformed_frame_before_any_block_passes_through_verbatim() {
+        let (mut inspector, _) = h2_inspector(blocking_h2_runtime());
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_frame(0x1, 0x4, 2, &[0x82]));
+        let (forward, _, close) = h2_feed(&mut inspector, &bytes);
+        assert!(!close);
+        assert_eq!(forward, bytes, "undiverged failures stay verbatim");
+    }
+
+    #[test]
+    fn h2_boundary_tracker_defers_splice_inside_header_block() {
+        let mut tracker = H2BoundaryTracker::new();
+        // Server SETTINGS at the stream start: splice may happen at offset 0.
+        let settings = h2_frame(0x4, 0, 0, &[]);
+        assert!(tracker.at_safe_point());
+        assert_eq!(tracker.scan(&settings), Some(0));
+        assert!(tracker.at_safe_point());
+        // Splicing before a HEADERS frame is still safe; the unsafe window
+        // begins once the header-block sequence is open.
+        let headers = h2_frame(0x1, 0, 1, &[0x88]);
+        assert_eq!(tracker.scan(&headers), Some(0));
+        assert!(!tracker.at_safe_point());
+        let cont = h2_frame(0x9, 0x0, 1, &[0x01]);
+        assert_eq!(tracker.scan(&cont), None);
+        let cont_end = h2_frame(0x9, 0x4, 1, &[]);
+        assert_eq!(tracker.scan(&cont_end), None);
+        assert!(tracker.at_safe_point());
+        // A following chunk may splice at offset 0 again; mid-chunk offsets
+        // work too: a DATA frame followed by a WINDOW_UPDATE.
+        let mut two = h2_frame(0x0, 0, 1, b"abc");
+        two.extend_from_slice(&h2_frame(0x8, 0, 0, &1u32.to_be_bytes()));
+        assert_eq!(tracker.scan(&two), Some(0));
+    }
+
+    #[test]
+    fn h2_boundary_tracker_splices_at_mid_chunk_frame_boundary() {
+        let mut tracker = H2BoundaryTracker::new();
+        // First chunk ends inside a frame; second chunk ends at the frame
+        // boundary and continues into another frame.
+        let frame = h2_frame(0x0, 0, 1, b"abcdef");
+        assert_eq!(tracker.scan(&frame[..11]), Some(0));
+        let mut second = frame[11..].to_vec();
+        second.extend_from_slice(&h2_frame(0x6, 0, 0, &[1, 2, 3, 4, 5, 6, 7, 8]));
+        // Boundary exists only at the offset right after the DATA frame.
+        assert_eq!(tracker.scan(&second), Some(4));
     }
 
     #[cfg(target_os = "linux")]
