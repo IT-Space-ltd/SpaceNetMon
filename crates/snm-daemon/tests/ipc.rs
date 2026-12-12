@@ -2197,6 +2197,44 @@ fn netns_numeric_threat_indicators_enforce_outbound_drops() {
         });
     }
 
+    // Per-indicator hits drain through FirewallDaemonStatus polls as deltas
+    // keyed by canonical indicator value; the daemon never serializes the
+    // kernel threat sets to attribute them.
+    let mut indicator_hits = std::collections::HashMap::<(String, String), u64>::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(IpcResult::FirewallStatus(status)) =
+            snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+        {
+            for hit in status.threat_indicator_hits {
+                *indicator_hits.entry((hit.kind, hit.value)).or_insert(0) += hit.count;
+            }
+        }
+        if indicator_hits.get(&("ip".into(), "192.0.2.2".into())) > Some(&0)
+            && indicator_hits.get(&("ipport".into(), "192.0.3.3:81".into())) > Some(&0)
+            && indicator_hits.get(&("ip".into(), "2001:db8::2".into())) > Some(&0)
+            && indicator_hits.get(&("cidr".into(), "192.0.2.0/24".into())) > Some(&0)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (kind, value, label) in [
+        ("ip", "192.0.2.2", "exact IPv4"),
+        ("ipport", "192.0.3.3:81", "IP:port"),
+        ("ip", "2001:db8::2", "exact IPv6"),
+        ("cidr", "192.0.2.0/24", "covering CIDR"),
+    ] {
+        assert!(
+            indicator_hits
+                .get(&(kind.into(), value.into()))
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "{label} threat indicator did not record a kernel hit: {indicator_hits:?}"
+        );
+    }
+
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut observed = String::new();
     while Instant::now() < deadline {

@@ -104,3 +104,10 @@ Enforcement workspace crates:
 - This is a domain-scoped gate, not HTTP/3 interception: application data is never decrypted, SNI is policy input only (never positive firewall evidence), and verdicts are cached per flow for ~300 s while undecided packets are held at most 300 ms.
 - Fail-open (`bypass` queue flag) lets packets pass if no listener is bound and degrades to broad `udp dport 443 reject` when the classifier cannot start; fail-closed omits `bypass` and aborts TLS setup. Windows/macOS keep `Block` stored-but-unenforced.
 - The netns integration coverage lives in `netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni` (same `unshare -Urn env SNM_TEST_NETNS=1` harness as the prompt test).
+
+## Threat-hit attribution
+
+- nftables 1.0.x cannot count hits per set element at feed scale (anonymous element counters rejected; named-counter maps need one kernel counter per element and have no map-lookup statement in the 1.0.9 grammar). Numeric threat drops therefore render as fail-closed `queue num 105/106/107` verdicts — the kernel still drops queued packets when no listener is bound (verified in `unshare -Urn`).
+- `crates/snm-daemon/src/threat_hits.rs` binds the three direction queues (nonfatal on failure: attribution is lost, enforcement continues), correlates each queued packet to covering synchronized indicators (exact-IP map, longest-prefix CIDR tree, IP:port map), always verdicts Drop, emits bounded blocked-history events, and drains `(kind, canonical value)` deltas via `FirewallDaemonStatus.threat_indicator_hits` on status polls. The app maps canonical values to enabled feed rows with `security::threat_indicator_key` and batches usage updates via `Db::record_blacklist_indicator_uses`.
+- Attribution caveats: covering-indicator (not exact-element) for overlapping CIDRs, first-packet-per-flow, queue depth 256 under burst. Windows/macOS have no equivalent.
+- Namespace coverage: `netns_numeric_threat_indicators_enforce_outbound_drops` asserts exact-IPv4, IP:port, IPv6, and covering-CIDR hits (same `unshare -Urn env SNM_TEST_NETNS=1` harness as the prompt test).

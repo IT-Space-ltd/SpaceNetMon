@@ -752,12 +752,21 @@ fn nft_set_elements(elements: &std::collections::BTreeSet<String>) -> String {
     out
 }
 
+/// NFQUEUE numbers for per-indicator threat-drop attribution. The daemon's
+/// bounded correlation worker binds all three, attributes each queued packet
+/// to covering synchronized indicators, and always issues a Drop verdict.
+/// With no bound listener the kernel drops queued packets, so these rules
+/// stay fail-closed and enforce identically to a plain `drop` verdict.
+pub const THREAT_OUTPUT_QUEUE_NUM: u16 = 105;
+pub const THREAT_INPUT_QUEUE_NUM: u16 = 106;
+pub const THREAT_FORWARD_QUEUE_NUM: u16 = 107;
+
 fn render_threat_firewall(
     threat: &ThreatFirewallConfig,
-) -> Result<(String, Vec<String>, Vec<String>), String> {
+) -> Result<(String, Vec<String>, Vec<String>, Vec<String>), String> {
     threat.validate()?;
     if !threat.enabled || threat.indicator_count() == 0 {
-        return Ok((String::new(), Vec::new(), Vec::new()));
+        return Ok((String::new(), Vec::new(), Vec::new(), Vec::new()));
     }
     let mut ipv4 = std::collections::BTreeSet::new();
     let mut ipv6 = std::collections::BTreeSet::new();
@@ -806,11 +815,16 @@ fn render_threat_firewall(
 
     let mut definitions = String::new();
     let mut output_rules = Vec::new();
-    let mut address_set = |name: &str,
-                           family: &str,
-                           address_type: &str,
-                           elements: &std::collections::BTreeSet<String>,
-                           output_rules: &mut Vec<String>| {
+    let mut input_rules = Vec::new();
+    let mut forward_rules = Vec::new();
+    let address_set = |name: &str,
+                       family: &str,
+                       address_type: &str,
+                       elements: &std::collections::BTreeSet<String>,
+                       definitions: &mut String,
+                       output_rules: &mut Vec<String>,
+                       input_rules: &mut Vec<String>,
+                       forward_rules: &mut Vec<String>| {
         if elements.is_empty() {
             return;
         }
@@ -819,28 +833,45 @@ fn render_threat_firewall(
             "  set {name} {{\n    type {address_type}\n    flags interval\n    elements = {{\n{}    }}\n  }}\n",
             nft_set_elements(elements)
         );
-        output_rules.push(format!("    {family} daddr @{name} counter drop\n"));
+        output_rules.push(format!(
+            "    {family} daddr @{name} counter queue num {THREAT_OUTPUT_QUEUE_NUM}\n"
+        ));
+        input_rules.push(format!(
+            "    {family} saddr @{name} counter queue num {THREAT_INPUT_QUEUE_NUM}\n"
+        ));
+        forward_rules.push(format!(
+            "    {family} daddr @{name} counter queue num {THREAT_FORWARD_QUEUE_NUM}\n"
+        ));
     };
     address_set(
         "snm_threat_ipv4",
         "ip",
         "ipv4_addr",
         &ipv4,
+        &mut definitions,
         &mut output_rules,
+        &mut input_rules,
+        &mut forward_rules,
     );
     address_set(
         "snm_threat_ipv6",
         "ip6",
         "ipv6_addr",
         &ipv6,
+        &mut definitions,
         &mut output_rules,
+        &mut input_rules,
+        &mut forward_rules,
     );
 
-    let mut port_set = |name: &str,
-                        family: &str,
-                        addr_type: &str,
-                        elements: &std::collections::BTreeSet<String>,
-                        output_rules: &mut Vec<String>| {
+    let port_set = |name: &str,
+                    family: &str,
+                    addr_type: &str,
+                    elements: &std::collections::BTreeSet<String>,
+                    definitions: &mut String,
+                    output_rules: &mut Vec<String>,
+                    input_rules: &mut Vec<String>,
+                    forward_rules: &mut Vec<String>| {
         if elements.is_empty() {
             return;
         }
@@ -849,36 +880,42 @@ fn render_threat_firewall(
             "  set {name} {{\n    type {addr_type} . inet_service\n    flags interval\n    elements = {{\n{}    }}\n  }}\n",
             nft_set_elements(elements)
         );
-        output_rules.push(format!(
-            "    meta l4proto tcp {family} daddr . tcp dport @{name} counter drop\n"
-        ));
-        output_rules.push(format!(
-            "    meta l4proto udp {family} daddr . udp dport @{name} counter drop\n"
-        ));
+        for (proto, port_expr_out, port_expr_in) in [
+            ("tcp", "tcp dport", "tcp sport"),
+            ("udp", "udp dport", "udp sport"),
+        ] {
+            output_rules.push(format!(
+                "    meta l4proto {proto} {family} daddr . {port_expr_out} @{name} counter queue num {THREAT_OUTPUT_QUEUE_NUM}\n"
+            ));
+            input_rules.push(format!(
+                "    meta l4proto {proto} {family} saddr . {port_expr_in} @{name} counter queue num {THREAT_INPUT_QUEUE_NUM}\n"
+            ));
+            forward_rules.push(format!(
+                "    meta l4proto {proto} {family} daddr . {port_expr_out} @{name} counter queue num {THREAT_FORWARD_QUEUE_NUM}\n"
+            ));
+        }
     };
     port_set(
         "snm_threat_ipv4_port",
         "ip",
         "ipv4_addr",
         &ipv4_ports,
+        &mut definitions,
         &mut output_rules,
+        &mut input_rules,
+        &mut forward_rules,
     );
     port_set(
         "snm_threat_ipv6_port",
         "ip6",
         "ipv6_addr",
         &ipv6_ports,
+        &mut definitions,
         &mut output_rules,
+        &mut input_rules,
+        &mut forward_rules,
     );
-    let input_rules = output_rules
-        .iter()
-        .map(|line| {
-            line.replace(" daddr ", " saddr ")
-                .replace(" tcp dport ", " tcp sport ")
-                .replace(" udp dport ", " udp sport ")
-        })
-        .collect();
-    Ok((definitions, output_rules, input_rules))
+    Ok((definitions, output_rules, input_rules, forward_rules))
 }
 
 fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String, String> {
@@ -908,14 +945,14 @@ fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String,
 fn append_forwarding_chain(
     out: &mut String,
     forwarding: &FirewallForwardingConfig,
-    threat_rules: &[String],
+    threat_forward_rules: &[String],
 ) -> Result<(), String> {
     // Threat enforcement is independent of the configurable forwarding
     // policy: when the host routes traffic, numeric indicators must not become
     // effective only because the user also enabled SpaceNetMon's forwarding
     // accounting/policy feature. Without that feature the chain still ends in
     // accept after the threat drops.
-    if !forwarding.enabled && threat_rules.is_empty() {
+    if !forwarding.enabled && threat_forward_rules.is_empty() {
         return Ok(());
     }
     forwarding.validate()?;
@@ -932,7 +969,7 @@ fn append_forwarding_chain(
             let _ = writeln!(out, "    oifname {interfaces} counter");
         }
     }
-    for line in threat_rules {
+    for line in threat_forward_rules {
         out.push_str(line);
     }
     out.push_str(
@@ -1002,7 +1039,8 @@ pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
     // always rendered for Drop/Reject. For Drop that verdict is a non-bypassing
     // userspace logging queue; if no listener exists the kernel drops the
     // packet, preserving the restrictive policy while allowing attribution.
-    let (threat_definitions, threat_rules, threat_input_rules) = render_threat_firewall(threat)?;
+    let (threat_definitions, threat_rules, threat_input_rules, threat_forward_rules) =
+        render_threat_firewall(threat)?;
     let mut out = format!(
         "# generated by SpaceNetMon; other nftables tables are not touched
          destroy table inet {table_name}
@@ -1119,7 +1157,7 @@ pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
         }
     }
     out.push_str("  }\n");
-    append_forwarding_chain(&mut out, forwarding, &threat_rules)?;
+    append_forwarding_chain(&mut out, forwarding, &threat_forward_rules)?;
     out.push_str("}\n");
     Ok(out)
 }
@@ -2021,21 +2059,31 @@ mod tests {
         assert!(script.contains("192.0.2.20 . 443"));
         assert!(script.contains("type ipv6_addr . inet_service"));
         assert!(script.contains("2001:db8::20 . 8443"));
-        assert!(script.contains("ip daddr @snm_threat_ipv4 counter drop"));
-        assert!(script.contains("ip6 daddr @snm_threat_ipv6 counter drop"));
-        assert!(
-            script.contains(
-                "meta l4proto tcp ip daddr . tcp dport @snm_threat_ipv4_port counter drop"
-            )
-        );
-        assert!(
-            script.contains(
-                "meta l4proto udp ip6 daddr . udp dport @snm_threat_ipv6_port counter drop"
-            )
-        );
-        assert!(script.contains("ip saddr @snm_threat_ipv4 counter drop"));
-        assert!(script.contains("ip6 saddr @snm_threat_ipv6 counter drop"));
-        assert!(script.contains("tcp sport @snm_threat_ipv4_port"));
+        // Threat drops queue to the bounded per-direction attribution
+        // workers; with no listener bound the kernel drops queued packets,
+        // so enforcement stays fail-closed.
+        assert!(script.contains(&format!(
+            "ip daddr @snm_threat_ipv4 counter queue num {THREAT_OUTPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "ip6 daddr @snm_threat_ipv6 counter queue num {THREAT_OUTPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "meta l4proto tcp ip daddr . tcp dport @snm_threat_ipv4_port counter queue num {THREAT_OUTPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "meta l4proto udp ip6 daddr . udp dport @snm_threat_ipv6_port counter queue num {THREAT_OUTPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "ip saddr @snm_threat_ipv4 counter queue num {THREAT_INPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "ip6 saddr @snm_threat_ipv6 counter queue num {THREAT_INPUT_QUEUE_NUM}"
+        )));
+        assert!(script.contains(&format!(
+            "tcp sport @snm_threat_ipv4_port counter queue num {THREAT_INPUT_QUEUE_NUM}"
+        )));
+        assert!(!script.contains("@snm_threat_ipv4 counter drop"));
         let threat_pos = script.find("ip daddr @snm_threat_ipv4").unwrap();
         let user_pos = script
             .find(&firewall_rule_counter_tag("ordinary"))
@@ -2108,9 +2156,15 @@ mod tests {
         // policy must not become active merely because threat sets exist.
         let script = render(&FirewallForwardingConfig::default());
         let forward = forward_section(&script);
-        assert!(forward.contains("ip daddr @snm_threat_ipv4 counter drop"));
-        assert!(forward.contains("ip6 daddr @snm_threat_ipv6 counter drop"));
-        assert!(forward.contains("tcp dport @snm_threat_ipv4_port"));
+        assert!(forward.contains(&format!(
+            "ip daddr @snm_threat_ipv4 counter queue num {THREAT_FORWARD_QUEUE_NUM}"
+        )));
+        assert!(forward.contains(&format!(
+            "ip6 daddr @snm_threat_ipv6 counter queue num {THREAT_FORWARD_QUEUE_NUM}"
+        )));
+        assert!(forward.contains(&format!(
+            "tcp dport @snm_threat_ipv4_port counter queue num {THREAT_FORWARD_QUEUE_NUM}"
+        )));
         assert!(!forward.lines().any(|line| line == "    counter drop"));
         assert!(!forward.lines().any(|line| line == "    counter reject"));
 

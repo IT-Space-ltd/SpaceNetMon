@@ -1789,6 +1789,7 @@ struct AppState {
     blacklists: Rc<Vec<BlacklistEntry>>,
     blacklist_matcher: Rc<BlacklistMatcher>,
     blacklist_feed_stats: Rc<Vec<(String, usize, usize, i64, i64)>>,
+    threat_indicator_rows: Rc<HashMap<(String, String), Vec<i64>>>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -1850,6 +1851,7 @@ impl AppState {
             blacklists: Rc::new(Vec::new()),
             blacklist_matcher: Rc::new(BlacklistMatcher::default()),
             blacklist_feed_stats: Rc::new(Vec::new()),
+            threat_indicator_rows: Rc::new(HashMap::new()),
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
@@ -1897,11 +1899,13 @@ impl AppState {
         Rc<Vec<BlacklistEntry>>,
         Rc<BlacklistMatcher>,
         Rc<Vec<(String, usize, usize, i64, i64)>>,
+        Rc<HashMap<(String, String), Vec<i64>>>,
     ) {
         if db.blacklist_revision() != self.blacklist_revision {
             let mut matcher = BlacklistMatcher::default();
             let mut preview = Vec::new();
             let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
+            let mut threat_indicator_rows = HashMap::<(String, String), Vec<i64>>::new();
             let mut after_id = 0_i64;
             let mut ordinal = 0_usize;
             loop {
@@ -1920,6 +1924,16 @@ impl AppState {
                     stat.0 += 1;
                     if entry.enabled {
                         stat.1 += 1;
+                        // Kernel-attributed hits report the canonical
+                        // enforcement value, so index enabled numeric rows by
+                        // that form rather than the stored text.
+                        if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value)
+                        {
+                            threat_indicator_rows
+                                .entry((entry.kind.clone(), key))
+                                .or_default()
+                                .push(entry.id);
+                        }
                     }
                     stat.2 += entry.usage_count;
                     stat.3 = stat.3.max(entry.last_used);
@@ -1940,6 +1954,7 @@ impl AppState {
             );
             self.blacklists = Rc::new(preview);
             self.blacklist_matcher = Rc::new(matcher.finish());
+            self.threat_indicator_rows = Rc::new(threat_indicator_rows);
             self.blacklist_revision = db.blacklist_revision();
             #[cfg(target_os = "linux")]
             unsafe {
@@ -1950,6 +1965,7 @@ impl AppState {
             Rc::clone(&self.blacklists),
             Rc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
+            Rc::clone(&self.threat_indicator_rows),
         )
     }
 }
@@ -5420,6 +5436,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             .into(),
                         );
+                        // Kernel-attributed threat hits arrive as deltas keyed
+                        // by canonical indicator value; map them through the
+                        // canonical row index and batch the usage updates so
+                        // feed-size traffic cannot amplify database writes.
+                        if !status.threat_indicator_hits.is_empty() {
+                            let indicator_rows =
+                                state.borrow_mut().blacklist_data(&db).3;
+                            let mut uses = Vec::new();
+                            for hit in &status.threat_indicator_hits {
+                                if let Some(ids) = indicator_rows
+                                    .get(&(hit.kind.clone(), hit.value.clone()))
+                                {
+                                    for id in ids {
+                                        uses.push((
+                                            *id,
+                                            hit.count,
+                                            (hit.last_unix_ms / 1000) as i64,
+                                        ));
+                                    }
+                                }
+                            }
+                            db.record_blacklist_indicator_uses(&uses);
+                        }
                         if status.prompt_overflow_count > previous_overflow {
                             let message = format!(
                                 "{} connection(s) have used the fallback action because the firewall prompt queue is full",
@@ -7569,7 +7608,7 @@ fn detect_events(
         return;
     }
     let favorites = db.favorites();
-    let (_blacklists, blacklist_matcher, _) = state.blacklist_data(db);
+    let (_blacklists, blacklist_matcher, ..) = state.blacklist_data(db);
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
         if !conn.remote_ip.is_empty() {
@@ -8733,7 +8772,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
     let favorites = db.favorites();
-    let (blacklists, blacklist_matcher, blacklist_feed_stats) = state.blacklist_data(db);
+    let (blacklists, blacklist_matcher, blacklist_feed_stats, ..) = state.blacklist_data(db);
     let query = state.filter.trim().to_lowercase();
     let source_conns =
         filter_connections_by_interface(visible_source_connections(state), state, db);

@@ -28,13 +28,13 @@ const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
 const MAX_CACHED_DECISIONS: usize = 1024;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-struct FlowKey {
-    version: u8,
-    protocol: u8,
-    source: IpAddr,
-    destination: IpAddr,
-    source_port: u16,
-    destination_port: u16,
+pub(crate) struct FlowKey {
+    pub(crate) version: u8,
+    pub(crate) protocol: u8,
+    pub(crate) source: IpAddr,
+    pub(crate) destination: IpAddr,
+    pub(crate) source_port: u16,
+    pub(crate) destination_port: u16,
 }
 
 impl FlowKey {
@@ -118,15 +118,15 @@ fn parse_flow(payload: &[u8]) -> Option<FlowKey> {
 }
 
 #[derive(Clone, Debug)]
-struct ProcessIdentity {
-    name: String,
-    pid: Option<u32>,
-    parent_name: Option<String>,
-    path: Option<String>,
-    sha256: Option<String>,
-    script_path: Option<String>,
-    script_sha256: Option<String>,
-    user: Option<String>,
+pub(crate) struct ProcessIdentity {
+    pub(crate) name: String,
+    pub(crate) pid: Option<u32>,
+    pub(crate) parent_name: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) sha256: Option<String>,
+    pub(crate) script_path: Option<String>,
+    pub(crate) script_sha256: Option<String>,
+    pub(crate) user: Option<String>,
 }
 
 pub(crate) fn sha256_file(path: &str) -> Option<String> {
@@ -271,7 +271,7 @@ fn process_identity_for_pid(
     }
 }
 
-fn process_identity(flow: &FlowKey) -> ProcessIdentity {
+pub(crate) fn process_identity(flow: &FlowKey) -> ProcessIdentity {
     use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
     let flags = if flow.version == 4 {
         AddressFamilyFlags::IPV4
@@ -830,7 +830,11 @@ impl Drop for FirewallPromptEngine {
     }
 }
 
-fn verdict_message(queue: &Arc<Mutex<Queue>>, mut message: nfq::Message, verdict: Verdict) {
+pub(crate) fn verdict_message(
+    queue: &Arc<Mutex<Queue>>,
+    mut message: nfq::Message,
+    verdict: Verdict,
+) {
     message.set_verdict(verdict);
     if let Ok(mut queue) = queue.lock()
         && let Err(e) = queue.verdict(message)

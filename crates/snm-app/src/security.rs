@@ -105,6 +105,26 @@ fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
         .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
 }
 
+/// Canonical enforcement-snapshot form of a numeric indicator, matching the
+/// values the daemon synchronizes and reports hits with. A stored row value
+/// can differ textually (a non-truncated CIDR keeps its host bits, a /32
+/// CIDR keeps its suffix), so kernel-attributed hits must be mapped through
+/// this canonicalization instead of a raw text comparison.
+pub fn threat_indicator_key(kind: &str, value: &str) -> Option<String> {
+    match kind {
+        "ip" => value.trim().parse::<IpAddr>().ok().map(|ip| ip.to_string()),
+        "cidr" => snm_core::normalize_threat_cidr(value).ok(),
+        "ipport" => snm_core::parse_threat_ipport(value).ok().map(|(ip, port)| {
+            if ip.is_ipv6() {
+                format!("[{ip}]:{port}")
+            } else {
+                format!("{ip}:{port}")
+            }
+        }),
+        _ => None,
+    }
+}
+
 /// Compiled in-memory indicator index. The raw blacklist can contain
 /// hundreds of thousands of domains; scanning it once per connection is not
 /// viable, so exact addresses are hash-indexed and domains use a compressed

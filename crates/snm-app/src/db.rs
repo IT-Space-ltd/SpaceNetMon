@@ -422,6 +422,32 @@ impl Db {
         );
     }
 
+    /// Batched kernel-attributed threat-hit deltas: each tuple is a row id,
+    /// the number of newly observed blocked packets, and the newest
+    /// observation time in unix seconds. One transaction for the whole batch
+    /// keeps feed-refresh attribution from amplifying database writes.
+    pub fn record_blacklist_indicator_uses(&self, uses: &[(i64, u64, i64)]) {
+        if uses.is_empty() {
+            return;
+        }
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else {
+            return;
+        };
+        {
+            let mut stmt = match tx.prepare(
+                "UPDATE blacklists SET usage_count=usage_count+?2,last_used=MAX(last_used,?3) WHERE id=?1",
+            ) {
+                Ok(stmt) => stmt,
+                Err(_) => return,
+            };
+            for (id, delta, last_used) in uses {
+                let _ = stmt.execute(params![id, *delta as i64, last_used]);
+            }
+        }
+        let _ = tx.commit();
+    }
+
     pub fn blacklist_url_sources(&self) -> Vec<String> {
         let conn = self.lock();
         let mut stmt = match conn.prepare(

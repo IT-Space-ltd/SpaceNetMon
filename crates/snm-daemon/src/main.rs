@@ -7,6 +7,8 @@ mod quic;
 mod server;
 mod service;
 mod state;
+#[cfg(target_os = "linux")]
+mod threat_hits;
 mod tls;
 mod tls_proxy;
 mod tls_redirect;

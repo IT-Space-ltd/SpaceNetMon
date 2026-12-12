@@ -461,6 +461,18 @@ fn default_blocked_direction() -> String {
     "outbound".into()
 }
 
+/// Per-indicator kernel-enforcement hits attributed by the Linux NFQUEUE
+/// threat-correlation worker. Counts are deltas since the previous status
+/// drain; `value` is the canonical synchronized indicator string so the
+/// application can map the hit back to enabled blacklist rows of `kind`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreatIndicatorHit {
+    pub kind: String,
+    pub value: String,
+    pub count: u64,
+    pub last_unix_ms: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FirewallBlockedConnection {
     pub id: String,
@@ -564,6 +576,12 @@ pub struct FirewallDaemonStatus {
     pub threat_firewall_domain_indicators: usize,
     #[serde(default)]
     pub threat_firewall_domains: usize,
+    /// Kernel-attributed per-indicator hit deltas since the previous status
+    /// read (Linux NFQUEUE correlation). Empty when threat enforcement is
+    /// off, when the attribution engine is unavailable, or on backends
+    /// without numeric threat enforcement.
+    #[serde(default)]
+    pub threat_indicator_hits: Vec<ThreatIndicatorHit>,
     #[serde(default)]
     pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
     pub last_error: String,

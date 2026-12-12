@@ -702,6 +702,10 @@ pub struct FirewallManager {
     #[cfg(target_os = "linux")]
     inbound_block_log_engine: Option<crate::firewall_prompt::FirewallBlockLogEngine>,
     #[cfg(target_os = "linux")]
+    threat_hit_engine: Option<crate::threat_hits::ThreatHitEngine>,
+    #[cfg(target_os = "linux")]
+    threat_hit_error: Option<String>,
+    #[cfg(target_os = "linux")]
     kernel_counter_samples: std::collections::HashMap<String, u64>,
     #[cfg(target_os = "linux")]
     kernel_counter_scanned_at: Option<Instant>,
@@ -933,6 +937,10 @@ impl FirewallManager {
             block_log_engine: None,
             #[cfg(target_os = "linux")]
             inbound_block_log_engine: None,
+            #[cfg(target_os = "linux")]
+            threat_hit_engine: None,
+            #[cfg(target_os = "linux")]
+            threat_hit_error: None,
             #[cfg(target_os = "linux")]
             kernel_counter_samples: persisted_kernel_counter_samples,
             #[cfg(target_os = "linux")]
@@ -1193,6 +1201,13 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn wants_threat_hit_engine(&self) -> bool {
+        self.config.enabled
+            && self.config.threat_firewall.enabled
+            && self.config.threat_firewall.indicator_count() > 0
+    }
+
+    #[cfg(target_os = "linux")]
     fn block_log_rule_marks(&self) -> std::collections::HashMap<u32, String> {
         let effective = config_with_enforceable_rules(&self.config);
         snm_fw::linux::block_rule_log_marks(&effective.rules)
@@ -1266,6 +1281,26 @@ impl FirewallManager {
             }
         } else if let Some(mut engine) = self.inbound_block_log_engine.take() {
             engine.shutdown();
+        }
+        // The threat-correlation worker is deliberately not fatal: the
+        // rendered queue verdict is fail-closed, so a bind failure only loses
+        // per-indicator attribution while kernel enforcement continues.
+        if self.wants_threat_hit_engine() {
+            if self.threat_hit_engine.is_none() {
+                match crate::threat_hits::ThreatHitEngine::start() {
+                    Ok(engine) => self.threat_hit_engine = Some(engine),
+                    Err(e) => self.threat_hit_error = Some(e),
+                }
+            }
+            if let Some(engine) = &self.threat_hit_engine {
+                engine.update_indicators(&self.config.threat_firewall);
+                self.threat_hit_error = None;
+            }
+        } else {
+            if let Some(mut engine) = self.threat_hit_engine.take() {
+                engine.shutdown();
+            }
+            self.threat_hit_error = None;
         }
         Ok(())
     }
@@ -1737,8 +1772,13 @@ impl FirewallManager {
                 self.kernel_counter_scanned_at = None;
             }
             #[cfg(target_os = "linux")]
-            if let Some(mut engine) = self.prompt_engine.take() {
-                engine.shutdown();
+            {
+                if let Some(mut engine) = self.prompt_engine.take() {
+                    engine.shutdown();
+                }
+                if let Some(mut engine) = self.threat_hit_engine.take() {
+                    engine.shutdown();
+                }
             }
             self.active = false;
             self.pending = None;
@@ -1783,8 +1823,13 @@ impl FirewallManager {
             #[cfg(target_os = "linux")]
             self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
-            if let Some(mut engine) = self.prompt_engine.take() {
-                engine.shutdown();
+            {
+                if let Some(mut engine) = self.prompt_engine.take() {
+                    engine.shutdown();
+                }
+                if let Some(mut engine) = self.threat_hit_engine.take() {
+                    engine.shutdown();
+                }
             }
             self.active = false;
             self.executor
@@ -1826,6 +1871,12 @@ impl FirewallManager {
                 self.inbound_block_log_engine
                     .as_ref()
                     .map(crate::firewall_prompt::FirewallBlockLogEngine::drain_blocked_events)
+                    .unwrap_or_default(),
+            );
+            events.extend(
+                self.threat_hit_engine
+                    .as_ref()
+                    .map(crate::threat_hits::ThreatHitEngine::drain_blocked_events)
                     .unwrap_or_default(),
             );
             events
@@ -2019,8 +2070,13 @@ impl FirewallManager {
             #[cfg(target_os = "linux")]
             self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
-            if let Some(mut engine) = self.prompt_engine.take() {
-                engine.shutdown();
+            {
+                if let Some(mut engine) = self.prompt_engine.take() {
+                    engine.shutdown();
+                }
+                if let Some(mut engine) = self.threat_hit_engine.take() {
+                    engine.shutdown();
+                }
             }
             self.active = false;
             if let Err(e) = self.executor.clear() {
@@ -2048,8 +2104,13 @@ impl FirewallManager {
         self.config.enabled = false;
         self.pending = None;
         #[cfg(target_os = "linux")]
-        if let Some(mut engine) = self.prompt_engine.take() {
-            engine.shutdown();
+        {
+            if let Some(mut engine) = self.prompt_engine.take() {
+                engine.shutdown();
+            }
+            if let Some(mut engine) = self.threat_hit_engine.take() {
+                engine.shutdown();
+            }
         }
         self.active = false;
         self.persist().map_err(|e| e.to_string())
@@ -2305,6 +2366,19 @@ impl FirewallManager {
             threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
             threat_firewall_domain_indicators: self.config.threat_firewall.domain_indicators,
             threat_firewall_domains: self.config.threat_firewall.domains.len(),
+            threat_indicator_hits: {
+                #[cfg(target_os = "linux")]
+                {
+                    self.threat_hit_engine
+                        .as_ref()
+                        .map(crate::threat_hits::ThreatHitEngine::drain_indicator_hits)
+                        .unwrap_or_default()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    Vec::new()
+                }
+            },
             essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
@@ -2351,9 +2425,18 @@ impl FirewallManager {
                     }
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(
-                            "numeric threat firewall entries are local outbound, new inbound, and routed/forwarded drop rules; user inbound rules are inbound exceptions, host high-priority user exceptions do not apply to routed traffic, and already-established connections and per-indicator blocked-history attribution are not covered yet"
+                            "numeric threat firewall entries are local outbound, new inbound, and routed/forwarded drop rules attributed to covering indicators on Linux; user inbound rules are inbound exceptions, host high-priority user exceptions do not apply to routed traffic, and already-established connections are not covered"
                                 .into(),
                         );
+                    }
+                    #[cfg(target_os = "linux")]
+                    if self.config.enabled
+                        && self.config.threat_firewall.indicator_count() > 0
+                        && let Some(error) = &self.threat_hit_error
+                    {
+                        warnings.push(format!(
+                            "numeric threat drops are enforced, but per-indicator hit attribution is temporarily unavailable: {error}"
+                        ));
                     }
                     #[cfg(not(target_os = "linux"))]
                     if self.config.threat_firewall.indicator_count() > 0 {
