@@ -398,6 +398,27 @@ impl FilterRuntime {
             .unwrap_or_default()
     }
 
+    /// Record a non-DNS name/address observation that another daemon-controlled
+    /// path has already authenticated. TLS inspection uses this only after the
+    /// upstream certificate chain and hostname have been validated; callers must
+    /// not feed unauthenticated SNI or HTTP Host strings into this cache. The
+    /// observation uses a short caller-provided lifetime because no DNS TTL is
+    /// available on that path.
+    pub fn record_authenticated_answer(&self, host: &str, address: IpAddr, lifetime: Duration) {
+        if host.parse::<IpAddr>().is_ok() || address.is_unspecified() {
+            return;
+        }
+        let Some(name) = snm_core::filter::normalize_query_name(host) else {
+            return;
+        };
+        let lifetime_ms = lifetime.as_millis().min(u128::from(u64::MAX)) as u64;
+        if lifetime_ms == 0 {
+            return;
+        }
+        let expires = now_unix_ms().saturating_add(lifetime_ms);
+        self.record_dns_answers(&[(name, address, expires)]);
+    }
+
     fn record_dns_answers(&self, observations: &[(String, IpAddr, u64)]) {
         if let Ok(mut cache) = self.answer_cache.lock() {
             cache.record_batch(observations);
@@ -1277,6 +1298,33 @@ mod tests {
         assert!(
             matches!(decision, DomainDecision::Block(matched) if matched.origin == FilterRuleOrigin::ThreatIntel)
         );
+    }
+
+    #[test]
+    fn authenticated_answer_observations_are_canonicalized_and_bounded() {
+        let runtime = FilterRuntime::default();
+        runtime.record_authenticated_answer(
+            "WWW.Example.COM.",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20)),
+            Duration::from_secs(60),
+        );
+        runtime.record_authenticated_answer(
+            "192.0.2.21",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 21)),
+            Duration::from_secs(60),
+        );
+        runtime.record_authenticated_answer(
+            "zero-ttl.example",
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 22)),
+            Duration::ZERO,
+        );
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert_eq!(
+            snapshot.get("www.example.com"),
+            Some(&vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20))])
+        );
+        assert!(!snapshot.contains_key("192.0.2.21"));
+        assert!(!snapshot.contains_key("zero-ttl.example"));
     }
 
     #[test]

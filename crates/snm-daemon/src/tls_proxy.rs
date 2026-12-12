@@ -338,6 +338,22 @@ fn transparent_proxy_process_path(client: &TcpStream, original: SocketAddr) -> O
     process_path_for_tcp_flow(process_local, original)
 }
 
+const VALIDATED_TLS_ANSWER_LIFETIME: Duration = Duration::from_secs(5 * 60);
+
+/// Correlate a hostname with the upstream address only after
+/// `connect_upstream_tls` has completed certificate-chain and hostname
+/// validation. Plain SNI/Host metadata is attacker-controlled and is never
+/// sufficient evidence for firewall hostname correlation.
+fn record_validated_tls_answer(
+    filter_runtime: &FilterRuntime,
+    host: &str,
+    upstream_sock: &TcpStream,
+) {
+    if let Ok(peer) = upstream_sock.peer_addr() {
+        filter_runtime.record_authenticated_answer(host, peer.ip(), VALIDATED_TLS_ANSWER_LIFETIME);
+    }
+}
+
 fn handle_client(
     mut client: TcpStream,
     config: TlsInspectionConfig,
@@ -432,6 +448,7 @@ fn handle_client(
             }
             return;
         };
+        record_validated_tls_answer(&filter_runtime, &host, &upstream_sock);
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .is_err()
@@ -789,6 +806,7 @@ fn handle_transparent_client(
             }
             return;
         };
+        record_validated_tls_answer(&filter_runtime, &host, &upstream_sock);
         stats
             .active_inspected_connections
             .fetch_add(1, Ordering::Relaxed);
@@ -2162,6 +2180,18 @@ mod tests {
             ),
             stats,
         )
+    }
+
+    #[test]
+    fn validated_tls_observation_feeds_firewall_hostname_correlation() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (_accepted, _) = listener.accept().unwrap();
+        let runtime = FilterRuntime::default();
+        record_validated_tls_answer(&runtime, "WWW.Example.COM.", &client);
+        let (_, snapshot) = runtime.dns_answer_snapshot();
+        assert_eq!(snapshot.get("www.example.com"), Some(&vec![addr.ip()]));
     }
 
     #[test]

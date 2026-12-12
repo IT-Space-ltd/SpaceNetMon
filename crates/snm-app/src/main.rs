@@ -10248,7 +10248,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
-                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, and numeric threat-indicator outbound blocks are implemented with backend-specific granularity. Windows/macOS hit counters, threat enforcement, and these lifetime backends remain unsupported. Complete per-application kernel enforcement, hostname/domain threat correlation, and per-indicator threat-hit attribution remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
+                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, and numeric threat-indicator outbound blocks are implemented with backend-specific granularity. Windows/macOS hit counters, threat enforcement, and these lifetime backends remain unsupported. Complete per-application kernel enforcement, universal hostname/domain correlation, and per-indicator threat-hit attribution remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
         ),

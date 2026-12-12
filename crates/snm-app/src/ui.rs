@@ -756,7 +756,7 @@ slint::slint! {
                     }
                 }
                 Text {
-                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver; direct/bypassed DNS is not correlated. Rules are pinned to the observed executable when available. Until app exits requires that pin on Linux. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
+                    text: "Host and domain scopes are enforced through DNS answers observed by the local SpaceNetMon resolver plus short-lived certificate-validated TLS-inspection observations; direct/bypassed DNS and unauthenticated SNI are not correlated. Rules are pinned to the observed executable when available. Until app exits requires that pin on Linux. Per-application enforcement depends on the platform; macOS cannot enforce application scope.";
                     color: ItSpaceTheme.warning-text;
                     font-size: 10.5px;
                     wrap: word-wrap;
