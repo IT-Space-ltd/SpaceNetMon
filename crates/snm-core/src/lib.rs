@@ -1083,6 +1083,28 @@ fn validate_tls_domain_name(value: &str) -> Result<(), String> {
     }
 }
 
+pub fn parse_tls_forwarded_device(value: &str) -> Result<ipnet::IpNet, String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 64 {
+        return Err("forwarded TLS devices must be non-empty IP addresses or CIDR networks of at most 64 characters".into());
+    }
+    if let Ok(ip) = value.parse::<std::net::IpAddr>() {
+        return Ok(match ip {
+            std::net::IpAddr::V4(ip) => ipnet::Ipv4Net::new(ip, 32).unwrap().into(),
+            std::net::IpAddr::V6(ip) => ipnet::Ipv6Net::new(ip, 128).unwrap().into(),
+        });
+    }
+    let network = value.parse::<ipnet::IpNet>().map_err(|_| {
+        format!("forwarded TLS device {value:?} must be an exact IPv4/IPv6 address or CIDR network")
+    })?;
+    if network != network.trunc() {
+        return Err(format!(
+            "forwarded TLS device network {value:?} must use the network base address"
+        ));
+    }
+    Ok(network)
+}
+
 pub fn default_tls_proxy_port() -> u16 {
     18080
 }
@@ -1161,6 +1183,16 @@ impl TlsInspectionConfig {
         }
         if self.forwarded_devices.len() > 64 {
             return Err("at most 64 forwarded TLS-inspected devices are supported".into());
+        }
+        let mut forwarded_networks = std::collections::BTreeSet::new();
+        for device in &self.forwarded_devices {
+            let network = parse_tls_forwarded_device(device)?;
+            let normalized = format!("{}/{}", network.network(), network.prefix_len());
+            if !forwarded_networks.insert(normalized) {
+                return Err(format!(
+                    "duplicate forwarded TLS-inspected device/network {device:?}"
+                ));
+            }
         }
         if self.transparent_enabled {
             let mut ranges = std::collections::BTreeSet::new();
@@ -1337,6 +1369,8 @@ pub struct TlsInspectionStatus {
     pub proxy_endpoint: String,
     #[serde(default)]
     pub transparent_active: bool,
+    #[serde(default)]
+    pub forwarded_active: bool,
     pub ca_present: bool,
     pub ca_subject: String,
     pub ca_created_unix_ms: u64,
@@ -1461,6 +1495,26 @@ mod tests {
         assert!(!crate::tls_scope_covers_port(&config, 444));
 
         config.scope[0].ports.clear();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn forwarded_tls_devices_are_exact_ip_networks() {
+        let v4 = crate::parse_tls_forwarded_device("192.0.2.10").unwrap();
+        assert_eq!(v4.network().to_string(), "192.0.2.10");
+        assert_eq!(v4.prefix_len(), 32);
+        let v6 = crate::parse_tls_forwarded_device("2001:db8:2::/48").unwrap();
+        assert_eq!(v6.network().to_string(), "2001:db8:2::");
+        assert_eq!(v6.prefix_len(), 48);
+        assert!(crate::parse_tls_forwarded_device("router.example").is_err());
+        assert!(crate::parse_tls_forwarded_device("192.0.2.10/33").is_err());
+        assert!(crate::parse_tls_forwarded_device("192.0.2.10/24").is_err());
+        assert!(crate::parse_tls_forwarded_device("2001:db8::1/48").is_err());
+
+        let mut config = TlsInspectionConfig::default();
+        config.forwarded_devices = vec!["192.0.2.10".into(), "2001:db8:2::/48".into()];
+        assert!(config.validate().is_ok());
+        config.forwarded_devices.push("192.0.2.10/32".into());
         assert!(config.validate().is_err());
     }
 

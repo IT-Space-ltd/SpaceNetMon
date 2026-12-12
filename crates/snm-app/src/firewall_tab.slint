@@ -191,6 +191,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> tls_scope_text: "";
     in-out property <string> tls_app_scope_text: "";
     in-out property <string> tls_never_intercept_text: "";
+    in-out property <string> tls_forwarded_devices_text: "";
     in-out property <string> tls_status_text: "TLS inspection disabled";
     in-out property <string> tls_stats_text: "";
     in-out property <string> tls_recent_text: "";
@@ -859,7 +860,7 @@ export component FirewallTab inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4/IPv6 TCP; HTTP/1 and HTTP/2 header metadata can be inspected, while HTTP/3/QUIC interception is not implemented.";
+                                text: "Response bodies are never stored. Header retention is currently off. Transparent redirection is experimental and limited to Linux IPv4/IPv6 TCP on this machine plus explicitly configured routed device sources; HTTP/1 and HTTP/2 header metadata can be inspected, while HTTP/3/QUIC interception is not implemented.";
                                 color: #ffd7dc.transparentize(0.12);
                                 font-size: 10.5px;
                                 wrap: word-wrap;
@@ -895,12 +896,12 @@ export component FirewallTab inherits Rectangle {
                                 spacing: 8px;
                                 CheckBox { width: 270px; text: "Transparent IPv4+IPv6 redirection (Linux)"; checked <=> root.tls_transparent_enabled; }
                                 CheckBox { width: 178px; text: "Block QUIC/HTTP3 (all UDP 443)"; checked <=> root.tls_quic_block; }
-                                Text { horizontal-stretch: 1; text: "Experimental. QUIC blocking is local-machine wide for UDP/443 and helps clients fall back to inspectable TCP TLS; custom QUIC ports are not covered."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
+                                Text { horizontal-stretch: 1; text: "Experimental. QUIC blocking covers local UDP/443 and configured forwarded-device sources, helping clients fall back to inspectable TCP TLS; custom QUIC ports are not covered."; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; wrap: word-wrap; }
                             }
                         }
                     }
                     Rectangle {
-                        height: 210px;
+                        height: 252px;
                         border-radius: 6px;
                         background: ItSpaceTheme.background;
                         VerticalLayout {
@@ -912,8 +913,10 @@ export component FirewallTab inherits Rectangle {
                             LineEdit { horizontal-stretch: 1; placeholder-text: "/usr/bin/firefox, /opt/app/app"; text <=> root.tls_app_scope_text; }
                             Text { text: "Additional never-intercept domains"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
                             LineEdit { horizontal-stretch: 1; placeholder-text: "bank.example, health.example"; text <=> root.tls_never_intercept_text; }
+                            Text { text: "Forwarded devices or source networks (Linux transparent mode)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; placeholder-text: "192.0.2.10, 2001:db8:2::/48"; text <=> root.tls_forwarded_devices_text; }
                             Text {
-                                text: "Entries match exact names and subdomains. Application entries use canonical executable paths and are enforced only for locally attributed Linux TCP processes; unidentified and forwarded-device processes do not match. On Windows/macOS they are preserved but not enforced. Expert application/per-port entries, built-in exclusion removals, and forwarded-device policies are preserved in daemon configuration but are not editable in this UI.";
+                                text: "Entries match exact names and subdomains. Application entries use canonical executable paths and are enforced only for locally attributed Linux TCP processes; unidentified and forwarded-device processes do not match. Forwarded-device entries must be exact IPv4/IPv6 addresses or network-base CIDRs and are enforced only for routed traffic from those sources on Linux. On Windows/macOS they are preserved but not enforced. Expert application/per-port entries and built-in exclusion removals are preserved in daemon configuration but are not editable in this UI.";
                                 color: ItSpaceTheme.foreground.transparentize(0.44);
                                 font-size: 10px;
                                 wrap: word-wrap;

@@ -148,6 +148,7 @@ pub struct TlsInspectionManager {
     filter_runtime: FilterRuntime,
     proxy: Option<TlsProxyControl>,
     redirect_active: bool,
+    forwarded_active: bool,
     last_error: String,
 }
 
@@ -171,6 +172,7 @@ impl TlsInspectionManager {
             filter_runtime,
             proxy: None,
             redirect_active: false,
+            forwarded_active: false,
             last_error: String::new(),
         };
         if manager.config.enabled {
@@ -215,6 +217,7 @@ impl TlsInspectionManager {
                 .map(|proxy| proxy.endpoint.clone())
                 .unwrap_or_default(),
             transparent_active: self.redirect_active,
+            forwarded_active: self.forwarded_active,
             ca_present,
             ca_subject,
             ca_created_unix_ms: created,
@@ -268,10 +271,24 @@ impl TlsInspectionManager {
                     }
                 }
                 if !self.config.forwarded_devices.is_empty() {
-                    unenforced.push(
-                        "forwarded-device TLS inspection entries are stored but not enforced"
-                            .to_string(),
-                    );
+                    if cfg!(target_os = "linux") {
+                        if !self.config.transparent_enabled {
+                            unenforced.push(
+                                "forwarded-device TLS inspection entries require transparent redirection and are inactive"
+                                    .to_string(),
+                            );
+                        } else if !self.forwarded_active {
+                            unenforced.push(
+                                "forwarded-device TLS inspection entries are configured but not currently enforced"
+                                    .to_string(),
+                            );
+                        }
+                    } else {
+                        unenforced.push(
+                            "forwarded-device TLS inspection entries are stored but not enforced on this platform"
+                                .to_string(),
+                        );
+                    }
                 }
                 if !unenforced.is_empty() {
                     let notice = unenforced.join("; ");
@@ -429,6 +446,28 @@ impl TlsInspectionManager {
                 }
                 let transparent_effective =
                     self.config.transparent_enabled && ipv6_transparent_error.is_none();
+                let forwarding_requested = cfg!(target_os = "linux")
+                    && transparent_effective
+                    && !self.config.forwarded_devices.is_empty();
+                let forwarding_error = (forwarding_requested
+                    && control.forwarded_proxy_port.is_none())
+                .then(|| {
+                    let detail = control
+                        .forwarded_bind_error
+                        .as_deref()
+                        .unwrap_or("unknown forwarded proxy bind failure");
+                    format!(
+                        "forwarded-device TLS inspection is unavailable because the transparent forwarding proxy listener could not be bound ({detail}); forwarded-device redirection was not installed; local and explicit proxying remain active"
+                    )
+                });
+                if let Some(message) = &forwarding_error
+                    && self.config.fail_closed
+                {
+                    control.stop();
+                    self.last_error = message.clone();
+                    return Err(message.clone());
+                }
+                let forwarding_effective = forwarding_requested && forwarding_error.is_none();
                 let quic_block = self.config.quic_mode == snm_core::TlsQuicMode::Block;
                 if transparent_effective || quic_block {
                     let proxy_port = control
@@ -448,10 +487,23 @@ impl TlsInspectionManager {
                     }
                     let mut redirect_config = self.config.clone();
                     redirect_config.transparent_enabled = transparent_effective;
-                    match tls_redirect::install_redirect(&redirect_config, proxy_port) {
+                    if !forwarding_effective {
+                        redirect_config.forwarded_devices.clear();
+                    }
+                    let forwarded_proxy_port = if forwarding_effective {
+                        control.forwarded_proxy_port.unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    match tls_redirect::install_redirect(
+                        &redirect_config,
+                        proxy_port,
+                        forwarded_proxy_port,
+                    ) {
                         Ok(()) => {
                             self.redirect_active = transparent_effective;
-                            if let Some(message) = ipv6_transparent_error {
+                            self.forwarded_active = forwarding_effective;
+                            if let Some(message) = ipv6_transparent_error.or(forwarding_error) {
                                 self.last_error = message;
                             } else {
                                 self.last_error.clear();
@@ -472,6 +524,7 @@ impl TlsInspectionManager {
                                 self.last_error = message.clone();
                                 return Err(message);
                             }
+                            self.forwarded_active = false;
                             self.last_error = message;
                         }
                     }
@@ -493,6 +546,7 @@ impl TlsInspectionManager {
     fn stop_proxy(&mut self) {
         let clear_result = tls_redirect::clear_redirect();
         self.redirect_active = false;
+        self.forwarded_active = false;
         if let Some(proxy) = self.proxy.take() {
             proxy.stop();
         }
@@ -729,6 +783,7 @@ mod tests {
             filter_runtime: FilterRuntime::default(),
             proxy: None,
             redirect_active: false,
+            forwarded_active: false,
             last_error: String::new(),
         };
         assert!(manager.leaf_issuer().is_none());
@@ -760,6 +815,7 @@ mod tests {
             filter_runtime: FilterRuntime::default(),
             proxy: None,
             redirect_active: false,
+            forwarded_active: false,
             last_error: String::new(),
         };
         let diagnostic = manager.status().last_error;
@@ -770,10 +826,15 @@ mod tests {
                 "application-scoped TLS entries are stored but not enforced on this platform"
             ));
         }
-        assert!(
-            diagnostic
-                .contains("forwarded-device TLS inspection entries are stored but not enforced")
-        );
+        if cfg!(target_os = "linux") {
+            assert!(diagnostic.contains(
+                "forwarded-device TLS inspection entries require transparent redirection and are inactive"
+            ));
+        } else {
+            assert!(diagnostic.contains(
+                "forwarded-device TLS inspection entries are stored but not enforced on this platform"
+            ));
+        }
     }
 
     #[test]
@@ -804,6 +865,7 @@ mod tests {
             filter_runtime: FilterRuntime::default(),
             proxy: None,
             redirect_active: false,
+            forwarded_active: false,
             last_error: String::new(),
         };
         let (cert, key) = manager.issue_leaf_for_host("www.example.com", 443).unwrap();
@@ -845,6 +907,7 @@ mod tests {
             filter_runtime: FilterRuntime::default(),
             proxy: None,
             redirect_active: false,
+            forwarded_active: false,
             last_error: String::new(),
         };
         let issuer = manager.leaf_issuer().unwrap();

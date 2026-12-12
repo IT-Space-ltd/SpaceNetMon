@@ -69,6 +69,32 @@ impl Drop for TestDaemon {
     }
 }
 
+struct ChildProcess(Child);
+
+impl ChildProcess {
+    fn spawn(command: &str, args: &[&str]) -> Self {
+        Self(
+            Command::new(command)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap_or_else(|e| panic!("spawn {command}: {e}")),
+        )
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+}
+
+impl Drop for ChildProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn daemon_exits_gracefully_on_sigterm() {
@@ -1217,6 +1243,374 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
     let result =
         snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
             .expect("disable transparent TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
+fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_in_namespace(pid: u32, args: &[&str]) {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn udp_round_trip(pid: u32, source: &str) -> String {
+        let pid = pid.to_string();
+        let command = format!(
+            "printf ping | timeout 2 nc -u -w 1 -s {source} 203.0.113.20 443 2>/dev/null || true"
+        );
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run namespace UDP client");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn echo_round_trip(pid: u32, ipv6: bool, source: Option<&str>) -> String {
+        let pid = pid.to_string();
+        let command = match (ipv6, source) {
+            (false, None) => "printf ping | nc -w 3 203.0.113.20 443".to_string(),
+            (false, Some(source)) => {
+                format!("printf ping | nc -w 3 -s {source} 203.0.113.20 443")
+            }
+            (true, None) => "printf ping | nc -6 -w 3 2001:db8:2::20 443".to_string(),
+            (true, Some(source)) => {
+                format!("printf ping | nc -6 -w 3 -s {source} 2001:db8:2::20 443")
+            }
+        };
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run namespace client");
+        assert!(
+            output.status.success(),
+            "namespace client failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+
+    run(&["ip", "link", "set", "lo", "up"]);
+    fn wait_for_network_namespace(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "60"]);
+    let server_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "60"]);
+    wait_for_network_namespace(client_ns.pid());
+    wait_for_network_namespace(server_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let server_pid = server_ns.pid().to_string();
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-rcli",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-cli",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-rsrv",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-srv",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-cli",
+        "netns",
+        client_pid.as_str(),
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-srv",
+        "netns",
+        server_pid.as_str(),
+    ]);
+    for args in [
+        vec!["ip", "addr", "add", "192.0.2.1/24", "dev", "veth-rcli"],
+        vec!["ip", "addr", "add", "203.0.113.1/24", "dev", "veth-rsrv"],
+        vec![
+            "ip",
+            "-6",
+            "addr",
+            "add",
+            "2001:db8:1::1/64",
+            "dev",
+            "veth-rcli",
+            "nodad",
+        ],
+        vec![
+            "ip",
+            "-6",
+            "addr",
+            "add",
+            "2001:db8:2::1/64",
+            "dev",
+            "veth-rsrv",
+            "nodad",
+        ],
+        vec!["ip", "link", "set", "veth-rcli", "up"],
+        vec!["ip", "link", "set", "veth-rsrv", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1").expect("enable IPv6 forwarding");
+    for (pid, args) in [
+        (
+            client_pid.clone(),
+            vec![
+                vec!["ip", "link", "set", "lo", "up"],
+                vec!["ip", "addr", "add", "192.0.2.10/24", "dev", "veth-cli"],
+                vec!["ip", "addr", "add", "192.0.2.11/24", "dev", "veth-cli"],
+                vec![
+                    "ip",
+                    "-6",
+                    "addr",
+                    "add",
+                    "2001:db8:1::10/64",
+                    "dev",
+                    "veth-cli",
+                    "nodad",
+                ],
+                vec!["ip", "link", "set", "veth-cli", "up"],
+                vec!["ip", "route", "add", "default", "via", "192.0.2.1"],
+                vec![
+                    "ip",
+                    "-6",
+                    "route",
+                    "add",
+                    "default",
+                    "via",
+                    "2001:db8:1::1",
+                ],
+            ],
+        ),
+        (
+            server_pid.clone(),
+            vec![
+                vec!["ip", "link", "set", "lo", "up"],
+                vec!["ip", "addr", "add", "203.0.113.20/24", "dev", "veth-srv"],
+                vec![
+                    "ip",
+                    "-6",
+                    "addr",
+                    "add",
+                    "2001:db8:2::20/64",
+                    "dev",
+                    "veth-srv",
+                    "nodad",
+                ],
+                vec!["ip", "link", "set", "veth-srv", "up"],
+                vec!["ip", "route", "add", "default", "via", "203.0.113.1"],
+                vec![
+                    "ip",
+                    "-6",
+                    "route",
+                    "add",
+                    "default",
+                    "via",
+                    "2001:db8:2::1",
+                ],
+            ],
+        ),
+    ] {
+        for args in args {
+            run_in_namespace(pid.parse().unwrap(), &args);
+        }
+    }
+    let _echo4 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP-LISTEN:443,bind=203.0.113.20,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    let _echo6 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP6-LISTEN:443,bind=[2001:db8:2::20],fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    let _udp_echo4 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "UDP4-LISTEN:443,bind=203.0.113.20,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(300));
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.quic_mode = snm_core::TlsQuicMode::Block;
+    config.forwarded_devices = vec!["192.0.2.10".into(), "2001:db8:1::/64".into()];
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+    });
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set forwarded transparent TLS config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+    assert!(status.transparent_active, "{}", status.last_error);
+    assert!(status.forwarded_active, "{}", status.last_error);
+
+    assert_eq!(udp_round_trip(client_ns.pid(), "192.0.2.10"), "");
+    assert_eq!(udp_round_trip(client_ns.pid(), "192.0.2.11"), "ping");
+    assert_eq!(echo_round_trip(client_ns.pid(), false, None), "ping");
+    assert_eq!(echo_round_trip(client_ns.pid(), true, None), "ping");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read forwarded transparent TLS status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status.passed_through_total >= 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "redirected forwarded IPv4/IPv6 flows did not pass through the proxy: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let script = std::fs::read_to_string(daemon.state_dir.join("tls-redirect.nft"))
+        .expect("read forwarded redirect script");
+    let forwarded_port = script
+        .lines()
+        .find(|line| {
+            line.contains(" ip saddr ") && line.contains(" tcp dport ") && line.ends_with(" accept")
+        })
+        .and_then(|line| {
+            line.split(" tcp dport ")
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse::<u16>()
+                .ok()
+        })
+        .expect("forwarded transparent-only proxy port in nft script");
+    assert_ne!(forwarded_port, 0);
+    let direct = Command::new("nsenter")
+        .args([
+            "-t",
+            client_pid.as_str(),
+            "-n",
+            "sh",
+            "-c",
+            format!(
+                "printf 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com\r\n\r\n' | nc -w 1 192.0.2.1 {forwarded_port}"
+            )
+            .as_str(),
+        ])
+        .output()
+        .expect("probe direct access to forwarded listener");
+    assert!(
+        direct.stdout.is_empty(),
+        "forwarded transparent-only listener answered a direct CONNECT request: {}",
+        String::from_utf8_lossy(&direct.stdout)
+    );
+
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), false, Some("192.0.2.11")),
+        "ping"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read source-scoped TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert_eq!(
+        status.passed_through_total, 2,
+        "unconfigured forwarded source was redirected through the proxy: {status:?}"
+    );
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable forwarded transparent TLS config");
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 

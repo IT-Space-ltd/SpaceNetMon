@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI currently running as PID `3449192` from `./target/release/spacenetmon`.
+- Release GUI currently running as PID `3677048` from `./target/release/spacenetmon`.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -90,6 +90,16 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - The loopback proxy listener now binds the same TCP port on both `127.0.0.1` and `::1`; listener shutdown waits for both accept loops. Transparent redirection is not partially enabled when the IPv6 loopback listener cannot be bound: fail-open mode keeps the explicit CONNECT proxy active and reports the transparent-specific failure, while independent QUIC/HTTP3 blocking can still be installed. Fail-closed configuration treats the missing dual-stack listener as a startup error.
 - Namespace integration coverage verifies IPv4 and IPv6 non-TLS pass-through to the original destination, IPv6 application-scoped blocking through local process attribution, QUIC-only installation, and the no-partial-redirection behavior when the IPv6 listener port is occupied.
 
+
+### Linux forwarded-device transparent TLS inspection
+
+- `forwarded_devices` now means exact IPv4/IPv6 source addresses or network-base CIDRs, at most 64 entries. Hostname entries, invalid prefixes, non-network-base CIDRs, and normalized duplicates are rejected. The Firewall/TLS UI edits comma-separated forwarded device/source-network entries and normalizes exact addresses versus CIDRs while continuing to preserve unrelated expert TLS configuration.
+- On Linux, when transparent redirection is active, forwarded traffic from those source addresses/networks is redirected in a dedicated nftables NAT prerouting chain for the explicitly bounded TLS scope ports. Because prerouting `redirect` rewrites to the inbound interface address rather than loopback, the proxy uses a separate ephemeral transparent-only wildcard listener for the required address families. The generated table includes an input guard so only configured sources can reach that ephemeral port, and the application layer independently closes any connection without NAT original-destination state, so the wildcard listener is not a direct CONNECT proxy.
+- Forwarded interception supports the same domain/action/never-intercept/pass-through/HTTP metadata pipeline as local transparent interception. Forwarded flows deliberately cannot match application-scoped TLS entries because they are not locally attributable processes. Source entries are network-layer scoping only, not DHCP/hostname/MAC identity or spoof-proof device identity.
+- If the required forwarding listener cannot be bound, forwarded-device redirection is not partially installed. Fail-open mode keeps local/explicit proxying active with an explicit diagnostic; fail-closed mode treats it as startup failure. Windows/macOS entries remain stored but explicitly unenforced.
+- Source-scoped forwarded UDP/443 QUIC blocking is rendered when QUIC blocking and forwarded-device inspection are active. It remains broad UDP/443 blocking, not HTTP/3 interception.
+- Routed namespace integration coverage creates separate client/server network namespaces and verifies IPv4 and IPv6 forwarded non-TLS traffic pass through the proxy to the original destination, configured-source UDP/443 is rejected while an unconfigured source still reaches a UDP echo server, an unconfigured TCP source is not redirected, and the forwarded transparent-only listener does not answer direct CONNECT use.
+
 ### Firewall backend correctness/visibility
 
 - `a7879f6` rejects invalid Windows hostname rules instead of leaving them dormant.
@@ -128,17 +138,19 @@ Priority should be given to reducing silent/major enforcement limitations rather
    - The scope identity is an exact canonical executable path only; it is not inode/hash-pinned like firewall prompt rules, and script executables are represented by their interpreter rather than the script path.
    - Windows/macOS entries are validated/preserved but explicitly reported as unenforced until platform attribution is implemented.
 
-2. **Forwarded-device TLS inspection is not implemented.**
-   - `forwarded_devices` is validated/preserved but unused.
-   - Proxy binds loopback only and transparent redirection is local-output oriented.
+2. **Forwarded-device TLS inspection is Linux-only and source-network scoped.**
+   - Exact IPv4/IPv6 addresses and network-base CIDRs are enforced for routed traffic when transparent redirection is active.
+   - These entries are not DHCP/hostname/MAC identity and are not spoof-proof device identity. Dynamic device identity or interface/MAC pinning would be a separate feature.
+   - Windows/macOS entries are validated/preserved but explicitly reported as unenforced.
 
-3. **Transparent redirection remains Linux-local output only.**
-   - IPv4 and IPv6 are both redirected/recovered on Linux, but this does not yet cover forwarded-device traffic.
+3. **Transparent redirection remains limited to Linux TCP.**
+   - IPv4 and IPv6 are redirected/recovered for local output plus configured forwarded sources.
+   - It is not a generic all-device discovery/enrollment feature; routed sources must be configured explicitly.
    - If the IPv6 loopback listener cannot be bound, transparent mode is explicitly inactive rather than silently IPv4-only.
 
 4. **QUIC blocking is broad UDP/443 blocking.**
    - It is not per-domain HTTP/3 inspection.
-   - `TlsQuicMode::Block` can force fallback to TCP but affects the local machine broadly.
+   - `TlsQuicMode::Block` can force fallback to TCP but affects the local machine broadly and configured forwarded sources when active.
 
 5. **HTTP/2 blocking terminates the connection after a forged 403.**
    - Correct fail-safe behavior, but not ideal for multiplexed connections. Improving this requires per-stream filtering/RST semantics, not just cosmetic changes.
@@ -208,7 +220,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably forwarded-device TLS inspection or threat-list firewall enforcement, and design platform honesty before coding.
+1. Pick one major limitation, preferably threat-list firewall enforcement, then complete hostname correlation or remaining TLS scope/platform limitations, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.

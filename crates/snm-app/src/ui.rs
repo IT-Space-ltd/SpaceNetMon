@@ -1256,6 +1256,7 @@ slint::slint! {
         in-out property <string> tls_scope_text: "";
         in-out property <string> tls_app_scope_text: "";
         in-out property <string> tls_never_intercept_text: "";
+        in-out property <string> tls_forwarded_devices_text: "";
         in-out property <string> tls_status_text: "TLS inspection disabled";
         in-out property <string> tls_stats_text: "";
         in-out property <string> tls_recent_text: "";
@@ -3253,6 +3254,7 @@ slint::slint! {
                         tls_scope_text <=> root.tls_scope_text;
                         tls_app_scope_text <=> root.tls_app_scope_text;
                         tls_never_intercept_text <=> root.tls_never_intercept_text;
+                        tls_forwarded_devices_text <=> root.tls_forwarded_devices_text;
                         tls_status_text: root.tls_status_text;
                         tls_stats_text: root.tls_stats_text;
                         tls_recent_text: root.tls_recent_text;

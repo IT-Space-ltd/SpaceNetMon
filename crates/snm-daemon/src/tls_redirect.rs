@@ -61,12 +61,38 @@ fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRang
 }
 
 #[cfg(target_os = "linux")]
+fn forwarded_source_sets(
+    config: &TlsInspectionConfig,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut ipv4 = std::collections::BTreeSet::new();
+    let mut ipv6 = std::collections::BTreeSet::new();
+    for device in &config.forwarded_devices {
+        let network = snm_core::parse_tls_forwarded_device(device)?;
+        let address = network.network();
+        let expression = if network.prefix_len() == network.max_prefix_len() {
+            address.to_string()
+        } else {
+            format!("{address}/{}", network.prefix_len())
+        };
+        if address.is_ipv4() {
+            ipv4.insert(expression);
+        } else {
+            ipv6.insert(expression);
+        }
+    }
+    Ok((ipv4.into_iter().collect(), ipv6.into_iter().collect()))
+}
+
+#[cfg(target_os = "linux")]
 pub fn render_linux_redirect_script(
     table: &str,
     proxy_port: u16,
+    forwarded_proxy_port: u16,
     ranges: &[PortRange],
     redirect_tcp: bool,
     block_quic: bool,
+    forwarded_ipv4_sources: &[String],
+    forwarded_ipv6_sources: &[String],
 ) -> Result<String, String> {
     if table.is_empty()
         || table.len() > 64
@@ -81,6 +107,11 @@ pub fn render_linux_redirect_script(
     }
     if redirect_tcp && (proxy_port == 0 || ranges.is_empty() || ranges.len() > 64) {
         return Err("invalid TLS redirection proxy port or port ranges".into());
+    }
+    let has_forwarded_sources =
+        !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty();
+    if redirect_tcp && has_forwarded_sources && forwarded_proxy_port == 0 {
+        return Err("invalid forwarded TLS redirection proxy port".into());
     }
     let ports = ranges
         .iter()
@@ -122,6 +153,63 @@ pub fn render_linux_redirect_script(
             "    meta nfproto ipv6 tcp dport {{ {ports} }} redirect to :{proxy_port}"
         );
         let _ = writeln!(out, "  }}");
+        let has_forwarded_sources =
+            !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty();
+        if has_forwarded_sources {
+            if forwarded_proxy_port == 0 {
+                return Err("forwarded TLS redirection requires a forwarding proxy port".into());
+            }
+            // Forwarded prerouting REDIRECT targets the inbound interface
+            // address, not loopback. The transparent-only wildcard listener is
+            // guarded so only configured source addresses can even reach its
+            // ephemeral port; the application layer additionally rejects any
+            // connection without NAT original-destination state.
+            let _ = writeln!(out, "  chain proxy_input {{");
+            let _ = writeln!(out, "    type filter hook input priority 0; policy accept;");
+            if !forwarded_ipv4_sources.is_empty() {
+                let sources = forwarded_ipv4_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 ip saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
+                );
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 tcp dport {forwarded_proxy_port} drop"
+                );
+            }
+            if !forwarded_ipv6_sources.is_empty() {
+                let sources = forwarded_ipv6_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
+                );
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 tcp dport {forwarded_proxy_port} drop"
+                );
+            }
+            let _ = writeln!(out, "  }}");
+            let _ = writeln!(out, "  chain prerouting {{");
+            let _ = writeln!(
+                out,
+                "    type nat hook prerouting priority -100; policy accept;"
+            );
+            if !forwarded_ipv4_sources.is_empty() {
+                let sources = forwarded_ipv4_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 ip saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
+                );
+            }
+            if !forwarded_ipv6_sources.is_empty() {
+                let sources = forwarded_ipv6_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
+                );
+            }
+            let _ = writeln!(out, "  }}");
+        }
     }
     if block_quic {
         let _ = writeln!(out, "  chain quic_output {{");
@@ -135,6 +223,28 @@ pub fn render_linux_redirect_script(
         let _ = writeln!(out, "    meta nfproto ipv4 udp dport 443 reject");
         let _ = writeln!(out, "    meta nfproto ipv6 udp dport 443 reject");
         let _ = writeln!(out, "  }}");
+        if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
+            let _ = writeln!(out, "  chain quic_forward {{");
+            let _ = writeln!(
+                out,
+                "    type filter hook forward priority 0; policy accept;"
+            );
+            if !forwarded_ipv4_sources.is_empty() {
+                let sources = forwarded_ipv4_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 reject"
+                );
+            }
+            if !forwarded_ipv6_sources.is_empty() {
+                let sources = forwarded_ipv6_sources.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 reject"
+                );
+            }
+            let _ = writeln!(out, "  }}");
+        }
     }
     let _ = writeln!(out, "}}");
     Ok(out)
@@ -173,7 +283,11 @@ pub fn redirect_script_present() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result<(), String> {
+pub fn install_redirect(
+    config: &TlsInspectionConfig,
+    proxy_port: u16,
+    forwarded_proxy_port: u16,
+) -> Result<(), String> {
     let redirect_tcp = config.transparent_enabled;
     let block_quic = config.quic_mode == TlsQuicMode::Block;
     let ranges = if redirect_tcp {
@@ -181,12 +295,16 @@ pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result
     } else {
         Vec::new()
     };
+    let (forwarded_ipv4_sources, forwarded_ipv6_sources) = forwarded_source_sets(config)?;
     let script = render_linux_redirect_script(
         TLS_REDIRECT_TABLE,
         proxy_port,
+        forwarded_proxy_port,
         &ranges,
         redirect_tcp,
         block_quic,
+        &forwarded_ipv4_sources,
+        &forwarded_ipv6_sources,
     )?;
     let path = redirect_script_path();
     std::fs::write(&path, script)
@@ -201,7 +319,11 @@ pub fn install_redirect(config: &TlsInspectionConfig, proxy_port: u16) -> Result
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn install_redirect(_config: &TlsInspectionConfig, _proxy_port: u16) -> Result<(), String> {
+pub fn install_redirect(
+    _config: &TlsInspectionConfig,
+    _proxy_port: u16,
+    _forwarded_proxy_port: u16,
+) -> Result<(), String> {
     Err("transparent TLS redirection is currently implemented only on Linux nftables".into())
 }
 
@@ -233,6 +355,7 @@ mod tests {
         let script = render_linux_redirect_script(
             TLS_REDIRECT_TABLE,
             18080,
+            0,
             &[
                 PortRange::single(443),
                 PortRange {
@@ -242,6 +365,8 @@ mod tests {
             ],
             true,
             false,
+            &[],
+            &[],
         )
         .unwrap();
         assert!(script.contains("table inet spacenetmon_tls"));
@@ -258,11 +383,52 @@ mod tests {
 
     #[test]
     fn quic_block_can_render_without_tcp_redirect() {
-        let script = render_linux_redirect_script(TLS_REDIRECT_TABLE, 0, &[], false, true).unwrap();
+        let script =
+            render_linux_redirect_script(TLS_REDIRECT_TABLE, 0, 0, &[], false, true, &[], &[])
+                .unwrap();
         assert!(script.contains("chain quic_output"));
         assert!(script.contains("meta nfproto ipv4 udp dport 443 reject"));
         assert!(script.contains("meta nfproto ipv6 udp dport 443 reject"));
         assert!(!script.contains("redirect to"));
+    }
+
+    #[test]
+    fn forwarded_device_script_redirects_only_configured_sources() {
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            18080,
+            18081,
+            &[PortRange::single(443)],
+            true,
+            true,
+            &["192.0.2.10".into(), "198.51.100.0/24".into()],
+            &["2001:db8:2::/48".into()],
+        )
+        .unwrap();
+        assert!(script.contains("type nat hook prerouting priority -100"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 192.0.2.10, 198.51.100.0/24 } tcp dport { 443 } redirect to :18081"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } tcp dport { 443 } redirect to :18081"
+        ));
+        assert!(script.contains("type filter hook input priority 0"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 192.0.2.10, 198.51.100.0/24 } tcp dport 18081 accept"
+        ));
+        assert!(script.contains("meta nfproto ipv4 tcp dport 18081 drop"));
+        assert!(
+            script
+                .contains("meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } tcp dport 18081 accept")
+        );
+        assert!(script.contains("meta nfproto ipv6 tcp dport 18081 drop"));
+        assert!(script.contains("type filter hook forward priority 0"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 192.0.2.10, 198.51.100.0/24 } udp dport 443 reject"
+        ));
+        assert!(
+            script.contains("meta nfproto ipv6 ip6 saddr { 2001:db8:2::/48 } udp dport 443 reject")
+        );
     }
 
     #[test]

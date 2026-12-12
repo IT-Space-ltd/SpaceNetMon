@@ -55,6 +55,8 @@ pub struct TlsProxyControl {
     pub endpoint: String,
     pub ipv6_endpoint: Option<String>,
     pub ipv6_bind_error: Option<String>,
+    pub forwarded_proxy_port: Option<u16>,
+    pub forwarded_bind_error: Option<String>,
     shutdown: Arc<AtomicBool>,
     threads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
@@ -72,6 +74,89 @@ impl TlsProxyControl {
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn forwarded_listener_families(config: &TlsInspectionConfig) -> Result<(bool, bool), String> {
+    if !config.transparent_enabled || config.forwarded_devices.is_empty() {
+        return Ok((false, false));
+    }
+    let mut ipv4 = false;
+    let mut ipv6 = false;
+    for device in &config.forwarded_devices {
+        if snm_core::parse_tls_forwarded_device(device)?
+            .network()
+            .is_ipv4()
+        {
+            ipv4 = true;
+        } else {
+            ipv6 = true;
+        }
+    }
+    Ok((ipv4, ipv6))
+}
+
+#[cfg(target_os = "linux")]
+fn bind_forwarded_tcp_listener(ipv6: bool, port: u16) -> std::io::Result<TcpListener> {
+    let (domain, address) = if ipv6 {
+        (
+            socket2::Domain::IPV6,
+            SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port)),
+        )
+    } else {
+        (
+            socket2::Domain::IPV4,
+            SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)),
+        )
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+    if ipv6 {
+        socket.set_only_v6(true)?;
+    }
+    socket.set_reuse_address(true)?;
+    socket.bind(&socket2::SockAddr::from(address))?;
+    socket.listen(1024)?;
+    let listener: TcpListener = socket.into();
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+#[cfg(target_os = "linux")]
+fn bind_forwarded_listeners(
+    ipv4_required: bool,
+    ipv6_required: bool,
+) -> Result<(u16, Vec<(TcpListener, bool)>), String> {
+    if !ipv4_required && !ipv6_required {
+        return Err("no forwarded TLS device address family is configured".into());
+    }
+    let first_ipv6 = !ipv4_required && ipv6_required;
+    let first = bind_forwarded_tcp_listener(first_ipv6, 0)
+        .map_err(|e| format!("cannot bind forwarded TLS proxy listener: {e}"))?;
+    let port = first
+        .local_addr()
+        .map_err(|e| format!("cannot inspect forwarded TLS proxy listener: {e}"))?
+        .port();
+    let mut listeners = vec![(first, first_ipv6)];
+    if ipv4_required && first_ipv6 {
+        match bind_forwarded_tcp_listener(false, port) {
+            Ok(listener) => listeners.push((listener, false)),
+            Err(e) => {
+                return Err(format!(
+                    "cannot bind forwarded TLS IPv4 proxy listener on port {port}: {e}"
+                ));
+            }
+        }
+    } else if ipv6_required && !first_ipv6 {
+        match bind_forwarded_tcp_listener(true, port) {
+            Ok(listener) => listeners.push((listener, true)),
+            Err(e) => {
+                return Err(format!(
+                    "cannot bind forwarded TLS IPv6 proxy listener on port {port}: {e}"
+                ));
+            }
+        }
+    }
+    Ok((port, listeners))
 }
 
 pub fn start_listener(
@@ -105,9 +190,49 @@ pub fn start_listener(
         .as_ref()
         .and_then(|listener| listener.local_addr().ok())
         .map(|addr| addr.to_string());
+    let mut forwarded_proxy_port = None;
+    let mut forwarded_bind_error = None;
+    let mut forwarded_listeners = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        // Forwarded prerouting REDIRECT rewrites to the inbound interface
+        // address rather than loopback. Use a separate ephemeral transparent-only
+        // wildcard listener; direct connections to it have no NAT original
+        // destination and are closed by the application layer even if the
+        // source-scoped nftables input guard is unavailable.
+        if ipv6_listener.is_some() {
+            match forwarded_listener_families(&config).and_then(|(ipv4, ipv6)| {
+                if ipv4 || ipv6 {
+                    bind_forwarded_listeners(ipv4, ipv6).map(Some)
+                } else {
+                    Ok(None)
+                }
+            }) {
+                Ok(Some((port, listeners))) => {
+                    forwarded_proxy_port = Some(port);
+                    forwarded_listeners = listeners;
+                }
+                Ok(None) => {}
+                Err(e) => forwarded_bind_error = Some(e),
+            }
+        } else if config.transparent_enabled && !config.forwarded_devices.is_empty() {
+            forwarded_bind_error = Some(
+                "forwarded-device TLS inspection requires the dual-stack loopback proxy".into(),
+            );
+        }
+    }
     let shutdown = Arc::new(AtomicBool::new(false));
     let mut threads = Vec::new();
-    for listener in std::iter::once(listener).chain(ipv6_listener) {
+    let mut listeners = vec![(listener, false)];
+    if let Some(listener) = ipv6_listener {
+        listeners.push((listener, false));
+    }
+    listeners.extend(
+        forwarded_listeners
+            .into_iter()
+            .map(|(listener, _)| (listener, true)),
+    );
+    for (listener, transparent_only) in listeners {
         let config = config.clone();
         let stats = Arc::clone(&stats);
         let leaf_issuer = leaf_issuer.clone();
@@ -121,6 +246,7 @@ pub fn start_listener(
                 leaf_issuer,
                 filter_runtime,
                 thread_shutdown,
+                transparent_only,
             )
         }));
     }
@@ -128,6 +254,8 @@ pub fn start_listener(
         endpoint,
         ipv6_endpoint,
         ipv6_bind_error,
+        forwarded_proxy_port,
+        forwarded_bind_error,
         shutdown,
         threads: Mutex::new(threads),
     })
@@ -140,6 +268,7 @@ fn proxy_loop(
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
     shutdown: Arc<AtomicBool>,
+    transparent_only: bool,
 ) {
     while !shutdown.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -149,7 +278,14 @@ fn proxy_loop(
                 let leaf_issuer = leaf_issuer.clone();
                 let filter_runtime = filter_runtime.clone();
                 thread::spawn(move || {
-                    handle_client(stream, config, stats, leaf_issuer, filter_runtime)
+                    handle_client(
+                        stream,
+                        config,
+                        stats,
+                        leaf_issuer,
+                        filter_runtime,
+                        transparent_only,
+                    )
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -208,13 +344,24 @@ fn handle_client(
     stats: Arc<TlsProxyStats>,
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
+    transparent_only: bool,
 ) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
+    #[cfg(not(target_os = "linux"))]
+    let _ = transparent_only;
     #[cfg(target_os = "linux")]
-    if let Some(original) = redirected_original_destination(&client) {
-        handle_transparent_client(client, original, config, stats, leaf_issuer, filter_runtime);
-        return;
+    {
+        let original = redirected_original_destination(&client);
+        if let Some(original) = original {
+            handle_transparent_client(client, original, config, stats, leaf_issuer, filter_runtime);
+            return;
+        }
+        if transparent_only {
+            // The wildcard forwarded listener exists solely for NAT-redirected
+            // traffic. Never expose it as a direct CONNECT proxy.
+            return;
+        }
     }
     let mut first = [0u8; 1];
     match client.peek(&mut first) {

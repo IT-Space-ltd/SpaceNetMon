@@ -1455,6 +1455,14 @@ fn split_tls_names(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn split_tls_forwarded_devices(text: &str) -> Vec<String> {
+    text.split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn tls_ui_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
     config
         .scope
@@ -1578,6 +1586,21 @@ fn tls_config_from_ui(
     never.sort();
     never.dedup();
     config.extra_never_intercept = never;
+    let mut forwarded = Vec::new();
+    for value in split_tls_forwarded_devices(&app.get_tls_forwarded_devices_text()) {
+        let network = snm_core::parse_tls_forwarded_device(&value)?;
+        let address = network.network();
+        let normalized = if network.prefix_len() == network.max_prefix_len() {
+            address.to_string()
+        } else {
+            format!("{address}/{}", network.prefix_len())
+        };
+        if !forwarded.contains(&normalized) {
+            forwarded.push(normalized);
+        }
+    }
+    forwarded.sort();
+    config.forwarded_devices = forwarded;
     config.validate()?;
     Ok(config)
 }
@@ -1612,6 +1635,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         app.set_tls_scope_text(tls_ui_scope_text(&status.config).into());
         app.set_tls_app_scope_text(tls_ui_app_scope_text(&status.config).into());
         app.set_tls_never_intercept_text(status.config.extra_never_intercept.join(", ").into());
+        app.set_tls_forwarded_devices_text(status.config.forwarded_devices.join(", ").into());
         if let Ok(mut cached) = LAST_TLS_APPLIED_CONFIG.lock() {
             *cached = Some(status.config.clone());
         }
@@ -1621,7 +1645,11 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
             "Inspection enabled · proxy {}{}",
             status.proxy_endpoint,
             if status.transparent_active {
-                " · transparent redirect active"
+                if status.forwarded_active {
+                    " · transparent redirect active · forwarded devices active"
+                } else {
+                    " · transparent redirect active"
+                }
             } else {
                 ""
             }
