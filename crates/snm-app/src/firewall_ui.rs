@@ -242,7 +242,7 @@ pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> S
     }
     if status.threat_firewall_active {
         format!(
-            "Firewall enforcement: active on Linux for local outbound traffic, {} numeric indicator(s){domains}",
+            "Firewall enforcement: active on Linux for local outbound and routed traffic, {} numeric indicator(s){domains}",
             status.threat_firewall_indicators
         )
     } else if status.backend != "linux-nftables" {

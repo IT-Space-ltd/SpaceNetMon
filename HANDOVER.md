@@ -125,8 +125,8 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - Threat-indicator enforcement is opt-in (`threat_firewall_enabled`, default off) in Settings → Threat intelligence. The GUI worker watches the blacklist revision and synchronizes a coherent enabled-row snapshot while holding the app database mutex; usage-count updates deliberately do not trigger resynchronization. A default-off install does not probe the daemon just to clear nothing, but once an enabled snapshot is accepted the app records that fact so a failed/disable-interrupted transition back to off is retried across restarts rather than leaving stale enforcement behind.
 - Only numeric `ip`, `cidr`, and `ip:port` indicators are claimed as kernel-enforced. They are canonicalized, deduplicated across sources, capped at 100,000 raw entries, and sent as one bounded full-replacement typed IPC snapshot. Enabled domain indicators are counted for status but remain detection-only. The daemon validates and persists the last accepted snapshot in its policy database, so enforcement survives GUI restart/closure until explicitly changed.
 - Linux renders nftables named sets rather than one rule per indicator. Exact IPs and CIDRs are converted to host/network objects and aggregated with `ipnet::IpNet::aggregate` before rendering because nftables interval sets reject overlapping raw elements; aggregation preserves the same covered address union. IP:port indicators generate concatenated address+port sets matched for both TCP and UDP because the existing matcher is transport-agnostic.
-- Enforcement currently covers local outbound host traffic only, with the firewall's existing connection-tracking boundary: already-established connections can continue until they close. Essential DNS upstreams remain first (existing behavior), high-priority user rules are explicit exceptions, numeric threat drops then precede normal-priority user rules. Domains, inbound-only enforcement, forwarded/routed traffic, Windows/macOS enforcement, and per-indicator blocked-history attribution remain unimplemented and are stated in UI/help/status warnings.
-- The hit-counter reader now queries only the owned input/output chains rather than the whole table so periodic scans do not serialize large threat sets. Routed namespace coverage verifies malformed snapshot rejection, active status/counts, IPv4/IPv6 exact-address drops, IP:port drops, overlapping exact/CIDR input, clearing the synchronized sets, and renderer precedence.
+- Enforcement covers local outbound host traffic and routed/forwarded traffic, with the firewall's existing connection-tracking boundary: already-established connections can continue until they close. Essential DNS upstreams remain first for host output (existing behavior), high-priority host user rules are explicit local exceptions, and numeric threat drops then precede normal-priority host rules. Routed threat drops are installed independently of the separate forwarding accounting/policy feature and currently have no per-device or host-rule exceptions. Domains, inbound-only enforcement, Windows/macOS enforcement, and per-indicator blocked-history attribution remain unimplemented and are stated in UI/help/status warnings.
+- The hit-counter reader now queries only the owned input/output chains rather than the whole table so periodic scans do not serialize large threat sets. Routed namespace coverage verifies malformed snapshot rejection, active status/counts, IPv4/IPv6 exact-address drops, IP:port drops, overlapping exact/CIDR input, forwarded IPv4 drops without activating the forwarding policy feature, clearing the synchronized sets, and renderer precedence.
 
 ### Manual firewall rule lifetimes
 
@@ -192,7 +192,7 @@ Priority should be given to reducing silent/major enforcement limitations rather
 The app help text currently acknowledges these as unfinished:
 
 - Windows/macOS firewall hit counters (Linux ordinary/per-application counters are implemented);
-- domain/hostname threat-list firewall correlation, forwarded threat enforcement, Windows/macOS threat backends, and per-indicator threat-hit attribution;
+- domain/hostname threat-list firewall correlation, Windows/macOS threat backends, and per-indicator threat-hit attribution;
 - complete hostname correlation;
 - complete per-application kernel enforcement.
 
@@ -228,7 +228,7 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Suggested next-step ordering
 
-1. Pick one major limitation, preferably domain/hostname threat correlation or forwarded threat enforcement, then complete remaining TLS scope/platform limitations, and design platform honesty before coding.
+1. Pick one major limitation, preferably domain/hostname threat correlation, then complete remaining TLS scope/platform limitations, and design platform honesty before coding.
 2. Add a failing targeted test first.
 3. Implement the smallest coherent vertical slice.
 4. Run targeted tests, workspace check/test, platform cross-check where relevant.
