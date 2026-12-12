@@ -2323,7 +2323,7 @@ impl FirewallManager {
                     }
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(
-                            "numeric threat firewall entries are local outbound and routed/forwarded drop rules; host high-priority user exceptions do not apply to routed traffic, and already-established connections and per-indicator blocked-history attribution are not covered yet"
+                            "numeric threat firewall entries are local outbound, new inbound, and routed/forwarded drop rules; user inbound rules are inbound exceptions, host high-priority user exceptions do not apply to routed traffic, and already-established connections and per-indicator blocked-history attribution are not covered yet"
                                 .into(),
                         );
                     }
