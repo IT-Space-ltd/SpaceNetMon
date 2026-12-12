@@ -1,6 +1,6 @@
 # Space Net Monitor
 
-Space Net Monitor is a local-first, cross-platform network visibility application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
+Space Net Monitor is a local-first, cross-platform network visibility and opt-in local enforcement application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
 
 ## Current capabilities
 
@@ -18,6 +18,7 @@ Space Net Monitor is a local-first, cross-platform network visibility applicatio
 - Opt-in NetFlow v5/v9 and IPFIX UDP collection with persisted router-flow records and CSV export
 - Hourly downsampled long-term traffic statistics retained independently of raw-history retention
 - Tokenized filtering, live connection log, interactive chart hover inspection, clickable country-endpoint map details, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
+- Optional privileged `spacenetmond` daemon: adblock/personal DNS filtering on loopback, encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstreams, and local firewall/TLS enforcement (see below)
 
 ## Privacy and accuracy boundary
 
@@ -51,7 +52,7 @@ The workspace contains the opt-in `spacenetmond` service. It provides versioned 
 
 Encrypted DNS is available as an opt-in foundation with DNS-over-TLS and DNS-over-HTTPS/2, primary/secondary failover, certificate verification, local-name exceptions, a visible five-minute captive-portal mode, latency/failure status, and test controls. Plaintext fallback is disabled by default and is used only when explicitly enabled, for configured exceptions, or during captive-portal mode. Exceptions and captive-portal traffic prefer the plaintext DNS servers learned from the network before loopback DNS was applied.
 
-Firewall enforcement, DNS-bypass protection, per-application rules, and prompts are later-phase work and are not yet enforced.
+On Linux the daemon already enforces firewall rules through an owned nftables table: outbound/inbound allow/block/reject rules with priorities and rule groups, interactive Ask prompts that hold outbound packets in NFQUEUE, per-application outbound TCP/UDP rules via userspace NFQUEUE attribution with executable/script hash pinning, kernel hit counters, rule lifetimes, forwarding zones, and opt-in threat-indicator enforcement through aggregated nftables sets. Linux TLS inspection provides a local CA, an explicit CONNECT proxy, transparent IPv4/IPv6 TCP redirection, per-domain inspect/pass-through/block scope, forwarded-device inspection scoped to configured source addresses/CIDRs, and optional broad UDP/443 QUIC blocking. The Windows WFP (`windows-wfp`) and macOS pf (`macos-pf`) backends compile and implement subsets of this in code but have not been runtime-validated; Ask prompts, per-application scope, Once/until-app-exits lifetimes, hit counters, and threat-set enforcement are explicitly unsupported on both, Windows additionally rejects Reject rules and script scope, and macOS additionally rejects forwarding. Kernel-level DNS-bypass redirection remains later-phase work.
 
 ```sh
 cargo build -p snm-daemon

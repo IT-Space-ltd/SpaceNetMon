@@ -53,6 +53,12 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 
 ## Recently completed work
 
+### Documentation alignment (DOC01)
+
+- `REQUIREMENTS.md` no longer calls firewall enforcement a v1 non-goal. It now has an "Enforcement daemon and platform status" section distinguishing implemented Linux nftables/NFQUEUE/TLS enforcement, partial or path-scoped behavior (domain threat enforcement scope, hostname-correlation gaps, broad QUIC blocking, whole-connection HTTP/2 blocking, source-scoped forwarded devices, userspace per-application attribution), and compile-only unvalidated Windows WFP/macOS pf backends. Remaining non-goals are listed explicitly.
+- `README.md` daemon section updated: firewall enforcement, Ask prompts, per-application rules, hit counters, threat sets, and TLS inspection are described as implemented on Linux; only kernel-level DNS-bypass redirection remains later-phase work.
+- `AGENTS.md` snm-fw description updated to reflect Linux enforcement with compile-checked Windows/macOS backends.
+
 ### UI consistency and overview affordances
 
 - Replaced stock Slint buttons/combo boxes in the main and firewall UIs with shared opaque `AppButton`/`AppComboBox` controls from `crates/snm-app/src/controls.slint`; interface and rule-choice popups use the opaque theme surface rather than translucent backgrounds.

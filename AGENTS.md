@@ -55,7 +55,7 @@ Enforcement workspace crates:
 - `crates/snm-core/` — shared versioned daemon/rule domain types; no OS calls
 - `crates/snm-ipc/` — length-limited typed JSON IPC over Unix sockets/named pipes, using `interprocess` local sockets; no loopback TCP
 - `crates/snm-dns/` — loopback filtering resolver, system-DNS ownership/recovery, plaintext upstream handling, and encrypted DNS-over-TLS / DNS-over-HTTPS/2 upstream forwarding with failover, exceptions and captive-portal state
-- `crates/snm-fw/` — firewall backend trait, owned-object names and idempotent recovery boundary; enforcement starts in later phases
+- `crates/snm-fw/` — firewall backend trait, owned-object names and idempotent recovery boundary; nftables/NFQUEUE enforcement is implemented on Linux, while the Windows WFP and macOS pf backends are compile-checked but not runtime-validated
 - `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery, Linux NFQUEUE outbound prompt holding (`firewall_prompt.rs`)
 
 ## Important behavior boundaries

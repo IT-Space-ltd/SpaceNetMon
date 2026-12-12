@@ -1,8 +1,8 @@
 # Space Net Monitor — Requirements & Roadmap
 
-Cross-platform network visibility monitor inspired by Little Snitch and Sniffnet. **Rust-only native desktop application** using Slint. No web UI, browser shell, websocket architecture, Python runtime, or cloud dependency.
+Cross-platform network visibility monitor and opt-in local enforcement control center inspired by Little Snitch and Sniffnet. **Rust-only native desktop application** using Slint, plus an optional privileged `spacenetmond` helper daemon for DNS filtering, firewall enforcement, and TLS inspection. No web UI, browser shell, websocket architecture, Python runtime, or cloud dependency.
 
-Targets: Linux, macOS, Windows. Single-user, tray-resident, privacy-first. Data stays local in SQLite.
+Targets: Linux, macOS, Windows. Single-user, tray-resident, privacy-first. Data stays local in SQLite and in the daemon's local policy database.
 
 ## Hard constraints
 
@@ -135,14 +135,56 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 
 ## Little Snitch feature audit outcome
 
-Ideas intentionally adopted as monitor-only features include hierarchical grouping, chart-synced time filtering, searchable connection metadata, live connection logging, chart hover inspection, blocklist usage metadata, automatic blocklist updates, menu-bar activity presentation, and clear permission/capability explanations.
+Ideas intentionally adopted as monitor features include hierarchical grouping, chart-synced time filtering, searchable connection metadata, live connection logging, chart hover inspection, blocklist usage metadata, automatic blocklist updates, menu-bar activity presentation, and clear permission/capability explanations.
 
-Firewall/rule enforcement, silent mode, temporary allow/deny actions, encrypted DNS resolver control, cloud research assistance, cryptographic firewall identity, and automatic rule-profile switching remain non-goals for the current visibility-only application.
+Firewall/rule enforcement, silent and interactive prompt modes, temporary allow/deny actions, and encrypted DNS resolver control were originally deferred but have since been implemented through the opt-in `spacenetmond` daemon described in the enforcement section below. Cloud research assistance, cryptographic/code-signature firewall identity, and automatic rule-profile switching remain non-goals.
 
-## Explicit non-goals for v1
+## Enforcement daemon and platform status
 
-- No firewall/blocking rule enforcement
+The workspace now includes the opt-in privileged `spacenetmond` daemon. Enforcement is disabled by default, every backend reports its real capabilities, and unsupported rule forms are rejected explicitly rather than silently ignored.
+
+Implemented through the daemon:
+
+- Versioned, length-limited typed JSON IPC over Unix sockets/named pipes (no loopback TCP), an admin-only embedded policy database with audit entries, service install/uninstall, and the idempotent `--disable-all` recovery path
+- Loopback DNS filtering resolver with system-DNS ownership/recovery on Linux, Windows, and macOS, community adblock lists, personal allow/block rules, and a query log
+- Encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstream forwarding with failover, plaintext-fallback controls, exceptions, and captive-portal handling
+- Firewall rules engine: allow/block/reject/prompt actions, outbound/inbound directions, port ranges, host/CIDR/LAN destinations, user and interface scope, rule groups with a protected Essentials group, essential-DNS-upstream exceptions, forwarding zones/policies, and safe-apply confirmation with automatic rollback
+- Opt-in threat enforcement synchronized from enabled indicators: numeric IP/CIDR/IP:port sets and canonical domain lists validated, bounded, and persisted by the daemon
+- TLS inspection with a locally generated CA, an explicit CONNECT proxy, HTTP/1 and HTTP/2 metadata extraction, per-domain inspect/pass-through/block scope entries, never-intercept constraints, and upstream certificate validation through the platform verifier
+
+Enforced on Linux today:
+
+- nftables backend renders the owned `inet spacenetmon` table for host output/input plus a forward chain; essential DNS upstreams and high-priority user rules keep precedence over normal rules and threat drops
+- Interactive Ask mode holds outbound TCP/UDP packets in NFQUEUE while a GUI prompt collects allow/deny decisions with duration (once, until app exits, timed, until reboot, forever) and destination/port scope
+- Per-application outbound TCP/UDP rules use userspace NFQUEUE verdict attribution with canonical executable and interpreter-script inode/hash pinning
+- Kernel hit counters for ordinary rules plus synchronous userspace hit attribution for per-application rules, persisted across daemon restarts
+- Rule lifetimes `Once`, `UntilAppExits`, `UntilReboot`, and timed expirations; Windows/macOS reject the lifetimes they cannot honor instead of storing no-op rules
+- Numeric threat indicators as aggregated nftables interval sets covering local outbound, inbound, and routed/forwarded traffic
+- Transparent TLS redirection for local IPv4/IPv6 TCP plus configured forwarded source addresses/CIDRs through a dedicated prerouting chain; optional broad UDP/443 QUIC blocking for the local machine and configured forwarded sources
+- TLS application scope attributes accepted sockets to canonical `/proc/<pid>/exe` executables (best-effort, Linux-local only)
+
+Partial or path-scoped behavior, stated honestly:
+
+- Threat domain enforcement applies only on daemon-controlled paths: the filtering resolver when it is active for adblock/encrypted DNS, and TLS inspection for inspected SNI/HTTP host names. Direct-IP traffic, clients using other resolvers, uninspected protocols, and routed devices whose DNS does not pass through the daemon remain outside domain enforcement
+- Hostname firewall rules use bounded DNS-answer and certificate-validated TLS correlations; first connections raced before correlation and bypassed resolvers are uncovered. Unauthenticated SNI/HTTP Host strings are never used as positive enforcement evidence
+- QUIC blocking is broad UDP/443 dropping intended to force TCP fallback, not per-domain HTTP/3 inspection
+- HTTP/2 blocking terminates the whole multiplexed connection after a forged response; per-stream blocking is not yet implemented
+- Forwarded-device TLS enrollment is source IP/CIDR scoped; it is not DHCP/hostname/MAC identity and is not spoof-proof
+- Linux per-application enforcement is userspace NFQUEUE attribution, not kernel cgroup enforcement; per-application Reject and ICMP/raw-socket attribution remain unsupported and are rejected explicitly
+- Windows/macOS TLS application-scope and forwarded-device entries are stored and validated but explicitly reported as unenforced
+
+Compile-only / not runtime-validated:
+
+- The Windows WFP backend (`windows-wfp`) compiles for `x86_64-pc-windows-gnu` and implements allow/block host filters plus forwarding Drop in code; it has not been executed on Windows. Ask prompts, Reject, script-scoped rules, `Once`/`UntilAppExits` lifetimes, hit counters, and numeric threat sets are explicitly unsupported or unimplemented
+- The macOS pf backend (`macos-pf`) renders anchored allow/block/reject rules with destination/user/interface scope; it is compile-oriented with no macOS runtime validation. Application scope, Ask prompts, `Once`/`UntilAppExits` lifetimes, forwarding, hit counters, and numeric threat sets are unsupported or unimplemented
+- Per-indicator threat-hit attribution is unimplemented on all platforms; kernel threat sets enforce without connecting hits back to individual feed rows
+
+## Explicit non-goals
+
 - No web UI or remote access interface
-- No cloud synchronization or remote telemetry
-- No claims of hardening against a determined adversary; this is a visibility/privacy tool
-- No fake precision: socket-table mode must not invent per-process byte volumes or exact passive-DNS attribution
+- No cloud synchronization or remote telemetry; local connection data is never uploaded
+- No cloud research/assistance service for unknown or blocked connections
+- No cryptographic/code-signature application identity; Linux per-application identity uses userspace executable/script path and hash pinning
+- No automatic rule-profile switching
+- No claims of hardening against a determined adversary; this is a visibility/privacy tool with best-effort local enforcement
+- No fake precision: socket-table mode must not invent per-process byte volumes or exact passive-DNS attribution, and enforcement status must not claim capabilities a backend does not implement
