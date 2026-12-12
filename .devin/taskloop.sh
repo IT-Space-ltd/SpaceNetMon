@@ -28,9 +28,9 @@ with that single task. --all repeats strictly sequentially until no runnable
 task remains. Nothing is run in parallel.
 
 Agent command: set SNM_AGENT_CMD to a command prefix accepting the prompt as
-its final argument. Default: "devin --process-model in-process --permission-mode dangerous --print --".
+its final argument. Default: "devin --process-model in-process --permission-mode dangerous --respect-workspace-trust false --print --".
 Example override:
-  SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --print --" .devin/taskloop.sh --once
+  SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respect-workspace-trust false --print --" .devin/taskloop.sh --once
 
 Every agent/build/test command is wrapped by .devin/run-capped.sh, which
 fails closed unless a user systemd scope can enforce SNM_MEMORY_LIMIT (3G).
