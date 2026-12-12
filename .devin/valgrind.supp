@@ -1,0 +1,3 @@
+# Valgrind suppressions for .devin/check-leaks.sh.
+# Keep this file empty unless QL02 proves a leak is third-party/test-harness
+# noise. Every suppression added here must include an ownership justification.

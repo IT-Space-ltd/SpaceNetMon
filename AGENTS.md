@@ -17,6 +17,14 @@
 - Release: `cargo build --release`
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
+## Autonomous task/quality automation
+
+- `.devin/SpaceNetMon-Task.md` is the authoritative sequential remaining-requirements queue. Work one row per run and mutate rows only through `.devin/taskfile.sh`.
+- Do not run independent builds/tests/checks or subagents in parallel. Heavyweight commands must use `.devin/run-capped.sh`; it fail-closed enforces `MemoryMax=3G`, serializes cargo/test environment variables, and keeps nested invocations inside the already-active cgroup instead of escaping into sibling scopes.
+- Every task commit must include a detailed body describing all implementation changes, affected areas, exact verification, platform limitations, and remaining caveats. Commit and push each completed task.
+- Quality gates are `.devin/check-static.sh` (SonarLint-equivalent clippy gate), `.devin/check-leaks.sh`, `.devin/check-cpu.sh`, `.devin/check-security.sh`, and `.devin/quality-gate.sh`; they are intentionally the final QL rows.
+- `.devin/taskloop.sh` uses a headless Devin CLI when available, falling back to the binary bundled with Devin Desktop. Its default includes `--process-model in-process` so work cannot escape the memory-capped scope through the background daemon. `SNM_AGENT_CMD` may override the command prefix but must preserve sequential/in-process execution.
+
 ## Architecture
 
 - `crates/snm-app/src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic

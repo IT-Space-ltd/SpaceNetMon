@@ -10,3 +10,9 @@
 
 # Local runtime data (application data normally lives outside the repo)
 .spacenetmon/
+
+# Devin automation ephemeral files
+.devin/prompts/
+.devin/.taskfile.lock
+.devin/leaklogs/
+.devin/*.log

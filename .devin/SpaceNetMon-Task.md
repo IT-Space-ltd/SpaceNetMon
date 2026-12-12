@@ -1,0 +1,157 @@
+# Devin autonomous task list — SpaceNetMon remaining requirements
+
+This file is the sequential task queue for `.devin/taskloop.sh`. Each run picks the first row whose Status is `pending` or `in_progress`, works only that task, verifies it, updates this file, commits, pushes, and stops.
+
+Status values: `pending` | `in_progress` | `done` | `blocked`
+
+Rules for the agent working this file:
+
+- Mark the row `in_progress` before starting and `done` only after the task-specific verification passes.
+- Never fake completion. Use `blocked` plus a precise reason when genuinely impossible in the available environment.
+- One task per agent run. After committing and pushing, stop.
+- Do not execute independent builds/tests/checks in parallel. Use `.devin/run-capped.sh` for heavyweight commands; the memory ceiling is 3 GiB unless the user explicitly changes `SNM_MEMORY_LIMIT`.
+- Never revert unrelated working-tree changes.
+- Use `.devin/taskfile.sh` for row mutations; do not edit table rows directly.
+- Append a one-line outcome to `.devin/WORKLOG.md` when a task completes or becomes blocked.
+- The table is a summary. The authoritative scope lives in the matching `### <id>` section under `## Task details`.
+- Commit subject must be concise. The commit body MUST describe everything done for the task: behavior changes, implementation details, files/areas changed, verification commands/results, platform limits, and remaining caveats. Vague one-line commit messages are forbidden.
+- Push after every completed task with `git -c credential.helper=store push origin main`.
+- Quality gates QL01-QL05 are intentionally last. They must not be marked done while unresolved requirement rows remain pending or in_progress. Rows blocked by unavailable platform hardware must carry exact evidence and may be left blocked while quality work proceeds only if the user accepts that limitation in the notes.
+
+| ID | Task | Status | Attempts | Notes |
+|----|------|--------|----------|-------|
+| DOC01 | Align requirements/roadmap documentation with implemented enforcement reality | pending | 0 | REQUIREMENTS.md still calls firewall enforcement a v1 non-goal even though firewall/TLS control-center features now exist |
+| TLS01 | Strengthen Linux TLS application-scope identity for scripts and executable pinning | pending | 0 | current scope is exact executable path only; scripts resolve to interpreter and no hash/inode pinning exists |
+| TLS02 | Implement correct HTTP/2 stream-level blocking semantics | pending | 0 | current HTTP/2 blocking terminates the whole multiplexed connection after forged 403 |
+| TLS03 | Reduce broad QUIC UDP/443 blocking or implement honest scoped HTTP/3 handling | pending | 0 | current QUIC control is broad local/forwarded-source UDP/443 blocking, not per-domain HTTP/3 inspection |
+| TLS04 | Improve forwarded-device identity beyond source IP/CIDR where possible | pending | 0 | current routed TLS enrollment is source-network scoped and not DHCP/MAC/interface identity or spoof-proof |
+| DNS01 | Reduce universal/first-connection hostname-correlation gaps | pending | 0 | resolver and validated TLS observations exist, but bypassed DNS/pass-through/direct first connections remain uncovered |
+| FW01 | Implement per-indicator threat-hit attribution | pending | 0 | nftables threat sets currently enforce but do not attribute hits back to individual feed indicators/history rows |
+| FW02 | Add safe routed/forwarded threat exceptions or device scoping | pending | 0 | routed threat drops currently have no per-device or host-rule exceptions |
+| FW03 | Complete Windows WFP enforcement parity that is implementable locally | pending | 0 | compile-only backend; hit counters, numeric threat sets, forwarding nuance, runtime validation remain missing |
+| FW04 | Resolve Windows Ask/Reject/script-scope limitations explicitly | pending | 0 | userspace WFP cannot hold packets like NFQUEUE; investigate honest alternatives and implement feasible pieces |
+| FW05 | Complete macOS pf enforcement parity that is implementable locally | pending | 0 | compile-oriented backend; runtime lifecycle, forwarding, per-app, hit counters, numeric threat enforcement remain missing |
+| FW06 | Reduce Linux per-application enforcement limitations | pending | 0 | userspace NFQUEUE attribution exists; per-app Reject and ICMP/raw-socket attribution remain unsupported |
+| CAP01 | Harden packet capture attribution and deployment | pending | 0 | remaining capture work: privilege packaging, more complete TCP stream reconstruction, stronger ambiguous UDP attribution |
+| DEP01 | Resolve dependency/security debt | pending | 0 | cargo audit debt includes unmaintained crates and hickory-proto migration risk; glib unsoundness requires investigation |
+| QL01 | Static-analysis/SonarLint-equivalent gate | pending | 0 | run .devin/check-static.sh; fix or justify all clippy findings and document SonarLint limitation |
+| QL02 | Memory-leak gate | pending | 0 | run .devin/check-leaks.sh; fix/triage definite and indirect leaks without exceeding 3 GiB |
+| QL03 | CPU/resource-leak gate | pending | 0 | run .devin/check-cpu.sh; investigate idle CPU growth or excessive resource use |
+| QL04 | Security gate | pending | 0 | run .devin/check-security.sh; resolve audit/deny/license/secret findings |
+| QL05 | Final sequential verification and release handover | pending | 0 | run full tests, quality-gate, release build/GUI smoke, update all docs, final detailed commit |
+
+## Task details
+
+### DOC01
+
+Align `REQUIREMENTS.md` and any stale roadmap/non-goal language with the implemented product reality. Firewall/rule enforcement, adblock/encrypted DNS, TLS inspection, forwarded-device support, threat enforcement, hit counters, and rule lifetimes now exist in some form. The document must distinguish implemented Linux behavior, partial/path-scoped behavior, compile-only Windows/macOS support, and remaining non-goals. Preserve the original hard constraints: Rust-only native Slint, low resource use, local-first privacy, no cloud telemetry, and no fake precision.
+
+Verification: documentation consistency review plus `cargo fmt --check` if Rust files are touched. Commit body must list every stale requirement changed and every newly documented limitation.
+
+### TLS01
+
+Strengthen Linux TLS application-scope identity. Today TLS application scope receives only the canonical `/proc/<pid>/exe` path, so interpreted programs are represented by the interpreter and scope entries cannot be pinned to a script or content identity. Reuse the firewall prompt process-identity model where practical: canonical executable/interpreter path, script path, and optional inode/content hash semantics. Implement the smallest compatible config/UI evolution that lets exact scripts be scoped without weakening existing exact executable behavior. Document any remaining inability to hash-pin TLS scope entries.
+
+Verification: focused unit tests for interpreter/script matching and existing explicit/transparent attribution tests; workspace tests; Windows cross-check if core validation changes.
+
+### TLS02
+
+Implement correct HTTP/2 stream-level blocking. Current inspection can terminate the entire multiplexed connection after a forged response, which is fail-safe but disrupts unrelated streams. Design and implement per-stream reset/block behavior while preserving metadata parsing, HPACK state correctness, and fail-safe behavior when stream state is uncertain. If exact per-stream semantics are impossible without corrupting HPACK/connection state, implement the safest documented alternative and explain the boundary.
+
+Verification: focused fragmented HTTP/2 tests covering multiplexed unaffected streams, blocked streams, malformed frames, and connection-state correctness; workspace tests.
+
+### TLS03
+
+Reduce broad QUIC blocking or implement scoped HTTP/3 handling. Current QUIC enforcement is broad UDP/443 blocking for the host/configured forwarded sources. Investigate whether meaningful per-domain HTTP/3 enforcement is feasible without implementing unsafe or misleading cryptography. Prefer a narrow coherent slice: clearer source/port scoping, connection-level accounting, or an explicit opt-in model. Do not claim HTTP/3 inspection unless implemented.
+
+Verification: renderer/unit tests and namespace coverage for any nftables change; documentation if the conclusion is explicit non-support.
+
+### TLS04
+
+Improve forwarded-device identity. Exact IPv4/IPv6 addresses and network-base CIDRs are currently enforced but are not dynamic device identity and are spoofable. Design a small honest mechanism such as Linux interface plus source-address pinning, neighbor/MAC correlation where available, or explicit validation warnings. Implement what can be tested locally in Linux namespaces without promising spoof-proof identity. Preserve Windows/macOS explicit unimplemented behavior.
+
+Verification: unit validation tests and Linux namespace tests for enforced identity/mismatch behavior where implemented; workspace tests.
+
+### DNS01
+
+Reduce hostname-correlation gaps. Current inputs are daemon resolver answers and short-lived certificate-validated TLS observations. Direct/bypassed DNS, pass-through TLS, direct IP traffic, and first-connection racing remain limitations. Implement one coherent improvement, such as synchronous validated-correlation application before upstream forwarding, bounded passive capture correlation integration, or safer negative/direct-IP handling. Do not use unauthenticated SNI/Host as positive firewall evidence and do not pretend universal correlation exists.
+
+Verification: focused cache/expiry tests and, where applicable, namespace or integration tests showing a hostname rule uses the new correlation path.
+
+### FW01
+
+Implement per-indicator threat-hit attribution. Threat nftables sets currently enforce without connecting kernel hits back to individual enabled blacklist rows. Investigate nftables per-element counters or a bounded userspace correlation path. Attribute hits to kind/value/source rows where feasible, update usage metadata without write amplification, and avoid turning hundreds of thousands of indicators into individual rules. If per-element counters are unavailable or too expensive, implement the best honest bounded approximation and document it.
+
+Verification: renderer/unit tests plus a Linux namespace test proving at least one exact IP and one IP:port hit increments correct indicator metadata without noisy full-table serialization.
+
+### FW02
+
+Add safe routed/forwarded threat exceptions or device scoping. Routed threat drops currently ignore host-rule exceptions and have no per-device exceptions. Design explicit opt-in semantics that cannot silently weaken threat blocking: for example configured forwarded-device exception entries, bounded source CIDR exceptions, or integration with existing forwarding zones. Keep default behavior unchanged and make UI/status text explicit.
+
+Verification: renderer tests for precedence plus namespace tests proving configured exceptions bypass only intended routed sources while other sources remain dropped.
+
+### FW03
+
+Complete Windows WFP enforcement parity that is implementable in this Linux development environment. The backend cross-checks but is not runtime validated. Implement compile-verifiable missing pieces such as numeric threat set enforcement design, hit-counter metadata where WFP supports it, forwarding nuance, validation, serialization, and honest diagnostics. Do not claim runtime validation without Windows. If no suitable Windows runtime is available, split runtime validation into explicit blocked notes while still committing correct compile-time improvements.
+
+Verification: `cargo check -p snm-fw --target x86_64-pc-windows-gnu`, Windows-focused unit tests that compile/run on Linux where possible, and workspace tests.
+
+### FW04
+
+Resolve Windows Ask/Reject/script-scope limitations explicitly. Research WFP capabilities from authoritative documentation/source already available where possible. Implement feasible alternatives, such as immediate block/reject semantics where supported, application identity improvements, or explicit admin setup guidance. Unsupported behavior must fail clearly rather than silently degrade. Do not pretend userspace WFP can hold packets like Linux NFQUEUE unless evidence proves otherwise.
+
+Verification: Windows cross-target check and unit/compile tests. Runtime claims require actual Windows execution evidence; otherwise document as unavailable.
+
+### FW05
+
+Complete macOS pf enforcement parity that is implementable locally. Improve compile-oriented backend design for numeric threat enforcement, hit metadata, lifecycle validation, forwarding boundaries, and explicit unsupported application/Ask behavior. Do not claim runtime support without macOS execution evidence. Preserve stored user configuration across platforms.
+
+Verification: macOS-oriented unit tests in `snm-fw`, workspace tests, and exact documentation of unvalidated runtime state.
+
+### FW06
+
+Reduce Linux per-application enforcement limitations. Existing TCP/UDP attribution is userspace NFQUEUE with executable/script inode-hash pinning. Investigate safe kernel/cgroup/eBPF integration or other exact attribution mechanisms already available without new heavy/system-modifying dependencies. Implement a coherent slice for per-application Reject or ICMP/raw-socket attribution only if exactness is preserved. Otherwise document why it is impossible/inappropriate and tighten explicit validation/tests.
+
+Verification: focused NFQUEUE unit tests and existing namespace integration tests must pass; add namespace coverage for any newly supported protocol/action.
+
+### CAP01
+
+Harden packet capture attribution and deployment. Remaining requirements are platform installation/privilege packaging, more complete TCP stream reconstruction, and stronger attribution for ambiguous unconnected UDP sockets. Choose one coherent vertical slice first, favoring correctness and privacy. Do not invent byte attribution when capture attribution is unavailable.
+
+Verification: focused capture parser/attribution tests using synthetic packets; workspace tests; document platform packaging status honestly.
+
+### DEP01
+
+Resolve dependency/security debt. Run cargo audit/deny and inspect current dependency tree. Prioritize exploitable/unsound issues over unmaintained warnings. The hickory-proto 0.26 migration is substantial because networking moved into hickory-net; treat it as a dedicated migration with resolver/encrypted-DNS tests, not a casual version bump. Also investigate glib unsoundness and replace or upgrade unmaintained crates where practical. Keep binary size and licensing constraints in mind.
+
+Verification: cargo test workspace, focused DNS resolver/encrypted DNS tests, cargo audit/deny output improvement documented in commit body. If a remaining warning has no feasible fix, document exact justification.
+
+### QL01
+
+Static-analysis/SonarLint-equivalent gate. SonarLint has no standalone local Rust CLI in this environment. Run `.devin/check-static.sh`, which enforces clippy with warnings denied. Fix all actionable findings or add narrow, justified suppressions only where the warning is objectively wrong. Do not blanket-disable important lint groups. Record the result in `.devin/STATIC.md` and the worklog.
+
+Verification: `.devin/check-static.sh` exits zero; workspace tests pass. The commit body must summarize categories fixed and suppressions retained.
+
+### QL02
+
+Memory-leak gate. Run `.devin/check-leaks.sh`. Investigate definite/indirect valgrind reports sequentially. Fix leaks owned by SpaceNetMon. Triage third-party/test-harness noise with narrow suppressions only when evidence proves ownership and reachability. Expand coverage beyond the default support-library corpus only if it remains sequential and below 3 GiB.
+
+Verification: `.devin/check-leaks.sh` exits zero and `.devin/LEAKS.md` documents ownership/triage. Workspace tests pass.
+
+### QL03
+
+CPU/resource-leak gate. Run `.devin/check-cpu.sh`. Investigate idle CPU growth, excessive average CPU, memory growth, GUI refresh churn, daemon maintenance loops, and timer behavior. Fix causes rather than loosening thresholds unless a threshold is objectively inappropriate for live network monitoring. Keep the check sequential and capped.
+
+Verification: `.devin/check-cpu.sh` exits zero, `.devin/CPU.md` documents the result, and release GUI smoke passes.
+
+### QL04
+
+Security gate. Run `.devin/check-security.sh`. Resolve cargo audit vulnerabilities/unsoundness warnings, cargo deny failures, license/source issues, and committed-secret scan findings. DEP01 should already have done most dependency work; this task verifies and finishes it. Do not hide findings with broad config exemptions.
+
+Verification: `.devin/check-security.sh` exits zero and `.devin/SECURITY.md` documents the final state.
+
+### QL05
+
+Final sequential verification and release handover. After all requirement and quality rows are done or explicitly blocked with user-visible evidence, run the complete final gate in order: fmt, workspace check, workspace tests, Windows cross-check, release build, `.devin/quality-gate.sh`, relevant explicit namespace tests, and release GUI smoke. Update HANDOVER.md, REQUIREMENTS.md if needed, task notes, and WORKLOG. The final commit body must be a complete release-quality audit summary.
+
+Verification: every command passes or any blocked item has exact evidence. Push the final detailed commit.

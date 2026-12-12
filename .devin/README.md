@@ -1,0 +1,69 @@
+# SpaceNetMon autonomous task/quality automation
+
+This directory contains a sequential command-line task queue modeled on the earlier Arktos/Abinova workflows, adapted to this Rust workspace and the user's constraints:
+
+- one task at a time;
+- no parallel builds, tests, agents, or quality checks;
+- heavyweight commands run inside a user systemd scope with `MemoryMax=3G`;
+- every completed task is committed and pushed;
+- every task commit body must contain the complete description of what was done, including verification and caveats.
+
+## Main files
+
+- `SpaceNetMon-Task.md` — authoritative sequential task queue and detailed task specifications.
+- `taskloop.sh` — picks the first pending/in-progress row and invokes a command-line coding agent with one task.
+- `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly.
+- `run-capped.sh` — fail-closed 3 GiB cgroup wrapper plus serializing build/test environment.
+- `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
+- `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
+- `check-leaks.sh` — valgrind definite/indirect leak gate for support crates.
+- `check-cpu.sh` — isolated Xvfb release-GUI idle CPU/resource regression check.
+- `check-security.sh` — cargo audit, cargo deny, and committed-secret scan.
+- `WORKLOG.md` — one-line completion log maintained by task agents.
+
+## Running the loop
+
+```bash
+./.devin/taskloop.sh --once       # one task, then stop
+./.devin/taskloop.sh --all        # strictly sequential tasks until queue exhaustion
+./.devin/taskloop.sh --dry-run    # show the selected task/prompt without changing state
+```
+
+The default agent command is:
+
+```bash
+devin --process-model in-process --permission-mode dangerous --print --
+```
+
+Override it when needed:
+
+```bash
+SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --print --" ./.devin/taskloop.sh --once
+```
+
+`SNM_AGENT_CMD` is whitespace-split as a command prefix and the generated prompt is passed as one final argument. No shell evaluation is used.
+
+If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon.
+
+## Quality gates
+
+Run the complete quality sequence only after requirement tasks:
+
+```bash
+./.devin/quality-gate.sh
+```
+
+Individual checks:
+
+```bash
+./.devin/check-static.sh
+./.devin/check-leaks.sh
+./.devin/check-cpu.sh
+./.devin/check-security.sh
+```
+
+Reports are written to `STATIC.md`, `LEAKS.md`, `CPU.md`, and `SECURITY.md` in this directory.
+
+## Memory/parallelism contract
+
+`run-capped.sh` uses `systemd-run --user --scope -p MemoryMax=3G` and fails closed if user scopes cannot enforce the limit. It also sets `CARGO_BUILD_JOBS=1`, `CARGO_NET_CONCURRENCY=1`, `MAKEFLAGS=-j1`, `RAYON_NUM_THREADS=1`, and `TOKIO_WORKER_THREADS=1`. Nested invocations detect the active cap and execute directly inside the same cgroup, preventing a child `systemd-run` sibling scope from escaping the total task budget. Do not bypass this wrapper for heavyweight work.

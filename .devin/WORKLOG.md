@@ -1,0 +1,2 @@
+# SpaceNetMon autonomous work log
+

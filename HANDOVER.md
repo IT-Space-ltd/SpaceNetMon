@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI currently running as PID `4011657` from `./target/release/spacenetmon`.
+- Release GUI was most recently restarted as PID `379484` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -24,6 +24,10 @@ git -c user.name="Devin" -c user.email="158243242+devin-ai-integration[bot]@user
 ```
 
 - Do not use `/home/szefi/Documents/api-key.txt`; it is for another project and is not a valid GitHub token.
+
+## Autonomous sequential task queue
+
+`.devin/SpaceNetMon-Task.md` is the authoritative remaining-requirements queue. Use `.devin/taskloop.sh --once` or `--all`; it selects one row, generates a strict prompt, and invokes a command-line coding agent. There is no parallelism: one task at a time, serial cargo/test environment, and heavyweight commands must use `.devin/run-capped.sh`, which fail-closed enforces a user systemd cgroup `MemoryMax=3G`; nested invocations execute inside the already-active capped cgroup rather than escaping into sibling scopes. Every task commit must have a detailed body listing implementation, files/areas, verification, platform limits, and remaining caveats; terse one-line task commits violate the queue contract. Quality gates are QL01-QL05 and must run after implementation rows. See `.devin/README.md` before modifying the workflow.
 
 ## Routine verification/release loop
 
