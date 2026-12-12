@@ -32,18 +32,18 @@ This directory contains a sequential command-line task queue modeled on the earl
 The default agent command is:
 
 ```bash
-devin --process-model in-process --permission-mode dangerous --respect-workspace-trust false --print --
+devin --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --
 ```
 
 Override it when needed:
 
 ```bash
-SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respect-workspace-trust false --print --" ./.devin/taskloop.sh --once
+SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respect-workspace-trust=false --print --" ./.devin/taskloop.sh --once
 ```
 
 `SNM_AGENT_CMD` is whitespace-split as a command prefix and the generated prompt is passed as one final argument. No shell evaluation is used.
 
-If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
+If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
 
 ## Quality gates
 
