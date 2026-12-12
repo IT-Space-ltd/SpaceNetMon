@@ -10059,7 +10059,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Firewall enforcement",
-                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound and routed/forwarded traffic. High-priority user exceptions apply to host output first; routed traffic has no per-device exceptions yet. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established connections, Windows/macOS numeric enforcement, and per-indicator blocked-history attribution remain explicit limitations. Personal adblock allows are explicit exceptions.",
+                    "Settings → Threat intelligence can optionally synchronize enabled numeric IP/CIDR/IP:port indicators to the daemon as Linux nftables sets for local outbound, inbound, and routed/forwarded traffic. High-priority user exceptions apply to host output first; user inbound rules are inbound exceptions; routed traffic has no per-device exceptions yet. When the firewall is enabled, domain indicators are exact-name/subdomain blocks only when the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP connections, clients using other DNS resolvers, already-established connections, Windows/macOS numeric enforcement, and per-indicator blocked-history attribution remain explicit limitations. Personal adblock allows are explicit exceptions.",
                 ),
                 detail_row(
                     "Updates",
