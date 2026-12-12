@@ -1338,7 +1338,54 @@ fn validate_tls_domain_name(value: &str) -> Result<(), String> {
     }
 }
 
-pub fn parse_tls_forwarded_device(value: &str) -> Result<ipnet::IpNet, String> {
+/// A parsed `forwarded_devices` entry: an exact IPv4/IPv6 source address or
+/// network-base CIDR, optionally pinned to an inbound interface name and/or
+/// the on-link source MAC forwarded traffic must arrive with. Pins are
+/// enforced only by the Linux nftables renderer; they tighten identity beyond
+/// spoofable source-address matching but are not proof of device identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsForwardedDevice {
+    pub network: ipnet::IpNet,
+    /// Inbound interface the traffic must arrive on (nftables `iifname`).
+    pub interface: Option<String>,
+    /// On-link source MAC the frame must carry (nftables `ether saddr`). For
+    /// multi-hop routed entries this is the last-hop router's MAC, not the
+    /// originating device's.
+    pub mac: Option<[u8; 6]>,
+}
+
+impl TlsForwardedDevice {
+    /// Canonical `network | if=name | mac=aa:bb:cc:dd:ee:ff` form.
+    pub fn canonical(&self) -> String {
+        let mut out = if self.network.prefix_len() == self.network.max_prefix_len() {
+            self.network.network().to_string()
+        } else {
+            format!("{}/{}", self.network.network(), self.network.prefix_len())
+        };
+        if let Some(interface) = &self.interface {
+            out.push_str(" | if=");
+            out.push_str(interface);
+        }
+        if let Some(mac) = &self.mac {
+            out.push_str(" | mac=");
+            out.push_str(&format_tls_forwarded_mac(mac));
+        }
+        out
+    }
+
+    pub fn mac_string(&self) -> Option<String> {
+        self.mac.as_ref().map(format_tls_forwarded_mac)
+    }
+}
+
+pub fn format_tls_forwarded_mac(mac: &[u8; 6]) -> String {
+    format!(
+        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+    )
+}
+
+fn parse_tls_forwarded_network(value: &str) -> Result<ipnet::IpNet, String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 64 {
         return Err("forwarded TLS devices must be non-empty IP addresses or CIDR networks of at most 64 characters".into());
@@ -1358,6 +1405,102 @@ pub fn parse_tls_forwarded_device(value: &str) -> Result<ipnet::IpNet, String> {
         ));
     }
     Ok(network)
+}
+
+fn parse_tls_forwarded_interface(value: &str) -> Result<String, String> {
+    let valid = !value.is_empty()
+        && value.len() <= 15
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if valid {
+        Ok(value.to_string())
+    } else {
+        Err(format!(
+            "forwarded TLS device interface {value:?} must be a Linux interface name of at most 15 characters (letters, digits, '.', '_' or '-')"
+        ))
+    }
+}
+
+fn parse_tls_forwarded_mac(value: &str) -> Result<[u8; 6], String> {
+    let invalid = || {
+        format!("forwarded TLS device MAC {value:?} must be a unicast address aa:bb:cc:dd:ee:ff")
+    };
+    let octets: Vec<&str> = value.split(':').collect();
+    if octets.len() != 6
+        || octets
+            .iter()
+            .any(|octet| octet.len() != 2 || !octet.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(invalid());
+    }
+    let mut mac = [0u8; 6];
+    for (slot, octet) in mac.iter_mut().zip(octets.iter()) {
+        *slot = u8::from_str_radix(octet, 16).map_err(|_| invalid())?;
+    }
+    if mac == [0u8; 6] || mac[0] & 0x01 != 0 {
+        return Err(invalid());
+    }
+    Ok(mac)
+}
+
+/// Parse a `forwarded_devices` entry of the form
+/// `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]` (qualifiers in any
+/// order). Plain address/CIDR entries remain valid and are source-address
+/// scoped only.
+pub fn parse_tls_forwarded_device_entry(value: &str) -> Result<TlsForwardedDevice, String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 128 {
+        return Err(
+            "forwarded TLS devices must be non-empty entries of at most 128 characters".into(),
+        );
+    }
+    let mut parts = value.split('|');
+    let network = parse_tls_forwarded_network(parts.next().unwrap_or_default())?;
+    let mut interface = None;
+    let mut mac = None;
+    for part in parts {
+        let part = part.trim();
+        let Some((key, qualifier)) = part.split_once('=') else {
+            return Err(format!(
+                "forwarded TLS device qualifier {part:?} must be `if=<interface>` or `mac=<aa:bb:cc:dd:ee:ff>`"
+            ));
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "if" | "iif" | "interface" => {
+                if interface.is_some() {
+                    return Err(format!(
+                        "forwarded TLS device {value:?} pins more than one interface"
+                    ));
+                }
+                interface = Some(parse_tls_forwarded_interface(qualifier.trim())?);
+            }
+            "mac" | "ether" | "hwaddr" => {
+                if mac.is_some() {
+                    return Err(format!(
+                        "forwarded TLS device {value:?} pins more than one MAC address"
+                    ));
+                }
+                mac = Some(parse_tls_forwarded_mac(qualifier.trim())?);
+            }
+            other => {
+                return Err(format!(
+                    "unknown forwarded TLS device qualifier {other:?}; expected `if=` or `mac=`"
+                ));
+            }
+        }
+    }
+    Ok(TlsForwardedDevice {
+        network,
+        interface,
+        mac,
+    })
+}
+
+/// Validate a `forwarded_devices` entry (including any `if=`/`mac=` pins) and
+/// return its source network.
+pub fn parse_tls_forwarded_device(value: &str) -> Result<ipnet::IpNet, String> {
+    Ok(parse_tls_forwarded_device_entry(value)?.network)
 }
 
 pub fn default_tls_proxy_port() -> u16 {
@@ -1441,11 +1584,12 @@ impl TlsInspectionConfig {
         }
         let mut forwarded_networks = std::collections::BTreeSet::new();
         for device in &self.forwarded_devices {
-            let network = parse_tls_forwarded_device(device)?;
-            let normalized = format!("{}/{}", network.network(), network.prefix_len());
+            let entry = parse_tls_forwarded_device_entry(device)?;
+            let normalized = entry.network.to_string();
             if !forwarded_networks.insert(normalized) {
                 return Err(format!(
-                    "duplicate forwarded TLS-inspected device/network {device:?}"
+                    "forwarded TLS-inspected device/network {} is enrolled more than once; combine `| if=`/`| mac=` pins on a single entry",
+                    entry.network
                 ));
             }
         }
@@ -1847,6 +1991,80 @@ mod tests {
         config.forwarded_devices = vec!["192.0.2.10".into(), "2001:db8:2::/48".into()];
         assert!(config.validate().is_ok());
         config.forwarded_devices.push("192.0.2.10/32".into());
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn forwarded_tls_device_entries_accept_interface_and_mac_pins() {
+        let entry = crate::parse_tls_forwarded_device_entry(
+            " 192.0.2.10 | if=lan0.10 | MAC=0E:4D:27:E7:09:6F ",
+        )
+        .unwrap();
+        assert_eq!(entry.network.network().to_string(), "192.0.2.10");
+        assert_eq!(entry.interface.as_deref(), Some("lan0.10"));
+        assert_eq!(entry.mac, Some([0x0e, 0x4d, 0x27, 0xe7, 0x09, 0x6f]));
+        assert_eq!(
+            entry.canonical(),
+            "192.0.2.10 | if=lan0.10 | mac=0e:4d:27:e7:09:6f"
+        );
+        assert_eq!(entry.mac_string().as_deref(), Some("0e:4d:27:e7:09:6f"));
+
+        // Qualifiers are accepted in either order and with alias keys.
+        let entry = crate::parse_tls_forwarded_device_entry(
+            "2001:db8:2::/48|ether=02:00:00:00:00:10|interface=uplink",
+        )
+        .unwrap();
+        assert_eq!(
+            entry.canonical(),
+            "2001:db8:2::/48 | if=uplink | mac=02:00:00:00:00:10"
+        );
+
+        let plain = crate::parse_tls_forwarded_device_entry("198.51.100.7").unwrap();
+        assert_eq!(plain.canonical(), "198.51.100.7");
+        assert!(plain.interface.is_none() && plain.mac.is_none());
+
+        // Invalid forms fail validation explicitly.
+        for bad in [
+            "192.0.2.10 | if=",
+            "192.0.2.10 | if=this-name-is-far-too-long",
+            "192.0.2.10 | if=bad name",
+            "192.0.2.10 | if=bad/name",
+            "192.0.2.10 | mac=zz:00:00:00:00:10",
+            "192.0.2.10 | mac=00:00:00:00:00:00",
+            "192.0.2.10 | mac=01:00:00:00:00:10",
+            "192.0.2.10 | mac=02:00:00:00:10",
+            "192.0.2.10 | vlan=10",
+            "192.0.2.10 | if=eth0 | if=eth1",
+            "192.0.2.10 | mac=02:00:00:00:00:10 | ether=02:00:00:00:00:11",
+            "192.0.2.10 | eth0",
+            "192.0.2.10 |",
+            "| if=eth0",
+        ] {
+            assert!(
+                crate::parse_tls_forwarded_device_entry(bad).is_err(),
+                "entry {bad:?} must be rejected"
+            );
+        }
+
+        // The network-only helper still validates the full entry.
+        assert_eq!(
+            crate::parse_tls_forwarded_device("192.0.2.10 | if=lan0")
+                .unwrap()
+                .to_string(),
+            "192.0.2.10/32"
+        );
+        assert!(crate::parse_tls_forwarded_device("192.0.2.10 | if=bad name").is_err());
+
+        // The same network cannot be enrolled twice even with different pins;
+        // the looser entry would silently shadow the stricter one.
+        let mut config = TlsInspectionConfig::default();
+        config.forwarded_devices = vec![
+            "192.0.2.10 | if=lan0".into(),
+            "192.0.2.0/24 | mac=02:00:00:00:00:10".into(),
+            "2001:db8:2::/48".into(),
+        ];
+        assert!(config.validate().is_ok());
+        config.forwarded_devices.push("192.0.2.10".into());
         assert!(config.validate().is_err());
     }
 

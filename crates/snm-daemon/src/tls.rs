@@ -287,7 +287,8 @@ impl TlsInspectionManager {
                     }
                 }
                 if !self.config.forwarded_devices.is_empty() {
-                    if cfg!(target_os = "linux") {
+                    #[cfg(target_os = "linux")]
+                    {
                         if !self.config.transparent_enabled {
                             unenforced.push(
                                 "forwarded-device TLS inspection entries require transparent redirection and are inactive"
@@ -298,8 +299,12 @@ impl TlsInspectionManager {
                                 "forwarded-device TLS inspection entries are configured but not currently enforced"
                                     .to_string(),
                             );
+                        } else {
+                            unenforced.extend(self.forwarded_device_notes());
                         }
-                    } else {
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
                         unenforced.push(
                             "forwarded-device TLS inspection entries are stored but not enforced on this platform"
                                 .to_string(),
@@ -340,6 +345,91 @@ impl TlsInspectionManager {
         } else {
             "QUIC/HTTP3 classification is configured but no enforcement rules are active".into()
         }
+    }
+
+    /// Linux advisory notes about forwarded-device identity pins. These
+    /// surface misconfiguration risk (unpinned entries, missing interfaces,
+    /// MAC pins that disagree with the live neighbor table) without changing
+    /// enforcement itself; pins remain kernel-enforced by the nftables rules.
+    #[cfg(target_os = "linux")]
+    fn forwarded_device_notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        let mut unpinned = 0usize;
+        let mut v6_checks: Vec<(std::net::Ipv6Addr, String)> = Vec::new();
+        let mut arp: Option<std::collections::HashMap<std::net::Ipv4Addr, String>> = None;
+        for device in &self.config.forwarded_devices {
+            let Ok(entry) = snm_core::parse_tls_forwarded_device_entry(device) else {
+                continue;
+            };
+            if entry.interface.is_none() && entry.mac.is_none() {
+                unpinned += 1;
+            }
+            if let Some(interface) = &entry.interface
+                && !std::path::Path::new("/sys/class/net")
+                    .join(interface)
+                    .exists()
+            {
+                notes.push(format!(
+                    "forwarded TLS device {device:?} pins interface {interface:?}, which does not currently exist; the entry matches nothing until the interface appears"
+                ));
+            }
+            let Some(mac) = entry.mac_string() else {
+                continue;
+            };
+            if entry.network.prefix_len() != entry.network.max_prefix_len() {
+                notes.push(format!(
+                    "forwarded TLS network {} pins on-link MAC {mac}; this matches the immediate link-layer sender (the last-hop router for routed traffic), not each device behind it",
+                    entry.network
+                ));
+                continue;
+            }
+            match entry.network.network() {
+                std::net::IpAddr::V4(addr) => {
+                    let table = arp.get_or_insert_with(read_arp_table);
+                    match table.get(&addr) {
+                        Some(observed) if *observed != mac => notes.push(format!(
+                            "forwarded TLS device {addr} pins MAC {mac} but the ARP neighbor table currently maps it to {observed}; traffic from the observed MAC is not inspected — check for a stale pin or an unexpected link-layer change"
+                        )),
+                        Some(_) => {}
+                        None => notes.push(format!(
+                            "forwarded TLS device {addr} pins MAC {mac} but no complete ARP neighbor entry is currently visible (the device may be offline or unresolved)"
+                        )),
+                    }
+                }
+                std::net::IpAddr::V6(addr) => v6_checks.push((addr, mac)),
+            }
+        }
+        if !v6_checks.is_empty() {
+            match linux_ipv6_neighbors() {
+                Ok(table) => {
+                    for (addr, mac) in v6_checks {
+                        match table.get(&addr) {
+                            Some(observed) if *observed != mac => notes.push(format!(
+                                "forwarded TLS device {addr} pins MAC {mac} but the IPv6 neighbor table currently maps it to {observed}; traffic from the observed MAC is not inspected — check for a stale pin or an unexpected link-layer change"
+                            )),
+                            Some(_) => {}
+                            None => notes.push(format!(
+                                "forwarded TLS device {addr} pins MAC {mac} but no IPv6 neighbor entry is currently visible (the device may be offline or unresolved)"
+                            )),
+                        }
+                    }
+                }
+                Err(error) => notes.push(format!(
+                    "IPv6 MAC pins cannot be cross-checked against the kernel neighbor table ({error}); the pins remain enforced"
+                )),
+            }
+        }
+        if unpinned != 0 {
+            let noun = if unpinned == 1 {
+                "entry matches"
+            } else {
+                "entries match"
+            };
+            notes.push(format!(
+                "{unpinned} forwarded TLS device {noun} source address only, which is spoofable network-layer scope; add `| if=<interface>` and/or `| mac=<on-link MAC>` pins for devices on known Ethernet links"
+            ));
+        }
+        notes
     }
 
     pub fn export_ca_pem(&self) -> Result<String, String> {
@@ -661,6 +751,90 @@ impl TlsInspectionManager {
         write_setting(CONFIG_KEY, &json)
             .map_err(|e| format!("cannot store TLS inspection configuration: {e}"))
     }
+}
+
+/// Kernel ARP table (`/proc/net/arp`): IPv4 neighbor IP to lower-case MAC for
+/// complete entries only.
+#[cfg(target_os = "linux")]
+fn read_arp_table() -> std::collections::HashMap<std::net::Ipv4Addr, String> {
+    let mut table = std::collections::HashMap::new();
+    let Ok(text) = std::fs::read_to_string("/proc/net/arp") else {
+        return table;
+    };
+    for line in text.lines().skip(1) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 4 {
+            continue;
+        }
+        let Ok(address) = fields[0].parse::<std::net::Ipv4Addr>() else {
+            continue;
+        };
+        // ATF_COM (0x2): only complete entries carry a real link-layer answer.
+        let Ok(flags) = u32::from_str_radix(fields[2].trim_start_matches("0x"), 16) else {
+            continue;
+        };
+        if flags & 0x2 == 0 {
+            continue;
+        }
+        table.insert(address, fields[3].to_ascii_lowercase());
+    }
+    table
+}
+
+/// Kernel IPv6 neighbor table via `ip -6 neigh`: neighbor address to
+/// lower-case link-layer address for entries that carry an `lladdr`.
+#[cfg(target_os = "linux")]
+fn read_ipv6_neighbors() -> Result<std::collections::HashMap<std::net::Ipv6Addr, String>, String> {
+    let output = std::process::Command::new("ip")
+        .args(["-6", "neigh", "show"])
+        .output()
+        .map_err(|e| format!("cannot run `ip -6 neigh`: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`ip -6 neigh` failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let mut table = std::collections::HashMap::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let Some(address) = fields
+            .first()
+            .and_then(|value| value.parse::<std::net::Ipv6Addr>().ok())
+        else {
+            continue;
+        };
+        if let Some(position) = fields.iter().position(|field| *field == "lladdr")
+            && let Some(mac) = fields.get(position + 1)
+        {
+            table.insert(address, mac.to_ascii_lowercase());
+        }
+    }
+    Ok(table)
+}
+
+/// IPv6 neighbors are only readable through the `ip` tool; cache the table
+/// briefly so periodic status polling does not spawn a process every time.
+#[cfg(target_os = "linux")]
+fn linux_ipv6_neighbors()
+-> Result<Arc<std::collections::HashMap<std::net::Ipv6Addr, String>>, String> {
+    static CACHE: Mutex<
+        Option<(
+            Instant,
+            Result<Arc<std::collections::HashMap<std::net::Ipv6Addr, String>>, String>,
+        )>,
+    > = Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .map_err(|_| "IPv6 neighbor cache is poisoned".to_string())?;
+    if let Some((at, result)) = cache.as_ref()
+        && at.elapsed() < std::time::Duration::from_secs(10)
+    {
+        return result.clone();
+    }
+    let result = read_ipv6_neighbors().map(Arc::new);
+    *cache = Some((Instant::now(), result.clone()));
+    result
 }
 
 fn tls_application_identity_key(identity: &snm_core::TlsApplicationIdentity) -> String {

@@ -1814,13 +1814,9 @@ fn tls_config_from_ui(
     config.extra_never_intercept = never;
     let mut forwarded = Vec::new();
     for value in split_tls_forwarded_devices(&app.get_tls_forwarded_devices_text()) {
-        let network = snm_core::parse_tls_forwarded_device(&value)?;
-        let address = network.network();
-        let normalized = if network.prefix_len() == network.max_prefix_len() {
-            address.to_string()
-        } else {
-            format!("{address}/{}", network.prefix_len())
-        };
+        // Entries are `network [| if=<interface>] [| mac=<aa:bb:cc:dd:ee:ff>]`;
+        // canonical form keeps stored config stable and deduplicates reliably.
+        let normalized = snm_core::parse_tls_forwarded_device_entry(&value)?.canonical();
         if !forwarded.contains(&normalized) {
             forwarded.push(normalized);
         }

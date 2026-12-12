@@ -1288,8 +1288,11 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     }
     fn udp_round_trip(pid: u32, source: &str) -> String {
         let pid = pid.to_string();
+        // The payload starts with a QUIC long-header byte (0xC3) so the scoped
+        // UDP/443 gate queues it for the configured source; the bytes are not
+        // a decodable Initial, so the classifier drops the packet fail-safe.
         let command = format!(
-            "printf ping | timeout 2 nc -u -w 1 -s {source} 203.0.113.20 443 2>/dev/null || true"
+            "printf '\\303ping' | timeout 2 nc -u -w 1 -s {source} 203.0.113.20 443 2>/dev/null || true"
         );
         let output = Command::new("nsenter")
             .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
@@ -1543,7 +1546,9 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     assert!(status.forwarded_active, "{}", status.last_error);
 
     assert_eq!(udp_round_trip(client_ns.pid(), "192.0.2.10"), "");
-    assert_eq!(udp_round_trip(client_ns.pid(), "192.0.2.11"), "ping");
+    // The unconfigured source is not queued or redirected at all; its
+    // long-header-looking payload echoes straight through the UDP listener.
+    assert!(udp_round_trip(client_ns.pid(), "192.0.2.11").contains("ping"));
     assert_eq!(echo_round_trip(client_ns.pid(), false, None), "ping");
     assert_eq!(echo_round_trip(client_ns.pid(), true, None), "ping");
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -1619,6 +1624,335 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     let result =
         snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
             .expect("disable forwarded transparent TLS config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+}
+
+#[test]
+fn netns_forwarded_device_interface_and_mac_pins_are_enforced() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_capture_in_namespace(pid: u32, args: &[&str]) -> String {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn run_in_namespace(pid: u32, args: &[&str]) {
+        run_capture_in_namespace(pid, args);
+    }
+    fn wait_for_network_namespace(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+    fn echo_round_trip(pid: u32) -> String {
+        let pid = pid.to_string();
+        let output = Command::new("nsenter")
+            .args([
+                "-t",
+                pid.as_str(),
+                "-n",
+                "sh",
+                "-c",
+                "printf ping | nc -w 3 -s 192.0.2.10 203.0.113.20 443",
+            ])
+            .output()
+            .expect("run namespace client");
+        assert!(
+            output.status.success(),
+            "namespace client failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn set_config(namespace: &str, config: &snm_core::TlsInspectionConfig) -> IpcResult {
+        snm_ipc::request_with_namespace(
+            namespace,
+            IpcCommand::SetTlsInspectionConfig {
+                config: config.clone(),
+            },
+        )
+        .expect("set TLS config")
+    }
+    fn passed_through(namespace: &str) -> u64 {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read TLS status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        status.passed_through_total
+    }
+
+    run(&["ip", "link", "set", "lo", "up"]);
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "60"]);
+    let server_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "60"]);
+    wait_for_network_namespace(client_ns.pid());
+    wait_for_network_namespace(server_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let server_pid = server_ns.pid().to_string();
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-pcli",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-cli-p",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-psrv",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-srv-p",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-cli-p",
+        "netns",
+        client_pid.as_str(),
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-srv-p",
+        "netns",
+        server_pid.as_str(),
+    ]);
+    for args in [
+        vec!["ip", "addr", "add", "192.0.2.1/24", "dev", "veth-pcli"],
+        vec!["ip", "addr", "add", "203.0.113.1/24", "dev", "veth-psrv"],
+        vec!["ip", "link", "set", "veth-pcli", "up"],
+        vec!["ip", "link", "set", "veth-psrv", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "192.0.2.10/24", "dev", "veth-cli-p"],
+        vec!["ip", "link", "set", "veth-cli-p", "up"],
+        vec!["ip", "route", "add", "default", "via", "192.0.2.1"],
+    ] {
+        run_in_namespace(client_ns.pid(), &args);
+    }
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "203.0.113.20/24", "dev", "veth-srv-p"],
+        vec!["ip", "link", "set", "veth-srv-p", "up"],
+        vec!["ip", "route", "add", "default", "via", "203.0.113.1"],
+    ] {
+        run_in_namespace(server_ns.pid(), &args);
+    }
+    let _echo = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP-LISTEN:443,bind=203.0.113.20,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let link =
+        run_capture_in_namespace(client_ns.pid(), &["ip", "-o", "link", "show", "veth-cli-p"]);
+    let client_mac = link
+        .split_whitespace()
+        .skip_while(|field| *field != "link/ether")
+        .nth(1)
+        .expect("client veth link/ether address")
+        .to_string();
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig::default();
+    config.enabled = true;
+    config.proxy_port = 0;
+    config.transparent_enabled = true;
+    config.scope.push(snm_core::TlsInspectionScopeEntry {
+        id: "docs".into(),
+        enabled: true,
+        kind: snm_core::TlsInspectionScopeKind::Domain,
+        action: snm_core::TlsInspectionAction::Inspect,
+        value: "example.com".into(),
+        ports: vec![snm_core::PortRange::single(443)],
+        note: String::new(),
+        ..Default::default()
+    });
+
+    // Correct interface+MAC pins: the forwarded flow is redirected.
+    config.forwarded_devices = vec![format!("192.0.2.10 | if=veth-pcli | mac={client_mac}")];
+    let IpcResult::TlsInspectionStatus(status) = set_config(namespace, &config) else {
+        panic!("unexpected TLS status response")
+    };
+    assert!(status.forwarded_active, "{}", status.last_error);
+    assert_eq!(echo_round_trip(client_ns.pid()), "ping");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while passed_through(namespace) < 1 {
+        assert!(
+            Instant::now() < deadline,
+            "pinned forwarded flow was not redirected through the proxy"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let script = std::fs::read_to_string(daemon.state_dir.join("tls-redirect.nft"))
+        .expect("read pinned redirect script");
+    assert!(
+        script.contains("iifname \"veth-pcli\"")
+            && script.contains(&format!("ether saddr {client_mac}")),
+        "redirect script lacks identity pins: {script}"
+    );
+
+    // Same source address on a wrong (but existing) interface is not
+    // redirected and the direct path stays functional.
+    config.forwarded_devices = vec![format!("192.0.2.10 | if=veth-psrv | mac={client_mac}")];
+    let IpcResult::TlsInspectionStatus(status) = set_config(namespace, &config) else {
+        panic!("unexpected TLS status response")
+    };
+    assert!(status.forwarded_active, "{}", status.last_error);
+    assert_eq!(echo_round_trip(client_ns.pid()), "ping");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        passed_through(namespace),
+        1,
+        "same source on the wrong interface was redirected"
+    );
+
+    // A mismatched MAC pin is not redirected either; the status advisory
+    // reports that the live ARP table disagrees with the pin.
+    config.forwarded_devices = vec!["192.0.2.10 | mac=02:00:00:00:00:99".into()];
+    let IpcResult::TlsInspectionStatus(status) = set_config(namespace, &config) else {
+        panic!("unexpected TLS status response")
+    };
+    assert!(status.forwarded_active, "{}", status.last_error);
+    assert_eq!(echo_round_trip(client_ns.pid()), "ping");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        passed_through(namespace),
+        1,
+        "source with a nonmatching MAC pin was redirected"
+    );
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read pinned TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(
+        status
+            .last_error
+            .contains("ARP neighbor table currently maps it to"),
+        "expected ARP-mismatch advisory: {}",
+        status.last_error
+    );
+
+    // A pinned interface that does not exist matches nothing and produces an
+    // explicit advisory instead of silently inspecting everything.
+    config.forwarded_devices = vec!["192.0.2.10 | if=nosuch0".into()];
+    let IpcResult::TlsInspectionStatus(status) = set_config(namespace, &config) else {
+        panic!("unexpected TLS status response")
+    };
+    assert!(status.forwarded_active, "{}", status.last_error);
+    assert_eq!(echo_round_trip(client_ns.pid()), "ping");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        passed_through(namespace),
+        1,
+        "source on a nonexistent pinned interface was redirected"
+    );
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read missing-interface TLS status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(
+        status.last_error.contains("does not currently exist"),
+        "expected missing-interface advisory: {}",
+        status.last_error
+    );
+
+    // Unpinned entries keep working and are reported as address-only scope.
+    config.forwarded_devices = vec!["192.0.2.10".into()];
+    let IpcResult::TlsInspectionStatus(status) = set_config(namespace, &config) else {
+        panic!("unexpected TLS status response")
+    };
+    assert!(status.forwarded_active, "{}", status.last_error);
+    assert!(
+        status.last_error.contains("spoofable network-layer scope"),
+        "expected unpinned-source advisory: {}",
+        status.last_error
+    );
+    assert_eq!(echo_round_trip(client_ns.pid()), "ping");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while passed_through(namespace) < 2 {
+        assert!(
+            Instant::now() < deadline,
+            "unpinned forwarded flow was not redirected"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Invalid pins are rejected over IPC instead of silently ignored.
+    config.forwarded_devices = vec!["192.0.2.10 | if=bad name".into()];
+    assert!(
+        matches!(set_config(namespace, &config), IpcResult::Error { .. }),
+        "an invalid interface pin must be rejected"
+    );
+    config.forwarded_devices = vec!["192.0.2.10 | mac=01:00:00:00:00:10".into()];
+    assert!(
+        matches!(set_config(namespace, &config), IpcResult::Error { .. }),
+        "a multicast MAC pin must be rejected"
+    );
+
+    config.forwarded_devices = vec!["192.0.2.10".into()];
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable pinned forwarded TLS config");
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 

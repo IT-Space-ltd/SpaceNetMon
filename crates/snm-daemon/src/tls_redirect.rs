@@ -82,27 +82,72 @@ fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRang
     Ok(ranges)
 }
 
+/// Forwarded-device sources grouped by their optional identity pins. Entries
+/// sharing the same `if=`/`mac=` qualifiers collapse into one nftables source
+/// set; unqualified entries keep the previous source-address-only matching.
 #[cfg(target_os = "linux")]
-fn forwarded_source_sets(
+#[derive(Clone, Debug, Default)]
+pub struct ForwardedSourceGroup {
+    pub interface: Option<String>,
+    pub mac: Option<String>,
+    pub ipv4: Vec<String>,
+    pub ipv6: Vec<String>,
+}
+
+#[cfg(target_os = "linux")]
+impl ForwardedSourceGroup {
+    /// nftables match prefix for the group's identity pins (`meta iifname`
+    /// and/or `ether saddr`), including a trailing space, or empty when the
+    /// group is source-address scoped only.
+    fn qualifier(&self) -> String {
+        let mut qualifier = String::new();
+        if let Some(interface) = &self.interface {
+            let _ = write!(qualifier, "meta iifname \"{interface}\" ");
+        }
+        if let Some(mac) = &self.mac {
+            let _ = write!(qualifier, "ether saddr {mac} ");
+        }
+        qualifier
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn forwarded_source_groups(
     config: &TlsInspectionConfig,
-) -> Result<(Vec<String>, Vec<String>), String> {
-    let mut ipv4 = std::collections::BTreeSet::new();
-    let mut ipv6 = std::collections::BTreeSet::new();
+) -> Result<Vec<ForwardedSourceGroup>, String> {
+    let mut groups: std::collections::BTreeMap<
+        (Option<String>, Option<String>),
+        (
+            std::collections::BTreeSet<String>,
+            std::collections::BTreeSet<String>,
+        ),
+    > = std::collections::BTreeMap::new();
     for device in &config.forwarded_devices {
-        let network = snm_core::parse_tls_forwarded_device(device)?;
-        let address = network.network();
-        let expression = if network.prefix_len() == network.max_prefix_len() {
+        let entry = snm_core::parse_tls_forwarded_device_entry(device)?;
+        let address = entry.network.network();
+        let expression = if entry.network.prefix_len() == entry.network.max_prefix_len() {
             address.to_string()
         } else {
-            format!("{address}/{}", network.prefix_len())
+            format!("{address}/{}", entry.network.prefix_len())
         };
+        let group = groups
+            .entry((entry.interface.clone(), entry.mac_string()))
+            .or_default();
         if address.is_ipv4() {
-            ipv4.insert(expression);
+            group.0.insert(expression);
         } else {
-            ipv6.insert(expression);
+            group.1.insert(expression);
         }
     }
-    Ok((ipv4.into_iter().collect(), ipv6.into_iter().collect()))
+    Ok(groups
+        .into_iter()
+        .map(|((interface, mac), (ipv4, ipv6))| ForwardedSourceGroup {
+            interface,
+            mac,
+            ipv4: ipv4.into_iter().collect(),
+            ipv6: ipv6.into_iter().collect(),
+        })
+        .collect())
 }
 
 #[cfg(target_os = "linux")]
@@ -113,8 +158,7 @@ pub fn render_linux_redirect_script(
     ranges: &[PortRange],
     redirect_tcp: bool,
     quic: QuicRule,
-    forwarded_ipv4_sources: &[String],
-    forwarded_ipv6_sources: &[String],
+    forwarded_groups: &[ForwardedSourceGroup],
 ) -> Result<String, String> {
     if table.is_empty()
         || table.len() > 64
@@ -130,8 +174,9 @@ pub fn render_linux_redirect_script(
     if redirect_tcp && (proxy_port == 0 || ranges.is_empty() || ranges.len() > 64) {
         return Err("invalid TLS redirection proxy port or port ranges".into());
     }
-    let has_forwarded_sources =
-        !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty();
+    let has_forwarded_v4 = forwarded_groups.iter().any(|group| !group.ipv4.is_empty());
+    let has_forwarded_v6 = forwarded_groups.iter().any(|group| !group.ipv6.is_empty());
+    let has_forwarded_sources = has_forwarded_v4 || has_forwarded_v6;
     if redirect_tcp && has_forwarded_sources && forwarded_proxy_port == 0 {
         return Err("invalid forwarded TLS redirection proxy port".into());
     }
@@ -175,8 +220,6 @@ pub fn render_linux_redirect_script(
             "    meta nfproto ipv6 tcp dport {{ {ports} }} redirect to :{proxy_port}"
         );
         let _ = writeln!(out, "  }}");
-        let has_forwarded_sources =
-            !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty();
         if has_forwarded_sources {
             if forwarded_proxy_port == 0 {
                 return Err("forwarded TLS redirection requires a forwarding proxy port".into());
@@ -185,26 +228,36 @@ pub fn render_linux_redirect_script(
             // address, not loopback. The transparent-only wildcard listener is
             // guarded so only configured source addresses can even reach its
             // ephemeral port; the application layer additionally rejects any
-            // connection without NAT original-destination state.
+            // connection without NAT original-destination state. Entries may
+            // additionally pin the inbound interface and/or the on-link
+            // source MAC, so identical source addresses arriving through the
+            // wrong link-layer path stay outside inspection.
             let _ = writeln!(out, "  chain proxy_input {{");
             let _ = writeln!(out, "    type filter hook input priority 0; policy accept;");
-            if !forwarded_ipv4_sources.is_empty() {
-                let sources = forwarded_ipv4_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv4 ip saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
-                );
+            for group in forwarded_groups {
+                let qualifier = group.qualifier();
+                if !group.ipv4.is_empty() {
+                    let sources = group.ipv4.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv4 {qualifier}ip saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
+                    );
+                }
+                if !group.ipv6.is_empty() {
+                    let sources = group.ipv6.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv6 {qualifier}ip6 saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
+                    );
+                }
+            }
+            if has_forwarded_v4 {
                 let _ = writeln!(
                     out,
                     "    meta nfproto ipv4 tcp dport {forwarded_proxy_port} drop"
                 );
             }
-            if !forwarded_ipv6_sources.is_empty() {
-                let sources = forwarded_ipv6_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} tcp dport {forwarded_proxy_port} accept"
-                );
+            if has_forwarded_v6 {
                 let _ = writeln!(
                     out,
                     "    meta nfproto ipv6 tcp dport {forwarded_proxy_port} drop"
@@ -216,19 +269,22 @@ pub fn render_linux_redirect_script(
                 out,
                 "    type nat hook prerouting priority -100; policy accept;"
             );
-            if !forwarded_ipv4_sources.is_empty() {
-                let sources = forwarded_ipv4_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv4 ip saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
-                );
-            }
-            if !forwarded_ipv6_sources.is_empty() {
-                let sources = forwarded_ipv6_sources.join(", ");
-                let _ = writeln!(
-                    out,
-                    "    meta nfproto ipv6 ip6 saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
-                );
+            for group in forwarded_groups {
+                let qualifier = group.qualifier();
+                if !group.ipv4.is_empty() {
+                    let sources = group.ipv4.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv4 {qualifier}ip saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
+                    );
+                }
+                if !group.ipv6.is_empty() {
+                    let sources = group.ipv6.join(", ");
+                    let _ = writeln!(
+                        out,
+                        "    meta nfproto ipv6 {qualifier}ip6 saddr {{ {sources} }} tcp dport {{ {ports} }} redirect to :{forwarded_proxy_port}"
+                    );
+                }
             }
             let _ = writeln!(out, "  }}");
         }
@@ -247,25 +303,28 @@ pub fn render_linux_redirect_script(
             let _ = writeln!(out, "    meta nfproto ipv4 udp dport 443 counter reject");
             let _ = writeln!(out, "    meta nfproto ipv6 udp dport 443 counter reject");
             let _ = writeln!(out, "  }}");
-            if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
+            if has_forwarded_sources {
                 let _ = writeln!(out, "  chain quic_forward {{");
                 let _ = writeln!(
                     out,
                     "    type filter hook forward priority 0; policy accept;"
                 );
-                if !forwarded_ipv4_sources.is_empty() {
-                    let sources = forwarded_ipv4_sources.join(", ");
-                    let _ = writeln!(
-                        out,
-                        "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 counter reject"
-                    );
-                }
-                if !forwarded_ipv6_sources.is_empty() {
-                    let sources = forwarded_ipv6_sources.join(", ");
-                    let _ = writeln!(
-                        out,
-                        "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 counter reject"
-                    );
+                for group in forwarded_groups {
+                    let qualifier = group.qualifier();
+                    if !group.ipv4.is_empty() {
+                        let sources = group.ipv4.join(", ");
+                        let _ = writeln!(
+                            out,
+                            "    meta nfproto ipv4 {qualifier}ip saddr {{ {sources} }} udp dport 443 counter reject"
+                        );
+                    }
+                    if !group.ipv6.is_empty() {
+                        let sources = group.ipv6.join(", ");
+                        let _ = writeln!(
+                            out,
+                            "    meta nfproto ipv6 {qualifier}ip6 saddr {{ {sources} }} udp dport 443 counter reject"
+                        );
+                    }
                 }
                 let _ = writeln!(out, "  }}");
             }
@@ -294,25 +353,28 @@ pub fn render_linux_redirect_script(
                 "    meta nfproto ipv6 udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
             );
             let _ = writeln!(out, "  }}");
-            if !forwarded_ipv4_sources.is_empty() || !forwarded_ipv6_sources.is_empty() {
+            if has_forwarded_sources {
                 let _ = writeln!(out, "  chain quic_forward {{");
                 let _ = writeln!(
                     out,
                     "    type filter hook forward priority 0; policy accept;"
                 );
-                if !forwarded_ipv4_sources.is_empty() {
-                    let sources = forwarded_ipv4_sources.join(", ");
-                    let _ = writeln!(
-                        out,
-                        "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
-                    );
-                }
-                if !forwarded_ipv6_sources.is_empty() {
-                    let sources = forwarded_ipv6_sources.join(", ");
-                    let _ = writeln!(
-                        out,
-                        "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
-                    );
+                for group in forwarded_groups {
+                    let qualifier = group.qualifier();
+                    if !group.ipv4.is_empty() {
+                        let sources = group.ipv4.join(", ");
+                        let _ = writeln!(
+                            out,
+                            "    meta nfproto ipv4 {qualifier}ip saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+                        );
+                    }
+                    if !group.ipv6.is_empty() {
+                        let sources = group.ipv6.join(", ");
+                        let _ = writeln!(
+                            out,
+                            "    meta nfproto ipv6 {qualifier}ip6 saddr {{ {sources} }} udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num {queue_num}{bypass}"
+                        );
+                    }
                 }
                 let _ = writeln!(out, "  }}");
             }
@@ -367,7 +429,7 @@ pub fn install_redirect(
     } else {
         Vec::new()
     };
-    let (forwarded_ipv4_sources, forwarded_ipv6_sources) = forwarded_source_sets(config)?;
+    let forwarded_groups = forwarded_source_groups(config)?;
     let script = render_linux_redirect_script(
         TLS_REDIRECT_TABLE,
         proxy_port,
@@ -375,8 +437,7 @@ pub fn install_redirect(
         &ranges,
         redirect_tcp,
         quic,
-        &forwarded_ipv4_sources,
-        &forwarded_ipv6_sources,
+        &forwarded_groups,
     )?;
     let path = redirect_script_path();
     std::fs::write(&path, script)
@@ -422,6 +483,18 @@ pub fn clear_redirect() -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn unqualified(ipv4: &[&str], ipv6: &[&str]) -> Vec<ForwardedSourceGroup> {
+        if ipv4.is_empty() && ipv6.is_empty() {
+            return Vec::new();
+        }
+        vec![ForwardedSourceGroup {
+            interface: None,
+            mac: None,
+            ipv4: ipv4.iter().map(|source| source.to_string()).collect(),
+            ipv6: ipv6.iter().map(|source| source.to_string()).collect(),
+        }]
+    }
+
     #[test]
     fn redirect_script_is_dual_stack_and_excludes_marked_upstream() {
         let script = render_linux_redirect_script(
@@ -437,7 +510,6 @@ mod tests {
             ],
             true,
             QuicRule::Disabled,
-            &[],
             &[],
         )
         .unwrap();
@@ -463,7 +535,6 @@ mod tests {
             false,
             QuicRule::BroadBlock,
             &[],
-            &[],
         )
         .unwrap();
         assert!(script.contains("chain quic_output"));
@@ -484,8 +555,7 @@ mod tests {
                 queue_num: 104,
                 fail_open: false,
             },
-            &["192.0.2.10".into()],
-            &["2001:db8:2::/48".into()],
+            &unqualified(&["192.0.2.10"], &["2001:db8:2::/48"]),
         )
         .unwrap();
         assert!(script.contains(
@@ -512,7 +582,6 @@ mod tests {
                 fail_open: true,
             },
             &[],
-            &[],
         )
         .unwrap();
         assert!(script.contains("queue num 104 bypass"));
@@ -527,8 +596,7 @@ mod tests {
             &[PortRange::single(443)],
             true,
             QuicRule::BroadBlock,
-            &["192.0.2.10".into(), "198.51.100.0/24".into()],
-            &["2001:db8:2::/48".into()],
+            &unqualified(&["192.0.2.10", "198.51.100.0/24"], &["2001:db8:2::/48"]),
         )
         .unwrap();
         assert!(script.contains("type nat hook prerouting priority -100"));
@@ -584,5 +652,99 @@ mod tests {
             port_ranges_for_redirect(&config).unwrap(),
             vec![PortRange::single(443)]
         );
+    }
+
+    #[test]
+    fn forwarded_device_entries_group_by_identity_pins() {
+        let mut config = TlsInspectionConfig::default();
+        config.forwarded_devices = vec![
+            "192.0.2.10 | if=lan0 | mac=02:00:00:00:00:10".into(),
+            "192.0.2.11 | if=lan0 | mac=02:00:00:00:00:10".into(),
+            "192.0.2.12 | mac=02:00:00:00:00:10".into(),
+            "2001:db8:2::/48 | if=lan0".into(),
+            "198.51.100.7".into(),
+        ];
+        let groups = forwarded_source_groups(&config).unwrap();
+        assert_eq!(groups.len(), 4);
+        let find = |interface: Option<&str>, mac: Option<&str>| {
+            groups
+                .iter()
+                .find(|group| {
+                    group.interface.as_deref() == interface && group.mac.as_deref() == mac
+                })
+                .expect("forwarded source group")
+        };
+        // Entries with identical qualifier pairs collapse into one set.
+        let pinned = find(Some("lan0"), Some("02:00:00:00:00:10"));
+        assert_eq!(pinned.ipv4, vec!["192.0.2.10", "192.0.2.11"]);
+        assert!(pinned.ipv6.is_empty());
+        assert_eq!(
+            find(None, Some("02:00:00:00:00:10")).ipv4,
+            vec!["192.0.2.12"]
+        );
+        assert_eq!(find(Some("lan0"), None).ipv6, vec!["2001:db8:2::/48"]);
+        // Unqualified entries keep source-address-only matching.
+        assert_eq!(find(None, None).ipv4, vec!["198.51.100.7"]);
+    }
+
+    #[test]
+    fn forwarded_device_script_enforces_interface_and_mac_pins() {
+        let groups = [
+            ForwardedSourceGroup {
+                interface: Some("lan0".into()),
+                mac: Some("02:00:00:00:00:10".into()),
+                ipv4: vec!["192.0.2.10".into()],
+                ipv6: vec![],
+            },
+            ForwardedSourceGroup {
+                interface: Some("uplink".into()),
+                mac: None,
+                ipv4: vec![],
+                ipv6: vec!["2001:db8:2::/48".into()],
+            },
+            ForwardedSourceGroup {
+                interface: None,
+                mac: None,
+                ipv4: vec!["198.51.100.7".into()],
+                ipv6: vec![],
+            },
+        ];
+        let script = render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            18080,
+            18081,
+            &[PortRange::single(443)],
+            true,
+            QuicRule::Classify {
+                queue_num: 104,
+                fail_open: true,
+            },
+            &groups,
+        )
+        .unwrap();
+        // NAT prerouting pins the interface and the on-link source MAC.
+        assert!(script.contains(
+            "meta nfproto ipv4 meta iifname \"lan0\" ether saddr 02:00:00:00:00:10 ip saddr { 192.0.2.10 } tcp dport { 443 } redirect to :18081"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv6 meta iifname \"uplink\" ip6 saddr { 2001:db8:2::/48 } tcp dport { 443 } redirect to :18081"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 198.51.100.7 } tcp dport { 443 } redirect to :18081"
+        ));
+        // The wildcard-listener input guard uses the same pins before the
+        // per-family drop, so a wrong-path source cannot reach the port.
+        assert!(script.contains(
+            "meta nfproto ipv4 meta iifname \"lan0\" ether saddr 02:00:00:00:00:10 ip saddr { 192.0.2.10 } tcp dport 18081 accept"
+        ));
+        assert!(script.contains("meta nfproto ipv4 tcp dport 18081 drop"));
+        assert!(script.contains("meta nfproto ipv6 tcp dport 18081 drop"));
+        // QUIC/HTTP3 forwarded gating honors the same pins.
+        assert!(script.contains(
+            "meta nfproto ipv4 meta iifname \"lan0\" ether saddr 02:00:00:00:00:10 ip saddr { 192.0.2.10 } udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104 bypass"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv6 meta iifname \"uplink\" ip6 saddr { 2001:db8:2::/48 } udp dport 443 @th,64,8 & 0xc0 == 0xc0 counter queue num 104 bypass"
+        ));
     }
 }
