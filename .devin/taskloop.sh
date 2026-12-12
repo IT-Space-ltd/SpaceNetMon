@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sequential autonomous task-loop driver.  It deliberately starts at most one
 # agent invocation at a time and passes all heavyweight work through the
-# cgroup-enforced 3 GiB wrapper.
+# cgroup-enforced 4 GiB wrapper.
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -33,7 +33,7 @@ Example override:
   SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respect-workspace-trust=false --print --" .devin/taskloop.sh --once
 
 Every agent/build/test command is wrapped by .devin/run-capped.sh, which
-fails closed unless a user systemd scope can enforce SNM_MEMORY_LIMIT (3G).
+fails closed unless a user systemd scope can enforce SNM_MEMORY_LIMIT (4G).
 USAGE
             exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 64 ;;
@@ -73,11 +73,12 @@ Mandatory startup:
 
 Hard resource/process constraints:
 - Strictly sequential execution. Never use parallel shell jobs, parallel subagents, parallel cargo jobs, or parallel test executables.
-- Use .devin/run-capped.sh for heavyweight commands (cargo check/test/clippy/build/release, audit/deny, valgrind, release GUI runs in quality tasks). It enforces a 3 GiB cgroup memory ceiling and serializing environment variables.
+- Use .devin/run-capped.sh for heavyweight commands (cargo check/test/clippy/build/release, audit/deny, valgrind, release GUI runs in quality tasks). It enforces a 4 GiB cgroup memory ceiling and serializing environment variables.
 - If a command genuinely cannot run inside the cap, stop and mark the task blocked with the exact resource failure instead of bypassing the cap.
 - Do not use sudo and do not modify system-installed software.
 
 Implementation rules:
+- If this row was already in_progress or the working tree already contains relevant uncommitted changes, treat them as an interrupted prior attempt: inspect and continue that work rather than reverting or starting over. Do not discard any change until you understand whether it belongs to this task.
 - Prefer a failing focused test before implementation where practical.
 - Implement the smallest coherent vertical slice that materially completes the task.
 - Preserve platform honesty: do not claim runtime support that was not actually executed on that platform.
@@ -109,6 +110,21 @@ If blocked:
 PROMPT
 }
 
+unit_out_of_memory() {
+    # systemd reliably records cgroup OOM kills in the user journal even after
+    # --collect removes the inactive unit. Journal flushing can lag slightly,
+    # so retry briefly before declaring this an ordinary failure.
+    local unit=$1 try
+    for try in 1 2 3; do
+        if journalctl --user -u "$unit.scope" --no-pager -n 100 2>/dev/null \
+            | grep -Eiq 'oom-kill|OOM killer|out of memory'; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 run_one() {
     local id status prompt rc
     id=$("$TASKFILE" next || true)
@@ -133,12 +149,36 @@ MSG
         return 69
     fi
 
-    "$TASKFILE" bump "$id"
-    "$TASKFILE" set "$id" status=in_progress
-    echo "taskloop: starting $id under ${SNM_MEMORY_LIMIT:-3G} memory cap"
-    rc=0
-    "$ROOT/.devin/run-capped.sh" "${AGENT_CMD[@]}" "$(cat "$prompt")" || rc=$?
-    status=$("$TASKFILE" get "$id" status || echo unknown)
+    # A memory-killed agent normally terminates only its systemd scope, not
+    # this driver. Name each scope so journalctl can distinguish cgroup OOM
+    # termination from an ordinary agent failure, then restart the same row
+    # automatically. Retries are bounded to avoid an infinite memory-failure
+    # loop; override with SNM_MEMORY_RESTART_LIMIT.
+    local memory_restart_limit=${SNM_MEMORY_RESTART_LIMIT:-3}
+    local launch=0 oom unit
+    while :; do
+        launch=$((launch+1))
+        "$TASKFILE" bump "$id"
+        "$TASKFILE" set "$id" status=in_progress
+        unit="snm-task-${id}-$$-${launch}"
+        echo "taskloop: starting $id launch $launch under ${SNM_MEMORY_LIMIT:-4G} memory cap"
+        rc=0
+        SNM_RUN_CAPPED_UNIT="$unit" "$ROOT/.devin/run-capped.sh" "${AGENT_CMD[@]}" "$(cat "$prompt")" || rc=$?
+        status=$("$TASKFILE" get "$id" status || echo unknown)
+        if [ "$rc" -ne 0 ]; then
+            oom=1
+            unit_out_of_memory "$unit" && oom=0
+            if [ "$oom" -eq 0 ] && [ "$launch" -le "$memory_restart_limit" ]; then
+                echo "taskloop: $id launch $launch was killed by the cgroup memory limit; restarting automatically" >&2
+                sleep 2
+                continue
+            fi
+            if [ "$oom" -eq 0 ]; then
+                echo "taskloop: $id remains memory-limited after $memory_restart_limit automatic restarts" >&2
+            fi
+        fi
+        break
+    done
     if [ "$rc" -ne 0 ]; then
         echo "taskloop: agent exited $rc for $id; row status is $status" >&2
         return "$rc"

@@ -9,7 +9,7 @@ Rules for the agent working this file:
 - Mark the row `in_progress` before starting and `done` only after the task-specific verification passes.
 - Never fake completion. Use `blocked` plus a precise reason when genuinely impossible in the available environment.
 - One task per agent run. After committing and pushing, stop.
-- Do not execute independent builds/tests/checks in parallel. Use `.devin/run-capped.sh` for heavyweight commands; the memory ceiling is 3 GiB unless the user explicitly changes `SNM_MEMORY_LIMIT`.
+- Do not execute independent builds/tests/checks in parallel. Use `.devin/run-capped.sh` for heavyweight commands; the memory ceiling is 4 GiB unless the user explicitly changes `SNM_MEMORY_LIMIT`.
 - Never revert unrelated working-tree changes.
 - Use `.devin/taskfile.sh` for row mutations; do not edit table rows directly.
 - Append a one-line outcome to `.devin/WORKLOG.md` when a task completes or becomes blocked.
@@ -35,7 +35,7 @@ Rules for the agent working this file:
 | CAP01 | Harden packet capture attribution and deployment | pending | 0 | remaining capture work: privilege packaging, more complete TCP stream reconstruction, stronger ambiguous UDP attribution |
 | DEP01 | Resolve dependency/security debt | pending | 0 | cargo audit debt includes unmaintained crates and hickory-proto migration risk; glib unsoundness requires investigation |
 | QL01 | Static-analysis/SonarLint-equivalent gate | pending | 0 | run .devin/check-static.sh; fix or justify all clippy findings and document SonarLint limitation |
-| QL02 | Memory-leak gate | pending | 0 | run .devin/check-leaks.sh; fix/triage definite and indirect leaks without exceeding 3 GiB |
+| QL02 | Memory-leak gate | pending | 0 | run .devin/check-leaks.sh; fix/triage definite and indirect leaks without exceeding 4 GiB |
 | QL03 | CPU/resource-leak gate | pending | 0 | run .devin/check-cpu.sh; investigate idle CPU growth or excessive resource use |
 | QL04 | Security gate | pending | 0 | run .devin/check-security.sh; resolve audit/deny/license/secret findings |
 | QL05 | Final sequential verification and release handover | pending | 0 | run full tests, quality-gate, release build/GUI smoke, update all docs, final detailed commit |
@@ -134,7 +134,7 @@ Verification: `.devin/check-static.sh` exits zero; workspace tests pass. The com
 
 ### QL02
 
-Memory-leak gate. Run `.devin/check-leaks.sh`. Investigate definite/indirect valgrind reports sequentially. Fix leaks owned by SpaceNetMon. Triage third-party/test-harness noise with narrow suppressions only when evidence proves ownership and reachability. Expand coverage beyond the default support-library corpus only if it remains sequential and below 3 GiB.
+Memory-leak gate. Run `.devin/check-leaks.sh`. Investigate definite/indirect valgrind reports sequentially. Fix leaks owned by SpaceNetMon. Triage third-party/test-harness noise with narrow suppressions only when evidence proves ownership and reachability. Expand coverage beyond the default support-library corpus only if it remains sequential and below 4 GiB.
 
 Verification: `.devin/check-leaks.sh` exits zero and `.devin/LEAKS.md` documents ownership/triage. Workspace tests pass.
 

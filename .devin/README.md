@@ -4,7 +4,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 
 - one task at a time;
 - no parallel builds, tests, agents, or quality checks;
-- heavyweight commands run inside a user systemd scope with `MemoryMax=3G`;
+- heavyweight commands run inside a user systemd scope with `MemoryMax=4G`;
 - every completed task is committed and pushed;
 - every task commit body must contain the complete description of what was done, including verification and caveats.
 
@@ -13,7 +13,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `SpaceNetMon-Task.md` — authoritative sequential task queue and detailed task specifications.
 - `taskloop.sh` — picks the first pending/in-progress row and invokes a command-line coding agent with one task.
 - `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly.
-- `run-capped.sh` — fail-closed 3 GiB cgroup wrapper plus serializing build/test environment.
+- `run-capped.sh` — fail-closed 4 GiB cgroup wrapper plus serializing build/test environment.
 - `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
 - `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
 - `check-leaks.sh` — valgrind definite/indirect leak gate for support crates.
@@ -43,6 +43,8 @@ SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respec
 
 `SNM_AGENT_CMD` is whitespace-split as a command prefix and the generated prompt is passed as one final argument. No shell evaluation is used.
 
+Each agent systemd scope is named `snm-task-<ID>-<pid>-<launch>`. If the user journal records `oom-kill`/OOM-killer termination for that scope, the task loop automatically restarts the same row. It performs up to three memory restarts by default to avoid an unbounded failure loop; override with `SNM_MEMORY_RESTART_LIMIT`. Ordinary non-memory agent failures are not retried automatically.
+
 If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
 
 ## Quality gates
@@ -66,4 +68,4 @@ Reports are written to `STATIC.md`, `LEAKS.md`, `CPU.md`, and `SECURITY.md` in t
 
 ## Memory/parallelism contract
 
-`run-capped.sh` uses `systemd-run --user --scope -p MemoryMax=3G` and fails closed if user scopes cannot enforce the limit. It also sets `CARGO_BUILD_JOBS=1`, `CARGO_NET_CONCURRENCY=1`, `MAKEFLAGS=-j1`, `RAYON_NUM_THREADS=1`, and `TOKIO_WORKER_THREADS=1`. Nested invocations detect the active cap and execute directly inside the same cgroup, preventing a child `systemd-run` sibling scope from escaping the total task budget. Do not bypass this wrapper for heavyweight work.
+`run-capped.sh` uses `systemd-run --user --scope -p MemoryMax=4G` and fails closed if user scopes cannot enforce the limit. It also sets `CARGO_BUILD_JOBS=1`, `CARGO_NET_CONCURRENCY=1`, `MAKEFLAGS=-j1`, `RAYON_NUM_THREADS=1`, and `TOKIO_WORKER_THREADS=1`. Nested invocations detect the active cap and execute directly inside the same cgroup, preventing a child `systemd-run` sibling scope from escaping the total task budget. Do not bypass this wrapper for heavyweight work.

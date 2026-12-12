@@ -20,7 +20,7 @@
 ## Autonomous task/quality automation
 
 - `.devin/SpaceNetMon-Task.md` is the authoritative sequential remaining-requirements queue. Work one row per run and mutate rows only through `.devin/taskfile.sh`.
-- Do not run independent builds/tests/checks or subagents in parallel. Heavyweight commands must use `.devin/run-capped.sh`; it fail-closed enforces `MemoryMax=3G`, serializes cargo/test environment variables, and keeps nested invocations inside the already-active cgroup instead of escaping into sibling scopes.
+- Do not run independent builds/tests/checks or subagents in parallel. Heavyweight commands must use `.devin/run-capped.sh`; it fail-closed enforces `MemoryMax=4G`, serializes cargo/test environment variables, and keeps nested invocations inside the already-active cgroup instead of escaping into sibling scopes. Named agent scopes are automatically restarted only when the user journal proves cgroup OOM termination, with a bounded default of three memory restarts.
 - Every task commit must include a detailed body describing all implementation changes, affected areas, exact verification, platform limitations, and remaining caveats. Commit and push each completed task.
 - Quality gates are `.devin/check-static.sh` (SonarLint-equivalent clippy gate), `.devin/check-leaks.sh`, `.devin/check-cpu.sh`, `.devin/check-security.sh`, and `.devin/quality-gate.sh`; they are intentionally the final QL rows.
 - `.devin/taskloop.sh` uses a headless Devin CLI when available, falling back to the binary bundled with Devin Desktop. Its default includes `--process-model in-process` so work cannot escape the memory-capped scope through the background daemon. `SNM_AGENT_CMD` may override the command prefix but must preserve sequential/in-process execution.

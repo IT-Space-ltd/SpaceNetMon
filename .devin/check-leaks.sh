@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sequential valgrind memory-leak gate for the memory-safe Rust support
 # libraries. The GUI binary is intentionally not included in the default gate:
-# valgrind plus a GUI toolkit can exceed the 3 GiB budget. QL02 may expand the
+# valgrind plus a GUI toolkit can exceed the 4 GiB budget. QL02 may expand the
 # corpus if it can remain capped and sequential.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

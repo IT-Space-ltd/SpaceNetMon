@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Run one command under the task system's hard memory budget.  The scope is
 # intentionally fail-closed: without a working user cgroup we do not silently
-# risk exceeding the user's 3 GiB limit.
+# risk exceeding the user's 4 GiB limit.
 set -euo pipefail
 
-limit=${SNM_MEMORY_LIMIT:-3G}
+limit=${SNM_MEMORY_LIMIT:-4G}
 if [ "$#" -eq 0 ]; then
     echo "usage: $0 command [args...]" >&2
     exit 64
 fi
 
 # Nested invocations must not create a sibling systemd scope: that would
-# escape the outer agent cgroup and defeat the user's total 3 GiB budget. The
+# escape the outer agent cgroup and defeat the user's total 4 GiB budget. The
 # first scope exports SNM_RUN_CAPPED_ACTIVE; descendants inherit the cgroup and
 # therefore execute directly with the same serializing environment.
 export CARGO_BUILD_JOBS=1
@@ -36,6 +36,10 @@ fi
 # Build/test/runtime parallelism is deliberately serialized. These variables
 # are exported above and the explicit SNM_RUN_CAPPED_ACTIVE marker makes nested
 # heavyweight commands remain in this same memory-limited cgroup.
+unit_args=()
+if [ -n "${SNM_RUN_CAPPED_UNIT:-}" ]; then
+    unit_args+=(--unit="$SNM_RUN_CAPPED_UNIT")
+fi
 exec systemd-run --user --scope --collect --expand-environment=no \
-    -p MemoryMax="$limit" \
+    "${unit_args[@]}" -p MemoryMax="$limit" \
     env SNM_RUN_CAPPED_ACTIVE=1 "$@"
