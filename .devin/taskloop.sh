@@ -184,7 +184,7 @@ MSG
         return "$rc"
     fi
     case "$status" in
-        done|blocked)
+        done|blocked|blocked-manual)
             echo "taskloop: $id finished with status $status" ;;
         *)
             echo "taskloop: agent returned without completing status transition for $id (status=$status)" >&2

@@ -2,7 +2,7 @@
 
 This file is the sequential task queue for `.devin/taskloop.sh`. Each run picks the first row whose Status is `pending` or `in_progress`, works only that task, verifies it, updates this file, commits, pushes, and stops.
 
-Status values: `pending` | `in_progress` | `done` | `blocked`
+Status values: `pending` | `in_progress` | `done` | `blocked` | `blocked-manual`
 
 Rules for the agent working this file:
 
@@ -16,7 +16,7 @@ Rules for the agent working this file:
 - The table is a summary. The authoritative scope lives in the matching `### <id>` section under `## Task details`.
 - Commit subject must be concise. The commit body MUST describe everything done for the task: behavior changes, implementation details, files/areas changed, verification commands/results, platform limits, and remaining caveats. Vague one-line commit messages are forbidden.
 - Push after every completed task with `git -c credential.helper=store push origin main`.
-- Quality gates QL01-QL05 are intentionally last. They must not be marked done while unresolved requirement rows remain pending or in_progress. Rows blocked by unavailable platform hardware must carry exact evidence and may be left blocked while quality work proceeds only if the user accepts that limitation in the notes.
+- Quality gates QL01-QL05 are intentionally last in the original queue. The TestMon continuation queue ends with QL06. Quality rows must not be marked done while unresolved requirement rows remain pending or in_progress. Rows blocked by unavailable platform hardware must carry exact evidence; `blocked-manual` means implementation artifacts/checklists are complete but runtime validation requires a human on the target platform.
 
 | ID | Task | Status | Attempts | Notes |
 |----|------|--------|----------|-------|
@@ -39,6 +39,24 @@ Rules for the agent working this file:
 | QL03 | CPU/resource-leak gate | done | 2 | check-cpu.sh PASS: 3.53% avg CPU (limit 8), -1.60pp first->second-half growth (limit 3), -0.03% RSS growth (limit 10); gate now also bounds RSS growth and detects the GUI PID via /proc/exe equality (pgrep -f matched xvfb-run/env wrappers); idle-cost fixes: GUI 150ms timer schedule checks throttled to 10s (were 2 SQLite reads+url scan per tick), detect_events early-returns without favorites/blacklist queries when no new keys, daemon 100ms loop revision-gates DNS answer snapshot clones (new dns_answer_revision, update_dns_answers takes Option and still advances deferred applies on None), refresh_other_ruleset 10s->60s while not enforcing (was spawning nft list ruleset every 10s forever); verified fmt, workspace check+tests (313 pass), snm-fw+snm-daemon windows checks (pre-existing Linux-only dead-code warnings only), release build, CPU gate, GUI restart PID 652914 |
 | QL04 | Security gate | done | 1 | check-security.sh PASS: cargo audit --deny warnings clean (zero vulnerabilities/unsound; 8 transitive unmaintained advisories individually justified in .cargo/audit.toml), cargo deny check advisories/bans/licenses/sources ok, secret-pattern scan clean. Resolved audit/deny divergence: bincode 2.0.1 is flagged unmaintained by cargo-audit (RUSTSEC-2025-0141 patched=[] covers all versions) but never matched by cargo-deny, so the ignore stays only in .cargo/audit.toml and the not-detected warning is gone; deny.toml now lints unmaintained=all to match audit's full-graph scope. SECURITY.md documents final state incl. informational duplicate-version warnings and Slint GPL/MPL option-ext license exceptions. Verified: gate rc=0, cargo fmt --check, cargo check --workspace; config/doc-only change so no tests/windows/release/GUI restart needed |
 | QL05 | Final sequential verification and release handover | done | 1 | final gate PASS end-to-end: cargo fmt --check clean; run-capped cargo check --workspace clean; cargo test --workspace --no-fail-fast all pass (~313 tests, 0 failed, 5 ignored); cargo check -p snm-fw + -p snm-daemon --target x86_64-pc-windows-gnu pass (pre-existing Linux-only dead-code warnings only); cargo build --release clean; .devin/quality-gate.sh PASS (clippy -D warnings zero findings; valgrind zero definite/indirect leaks on 4 support crates; CPU gate 5.83% avg/-6.60pp growth/-0.96% RSS; audit --deny warnings + deny check + secret scan rc=0); all 18 netns_* ipc tests pass individually under unshare -Urn env SNM_TEST_NETNS=1; release GUI smoke restarted PID 663761 healthy legacy XEmbed tray; HANDOVER.md gained QL05 section + PID update; REQUIREMENTS.md already accurate (no change needed); all queue rows done |
+| LC01 | Make threat-feed licenses consistent | pending | 0 |  |
+| CT01 | Merge TestMon catalog additions and rebuild catalog | pending | 0 |  |
+| AB01 | Implement opt-in DNS-bypass protection | pending | 0 |  |
+| CT02 | Surface catalog names in adblock/tray/notifications and finish catalog overrides | pending | 0 |  |
+| TL01 | Make TLS inspection state visible and document legal boundary | pending | 0 |  |
+| TL02 | Harden TLS parsing/security tests and feature-gate inspection | pending | 0 |  |
+| FD01 | Finish forwarding flowtable warnings, virtual-interface visibility, and traffic counters | pending | 0 |  |
+| FD02 | Add optional LAN DNS service, unknown-device notification, and namespace coverage | pending | 0 |  |
+| PF01 | Benchmark/tune adblock engine and remove fixed polling | pending | 0 |  |
+| WM01 | Verify Windows/macOS tray-menu parity already implemented | pending | 0 |  |
+| WM02 | Produce Windows/macOS manual runtime-validation kit | pending | 0 |  |
+| SC01 | Add local opt-in scorecard learning storage | pending | 0 |  |
+| SC02 | Implement deterministic advisory scorecard engine | pending | 0 |  |
+| SC03 | Add Scorecard tab and operator workflow | pending | 0 |  |
+| SC04 | Add local baseline unusualness model | pending | 0 |  |
+| SC05 | Add scorecard feedback and preference suggestions | pending | 0 |  |
+| SC06 | Integrate scorecard with tray notifications and docs | pending | 0 |  |
+| QL06 | Final continuation quality gate and release handover | pending | 0 |  |
 
 ## Task details
 
@@ -155,3 +173,284 @@ Verification: `.devin/check-security.sh` exits zero and `.devin/SECURITY.md` doc
 Final sequential verification and release handover. After all requirement and quality rows are done or explicitly blocked with user-visible evidence, run the complete final gate in order: fmt, workspace check, workspace tests, Windows cross-check, release build, `.devin/quality-gate.sh`, relevant explicit namespace tests, and release GUI smoke. Update HANDOVER.md, REQUIREMENTS.md if needed, task notes, and WORKLOG. The final commit body must be a complete release-quality audit summary.
 
 Verification: every command passes or any blocked item has exact evidence. Push the final detailed commit.
+
+### LC01
+
+Source package: `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section A and `.devin/task-inputs/testmon/02-QUEUE-ROWS.md` row LC01. Requirement IDs: L-0x and the Control-center threat-feed requirements in `.devin/task-inputs/testmon/04-REFERENCE-REQUIREMENTS-FULL.md`.
+
+Audit the complete default/recommended threat-feed path before editing. Read `REQUIREMENTS.md`, the Security-tab recommended loader in `crates/snm-app/src/main.rs` (`on_load_recommended_security` and nearby feed metadata), bundled feed notices/seeding code, and all user-facing license text. List every feed loaded automatically and its license/terms in the commit body.
+
+Required behavior:
+
+- The automatic recommended load must contain only feeds whose license/terms permit redistribution or automatic use in this product.
+- Feodo, OpenPhish and Phishunt were specifically named as non-permissive in the audit. Remove any such source from automatic recommended loading. They may remain manually user-addable only when the UI clearly states that the user is responsible for reviewing the source terms and that data is downloaded directly as indicator lists only.
+- Do not silently delete existing user-enabled feed rows; this task governs defaults/recommendations. If migration is needed, make it explicit, reversible, and documented.
+- Align `REQUIREMENTS.md`, README/help/UI text, feed notices, and tests so they no longer contradict each other.
+- Preserve the local-first guarantee: indicator lists may be downloaded, but local connection data must never be uploaded.
+
+Verification: add or update a focused test proving the first-run/recommended load list contains only permissive sources; run the standard task verification commands. The row Notes and commit body must include the final feed/license inventory.
+
+### CT01
+
+Source package: `.devin/task-inputs/testmon/catalog-additions/` and row CT01 in `.devin/task-inputs/testmon/02-QUEUE-ROWS.md`.
+
+Merge the TestMon catalog additions into the real catalog sources:
+
+- Append, never overwrite, `.devin/task-inputs/testmon/catalog-additions/core-entries.additions.tsv` (122 rows, 12 columns, no header) to `catalog-sources/core-entries.tsv`.
+- Append `.devin/task-inputs/testmon/catalog-additions/core-identifiers.additions.tsv` (323 rows, 5 columns, no header) to `catalog-sources/core-identifiers.tsv`.
+- Use `catalog-additions-review.tsv` only as a review aid; medium-confidence rows first. Drop or correct doubtful rows rather than importing questionable factual claims. Do not copy the review file into production catalog sources.
+- All addition rows are `SRC-PROJECT` and CC0, written from general knowledge. No license file change should be needed, but update retrieval/source metadata and tests so provenance remains accurate.
+- The authoring helper `build.py` remains only in the original external package at `/home/szefi/Documents/TestMon/devin-package/catalog-additions/build.py`; do not import or execute it as project tooling because it has hard-coded authoring-machine paths and this repository is Rust-only.
+- `catalog-builder` rejects duplicate entry names. Seven additions already use an `-app` suffix because the plain names exist. Resolve exact duplicates deliberately; do not bypass validation.
+- Rebuild `assets/catalog.sqlite` with `cargo run -p snm-app --bin catalog-builder`; update `catalog-sources/source-retrieval.tsv` or the actual current retrieval/license records used by the builder.
+
+Acceptance: builder passes; catalog tests pass; entry and identifier counts rise by exactly the number of accepted unique merged rows; checksum/source metadata is regenerated consistently; no restricted text or review artifact is bundled. The commit body must state accepted/dropped counts and any rows corrected or excluded.
+
+### AB01
+
+Implement AD-08 DNS-bypass protection from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section A and sections 6/7 of `.devin/task-inputs/testmon/04-REFERENCE-REQUIREMENTS-FULL.md`. Linux first; Windows/macOS must either use existing backends honestly or remain explicitly stored-but-unenforced.
+
+Required behavior:
+
+- Add an opt-in setting, off by default, with clear UI explanation and recovery warning.
+- When enabled on Linux, block outbound TCP/UDP port 53 and TCP/UDP port 853 to non-local resolvers so clients cannot bypass the daemon resolver.
+- Also block a bundled, license-clean list of well-known public DNS-over-HTTPS endpoints by IP/CIDR where practical and by domain in the daemon resolver. Keep the list bounded and documented; do not pretend it is comprehensive.
+- Always permit the daemon's configured upstreams, loopback/local resolver traffic, captive-portal handling, and explicit user exceptions. Exceptions must be narrow and visible.
+- Never break daemon recovery: `spacenetmond --disable-all` and safe-apply/rollback must remove or bypass these rules. Fail-closed behavior must not create an unrecoverable DNS lockout.
+- Integrate with existing firewall/threat rule precedence rather than adding an unmanaged parallel ruleset. Keep essential system DNS behavior explicit.
+- Update UI/help/HANDOVER/REQUIREMENTS with exact scope and bypasses.
+
+Verification: focused unit/renderer tests plus Linux network-namespace tests proving normal daemon DNS works, direct external port 53/853 is blocked only when enabled, exceptions work, captive-portal/recovery behavior works, and `--disable-all` removes enforcement. Windows cross-target checks are required if shared firewall/core code changes. Do not claim Windows/macOS runtime enforcement without runtime evidence.
+
+### CT02
+
+Implement and verify CAT-08, CAT-10, CAT-11, CAT-12, CAT-13 and CAT-14 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section B and the full reference requirements. Items marked partial or verify-first must be closed only with concrete code/test evidence.
+
+Required behavior:
+
+- CAT-10: Adblock query-log rows show catalog display name and category when a confident local catalog match exists.
+- CAT-11: tray/quick-activity text and notifications use catalog display names when available, while retaining technical process/host detail needed for disambiguation.
+- CAT-12: perform catalog lookup at display/notification time only. Never add catalog lookups to DNS resolution, packet capture, or other hot enforcement paths. Cache per session/run where appropriate.
+- CAT-13: no network access for catalog enrichment; use only the bundled/local catalog and user database.
+- CAT-08: verify and complete built-in groups derived from catalog entries, especially system updates and time synchronization. The audit found only one reference in firewall code, so grep first and implement missing integration.
+- CAT-14: verify and complete user notes/overrides in both the connection prompt and firewall rule list. Overrides must be visible and must not misrepresent verified catalog provenance.
+- Preserve CAT-05/CAT-06 confidence wording: distinguish verified/exact, probable/name-only, and unknown matches. Never present low-confidence identity as certain.
+
+Verification: focused tests for display-time lookup, cache behavior, confidence wording, built-in groups, and user overrides; UI smoke where practical; standard workspace verification. The commit body must state what already existed and what was newly implemented.
+
+### TL01
+
+Implement TLS visible-state and documentation requirements TLS-15, TLS-16, TLS-18 and TLS-20 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section E. TLS-08/09 are verify-first items: confirm pinning pass-through and upstream-validation tests and close them only with evidence.
+
+Required behavior:
+
+- Replace stale sidebar text such as "Not inspected; TLS inspection is a separate unfinished opt-in feature" with actual per-connection state. The sidebar/details must distinguish inspected by Space Net Monitor, pass-through, blocked, not TLS, not in scope, unsupported platform/path, and unknown/unavailable state.
+- Add a tray-visible indication while TLS inspection is active. It must not imply that every connection is inspected; wording must remain scope-accurate.
+- Verify whether CA expiry warning exists. If missing, warn at least 30 days before local CA expiry without causing noise or insecure behavior.
+- Verify the TLS resource budget claim. Measure or add a focused reproducible measurement for idle CPU below 0.5% of one core and memory at or below 30 MB with 100 connections where feasible; if the exact environment cannot prove it, document the measurement boundary honestly.
+- Add a README legal note: TLS inspection may be used only on systems/networks the user owns or administers, and affected users must be informed where required. Keep it factual and concise.
+- Confirm existing pinning pass-through and upstream certificate validation tests; add missing tests rather than merely asserting support.
+
+Verification: focused UI-state unit tests and integration tests where practical; workspace tests; release GUI smoke; exact measurement/evidence recorded in row Notes and commit body. No runtime claim for Windows/macOS beyond compile/static evidence.
+
+### TL02
+
+Implement TLS hardening requirements TLS-19 and P-08 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section E.
+
+Required behavior:
+
+- Add fuzz or property-based tests for HTTP/1.1 parsing, HTTP/2 frame/HPACK-adjacent parser behavior implemented by this project, and TLS ClientHello parsing. `cargo-fuzz` or `proptest` are acceptable when license-compatible; prefer the lightest dev-only approach that works within the Rust-only project and 4 GiB cap. Do not add heavy runtime dependencies.
+- Cover truncation, malformed lengths, invalid UTF-8 where relevant, oversize inputs, fragmentation/reordering boundaries already implemented, and parser panics/hangs.
+- Add downgrade, invalid-certificate, and expired-certificate tests. Tests must prove upstream validation failures are fail-closed or pass-through according to the documented policy, never silently intercepted.
+- Add a Cargo feature gate for the TLS proxy/inspection implementation. Choose and document the default release behavior. The default build must keep working; feature-off builds must compile and omit/disable proxy code honestly rather than exposing dead UI controls.
+- Keep QUIC/HTTP3 scope behavior and existing TLS application/forwarded-device semantics intact.
+
+Verification: run focused fuzz/property tests for a bounded deterministic seed corpus (not indefinite fuzzing), all TLS tests, workspace tests, feature-on and feature-off cargo checks as applicable, release build, and standard static verification. Document exact fuzz/proptest command, cases, iterations/seeds, and feature-gate behavior in the commit body.
+
+### FD01
+
+Implement forwarding requirements FWD-08, FWD-09, FWD-13, P-05 and P-07 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section D.
+
+Required behavior:
+
+- FWD-09: detect Linux nftables flowtable offload configurations relevant to SpaceNetMon forwarding and warn that offloaded flows may bypass userspace/NFQUEUE observability or enforcement. Detection must be read-only and must not disable user networking configuration.
+- FWD-08: show Docker, libvirt, LXD and Podman forwarding/nat rules in a read-only inventory where detectable. Do not manage or rewrite those rules. Clearly separate them from SpaceNetMon-owned rules.
+- FWD-13: implement top talkers per forwarded device and per-zone counters using bounded storage/aggregation. Respect P-05 bounded storage and P-07 counter reads at 5 seconds or slower. Do not add per-packet userspace accounting that violates resource goals.
+- Present counters/top talkers with exact provenance and limitations. If byte counters are unavailable for a path, display that explicitly rather than estimating.
+- Keep implementation Linux-first and honest for other platforms.
+
+Verification: renderer/parser/unit tests with representative nftables/libvirt/LXD/Podman data; namespace/integration coverage where practical; workspace tests; resource behavior documented. UI smoke if user-visible inventory/counters are added.
+
+### FD02
+
+Implement forwarding requirements FWD-11, FWD-12 and FWD-18 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section D.
+
+Required behavior:
+
+- FWD-11: optional serve-DNS-to-LAN mode, off by default. Listen only on the explicitly chosen LAN interface/address and answer only configured subnets. Never become an open resolver. Interactions with encrypted DNS, adblock filtering, threat blocking, exceptions and captive-portal state must be explicit.
+- Validate overlapping/invalid subnets and interface changes. Failure to bind must produce a clear status rather than silently falling back to a broader listener.
+- FWD-12: optional notification for a newly seen unknown forwarded/LAN device, with category setting and cooldown consistent with existing notification behavior. Do not treat IP/MAC identity as spoof-proof.
+- FWD-18: extend namespace tests with a router namespace between client and upstream namespaces. Cover forwarding, zone behavior, ICMPv6, established traffic, flowtable detection/warning behavior where feasible, DNS-to-LAN restrictions, and unknown-device detection.
+- Preserve `--disable-all` recovery and never require LAN DNS for baseline operation.
+
+Verification: focused unit tests plus explicit `unshare`-based namespace integration tests; workspace tests; Windows/macOS behavior documented honestly. Commit body must state exact namespace topology tested and any pieces impossible in the sandbox.
+
+### PF01
+
+Implement the performance task from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section A and requirements 6.6, P-01, P-02 and P-04.
+
+Benchmark before optimizing:
+
+- Build or generate a reproducible approximately 1,000,000-domain adblock list fixture without downloading restricted data.
+- Measure lookup latency distribution/throughput, memory use, reload/swap cost, and idle CPU before changing the engine.
+- Evaluate the existing FST index and locking behavior. Add memory-mapped compiled lists, lock-free/atomic swap, or a verdict cache only if measurements justify the complexity. Do not add a dependency or cache merely because the requirement text mentions it.
+- If caching is justified, define correctness around list updates, exceptions, threat/adblock changes, TTLs, memory bounds, and invalidation. A wrong cached verdict is worse than a slower lookup.
+- Remove or reduce the fixed 150 ms polling in `crates/snm-app/src/main.rs`. Prefer event-driven wakeups where data sources allow; otherwise back off when the window is hidden and document why a timer remains.
+- Preserve parser behavior for `||domain^`, underscore names and other existing cases; verify rather than regressing P-02/P-03.
+
+Acceptance: row Notes and commit body contain before/after measurements, hardware/environment context, memory and idle CPU results, and a clear justification for each engine change or non-change. `.devin/check-cpu.sh` must remain clean. Standard workspace verification is required.
+
+### WM01
+
+Verify and finish Windows/macOS tray-menu parity from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section F. This row is stale relative to the audit: commit `1a72550 feat(tray): extend native Windows and macOS menus` was created after the package audit and already implemented the native menu through the shared `TrayCommand` pipeline.
+
+Therefore verify first rather than redoing:
+
+- Inspect `crates/snm-app/src/tray.rs` and `crates/snm-app/src/main.rs` at current `main`.
+- Confirm the Windows/macOS native menu contains protection state, quick activity, main window, Adblock on/off/pause/update, Firewall on/off/mode/inbound policy/pending connections, encrypted DNS, tab shortcuts, and both quit variants.
+- Confirm labels are dynamic and actions flow through the same `TrayCommand` handling as Linux.
+- Platform-impossible actions must be hidden, disabled, or honestly represented. Do not claim runtime behavior not validated on the target OS.
+- If evidence is already complete, add any missing compile/unit evidence and close this row as already done with precise commit/test evidence. Implement only genuine remaining gaps.
+
+Verification: `cargo check -p snm-app --target x86_64-pc-windows-gnu` and relevant tray/menu unit or compile tests. macOS runtime is unavailable in this Linux environment; do not claim it.
+
+### WM02
+
+Produce the Windows/macOS runtime validation kit required by `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section F and row WM02. Devin cannot perform real Windows 11 or macOS runtime validation from this Linux host.
+
+Required deliverables:
+
+- Add `docs/platform-validation.md` with separate step-by-step Windows 11 and macOS checklists.
+- Cover service install/uninstall/start, firewall rule enforcement, unsupported Ask/Reject/script/lifetime behavior, safe-apply/recovery and `--disable-all`, DNS ownership/encrypted DNS behavior, adblock interactions, TLS stored/unenforced limitations, tray menu behavior, notifications, update-lists behavior, and upgrade/downgrade recovery.
+- Include an expected-results table and exact evidence to collect: versions, commands, screenshots/logs where appropriate, pass/fail, and defect links.
+- Provide helper scripts only where they are genuinely useful and license/platform appropriate. Do not add Python residue. Prefer documented shell/PowerShell commands or small Rust helpers already in the workspace.
+- Ensure unsupported choices remain hidden or clearly labeled in UI/docs; do not imply that compile-checked WFP/pf code has been runtime-validated.
+- Commit the kit and push it, then set this row to `blocked-manual` with a note stating that implementation artifacts are complete but a human must execute the checklists on real Windows 11 and macOS hardware.
+
+Verification: documentation accuracy review against current code, workspace formatting/checks as applicable, and exact notes. `blocked-manual` is the intended terminal state after the kit is committed.
+
+### SC01
+
+Implement the scorecard data foundation. Read the complete authoritative specification in `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md`, especially sections 0-4 and 9-11. This row corresponds exactly to spec section 12 SC01.
+
+Scope:
+
+- Create `crates/snm-app/src/scorecard/` with the module layout specified in section 9, keeping the public surface small.
+- Add the four idempotent SQLite tables shown in section 4: `behaviour_daily`, `behaviour_app_hour`, `behaviour_starts`, and `score_feedback`, using the exact semantic keys/columns unless a concrete existing-schema reason requires a documented deviation.
+- Implement DB-01 through DB-10: learning off by default; explicit storage disclosure; in-memory ingest accumulator; one transaction at most every 60 seconds and on exit; retention setting; daily prune; 300,000-row hard cap; hourly decay; clear-learned-data function; exact bytes only from capture; no inclusion in history export; bound SQL only; nonfatal write failure behavior.
+- Implement the ingest hook next to `record_connection_activity` without doing database writes per connection/cycle.
+- Add settings keys and storage primitives needed by later rows, but no Scorecard UI yet.
+
+Constraints: no new dependencies, no network use, no ML crates, no daemon changes, and no automatic firewall action. Names from the network must be sanitized per PV-03.
+
+Verification: unit tests for every DB rule, including learning-off writes nothing, learning-on rows appear, pruning by days and row cap, clear behavior, byte NULL semantics, hostile SQL-like strings as bound parameters, and failure behavior. Run `cargo fmt --check`, `cargo check --workspace`, `cargo test --workspace`, and `.devin/check-static.sh` sequentially through the capped runner where appropriate. Commit body must settle/document the open choices it touches.
+
+### SC02
+
+Implement the deterministic advisory scorecard rule engine. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 3, 5, 9, 10 and 11. This row corresponds exactly to SC02.
+
+Scope:
+
+- Implement `ItemContext`, factor registry, constants table, `score_item(&ItemContext) -> ScoreResult`, band calculation, and `scorecard/text.rs`.
+- Implement factors S01-S08, S10-S12, R01 and R03 from the spec. R02 is deferred until decisions exist in SC05. Stretch factors S09, S13, S14 and R04 are not required here.
+- Scoring must be pure and deterministic: no clock, randomness, database, network or other I/O inside factors/scoring.
+- Missing data means a factor is inactive with a visible "Not checked: reason", never zero-risk. Inactive reasons must be represented in the result model even before UI exists.
+- Hits are ordered by descending points then stable id. Local connections halve S04-S07 as specified. Clamp/band edges exactly as specified.
+- Keep weights in one constants table. Use advice language only; never claim malicious/safe/clean/infected.
+- No UI in this row.
+
+Verification: each factor has fires/does-not-fire/inactive tests; stable ordering/tie-break, clamp, band edges, local halving and determinism tests; a `#[ignore]` release benchmark demonstrates scoring 10,000 items under 200 ms or documents exact hardware/result if not. Run the same required fmt/check/test/static sequence as SC01. No new dependencies.
+
+### SC03
+
+Implement the Scorecard user interface and worker. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 7-11, especially UI-SC-01 through UI-SC-06, UI-SC-08, UI-SC-09, UI-SC-12, UI-SC-14 and UI-SC-15. This row corresponds exactly to SC03.
+
+Scope:
+
+- Add `crates/snm-app/src/scorecard_tab.slint`, an original MIT-licensed `assets/tabs/scorecard.svg`, tab id 10 between Firewall and Events, table rows, header cards, control row, details integration, settings category, help text, and worker-thread wiring.
+- Follow existing tab/table/details/settings patterns. Use `AppButton`, `AppComboBox` and `ItSpaceTheme`; no stock Slint buttons. Do not create a second search box; reuse the toolbar filter.
+- Before adding Settings category index 5, replace fragile title/subtitle ternary chains with array lookups so every category displays its correct title.
+- Implement the worker thread using `crossbeam-channel`, pre-fetching catalog/geo/blocklist/baseline data once per run. No database/network/model work on the UI thread. Drop stale runs using a run counter. Do not run while hidden except when explicitly required for a visible details panel.
+- Rules-only scoring is sufficient in this row because baseline learning activates in SC04. The UI must accurately say learning is off/unavailable rather than pretending baseline factors ran.
+- Table rows are stable across refresh, capped at 1,000 rows, use band words plus shape not color alone, and support specified filter tokens.
+- Details integration uses the existing `DetailsPanel` and existing protection action row unchanged; score details are an added section only. Decision buttons belong to SC05, not this row.
+
+Verification: UI pure-function tests for row building/filter/settings/help/order; worker stale-result/hidden-tab tests; reduced-width light/dark smoke; score rows visible from live data; details visible from Scorecard/Connections/Apps as specified; `.devin/check-cpu.sh` remains clean; standard fmt/check/test/static sequence. Commit body must report layout verification and binary/runtime resource impact.
+
+### SC04
+
+Implement the local baseline and unusualness model. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 6.1-6.3, 7, 10 and 11. This row corresponds exactly to SC04.
+
+Scope:
+
+- Implement `baseline.rs` and the unusualness part of `model.rs` in plain Rust numeric code. No ML crates, no unsafe code, no network, no threads inside the model.
+- Build `Baseline` from `behaviour_daily` and `behaviour_app_hour` exactly as specified: days/connections, host/port/ASN/country counts, hour counts and daily transmit totals where exact capture bytes exist.
+- Implement Learning state: no baseline factors and no unusualness until both at least 7 observed days and 50 total connections. Header/details must show exact progress such as "Learning: 3 of 7 days"; learning-off state must say scores use rules only.
+- Implement Laplace-smoothed unusualness with alpha 0.5, weighted host/port/ASN/hour surprise, renormalization when ASN is unavailable, and start-hour semantics. Add the capped bonus `round(0.15 * U)` as a visible factor without exceeding +15.
+- Activate baseline-dependent S04-S07 and large-upload S08 semantics once baseline exists. Missing capture/geo data remains inactive with explicit reasons.
+- Details must expose underlying counts in words, such as prior sightings and port usage.
+
+Verification: fixtures at exact learning boundaries; arithmetic tests with written expected unusualness calculation; never-seen host increases unusualness; missing ASN renormalizes; decay/prune interactions; deterministic repeated results. Run standard fmt/check/test/static sequence. Do not implement preference suggestions in this row.
+
+### SC05
+
+Implement user decisions and the preference model. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 6.4, 8 and 11. This row corresponds exactly to SC05.
+
+Scope:
+
+- Activate the `score_feedback` store, decision buttons from UI-SC-07, context-menu entries from UI-SC-05, R02/R03 score factors, reset-suggestions behavior, and the Suggestion line.
+- Implement the fixed 16-value feature vector and deterministic full-batch logistic regression exactly as specified: learning rate 0.1, L2 0.01, at most 300 iterations, zero initial weights, early stop below 1e-5 loss change.
+- Train only with at least 30 decisions and at least 8 of each label. Otherwise display exact progress, never a fake suggestion.
+- Store model JSON in setting `scorecard_model_v1` with version/count/timestamp/weights. Parse defensively; bad JSON is ignored and retrained. Retrain in the background when decision count changes.
+- Suggestion wording must match the spec thresholds and always include the number of decisions. It must never change score or band. Only explicit R02/R03 decisions affect scoring as specified.
+- Adding a destination to the blocklist from the panel also stores a suspicious decision when the spec requires it. Existing Allow, Block, Block domain, Create rule and Show rules behavior must remain unchanged.
+- Implement reset learned suggestions without deleting decisions; Clear learned data deletes both as specified.
+
+Verification: separable fixtures reach probability at least 0.9 and at most 0.1 in the correct directions; insufficient decisions/labels produce no model; identical input yields bit-identical weights; bad JSON ignored; suggestion/band independence tested; decision undo/display behavior tested; existing protection action regression tests. Run standard fmt/check/test/static sequence.
+
+### SC06
+
+Finish scorecard tray/notification integration and documentation. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 8-13, especially UI-SC-10, UI-SC-11, optional UI-SC-13, privacy requirements and acceptance checklist. This row corresponds exactly to SC06.
+
+Scope:
+
+- Add `TrayCommand::OpenScorecardTab` and ensure it opens tab 10 through the existing command pipeline.
+- Add the optional "Review: N" informational surface: TrayPanel row and Linux menu item only when the setting is enabled; update only after scoring runs and rebuild menus only when the count changes. Preserve Windows/macOS native menu behavior honestly according to current tray support.
+- Add `Notifier::notify_with_cooldown` while preserving existing 300-second default callers. Scorecard notifications use item keys and a 24-hour cooldown, are off by default, and write matching Events entries through `Db::log_event` without leaking sensitive learned data.
+- Implement optional Overview card only if it fits without redesigning Overview.
+- Implement stretch factor S09 and daemon-dependent stretch factors S13/S14/R04 only if data can be supplied cleanly and honestly; otherwise leave them inactive with exact reasons and document the decision.
+- Update `README.md`, `REQUIREMENTS.md`, `AGENTS.md` architecture/behavior notes, cleanup/uninstall documentation for learned data, and user-facing help.
+- Re-check the final acceptance checklist in section 13. Report release binary size increase in the commit body.
+
+Verification: tray panel/menu behavior tested or compile-evidenced per platform; notification cooldown and Events tests; docs consistency; no network use in scorecard; no new dependency; learning-off behavior verified; standard fmt/check/test/static sequence plus `.devin/quality-gate.sh` if practical in this row. Windows/macOS runtime claims remain prohibited without hardware evidence.
+
+### QL06
+
+Final continuation quality gate and release handover after LC01-WM02 and SC01-SC06. This repeats and extends the original QL05 final gate for the TestMon continuation.
+
+Before starting, inspect the queue. Do not mark this row done while any requirement row remains `pending` or `in_progress`. `blocked-manual` is acceptable only for WM02 because real Windows/macOS hardware is unavailable; its notes must contain exact evidence that the manual kit was committed.
+
+Run sequentially, with no parallel independent checks and heavyweight commands through `.devin/run-capped.sh`:
+
+1. `cargo fmt --check`
+2. `cargo check --workspace`
+3. `cargo test --workspace --no-fail-fast`
+4. Relevant Windows cross-target checks, at least `snm-fw` and `snm-daemon`; include `snm-app` if tray/platform code changed and the environment supports it.
+5. Feature-specific TLS feature-on/feature-off checks if TL02 added such a feature.
+6. `cargo build --release`
+7. `.devin/quality-gate.sh` (static/SonarLint-equivalent clippy, memory leaks, CPU/resource, security)
+8. Relevant explicit Linux namespace integration tests under `unshare -Urn` for firewall, DNS bypass, forwarding, TLS and threat enforcement.
+9. Release GUI smoke test, including reduced-width Scorecard layout if SC03 was implemented.
+10. Any ignored benchmark needed for final performance evidence, documented separately from required tests.
+
+Update `HANDOVER.md`, `REQUIREMENTS.md` if behavior/limitations changed, `.devin/WORKLOG.md`, and task notes. The final commit body must be a complete audit summary: every command/result, test counts, resource/CPU/memory/security results, benchmark numbers, release binary size change from before SC01 where practical, platform limitations, and all remaining caveats. Push with the established credential-helper command.

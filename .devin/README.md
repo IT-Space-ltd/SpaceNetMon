@@ -12,7 +12,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 
 - `SpaceNetMon-Task.md` — authoritative sequential task queue and detailed task specifications.
 - `taskloop.sh` — picks the first pending/in-progress row and invokes a command-line coding agent with one task.
-- `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly.
+- `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly; it can also append new pending rows and detail sections when rebuilding the queue.
 - `run-capped.sh` — fail-closed 4 GiB cgroup wrapper plus serializing build/test environment.
 - `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
 - `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
@@ -47,6 +47,10 @@ Each agent systemd scope is named `snm-task-<ID>-<pid>-<launch>`. If the user jo
 
 If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
 
+## Terminal row states
+
+`done` means implementation and verification are complete. `blocked` means the task could not be completed in this environment. `blocked-manual` means the implementation artifacts (for example a validation checklist) are complete and committed, but a human must perform the remaining runtime validation on real Windows/macOS hardware. The loop treats all three as terminal for the current row and continues with later rows.
+
 ## Quality gates
 
 Run the complete quality sequence only after requirement tasks:
@@ -65,6 +69,8 @@ Individual checks:
 ```
 
 Reports are written to `STATIC.md`, `LEAKS.md`, `CPU.md`, and `SECURITY.md` in this directory.
+
+Generated prompts, logs, lock files, leak logs, and local `.devin/task-inputs/` copies are ephemeral and intentionally ignored by git.
 
 ## Memory/parallelism contract
 

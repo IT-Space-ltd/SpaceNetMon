@@ -16,3 +16,4 @@
 .devin/.taskfile.lock
 .devin/leaklogs/
 .devin/*.log
+.devin/task-inputs/
