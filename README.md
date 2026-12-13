@@ -64,6 +64,8 @@ sudo target/debug/spacenetmond uninstall
 
 `spacenetmond --disable-all` is the recovery entry point. It is safe to run repeatedly and is also the cleanup hook used before later firewall/DNS backends remove objects they own.
 
+TLS inspection decrypts traffic between the local proxy and the inspected destination on behalf of the client. It is intended only for systems and networks that you own or administer, and for traffic whose users you are authorized to inspect — enable forwarded-device or transparent scope only for devices you are permitted to manage, and inform affected users where notification or consent is required by law or policy. The feature is off by default, applies only to explicitly scoped domains/applications, and keeps a visible per-connection state plus a tray indicator whenever it is active.
+
 ## Data location
 
 - Linux/macOS: `~/.spacenetmon/spacenetmon.db`

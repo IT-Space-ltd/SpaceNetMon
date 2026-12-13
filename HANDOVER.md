@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `1549993` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `1806687` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -52,6 +52,15 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc` was missing, although the Windows-target `cargo check -p snm-fw` passed.
 
 ## Recently completed work
+
+### TLS inspection visibility and legal boundary (TL01)
+
+- The daemon now records a bounded per-flow TLS decision history: `TlsProxyStats::record_flow` keeps the newest `MAX_TLS_FLOW_RECORDS` (512) `snm_core::TlsFlowDecision` entries (remote `ip:port`, host, port, inspected/blocked/passed-through state, detail, unix-ms time), updated in place when a flow's decision finalizes. `TlsInspectionStatus.recent_flows` ships the list over IPC so the app can correlate rows instead of guessing.
+- The connection sidebar now reports real per-connection TLS state: recorded decisions win (matched by `remote` first, then normalized host+port); otherwise it states the true scope outcome — never-intercept pass-through, out-of-scope pass-through, in-inspect-scope with no recorded decision (explicit CONNECT only vs transparent-active variants), block-scope-with-no-decision, listener/unconnected sockets, and UDP rows (QUIC decisions are deliberately not recorded as flows because UDP socket-table rows carry no remote endpoint to correlate).
+- The tray icon gets a top-left teal magnifier overlay plus "· TLS inspection on (scoped)" in the tooltip and the quick panel protection row whenever a running proxy reports enabled inspection — wired into both the Linux ksni backend and the native `tray-icon` backend. The badge marks the feature on, not every connection intercepted.
+- A once-per-day durable `firewall` event is logged when the local CA enters its expiry-warning window; the stored TLS status is cleared when the daemon reports a status error so indicators cannot go stale.
+- TLS-18 resource measurement is a real reproducible test (`tls_proxy_idle_budget_100_connections`, Linux-only /proc): a pure-proxy child process is measured externally while the parent hosts echo + 100 idle CONNECT tunnels — currently ~22.9 MB RSS delta and ~0.000 idle CPU fraction in a debug build, under the 30 MB / 0.5%-of-one-core budget. To reach that, `tunnel()` no longer blocks the per-connection handler thread: both copy directions run on detached 256 KiB-stack `tls-tunnel` threads so the handler's already-touched stack pages are freed instead of staying resident for each idle tunnel (~57 MB before).
+- TLS-20: README states the legal boundary — inspection only on systems/networks the operator owns or administers, scoped forwarded/transparent enrollment only for devices they may manage, and informing affected users where required.
 
 ### Catalog surfacing in adblock/tray/notifications (CT02)
 

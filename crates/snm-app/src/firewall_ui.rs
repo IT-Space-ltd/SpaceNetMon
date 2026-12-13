@@ -37,6 +37,29 @@ pub enum FirewallUiMessage {
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
 static LAST_TLS_STATUS: Mutex<Option<snm_core::TlsInspectionStatus>> = Mutex::new(None);
+
+/// Snapshot of the most recent daemon TLS inspection status, if the daemon
+/// answered at least once. Used for per-connection TLS labeling and the
+/// tray TLS-active indication.
+pub fn last_tls_status() -> Option<snm_core::TlsInspectionStatus> {
+    LAST_TLS_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+}
+
+/// True while TLS inspection is enabled and its proxy is actually running.
+pub fn tls_inspection_active() -> bool {
+    last_tls_status().is_some_and(|status| status.enabled && status.proxy_running)
+}
+
+/// Drop the cached TLS status when the daemon cannot be reached so callers
+/// report "unavailable" instead of a stale last-known state.
+pub fn clear_tls_status() {
+    if let Ok(mut cached) = LAST_TLS_STATUS.lock() {
+        *cached = None;
+    }
+}
 static LAST_TLS_APPLIED_CONFIG: Mutex<Option<snm_core::TlsInspectionConfig>> = Mutex::new(None);
 static PENDING_GROUP_IMPORT: Mutex<Option<FirewallGroupImport>> = Mutex::new(None);
 

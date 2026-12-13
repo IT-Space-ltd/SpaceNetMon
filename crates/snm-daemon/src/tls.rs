@@ -252,6 +252,7 @@ impl TlsInspectionManager {
             quic_flows_allowed: self.stats.quic_flows_allowed.load(Ordering::Relaxed),
             quic_flows_blocked: self.stats.quic_flows_blocked.load(Ordering::Relaxed),
             quic_packets_dropped: self.stats.quic_packets_dropped.load(Ordering::Relaxed),
+            recent_flows: self.stats.recent_flow_entries(),
             last_error: {
                 let mut diagnostic = if self.last_error.is_empty() && self.proxy.is_some() {
                     let quic_note = self.quic_status_note();
@@ -285,6 +286,18 @@ impl TlsInspectionManager {
                     } else {
                         unenforced.push(format!(
                             "{application_scopes} application-scoped TLS entries are stored but not enforced on this platform"
+                        ));
+                    }
+                }
+                if ca_present && self.config.enabled {
+                    if remaining < 0 {
+                        unenforced.push(
+                            "the local TLS CA has expired; leaf certificates cannot be issued until it is rotated"
+                                .to_string(),
+                        );
+                    } else if remaining <= 30 {
+                        unenforced.push(format!(
+                            "the local TLS CA expires in {remaining} day(s); rotate it soon"
                         ));
                     }
                 }

@@ -38,8 +38,8 @@ use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_core::{
     EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
-    PromptDestinationScope, PromptDuration, PromptPortScope, cloudflare_encrypted_dns_servers,
-    quad9_encrypted_dns_servers,
+    PromptDestinationScope, PromptDuration, PromptPortScope, TlsInspectionStatus,
+    cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -1233,7 +1233,14 @@ fn apply_tray_panel_protection(panel: &TrayPanel, state: &mut AppState) {
             )
         },
     );
-    panel.set_protection_detail_text(format!("{adblock_text} · {firewall_text}").into());
+    let tls_active = firewall_ui::tls_inspection_active();
+    tray::set_tray_tls_active(tls_active);
+    let tls_text = if tls_active {
+        " · TLS inspection on (scoped)"
+    } else {
+        ""
+    };
+    panel.set_protection_detail_text(format!("{adblock_text} · {firewall_text}{tls_text}").into());
     panel.set_protection_pending_text(if pending == 0 {
         "".into()
     } else {
@@ -5596,6 +5603,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut threat_sync_error = String::new();
     let mut dns_bypass_sync_error = String::new();
     let mut adblock_daemon_outage_notified = false;
+    let mut tls_ca_notice_day: Option<i64> = None;
     let mut protection_states_initialized = false;
     let mut last_firewall_enabled = false;
     let mut last_adblock_enabled = false;
@@ -6205,8 +6213,37 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     FirewallUiMessage::TlsStatus(Ok(status)) => {
                         firewall_ui::apply_tls_status(&app, &status);
+                        if status.enabled && status.ca_present && status.ca_days_remaining <= 30 {
+                            // The TLS card already shows the countdown; this
+                            // durable event fires at most once per day so the
+                            // warning is visible without notification noise.
+                            let day = epoch_millis() as i64 / 86_400_000;
+                            if tls_ca_notice_day != Some(day) {
+                                tls_ca_notice_day = Some(day);
+                                let message = if status.ca_days_remaining < 0 {
+                                    "TLS inspection local CA has expired; rotate it in the Firewall tab before relying on inspection".to_string()
+                                } else {
+                                    format!(
+                                        "TLS inspection local CA expires in {} day(s); rotate it soon",
+                                        status.ca_days_remaining
+                                    )
+                                };
+                                db.log_event("firewall", &message);
+                                if db.get_setting("notify_protection", "1") != "0" {
+                                    notify_private(
+                                        &db,
+                                        &notifier,
+                                        "tls-ca-expiry",
+                                        "Space Net Monitor TLS CA",
+                                        &message,
+                                        "The TLS inspection local CA needs rotation",
+                                    );
+                                }
+                            }
+                        }
                     }
                     FirewallUiMessage::TlsStatus(Err(e)) => {
+                        firewall_ui::clear_tls_status();
                         app.set_tls_status_text("TLS inspection daemon unavailable".into());
                         app.set_tls_error_text(e.into());
                     }
@@ -11615,6 +11652,119 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_edit_open(false);
 }
 
+/// Correlate a socket-table row with a recorded daemon TLS decision. The
+/// daemon keys records by canonical remote `ip:port` when it knows it and by
+/// CONNECT/SNI host otherwise.
+fn tls_flow_decision_matches(conn: &Connection, flow: &snm_core::TlsFlowDecision) -> bool {
+    if !flow.remote.is_empty()
+        && let Ok(addr) = flow.remote.parse::<std::net::SocketAddr>()
+    {
+        return conn.remote_port == addr.port() && conn.remote_ip == addr.ip().to_string();
+    }
+    !flow.host.is_empty()
+        && conn.remote_port == flow.port
+        && crate::identify::normalize_domain(&conn.remote_host) == flow.host
+}
+
+/// Real per-connection TLS inspection state for the detail sidebar. Only
+/// decisions recorded by the daemon are reported as inspected/blocked/passed
+/// through; everything else is an honest scope/platform/unknown statement.
+fn connection_tls_text(conn: &Connection, status: Option<&TlsInspectionStatus>) -> String {
+    let Some(status) = status else {
+        return "Unknown — TLS inspection status is unavailable".into();
+    };
+    if !status.enabled {
+        return "Not inspected — TLS inspection is off".into();
+    }
+    if conn.proto.eq_ignore_ascii_case("udp") {
+        return if status.config.quic_mode == snm_core::TlsQuicMode::Block {
+            "Not decrypted — the scoped QUIC/HTTP3 gate only reads the Initial SNI; UDP payloads are never intercepted"
+                .into()
+        } else {
+            "Not inspected — TLS inspection applies to TCP only".into()
+        };
+    }
+    if conn.remote_port == 0 || conn.remote_ip.is_empty() {
+        return "Not inspected — no remote endpoint (listener or unconnected socket)".into();
+    }
+    if !status.proxy_running {
+        return "Not inspected — TLS inspection is enabled but the proxy is not running".into();
+    }
+    if let Some(flow) = status
+        .recent_flows
+        .iter()
+        .find(|flow| tls_flow_decision_matches(conn, flow))
+    {
+        return match flow.state.as_str() {
+            "inspected" => {
+                if flow.detail.is_empty() {
+                    "Inspected by Space Net Monitor".into()
+                } else {
+                    format!("Inspected by Space Net Monitor ({})", flow.detail)
+                }
+            }
+            "blocked" => {
+                if flow.detail.is_empty() {
+                    "Blocked by TLS inspection".into()
+                } else {
+                    format!("Blocked — {}", flow.detail)
+                }
+            }
+            _ => {
+                if flow.detail.is_empty() {
+                    "Passed through uninspected".into()
+                } else {
+                    format!("Passed through — {}", flow.detail)
+                }
+            }
+        };
+    }
+    // No recorded decision: report what the configured scope says, marked
+    // clearly as configuration rather than an observed outcome.
+    let normalized = crate::identify::normalize_domain(&conn.remote_host);
+    let host = if normalized.is_empty() || normalized == "-" {
+        conn.remote_ip.clone()
+    } else {
+        normalized
+    };
+    let application = (!conn.exe.is_empty()).then(|| snm_core::TlsApplicationIdentity {
+        executable_path: conn.exe.clone(),
+        ..Default::default()
+    });
+    let action = snm_core::tls_scope_action(
+        &status.config,
+        &host,
+        conn.remote_port,
+        application.as_ref(),
+    );
+    match action {
+        snm_core::TlsInspectionAction::Block => {
+            "Not inspected — a block-scope TLS entry covers this destination; no decision was recorded"
+                .into()
+        }
+        snm_core::TlsInspectionAction::Inspect => {
+            if snm_core::tls_never_intercept_matches(
+                &host,
+                &status.config.effective_never_intercept(),
+            ) {
+                "Passed through — never-intercept list".into()
+            } else if !cfg!(target_os = "linux") {
+                "In inspect scope — transparent redirection is unsupported on this platform; only explicit CONNECT-proxy connections are inspected"
+                    .into()
+            } else if !status.transparent_active {
+                "In inspect scope — no recorded decision; only explicit CONNECT-proxy connections are inspected"
+                    .into()
+            } else {
+                "In inspect scope — no recorded decision (flow may predate tracking or use another path)"
+                    .into()
+            }
+        }
+        snm_core::TlsInspectionAction::PassThrough => {
+            "Not in TLS inspection scope — pass-through".into()
+        }
+    }
+}
+
 fn connection_protection_rows(
     conn: &Connection,
     security_indicator: Option<&crate::security::BlacklistMatch>,
@@ -11733,7 +11883,7 @@ fn connection_protection_rows(
     rows.push(detail_row("Path", "Local"));
     rows.push(detail_row(
         "TLS",
-        "Not inspected; TLS inspection is a separate unfinished opt-in feature",
+        &connection_tls_text(conn, firewall_ui::last_tls_status().as_ref()),
     ));
     rows.push(detail_row("Decided by", &decided_by));
     let mut listed_entries = Vec::new();
@@ -13219,5 +13369,128 @@ mod tests {
             .unix_timestamp_nanos()
             .div_euclid(1_000_000) as u64;
         assert_eq!(day_start, expected);
+    }
+
+    fn running_tls_status(config: snm_core::TlsInspectionConfig) -> TlsInspectionStatus {
+        TlsInspectionStatus {
+            enabled: config.enabled,
+            proxy_running: true,
+            config,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn connection_tls_text_reports_recorded_daemon_decisions() {
+        let conn = test_connection();
+        let mut status = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        });
+        status.recent_flows.push(snm_core::TlsFlowDecision {
+            remote: "93.184.216.34:443".into(),
+            host: "example.com".into(),
+            port: 443,
+            state: "inspected".into(),
+            detail: "transparent redirect".into(),
+            time_unix_ms: 1,
+        });
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Inspected by Space Net Monitor (transparent redirect)"
+        );
+        status.recent_flows[0].state = "blocked".into();
+        status.recent_flows[0].detail = "TLS inspection scope block".into();
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Blocked — TLS inspection scope block"
+        );
+        status.recent_flows[0].state = "passed-through".into();
+        status.recent_flows[0].detail = "never-intercept list".into();
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Passed through — never-intercept list"
+        );
+        // Host-keyed records (CONNECT flows without a resolved remote) match
+        // through the row's resolved remote hostname.
+        status.recent_flows[0].remote.clear();
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Passed through — never-intercept list"
+        );
+        // A record for another destination does not leak onto this row.
+        status.recent_flows[0].port = 8443;
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Not in TLS inspection scope — pass-through"
+        );
+    }
+
+    #[test]
+    fn connection_tls_text_is_explicit_about_unobserved_states() {
+        let conn = test_connection();
+        assert_eq!(
+            connection_tls_text(&conn, None),
+            "Unknown — TLS inspection status is unavailable"
+        );
+        assert_eq!(
+            connection_tls_text(&conn, Some(&TlsInspectionStatus::default())),
+            "Not inspected — TLS inspection is off"
+        );
+        let mut stopped = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        });
+        stopped.proxy_running = false;
+        assert_eq!(
+            connection_tls_text(&conn, Some(&stopped)),
+            "Not inspected — TLS inspection is enabled but the proxy is not running"
+        );
+        // Enabled and running, no scope match and no recorded decision.
+        let status = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            connection_tls_text(&conn, Some(&status)),
+            "Not in TLS inspection scope — pass-through"
+        );
+        // UDP rows are never decrypted; the scoped QUIC gate is Initial-only.
+        let mut udp = test_connection();
+        udp.proto = "UDP".into();
+        udp.remote_ip.clear();
+        udp.remote_port = 0;
+        assert_eq!(
+            connection_tls_text(&udp, Some(&status)),
+            "Not inspected — TLS inspection applies to TCP only"
+        );
+        let mut quic = running_tls_status(snm_core::TlsInspectionConfig {
+            enabled: true,
+            quic_mode: snm_core::TlsQuicMode::Block,
+            ..Default::default()
+        });
+        assert!(connection_tls_text(&udp, Some(&quic)).starts_with("Not decrypted"));
+        // In-scope rows without a recorded decision stay honest.
+        quic.config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: Vec::new(),
+            note: String::new(),
+            ..Default::default()
+        });
+        let text = connection_tls_text(&conn, Some(&quic));
+        assert!(
+            text.starts_with("In inspect scope — "),
+            "unexpected scope text: {text}"
+        );
+        // Never-intercept rows are labeled as deliberate pass-through.
+        quic.config.extra_never_intercept.push("example.com".into());
+        assert_eq!(
+            connection_tls_text(&conn, Some(&quic)),
+            "Passed through — never-intercept list"
+        );
     }
 }

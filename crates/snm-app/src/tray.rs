@@ -63,6 +63,46 @@ pub enum TrayCommand {
     Quit,
 }
 
+/// Magnifier badge in the top-left corner marking that TLS inspection is
+/// enabled and the proxy is running. It is intentionally a neutral
+/// inspection glyph: the badge says the feature is on, not that every
+/// connection is intercepted — scope still decides per flow.
+fn add_tls_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    if width < 18 || height < 18 || rgba.len() != (width * height * 4) as usize {
+        return rgba;
+    }
+    let cx = 9.5_f32;
+    let cy = 9.5_f32;
+    let (ax, ay, bx, by) = (13.4_f32, 13.4_f32, 17.6_f32, 17.6_f32);
+    for y in 0..height.min(19) {
+        for x in 0..width.min(19) {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let ring = ((px - cx).hypot(py - cy) - 4.4).abs() - 1.15;
+            let vx = bx - ax;
+            let vy = by - ay;
+            let t = (((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+            let handle = (px - (ax + t * vx)).hypot(py - (ay + t * vy)) - 1.35;
+            let distance = ring.min(handle);
+            let color = if distance <= 0.0 {
+                Some((45, 224, 190, 255))
+            } else if distance <= 1.4 {
+                Some((246, 248, 252, 255))
+            } else {
+                None
+            };
+            if let Some((r, g, b, a)) = color {
+                let offset = ((y * width + x) * 4) as usize;
+                rgba[offset] = r;
+                rgba[offset + 1] = g;
+                rgba[offset + 2] = b;
+                rgba[offset + 3] = a;
+            }
+        }
+    }
+    rgba
+}
+
 fn add_attention_overlay(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
     if width < 12 || height < 12 || rgba.len() != (width * height * 4) as usize {
         return rgba;
@@ -222,6 +262,7 @@ impl TrayProtectionState {
 }
 
 static TRAY_PROTECTION_STATE: AtomicU8 = AtomicU8::new(TrayProtectionState::Unknown as u8);
+static TRAY_TLS_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_tray_protection_state(state: TrayProtectionState) {
     TRAY_PROTECTION_STATE.store(state as u8, std::sync::atomic::Ordering::Relaxed);
@@ -229,6 +270,17 @@ pub fn set_tray_protection_state(state: TrayProtectionState) {
 
 fn tray_protection_state() -> TrayProtectionState {
     TrayProtectionState::from_u8(TRAY_PROTECTION_STATE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Mark whether TLS inspection is enabled with a running proxy. The tray
+/// shows a scoped "on" indication only — never a claim that every
+/// connection is intercepted.
+pub fn set_tray_tls_active(active: bool) {
+    TRAY_TLS_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn tray_tls_active() -> bool {
+    TRAY_TLS_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl TrayBackendPreference {
@@ -245,8 +297,8 @@ impl TrayBackendPreference {
 mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference,
-        TrayCommand, add_attention_overlay, add_protection_overlay, fmt_rate, make_tray_icon_rgba,
-        tray_protection_state,
+        TrayCommand, add_attention_overlay, add_protection_overlay, add_tls_overlay, fmt_rate,
+        make_tray_icon_rgba, tray_protection_state, tray_tls_active,
     };
     use crate::tray_x11::LegacyTray;
     use ksni::blocking::TrayMethods;
@@ -417,11 +469,18 @@ mod platform {
             let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
             let protection = tray_protection_state();
             tooltip.push_str(protection.tooltip());
+            let tls_active = tray_tls_active();
+            if tls_active {
+                tooltip.push_str(" · TLS inspection on (scoped)");
+            }
             if *self.attention.borrow() {
                 tooltip.push_str(" · firewall decision waiting");
             }
             let (mut rgba, width, height) = make_tray_icon_rgba(history);
             rgba = add_protection_overlay(rgba, width, height, protection);
+            if tls_active {
+                rgba = add_tls_overlay(rgba, width, height);
+            }
             if *self.attention.borrow() {
                 rgba = add_attention_overlay(rgba, width, height);
             }
@@ -511,8 +570,8 @@ pub fn new_tray(
 mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, TrayMenuTextState,
-        add_attention_overlay, add_protection_overlay, fmt_rate, make_tray_icon_rgba,
-        tray_protection_state,
+        add_attention_overlay, add_protection_overlay, add_tls_overlay, fmt_rate,
+        make_tray_icon_rgba, tray_protection_state, tray_tls_active,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -663,11 +722,18 @@ mod platform {
             let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
             let protection = tray_protection_state();
             tooltip.push_str(protection.tooltip());
+            let tls_active = tray_tls_active();
+            if tls_active {
+                tooltip.push_str(" · TLS inspection on (scoped)");
+            }
             if *self.attention.borrow() {
                 tooltip.push_str(" · firewall decision waiting");
             }
             let (mut rgba, width, height) = make_tray_icon_rgba(history);
             rgba = add_protection_overlay(rgba, width, height, protection);
+            if tls_active {
+                rgba = add_tls_overlay(rgba, width, height);
+            }
             if *self.attention.borrow() {
                 rgba = add_attention_overlay(rgba, width, height);
             }
@@ -894,7 +960,9 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::{TrayProtectionState, add_attention_overlay, add_protection_overlay};
+    use super::{
+        TrayProtectionState, add_attention_overlay, add_protection_overlay, add_tls_overlay,
+    };
 
     #[test]
     fn attention_overlay_marks_top_right() {
@@ -902,6 +970,19 @@ mod tests {
         let center = ((8 * 32 + 24) * 4) as usize;
         assert_eq!(&rgba[center..center + 4], &[224, 72, 82, 255]);
         assert_eq!(rgba.len(), 32 * 32 * 4);
+    }
+
+    #[test]
+    fn tls_overlay_marks_top_left() {
+        let rgba = add_tls_overlay(vec![0; 32 * 32 * 4], 32, 32);
+        // Ring pixel of the magnifier.
+        let ring = ((9 * 32 + 5) * 4) as usize;
+        assert_eq!(&rgba[ring..ring + 4], &[45, 224, 190, 255]);
+        // Pixels far outside the glyph stay untouched.
+        let far = ((28 * 32 + 28) * 4) as usize;
+        assert_eq!(&rgba[far..far + 4], &[0, 0, 0, 0]);
+        // Small or malformed buffers pass through unchanged.
+        assert_eq!(add_tls_overlay(vec![7; 8], 2, 2), vec![7; 8]);
     }
 
     #[test]

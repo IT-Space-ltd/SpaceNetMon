@@ -2425,6 +2425,34 @@ pub struct TlsHttpMetadataEntry {
     pub headers: String,
 }
 
+/// One bounded, memory-only record of the decision the TLS proxy applied to
+/// a single flow. Rows exist so the unprivileged UI can label a socket-table
+/// connection with its real inspection state instead of a generic disclaimer.
+/// `remote` is the canonical `ip:port` the socket table keys on when the
+/// daemon knows it (transparent redirection always; CONNECT flows once the
+/// upstream dial resolves); it stays empty for CONNECT flows that never
+/// dialed. `host` is the CONNECT target or observed ClientHello SNI,
+/// normalized like scope entries; it may be empty when no name was seen.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsFlowDecision {
+    #[serde(default)]
+    pub remote: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    /// `inspected`, `passed-through`, or `blocked`.
+    #[serde(default)]
+    pub state: String,
+    /// Short human-readable reason such as "outside inspection scope",
+    /// "never-intercept list", or "upstream connect or certificate
+    /// validation failed (fail open)".
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub time_unix_ms: u64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TlsInspectionStatus {
     #[serde(default)]
@@ -2467,6 +2495,11 @@ pub struct TlsInspectionStatus {
     pub quic_packets_dropped: u64,
     #[serde(default)]
     pub recent_http: Vec<TlsHttpMetadataEntry>,
+    /// Most recent per-flow proxy decisions, newest first. Bounded; covers
+    /// only flows that actually reached the proxy/classifier, so a missing
+    /// entry means "no recorded decision", never proof of inspection state.
+    #[serde(default)]
+    pub recent_flows: Vec<TlsFlowDecision>,
     pub last_error: String,
 }
 

@@ -9,7 +9,8 @@ use rustls::{ClientConfig, Connection, ServerConfig, ServerConnection, StreamOwn
 use rustls_platform_verifier::ConfigVerifierExt;
 use snm_core::filter::{DomainDecision, normalize_query_name};
 use snm_core::{
-    TlsHttpMetadataEntry, TlsInspectionAction, TlsInspectionConfig, tls_domain_matches,
+    TlsFlowDecision, TlsHttpMetadataEntry, TlsInspectionAction, TlsInspectionConfig,
+    tls_domain_matches,
 };
 use snm_dns::resolver::FilterRuntime;
 use std::collections::{HashSet, VecDeque};
@@ -40,7 +41,12 @@ pub struct TlsProxyStats {
     /// verified SNI (unclassifiable, malformed, timed-out).
     pub quic_packets_dropped: AtomicU64,
     recent_http: Mutex<VecDeque<TlsHttpMetadataEntry>>,
+    recent_flows: Mutex<VecDeque<TlsFlowDecision>>,
 }
+
+/// Bounded history of per-flow proxy decisions. Each record is small; the
+/// cap keeps feed-scale churn from growing daemon memory.
+const MAX_TLS_FLOW_RECORDS: usize = 512;
 
 impl TlsProxyStats {
     fn record_http(&self, entry: TlsHttpMetadataEntry) {
@@ -54,6 +60,67 @@ impl TlsProxyStats {
 
     pub fn recent_http_entries(&self) -> Vec<TlsHttpMetadataEntry> {
         self.recent_http
+            .lock()
+            .map(|entries| entries.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Record the decision applied to one flow. Repeated calls for the same
+    /// flow update the record in place (a CONNECT flow gains its resolved
+    /// remote address once the upstream dial completes) and move it to the
+    /// most-recent position.
+    fn record_flow(
+        &self,
+        remote: Option<SocketAddr>,
+        host: &str,
+        port: u16,
+        state: &str,
+        detail: &str,
+    ) {
+        let remote = remote.map(|addr| addr.to_string()).unwrap_or_default();
+        let host = snm_core::normalize_tls_domain(host);
+        let Ok(mut flows) = self.recent_flows.lock() else {
+            return;
+        };
+        let existing = flows.iter().position(|flow| {
+            if flow.port != port {
+                return false;
+            }
+            if !remote.is_empty() && flow.remote == remote {
+                return true;
+            }
+            flow.remote.is_empty() && !host.is_empty() && flow.host == host
+        });
+        if let Some(index) = existing {
+            let mut flow = flows.remove(index).unwrap_or_default();
+            if !remote.is_empty() {
+                flow.remote = remote;
+            }
+            if !host.is_empty() {
+                flow.host = host;
+            }
+            flow.state = state.to_string();
+            flow.detail = detail.to_string();
+            flow.time_unix_ms = now_unix_ms();
+            flows.push_back(flow);
+            return;
+        }
+        while flows.len() >= MAX_TLS_FLOW_RECORDS {
+            flows.pop_front();
+        }
+        flows.push_back(TlsFlowDecision {
+            remote,
+            host,
+            port,
+            state: state.to_string(),
+            detail: detail.to_string(),
+            time_unix_ms: now_unix_ms(),
+        });
+    }
+
+    /// Newest-first snapshot for `TlsInspectionStatus`.
+    pub fn recent_flow_entries(&self) -> Vec<TlsFlowDecision> {
+        self.recent_flows
             .lock()
             .map(|entries| entries.iter().rev().cloned().collect())
             .unwrap_or_default()
@@ -468,11 +535,13 @@ fn handle_client(
     let action = decision(&config, &host, port, application.as_ref());
     if action == TlsInspectionAction::Block {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+        stats.record_flow(None, &host, port, "blocked", "TLS inspection scope block");
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         return;
     }
     if let Some(reason) = adblock_block_reason(&filter_runtime, &host) {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+        stats.record_flow(None, &host, port, "blocked", &reason);
         stats.record_http(TlsHttpMetadataEntry {
             time_unix_ms: now_unix_ms(),
             connect_host: host.clone(),
@@ -497,10 +566,23 @@ fn handle_client(
     if action == TlsInspectionAction::Inspect && !never_intercepted && leaf_issuer.is_none() {
         if config.fail_closed {
             stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+            stats.record_flow(
+                None,
+                &host,
+                port,
+                "blocked",
+                "no usable local CA (fail closed)",
+            );
             let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
         } else {
             stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-            pass_through(client, &host, port);
+            pass_through(
+                &stats,
+                client,
+                &host,
+                port,
+                "no usable local CA (fail open)",
+            );
         }
         return;
     }
@@ -513,14 +595,35 @@ fn handle_client(
             connect_upstream_tls(&host, port, Some(upstream_alpn_offer), None)
         else {
             if config.fail_closed {
+                stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+                stats.record_flow(
+                    None,
+                    &host,
+                    port,
+                    "blocked",
+                    "upstream connect or certificate validation failed (fail closed)",
+                );
                 let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
             } else {
                 stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-                pass_through(client, &host, port);
+                pass_through(
+                    &stats,
+                    client,
+                    &host,
+                    port,
+                    "upstream connect or certificate validation failed (fail open)",
+                );
             }
             return;
         };
         record_validated_tls_answer(&filter_runtime, &host, &upstream_sock);
+        stats.record_flow(
+            upstream_sock.peer_addr().ok(),
+            &host,
+            port,
+            "inspected",
+            "CONNECT proxy",
+        );
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .is_err()
@@ -551,8 +654,13 @@ fn handle_client(
         return;
     }
 
+    let pass_reason = if never_intercepted {
+        "never-intercept list"
+    } else {
+        "outside inspection scope"
+    };
     stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-    pass_through(client, &host, port);
+    pass_through(&stats, client, &host, port, pass_reason);
 }
 
 #[cfg(target_os = "linux")]
@@ -828,7 +936,7 @@ fn handle_transparent_client(
         Ok(1) if first[0] == 0x16 => {}
         Ok(1) => {
             stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-            pass_through_direct(client, original);
+            pass_through_direct(&stats, client, original, "", "not a TLS handshake");
             return;
         }
         _ => return,
@@ -840,12 +948,13 @@ fn handle_transparent_client(
     let application = transparent_proxy_process_identity(&client, original, &config);
     let action = decision(&config, &host, port, application.as_ref());
     let block_reason = if action == TlsInspectionAction::Block {
-        Some("blocked by TLS inspection scope".to_string())
+        Some("TLS inspection scope block".to_string())
     } else {
         adblock_block_reason(&filter_runtime, &host)
     };
     if let Some(reason) = block_reason {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+        stats.record_flow(Some(original), &host, port, "blocked", &reason);
         stats.record_http(TlsHttpMetadataEntry {
             time_unix_ms: now_unix_ms(),
             connect_host: host.clone(),
@@ -868,9 +977,22 @@ fn handle_transparent_client(
     if action == TlsInspectionAction::Inspect && !never_intercepted && leaf_issuer.is_none() {
         if config.fail_closed {
             stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+            stats.record_flow(
+                Some(original),
+                &host,
+                port,
+                "blocked",
+                "no usable local CA (fail closed)",
+            );
         } else {
             stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-            pass_through_direct(client, original);
+            pass_through_direct(
+                &stats,
+                client,
+                original,
+                &host,
+                "no usable local CA (fail open)",
+            );
         }
         return;
     }
@@ -882,13 +1004,35 @@ fn handle_transparent_client(
         let Ok((upstream_conn, upstream_sock, upstream_close)) =
             connect_upstream_tls(&host, port, Some(upstream_alpn_offer), Some(original))
         else {
-            if !config.fail_closed {
+            if config.fail_closed {
+                stats.blocked_total.fetch_add(1, Ordering::Relaxed);
+                stats.record_flow(
+                    Some(original),
+                    &host,
+                    port,
+                    "blocked",
+                    "upstream connect or certificate validation failed (fail closed)",
+                );
+            } else {
                 stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-                pass_through_direct(client, original);
+                pass_through_direct(
+                    &stats,
+                    client,
+                    original,
+                    &host,
+                    "upstream connect or certificate validation failed (fail open)",
+                );
             }
             return;
         };
         record_validated_tls_answer(&filter_runtime, &host, &upstream_sock);
+        stats.record_flow(
+            Some(original),
+            &host,
+            port,
+            "inspected",
+            "transparent redirect",
+        );
         stats
             .active_inspected_connections
             .fetch_add(1, Ordering::Relaxed);
@@ -912,24 +1056,57 @@ fn handle_transparent_client(
             .fetch_sub(1, Ordering::Relaxed);
         return;
     }
+    let pass_reason = if never_intercepted {
+        "never-intercept list"
+    } else {
+        "outside inspection scope"
+    };
     stats.passed_through_total.fetch_add(1, Ordering::Relaxed);
-    pass_through_direct(client, original);
+    pass_through_direct(&stats, client, original, &host, pass_reason);
 }
 
-fn pass_through_direct(client: TcpStream, upstream: SocketAddr) {
+fn pass_through_direct(
+    stats: &TlsProxyStats,
+    client: TcpStream,
+    upstream: SocketAddr,
+    host: &str,
+    detail: &str,
+) {
     clear_socket_timeouts(&client);
     let Ok(server) = connect_tcp("", 0, Some(upstream)) else {
+        stats.record_flow(
+            Some(upstream),
+            host,
+            upstream.port(),
+            "blocked",
+            "upstream dial failed",
+        );
         return;
     };
+    stats.record_flow(
+        Some(upstream),
+        host,
+        upstream.port(),
+        "passed-through",
+        detail,
+    );
     tunnel(client, server);
 }
 
-fn pass_through(mut client: TcpStream, host: &str, port: u16) {
+fn pass_through(stats: &TlsProxyStats, mut client: TcpStream, host: &str, port: u16, detail: &str) {
     clear_socket_timeouts(&client);
     let Ok(server) = connect_tcp(host, port, None) else {
+        stats.record_flow(None, host, port, "blocked", "upstream dial failed");
         let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
         return;
     };
+    stats.record_flow(
+        server.peer_addr().ok(),
+        host,
+        port,
+        "passed-through",
+        detail,
+    );
     if client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .is_err()
@@ -2629,22 +2806,42 @@ fn parse_connect(head: &[u8]) -> Option<(String, u16)> {
     Some((host.to_string(), port.parse().ok()?))
 }
 
+const TUNNEL_STACK_BYTES: usize = 256 * 1024;
+
+fn spawn_tunnel_copy<F>(name: &str, work: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    if let Err(e) = thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(TUNNEL_STACK_BYTES)
+        .spawn(work)
+    {
+        eprintln!("spacenetmond: tls tunnel copy thread spawn failed: {e}");
+    }
+}
+
 fn tunnel(client: TcpStream, server: TcpStream) {
+    // Both directions run on dedicated shallow-stack detached threads so the
+    // per-connection handler thread can exit: a handler blocked inside the
+    // tunnel keeps every stack page it touched while parsing/attributing the
+    // connection resident for the tunnel's whole lifetime.
     let Ok(mut client_read) = client.try_clone() else {
         return;
     };
     let Ok(mut server_write) = server.try_clone() else {
         return;
     };
-    let writer = thread::spawn(move || {
+    spawn_tunnel_copy("tls-tunnel", move || {
         let _ = std::io::copy(&mut client_read, &mut server_write);
         let _ = server_write.shutdown(Shutdown::Write);
     });
     let mut server_read = server;
     let mut client_write = client;
-    let _ = std::io::copy(&mut server_read, &mut client_write);
-    let _ = client_write.shutdown(Shutdown::Write);
-    let _ = writer.join();
+    spawn_tunnel_copy("tls-tunnel", move || {
+        let _ = std::io::copy(&mut server_read, &mut client_write);
+        let _ = client_write.shutdown(Shutdown::Write);
+    });
 }
 
 #[cfg(test)]
@@ -3983,5 +4180,421 @@ mod tests {
             String::from_utf8_lossy(&response)
         );
         control.stop();
+    }
+
+    /// TLS-08: certificate-pinned style pass-through. An Inspect-scoped host
+    /// that is also on the never-intercept list is tunneled byte-for-byte to
+    /// the real server and is never terminated by the local CA.
+    #[test]
+    fn transparent_never_intercept_passes_through_uninspected() {
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        let hello = client_hello_records("example.com", None);
+        let hello_len = hello.len();
+        thread::spawn(move || {
+            let (mut stream, _) = echo.accept().unwrap();
+            let mut buf = vec![0u8; hello_len];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let mut config = TlsInspectionConfig::default();
+        config.extra_never_intercept.push("example.com".into());
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(echo_addr.port())],
+            note: String::new(),
+            ..Default::default()
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let (issuer, _, _, _) = crate::tls::test_leaf_issuer();
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                echo_addr,
+                config,
+                handler_stats,
+                Some(issuer),
+                FilterRuntime::default(),
+            )
+        });
+
+        client.write_all(&hello).unwrap();
+        let mut echoed = vec![0u8; hello.len()];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(echoed, hello, "never-intercepted hello must pass verbatim");
+        drop(client);
+        handler.join().unwrap();
+        assert_eq!(stats.never_intercept_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
+        let flows = stats.recent_flow_entries();
+        let flow = flows
+            .iter()
+            .find(|flow| flow.remote == echo_addr.to_string())
+            .expect("a flow decision must be recorded for the remote");
+        assert_eq!(flow.state, "passed-through");
+        assert_eq!(flow.detail, "never-intercept list");
+        assert_eq!(flow.host, "example.com");
+    }
+
+    /// TLS-09 complement: under fail-closed an upstream that cannot complete
+    /// certificate validation must end the flow, never fall back to a silent
+    /// pass-through.
+    #[test]
+    fn transparent_fail_closed_blocks_when_upstream_tls_validation_fails() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        let accepted = Arc::new(AtomicU64::new(0));
+        let accepted_server = Arc::clone(&accepted);
+        let server = thread::spawn(move || {
+            // Accept the first dial then close it: certificate validation can
+            // never succeed against a non-TLS peer.
+            let (_stream, _) = upstream.accept().unwrap();
+            accepted_server.fetch_add(1, Ordering::Relaxed);
+        });
+
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let mut config = TlsInspectionConfig {
+            fail_closed: true,
+            ..TlsInspectionConfig::default()
+        };
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(upstream_addr.port())],
+            note: String::new(),
+            ..Default::default()
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let (issuer, _, _, _) = crate::tls::test_leaf_issuer();
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                upstream_addr,
+                config,
+                handler_stats,
+                Some(issuer),
+                FilterRuntime::default(),
+            )
+        });
+
+        client
+            .write_all(&client_hello_records("example.com", None))
+            .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut sink = [0u8; 16];
+        let read = client.read(&mut sink).unwrap_or(0);
+        assert_eq!(read, 0, "fail-closed flow must end, not pass through");
+        handler.join().unwrap();
+        server.join().unwrap();
+        assert_eq!(accepted.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.blocked_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 0);
+        let flows = stats.recent_flow_entries();
+        let flow = flows
+            .iter()
+            .find(|flow| flow.remote == upstream_addr.to_string())
+            .expect("a flow decision must be recorded for the remote");
+        assert_eq!(flow.state, "blocked");
+        assert!(flow.detail.contains("fail closed"), "{}", flow.detail);
+    }
+
+    /// CONNECT pass-through flows resolve and record the remote socket
+    /// address so the UI can correlate socket-table rows.
+    #[test]
+    fn connect_pass_through_records_remote_flow() {
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = echo.accept().unwrap();
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+
+        let stats = Arc::new(TlsProxyStats::default());
+        let control = start_listener(
+            TlsInspectionConfig {
+                proxy_port: 0,
+                ..TlsInspectionConfig::default()
+            },
+            Arc::clone(&stats),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(&control.endpoint).unwrap();
+        client
+            .write_all(
+                format!("CONNECT {echo_addr} HTTP/1.1\r\nHost: {echo_addr}\r\n\r\n").as_bytes(),
+            )
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            client.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        assert!(head.starts_with(b"HTTP/1.1 200"));
+        client.write_all(b"ping").unwrap();
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"ping");
+        let flows = stats.recent_flow_entries();
+        let flow = flows
+            .iter()
+            .find(|flow| flow.remote == echo_addr.to_string())
+            .expect("pass-through must record the resolved remote");
+        assert_eq!(flow.state, "passed-through");
+        assert_eq!(flow.detail, "outside inspection scope");
+        drop(client);
+        control.stop();
+    }
+
+    #[test]
+    fn flow_records_update_in_place_and_stay_bounded() {
+        let stats = TlsProxyStats::default();
+        stats.record_flow(None, "Example.COM", 443, "passed-through", "outside scope");
+        stats.record_flow(
+            Some("127.0.0.1:443".parse().unwrap()),
+            "example.com",
+            443,
+            "inspected",
+            "transparent redirect",
+        );
+        let flows = stats.recent_flow_entries();
+        assert_eq!(flows.len(), 1);
+        assert_eq!(flows[0].remote, "127.0.0.1:443");
+        assert_eq!(flows[0].host, "example.com");
+        assert_eq!(flows[0].state, "inspected");
+        for index in 0..(MAX_TLS_FLOW_RECORDS + 64) {
+            stats.record_flow(
+                Some(SocketAddr::from(([10, 0, 0, 1], 40_000 + index as u16))),
+                "",
+                40_000 + index as u16,
+                "passed-through",
+                "outside scope",
+            );
+        }
+        assert_eq!(stats.recent_flow_entries().len(), MAX_TLS_FLOW_RECORDS);
+    }
+
+    /// TLS-18 measurement. The budget applies to the proxy machinery, so it is
+    /// measured inside a dedicated child process running only this test: the
+    /// child starts just the listener and parks; the parent hosts the echo
+    /// server and the 100 CONNECT clients and reads the child's VmRSS and CPU
+    /// jiffies from /proc. Linux-only.
+    #[cfg(target_os = "linux")]
+    fn proc_pid_cpu_seconds(pid: u32) -> f64 {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(')').map(|(_, rest)| {
+                    rest.split_whitespace()
+                        .skip(11)
+                        .take(2)
+                        .filter_map(|field| field.parse::<u64>().ok())
+                        .sum::<u64>()
+                })
+            })
+            .unwrap_or(0) as f64
+            / 100.0
+    }
+
+    #[cfg(target_os = "linux")]
+    fn budget_child_main() -> ! {
+        // Pure-proxy worker: only the listener runs here so the parent can
+        // attribute /proc RSS and CPU to the proxy alone. The echo server and
+        // the 100 CONNECT clients live in the parent test process.
+        let stats = Arc::new(TlsProxyStats::default());
+        let control = start_listener(
+            TlsInspectionConfig {
+                proxy_port: 0,
+                ..TlsInspectionConfig::default()
+            },
+            Arc::clone(&stats),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        println!("BUDGET {}", control.endpoint);
+        use std::io::Write as _;
+        let _ = std::io::stdout().flush();
+        loop {
+            thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn proc_pid_rss_bytes(pid: u32) -> u64 {
+        std::fs::read_to_string(format!("/proc/{pid}/statm"))
+            .ok()
+            .and_then(|statm| {
+                statm
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|pages| pages.parse::<u64>().ok())
+            })
+            .unwrap_or(0)
+            * 4096
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tls_proxy_idle_budget_100_connections() {
+        use std::io::{BufRead, BufReader};
+        if std::env::var_os("SNM_TLS_BUDGET_CHILD").is_some() {
+            budget_child_main();
+        }
+        // Echo server lives in the parent so the child's RSS is proxy-only.
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        thread::spawn(move || {
+            loop {
+                let Ok((mut stream, _)) = echo.accept() else {
+                    break;
+                };
+                thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                if stream.write_all(&buf[..n]).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tls_proxy::tests::tls_proxy_idle_budget_100_connections",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("SNM_TLS_BUDGET_CHILD", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // libtest may print "test name ..." without a trailing newline before
+        // the worker's marker, so match the BUDGET token anywhere in the line.
+        let mut reader = BufReader::new(child.stdout.as_mut().unwrap());
+        let mut line = String::new();
+        let endpoint: String;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap() == 0 {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("budget child exited before reporting readiness");
+            }
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            if let Some(index) = tokens.iter().position(|token| *token == "BUDGET") {
+                endpoint = tokens[index + 1].to_string();
+                break;
+            }
+        }
+        let pid = child.id();
+        let rss_before = proc_pid_rss_bytes(pid);
+        let mut clients = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let mut client = TcpStream::connect(&endpoint).unwrap();
+            client
+                .write_all(
+                    format!("CONNECT {echo_addr} HTTP/1.1\r\nHost: {echo_addr}\r\n\r\n").as_bytes(),
+                )
+                .unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                client.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            assert!(
+                head.starts_with(b"HTTP/1.1 200"),
+                "CONNECT refused: {head:?}"
+            );
+            clients.push(client);
+        }
+        // Let tunnel threads settle, then take the idle CPU/RSS window.
+        thread::sleep(Duration::from_millis(300));
+        let rss_delta = proc_pid_rss_bytes(pid).saturating_sub(rss_before);
+        // utime/stime tick at USER_HZ (10 ms), so each 10 s window resolves
+        // to 0.1% per tick while a true 0.5% burn is 5 ticks per window.
+        // Idle burn is persistent but charged ticks are partly scheduler
+        // noise, so the budget is checked against the minimum of three
+        // windows: a genuinely busy proxy burns in every window.
+        let window = Duration::from_secs(10);
+        let mut cpu0 = proc_pid_cpu_seconds(pid);
+        let mut cpu_fraction = f64::MAX;
+        for _ in 0..3 {
+            thread::sleep(window);
+            let cpu1 = proc_pid_cpu_seconds(pid);
+            cpu_fraction = cpu_fraction.min((cpu1 - cpu0) / window.as_secs_f64());
+            cpu0 = cpu1;
+        }
+        // Liveness: a fresh CONNECT through the child's proxy must still be
+        // answered even while the 100 tunnels sit idle.
+        let mut probe = TcpStream::connect(&endpoint).unwrap();
+        probe
+            .write_all(
+                format!("CONNECT {echo_addr} HTTP/1.1\r\nHost: {echo_addr}\r\n\r\n").as_bytes(),
+            )
+            .unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if probe.read_exact(&mut byte).is_err() {
+                break;
+            }
+            head.push(byte[0]);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            head.starts_with(b"HTTP/1.1 200"),
+            "proxy did not answer CONNECT"
+        );
+        eprintln!(
+            "TLS-18 measurement: idle CPU {cpu_fraction:.5} of one core, RSS +{} bytes at 100 connections",
+            rss_delta
+        );
+        assert!(
+            cpu_fraction < 0.005,
+            "idle CPU {cpu_fraction:.4} of one core exceeds the 0.5% budget"
+        );
+        assert!(
+            rss_delta <= 30 * 1024 * 1024,
+            "RSS delta {rss_delta} bytes exceeds the 30 MB budget"
+        );
     }
 }
