@@ -1,6 +1,6 @@
 use crate::models::Connection;
 use libloading::Library;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::{CStr, CString};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
@@ -243,6 +243,185 @@ struct FlowKey {
     remote_port: u16,
 }
 
+const TCP_FLAG_FIN: u8 = 0x01;
+const TCP_FLAG_SYN: u8 = 0x02;
+const TCP_FLAG_RST: u8 = 0x04;
+const TCP_FLOW_LIMIT: usize = 2048;
+const TCP_FLOW_IDLE_SECS: u64 = 300;
+const TCP_STREAM_PREFIX_LIMIT: usize = 16 * 1024;
+const TCP_STREAM_BUFFERED_BYTES: usize = 16 * 1024;
+const TCP_STREAM_BUFFERED_SEGMENTS: usize = 16;
+const TCP_STREAM_MAX_DNS_MESSAGES: usize = 64;
+
+/// Reassembles the initial contiguous byte prefix of one TCP direction so
+/// metadata parsers see complete protocol units even when the sender split or
+/// reordered segments. All buffers are strictly bounded; a direction stops
+/// consuming memory as soon as its content is resolved or decisively
+/// unparseable.
+#[derive(Default)]
+struct TcpDirectionReassembly {
+    base_seq: Option<u32>,
+    /// True when the prefix is anchored at the stream start by an observed
+    /// SYN. Only then may an incompatible prefix decide the direction dead;
+    /// otherwise an out-of-order or mid-capture first segment could make the
+    /// real stream start unrecoverable.
+    anchored: bool,
+    assembled: Vec<u8>,
+    buffered: BTreeMap<u32, Vec<u8>>,
+    buffered_bytes: usize,
+    done: bool,
+}
+
+impl TcpDirectionReassembly {
+    fn feed(&mut self, seq: u32, syn: bool, payload: &[u8]) {
+        if self.done {
+            return;
+        }
+        let data_seq = if syn { seq.wrapping_add(1) } else { seq };
+        if self.base_seq.is_none() {
+            self.base_seq = Some(data_seq);
+            self.anchored = syn;
+        }
+        if payload.is_empty() {
+            return;
+        }
+        if !self.insert_segment(data_seq, payload) {
+            // A gap segment we cannot buffer means the prefix can never become
+            // contiguous again; stop tracking instead of growing unboundedly.
+            self.finish();
+            return;
+        }
+        self.drain_buffered();
+        if self.assembled.len() > TCP_STREAM_PREFIX_LIMIT {
+            self.assembled.truncate(TCP_STREAM_PREFIX_LIMIT);
+        }
+    }
+
+    /// Places one segment into the contiguous prefix or the bounded
+    /// out-of-order buffer. Returns false when buffering limits are exceeded.
+    fn insert_segment(&mut self, seq: u32, payload: &[u8]) -> bool {
+        let base = self.base_seq.unwrap_or(seq);
+        let end = base.wrapping_add(self.assembled.len() as u32);
+        let head_gap = base.wrapping_sub(seq) as i32;
+        let tail_gap = seq.wrapping_sub(end) as i32;
+        if head_gap > 0 {
+            // Starts before the known prefix: extend backwards when this
+            // segment reaches the current base, otherwise buffer it so a
+            // later bridge segment can still connect it.
+            let missing = head_gap as usize;
+            if missing <= payload.len() {
+                let mut merged = Vec::with_capacity(missing + self.assembled.len());
+                merged.extend_from_slice(&payload[..missing]);
+                merged.append(&mut self.assembled);
+                self.assembled = merged;
+                self.base_seq = Some(seq);
+                true
+            } else {
+                self.buffer_segment(seq, payload)
+            }
+        } else if tail_gap > 0 {
+            self.buffer_segment(seq, payload)
+        } else {
+            let offset = seq.wrapping_sub(base) as usize;
+            let skip = self.assembled.len().saturating_sub(offset);
+            if skip < payload.len() {
+                self.assembled.extend_from_slice(&payload[skip..]);
+            }
+            true
+        }
+    }
+
+    fn buffer_segment(&mut self, seq: u32, payload: &[u8]) -> bool {
+        if self.buffered.len() >= TCP_STREAM_BUFFERED_SEGMENTS
+            || self.buffered_bytes.saturating_add(payload.len()) > TCP_STREAM_BUFFERED_BYTES
+        {
+            return false;
+        }
+        if let std::collections::btree_map::Entry::Vacant(entry) = self.buffered.entry(seq) {
+            self.buffered_bytes += payload.len();
+            entry.insert(payload.to_vec());
+        }
+        true
+    }
+
+    fn unbuffer(&mut self, seq: u32) -> Option<Vec<u8>> {
+        let segment = self.buffered.remove(&seq)?;
+        self.buffered_bytes = self.buffered_bytes.saturating_sub(segment.len());
+        Some(segment)
+    }
+
+    /// Repeatedly extends the contiguous prefix from buffered segments, in
+    /// both directions, and drops segments that are now fully covered.
+    fn drain_buffered(&mut self) {
+        loop {
+            let base = self.base_seq.unwrap_or_default();
+            let end = base.wrapping_add(self.assembled.len() as u32);
+            let mut extend_head = None;
+            let mut extend_tail = None;
+            let mut stale = Vec::new();
+            for (&seg_seq, segment) in self.buffered.iter() {
+                let seg_end = seg_seq.wrapping_add(segment.len() as u32);
+                if (seg_seq.wrapping_sub(base) as i32) < 0
+                    && (seg_end.wrapping_sub(base) as i32) >= 0
+                {
+                    extend_head = Some(seg_seq);
+                    break;
+                }
+                if (seg_seq.wrapping_sub(end) as i32) <= 0 && (seg_end.wrapping_sub(end) as i32) > 0
+                {
+                    extend_tail = Some(seg_seq);
+                    break;
+                }
+                if (seg_seq.wrapping_sub(base) as i32) >= 0
+                    && (seg_end.wrapping_sub(end) as i32) <= 0
+                {
+                    stale.push(seg_seq);
+                }
+            }
+            if let Some(seg_seq) = extend_head {
+                let Some(segment) = self.unbuffer(seg_seq) else {
+                    break;
+                };
+                let missing = base.wrapping_sub(seg_seq) as usize;
+                let mut merged = Vec::with_capacity(missing + self.assembled.len());
+                merged.extend_from_slice(&segment[..missing]);
+                merged.append(&mut self.assembled);
+                self.assembled = merged;
+                self.base_seq = Some(seg_seq);
+                continue;
+            }
+            if let Some(seg_seq) = extend_tail {
+                let Some(segment) = self.unbuffer(seg_seq) else {
+                    break;
+                };
+                let skip = end.wrapping_sub(seg_seq) as usize;
+                if skip < segment.len() {
+                    self.assembled.extend_from_slice(&segment[skip..]);
+                }
+                continue;
+            }
+            for seg_seq in stale {
+                self.unbuffer(seg_seq);
+            }
+            break;
+        }
+    }
+
+    fn finish(&mut self) {
+        self.done = true;
+        self.assembled = Vec::new();
+        self.buffered = BTreeMap::new();
+        self.buffered_bytes = 0;
+    }
+}
+
+#[derive(Default)]
+struct TcpFlowState {
+    outgoing: TcpDirectionReassembly,
+    incoming: TcpDirectionReassembly,
+    last_seen: u64,
+}
+
 #[derive(Default)]
 pub struct CaptureState {
     pub status: String,
@@ -258,6 +437,7 @@ pub struct CaptureState {
     pub conn_metadata: HashMap<String, FlowMetadata>,
     pub conn_minute_activity: HashMap<String, HashMap<u64, ByteCounts>>,
     pub passive_dns: HashMap<IpAddr, PassiveDnsEntry>,
+    tcp_flows: HashMap<FlowKey, TcpFlowState>,
     pub anomalies: VecDeque<String>,
     anomaly_keys: HashSet<String>,
     privileged_prompt_blocked: bool,
@@ -925,6 +1105,8 @@ struct ParsedPacket {
     dst: IpAddr,
     sport: u16,
     dport: u16,
+    seq: u32,
+    flags: u8,
     ip_len: u32,
     payload_offset: usize,
     payload_len: usize,
@@ -951,54 +1133,108 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
         &[]
     };
     let now = now_unix();
-    let dns_answers = if parsed.proto == 17 && payload.len() >= 12 && payload.len() <= 1500 {
+    let mut dns_answers = if parsed.proto == 17 && payload.len() >= 12 && payload.len() <= 1500 {
         parse_dns_answers(payload, false)
-    } else if parsed.proto == 6 && (parsed.sport == 53 || parsed.dport == 53) {
-        parse_dns_answers(payload, true)
     } else {
         Vec::new()
     };
+    let mut dns_stream_handled = false;
 
     guard.packets = guard.packets.saturating_add(1);
     if let Some((identity, incoming)) = match_socket(guard, &parsed) {
         guard.matched_packets = guard.matched_packets.saturating_add(1);
-        if !incoming && parsed.proto == 6 {
-            if let Some(sni) = parse_tls_client_hello_sni(payload) {
-                guard
-                    .conn_metadata
-                    .entry(identity.key.clone())
-                    .or_default()
-                    .tls_sni = sni;
-            }
-            if let Some(observed) = parse_http_request_metadata(payload) {
-                if matches!(parsed.dport, 443 | 853 | 8443) {
+        if parsed.proto == 6 {
+            let flow_key = tcp_flow_key(&parsed, incoming);
+            let dns_flow = parsed.sport == 53 || parsed.dport == 53;
+            // Only directions we actually parse get reassembly buffers: the
+            // client->server prefix for TLS/HTTP metadata, and the side whose
+            // source port is 53 for length-prefixed DNS-over-TCP responses.
+            let needs_feed = if dns_flow {
+                parsed.sport == 53
+            } else {
+                !incoming
+            };
+            if needs_feed
+                && (guard.tcp_flows.contains_key(&flow_key)
+                    || guard.tcp_flows.len() < TCP_FLOW_LIMIT)
+            {
+                let mut sni = None;
+                let mut http = None;
+                let mut tls_prefix_seen = false;
+                {
+                    let flow = guard
+                        .tcp_flows
+                        .entry(flow_key)
+                        .or_insert_with(|| TcpFlowState {
+                            last_seen: now,
+                            ..TcpFlowState::default()
+                        });
+                    flow.last_seen = now;
+                    let direction = if incoming {
+                        &mut flow.incoming
+                    } else {
+                        &mut flow.outgoing
+                    };
+                    direction.feed(parsed.seq, parsed.flags & TCP_FLAG_SYN != 0, payload);
+                    if parsed.sport == 53 && !direction.done {
+                        dns_answers = parse_dns_tcp_stream(direction);
+                        dns_stream_handled = true;
+                    }
+                    if !dns_flow && !incoming && !direction.done {
+                        tls_prefix_seen = looks_like_tls_client_hello(&direction.assembled);
+                        match decide_client_stream(&direction.assembled, direction.anchored) {
+                            ClientStreamDecision::TlsSni(value) => {
+                                sni = Some(value);
+                                direction.finish();
+                            }
+                            ClientStreamDecision::Http(metadata) => {
+                                http = Some(metadata);
+                                direction.finish();
+                            }
+                            ClientStreamDecision::Dead => direction.finish(),
+                            ClientStreamDecision::Wait => {}
+                        }
+                    }
+                }
+                if let Some(value) = sni {
+                    guard
+                        .conn_metadata
+                        .entry(identity.key.clone())
+                        .or_default()
+                        .tls_sni = value;
+                }
+                if tls_prefix_seen && matches!(parsed.dport, 80 | 8000 | 8080 | 8081) {
                     push_anomaly(
                         guard,
-                        format!("http-on-tls-port:{}:{}", identity.key, parsed.dport),
+                        format!("tls-on-http-port:{}:{}", identity.key, parsed.dport),
                         format!(
-                            "{} sent plaintext HTTP to TLS-associated port {} ({}:{})",
+                            "{} sent TLS to HTTP-associated port {} ({}:{})",
                             identity.app, parsed.dport, parsed.dst, parsed.dport
                         ),
                     );
                 }
-                let metadata = guard.conn_metadata.entry(identity.key.clone()).or_default();
-                if !observed.http_host.is_empty() {
-                    metadata.http_host = observed.http_host;
+                if let Some(observed) = http {
+                    if matches!(parsed.dport, 443 | 853 | 8443) {
+                        push_anomaly(
+                            guard,
+                            format!("http-on-tls-port:{}:{}", identity.key, parsed.dport),
+                            format!(
+                                "{} sent plaintext HTTP to TLS-associated port {} ({}:{})",
+                                identity.app, parsed.dport, parsed.dst, parsed.dport
+                            ),
+                        );
+                    }
+                    let metadata = guard.conn_metadata.entry(identity.key.clone()).or_default();
+                    if !observed.http_host.is_empty() {
+                        metadata.http_host = observed.http_host;
+                    }
+                    if !observed.user_agent.is_empty() {
+                        metadata.user_agent = observed.user_agent;
+                    }
                 }
-                if !observed.user_agent.is_empty() {
-                    metadata.user_agent = observed.user_agent;
-                }
-            } else if looks_like_tls_client_hello(payload)
-                && matches!(parsed.dport, 80 | 8000 | 8080 | 8081)
-            {
-                push_anomaly(
-                    guard,
-                    format!("tls-on-http-port:{}:{}", identity.key, parsed.dport),
-                    format!(
-                        "{} sent TLS to HTTP-associated port {} ({}:{})",
-                        identity.app, parsed.dport, parsed.dst, parsed.dport
-                    ),
-                );
+            }
+            if parsed.flags & (TCP_FLAG_FIN | TCP_FLAG_RST) != 0 {
+                guard.tcp_flows.remove(&flow_key);
             }
         }
         {
@@ -1035,7 +1271,16 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                 minutes.retain(|minute, _| *minute >= cutoff_minute);
                 !minutes.is_empty()
             });
+            guard
+                .tcp_flows
+                .retain(|_, flow| now.saturating_sub(flow.last_seen) <= TCP_FLOW_IDLE_SECS);
         }
+    }
+    if parsed.proto == 6 && (parsed.sport == 53 || parsed.dport == 53) && !dns_stream_handled {
+        // Unattributed or stream-untracked TCP DNS traffic keeps the previous
+        // single-segment parse; tracked flows already consumed their framed
+        // messages through the reassembly path above.
+        dns_answers = parse_dns_answers(payload, true);
     }
     let dns_answer_count = dns_answers.len();
     for (name, ip, ttl) in dns_answers {
@@ -1110,6 +1355,142 @@ fn single_candidate(candidates: Option<&Vec<SocketIdentity>>) -> Option<SocketId
     } else {
         None
     }
+}
+
+/// Canonicalizes a packet into the outgoing orientation (local endpoint first)
+/// so both directions of one flow share a reassembly state.
+fn tcp_flow_key(packet: &ParsedPacket, incoming: bool) -> FlowKey {
+    if incoming {
+        FlowKey {
+            proto: packet.proto,
+            local_ip: packet.dst,
+            local_port: packet.dport,
+            remote_ip: packet.src,
+            remote_port: packet.sport,
+        }
+    } else {
+        FlowKey {
+            proto: packet.proto,
+            local_ip: packet.src,
+            local_port: packet.sport,
+            remote_ip: packet.dst,
+            remote_port: packet.dport,
+        }
+    }
+}
+
+enum ClientStreamDecision {
+    Wait,
+    Dead,
+    TlsSni(String),
+    Http(FlowMetadata),
+}
+
+/// Decides whether the reassembled client-to-server prefix has produced
+/// extractable metadata, should keep buffering, or can never yield metadata.
+/// Bytes are interpreted only after a complete protocol unit is present, so a
+/// truncated record or header block is never misread as finished metadata.
+fn decide_client_stream(assembled: &[u8], anchored: bool) -> ClientStreamDecision {
+    if let Some(sni) = parse_tls_client_hello_sni(assembled) {
+        return ClientStreamDecision::TlsSni(sni);
+    }
+    if http_headers_complete(assembled)
+        && let Some(metadata) = parse_http_request_metadata(assembled)
+    {
+        return ClientStreamDecision::Http(metadata);
+    }
+    if anchored {
+        if http_headers_complete(assembled) {
+            return ClientStreamDecision::Dead;
+        }
+        if looks_like_tls_client_hello(assembled) {
+            // A complete record whose ClientHello has no usable SNI can never
+            // gain one; a fragmented hello keeps buffering until the limit.
+            let record_len = u16::from_be_bytes([assembled[3], assembled[4]]) as usize;
+            let handshake_len = ((assembled[6] as usize) << 16)
+                | ((assembled[7] as usize) << 8)
+                | assembled[8] as usize;
+            if assembled.len() >= 5 + record_len && handshake_len + 4 <= record_len {
+                return ClientStreamDecision::Dead;
+            }
+        }
+        if !tls_prefix_compatible(assembled) && !http_request_possible(assembled) {
+            return ClientStreamDecision::Dead;
+        }
+    }
+    if assembled.len() >= TCP_STREAM_PREFIX_LIMIT {
+        return ClientStreamDecision::Dead;
+    }
+    ClientStreamDecision::Wait
+}
+
+fn tls_prefix_compatible(data: &[u8]) -> bool {
+    for (index, byte) in data.iter().enumerate().take(6) {
+        let ok = match index {
+            0 => *byte == 0x16,
+            1 => *byte == 0x03,
+            2 => matches!(*byte, 0x00..=0x04),
+            3 | 4 => true,
+            _ => *byte == 0x01,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn http_request_possible(data: &[u8]) -> bool {
+    const METHODS: &[&str] = &[
+        "GET ", "POST ", "PUT ", "DELETE ", "HEAD ", "OPTIONS ", "PATCH ", "CONNECT ",
+    ];
+    METHODS.iter().any(|method| {
+        let method = method.as_bytes();
+        let common = method.len().min(data.len());
+        data[..common] == method[..common]
+    })
+}
+
+fn http_headers_complete(data: &[u8]) -> bool {
+    data.windows(4).any(|window| window == b"\r\n\r\n")
+        || data.windows(2).any(|window| window == b"\n\n")
+}
+
+/// Drains complete length-prefixed DNS messages from the reassembled
+/// server-to-client TCP stream. Handles messages fragmented across segments
+/// and multiple messages packed into one segment; consumed bytes are removed
+/// so long-lived DNS connections stay bounded.
+fn parse_dns_tcp_stream(direction: &mut TcpDirectionReassembly) -> Vec<(String, IpAddr, u32)> {
+    let mut answers = Vec::new();
+    let mut consumed = 0usize;
+    for _ in 0..TCP_STREAM_MAX_DNS_MESSAGES {
+        let available = &direction.assembled[consumed..];
+        if available.len() < 2 {
+            break;
+        }
+        let message_len = u16::from_be_bytes([available[0], available[1]]) as usize;
+        if message_len < 12 {
+            // Framing is unrecoverably desynchronized; stop tracking.
+            direction.finish();
+            return Vec::new();
+        }
+        if message_len > TCP_STREAM_PREFIX_LIMIT - 2 {
+            direction.finish();
+            return Vec::new();
+        }
+        if available.len() < 2 + message_len {
+            break;
+        }
+        answers.extend(parse_dns_answers(&available[2..2 + message_len], false));
+        consumed += 2 + message_len;
+    }
+    if consumed > 0 {
+        direction.assembled.drain(..consumed);
+        if let Some(base) = direction.base_seq {
+            direction.base_seq = Some(base.wrapping_add(consumed as u32));
+        }
+    }
+    answers
 }
 
 fn parse_packet(data: &[u8], datalink: c_int) -> Option<ParsedPacket> {
@@ -1287,10 +1668,19 @@ fn parse_transport(
     }
     let sport = u16::from_be_bytes([*data.get(transport)?, *data.get(transport + 1)?]);
     let dport = u16::from_be_bytes([*data.get(transport + 2)?, *data.get(transport + 3)?]);
+    let mut seq = 0u32;
+    let mut flags = 0u8;
     let header_len = if proto == 6 {
-        if data.len() < transport + 13 {
+        if data.len() < transport + 20 {
             return None;
         }
+        seq = u32::from_be_bytes([
+            *data.get(transport + 4)?,
+            *data.get(transport + 5)?,
+            *data.get(transport + 6)?,
+            *data.get(transport + 7)?,
+        ]);
+        flags = *data.get(transport + 13)?;
         ((*data.get(transport + 12)? >> 4) as usize) * 4
     } else {
         8
@@ -1306,6 +1696,8 @@ fn parse_transport(
         dst,
         sport,
         dport,
+        seq,
+        flags,
         ip_len,
         payload_offset,
         payload_len,
@@ -1638,9 +2030,7 @@ mod tests {
         assert_eq!(metadata.user_agent, "SpaceNetTest/1.0");
     }
 
-    #[test]
-    fn parses_tls_client_hello_sni() {
-        let host = b"example.com";
+    fn test_client_hello(host: &[u8]) -> Vec<u8> {
         let mut body = vec![0x03, 0x03];
         body.extend_from_slice(&[7u8; 32]);
         body.push(0); // session id length
@@ -1672,6 +2062,12 @@ mod tests {
             handshake_len as u8,
         ]);
         hello.extend_from_slice(&body);
+        hello
+    }
+
+    #[test]
+    fn parses_tls_client_hello_sni() {
+        let hello = test_client_hello(b"example.com");
         assert_eq!(
             parse_tls_client_hello_sni(&hello).as_deref(),
             Some("example.com")
@@ -1710,5 +2106,458 @@ mod tests {
         ));
         assert!(is_permission_error("Operation not permitted"));
         assert!(!is_permission_error("libpcap library not found"));
+    }
+
+    fn tcp_ipv4_packet(
+        src: [u8; 4],
+        dst: [u8; 4],
+        sport: u16,
+        dport: u16,
+        seq: u32,
+        flags: u8,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        let mut packet = vec![0u8; 14 + 20 + 20 + payload.len()];
+        packet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+        packet[14] = 0x45;
+        let total = (20 + 20 + payload.len()) as u16;
+        packet[16..18].copy_from_slice(&total.to_be_bytes());
+        packet[23] = 6;
+        packet[26..30].copy_from_slice(&src);
+        packet[30..34].copy_from_slice(&dst);
+        packet[34..36].copy_from_slice(&sport.to_be_bytes());
+        packet[36..38].copy_from_slice(&dport.to_be_bytes());
+        packet[38..42].copy_from_slice(&seq.to_be_bytes());
+        packet[46] = 0x50;
+        packet[47] = flags;
+        packet[54..].copy_from_slice(payload);
+        packet
+    }
+
+    fn tcp_connection_row(
+        key: &str,
+        local_port: u16,
+        remote_ip: &str,
+        remote_port: u16,
+    ) -> Connection {
+        Connection {
+            key: key.into(),
+            app: "test-app".into(),
+            exe: "/usr/bin/test-app".into(),
+            pid: 1234,
+            proto: "TCP".into(),
+            local_ip: "192.168.1.2".into(),
+            local_port,
+            remote_ip: remote_ip.into(),
+            remote_port,
+            remote_host: String::new(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: String::new(),
+            service_category: String::new(),
+        }
+    }
+
+    fn state_with_connections(rows: Vec<Connection>) -> SharedCaptureState {
+        let state = new_shared_state();
+        let mut map = HashMap::new();
+        for row in rows {
+            map.insert(row.key.clone(), row);
+        }
+        update_socket_map(&state, &map);
+        state
+    }
+
+    fn client_packet(
+        local_port: u16,
+        remote_ip: [u8; 4],
+        remote_port: u16,
+        seq: u32,
+        flags: u8,
+        payload: &[u8],
+    ) -> Vec<u8> {
+        tcp_ipv4_packet(
+            [192, 168, 1, 2],
+            remote_ip,
+            local_port,
+            remote_port,
+            seq,
+            flags,
+            payload,
+        )
+    }
+
+    #[test]
+    fn fragmented_tls_client_hello_yields_sni_after_reassembly() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
+        let hello = test_client_hello(b"fragmented.example");
+        let split = hello.len() / 3;
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 1000, TCP_FLAG_SYN, b""),
+                DLT_EN10MB,
+            )],
+        );
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 1001, 0x18, &hello[..split]),
+                DLT_EN10MB,
+            )],
+        );
+        {
+            let guard = lock_state(&state);
+            assert!(guard.conn_metadata.get("c1").is_none());
+            assert!(!guard.tcp_flows.is_empty());
+        }
+        process_packets(
+            &state,
+            &[(
+                client_packet(
+                    12345,
+                    [1, 1, 1, 1],
+                    443,
+                    1001 + split as u32,
+                    0x18,
+                    &hello[split..],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .conn_metadata
+                .get("c1")
+                .map(|meta| meta.tls_sni.as_str()),
+            Some("fragmented.example")
+        );
+    }
+
+    #[test]
+    fn reordered_tls_client_hello_segments_still_yield_sni() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
+        let hello = test_client_hello(b"reordered.example");
+        let split = 40;
+        // Second half arrives before the first half.
+        process_packets(
+            &state,
+            &[(
+                client_packet(
+                    12345,
+                    [1, 1, 1, 1],
+                    443,
+                    2000 + split as u32,
+                    0x18,
+                    &hello[split..],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        {
+            let guard = lock_state(&state);
+            assert!(guard.conn_metadata.get("c1").is_none());
+        }
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 2000, 0x18, &hello[..split]),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .conn_metadata
+                .get("c1")
+                .map(|meta| meta.tls_sni.as_str()),
+            Some("reordered.example")
+        );
+    }
+
+    #[test]
+    fn split_http_request_reports_metadata_only_after_complete_headers() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 40500, "1.1.1.1", 80)]);
+        let request =
+            b"GET /x HTTP/1.1\r\nHost: split.example\r\nUser-Agent: SpaceNetTest/2.0\r\n\r\n";
+        let split = request
+            .windows(4)
+            .position(|window| window == b"Host")
+            .unwrap_or(10)
+            + 4;
+        process_packets(
+            &state,
+            &[(
+                client_packet(40500, [1, 1, 1, 1], 80, 500, 0x18, &request[..split]),
+                DLT_EN10MB,
+            )],
+        );
+        {
+            // A header cut mid-value must not be stored as partial metadata.
+            let guard = lock_state(&state);
+            assert!(guard.conn_metadata.get("c1").is_none());
+        }
+        process_packets(
+            &state,
+            &[(
+                client_packet(
+                    40500,
+                    [1, 1, 1, 1],
+                    80,
+                    500 + split as u32,
+                    0x18,
+                    &request[split..],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        let metadata = guard.conn_metadata.get("c1").expect("metadata");
+        assert_eq!(metadata.http_host, "split.example");
+        assert_eq!(metadata.user_agent, "SpaceNetTest/2.0");
+    }
+
+    #[test]
+    fn retransmitted_segment_does_not_corrupt_reassembly() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
+        let hello = test_client_hello(b"retransmit.example");
+        let split = 24;
+        let first = client_packet(12345, [1, 1, 1, 1], 443, 7000, 0x18, &hello[..split]);
+        process_packets(&state, &[(first.clone(), DLT_EN10MB)]);
+        process_packets(&state, &[(first, DLT_EN10MB)]);
+        process_packets(
+            &state,
+            &[(
+                client_packet(
+                    12345,
+                    [1, 1, 1, 1],
+                    443,
+                    7000 + split as u32,
+                    0x18,
+                    &hello[split..],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .conn_metadata
+                .get("c1")
+                .map(|meta| meta.tls_sni.as_str()),
+            Some("retransmit.example")
+        );
+    }
+
+    #[test]
+    fn non_metadata_protocol_releases_its_buffer() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 22)]);
+        process_packets(
+            &state,
+            &[
+                (
+                    client_packet(12345, [1, 1, 1, 1], 22, 9000, TCP_FLAG_SYN, b""),
+                    DLT_EN10MB,
+                ),
+                (
+                    client_packet(12345, [1, 1, 1, 1], 22, 9001, 0x18, b"SSH-2.0-test\r\n"),
+                    DLT_EN10MB,
+                ),
+            ],
+        );
+        let guard = lock_state(&state);
+        let flow = guard
+            .tcp_flows
+            .values()
+            .next()
+            .expect("flow tracked before teardown");
+        assert!(flow.outgoing.done);
+        assert!(flow.outgoing.assembled.is_empty());
+    }
+
+    fn dns_tcp_response_frame(name: &str, ip: [u8; 4], transaction: u16) -> Vec<u8> {
+        let mut dns = Vec::new();
+        dns.extend_from_slice(&transaction.to_be_bytes());
+        dns.extend_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
+        for label in name.split('.') {
+            dns.push(label.len() as u8);
+            dns.extend_from_slice(label.as_bytes());
+        }
+        dns.push(0);
+        dns.extend_from_slice(&[0, 1, 0, 1]);
+        dns.extend_from_slice(&[0xc0, 0x0c]);
+        dns.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        dns.extend_from_slice(&ip);
+        let mut framed = (dns.len() as u16).to_be_bytes().to_vec();
+        framed.extend_from_slice(&dns);
+        framed
+    }
+
+    #[test]
+    fn split_dns_over_tcp_response_yields_passive_name() {
+        let state = state_with_connections(vec![tcp_connection_row("dns1", 53530, "9.9.9.9", 53)]);
+        let frame = dns_tcp_response_frame("parts.example", [10, 20, 30, 40], 0x1234);
+        let split = frame.len() / 2;
+        process_packets(
+            &state,
+            &[(
+                tcp_ipv4_packet(
+                    [9, 9, 9, 9],
+                    [192, 168, 1, 2],
+                    53,
+                    53530,
+                    400,
+                    0x18,
+                    &frame[..split],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        {
+            let guard = lock_state(&state);
+            assert!(
+                guard
+                    .passive_dns
+                    .get(&IpAddr::from([10, 20, 30, 40]))
+                    .is_none()
+            );
+        }
+        process_packets(
+            &state,
+            &[(
+                tcp_ipv4_packet(
+                    [9, 9, 9, 9],
+                    [192, 168, 1, 2],
+                    53,
+                    53530,
+                    400 + split as u32,
+                    0x18,
+                    &frame[split..],
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .passive_dns
+                .get(&IpAddr::from([10, 20, 30, 40]))
+                .map(|entry| entry.name.as_str()),
+            Some("parts.example")
+        );
+    }
+
+    #[test]
+    fn multiple_dns_tcp_messages_in_one_segment_all_parse() {
+        let state = state_with_connections(vec![tcp_connection_row("dns1", 53530, "9.9.9.9", 53)]);
+        let mut payload = dns_tcp_response_frame("first.example", [10, 0, 0, 1], 0x1234);
+        payload.extend_from_slice(&dns_tcp_response_frame(
+            "second.example",
+            [10, 0, 0, 2],
+            0x5678,
+        ));
+        process_packets(
+            &state,
+            &[(
+                tcp_ipv4_packet(
+                    [9, 9, 9, 9],
+                    [192, 168, 1, 2],
+                    53,
+                    53530,
+                    400,
+                    0x18,
+                    &payload,
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .passive_dns
+                .get(&IpAddr::from([10, 0, 0, 1]))
+                .map(|entry| entry.name.as_str()),
+            Some("first.example")
+        );
+        assert_eq!(
+            guard
+                .passive_dns
+                .get(&IpAddr::from([10, 0, 0, 2]))
+                .map(|entry| entry.name.as_str()),
+            Some("second.example")
+        );
+    }
+
+    #[test]
+    fn unattributed_tcp_dns_still_uses_single_segment_parse() {
+        let state = new_shared_state();
+        let frame = dns_tcp_response_frame("unmatched.example", [10, 9, 9, 9], 0x1234);
+        process_packets(
+            &state,
+            &[(
+                tcp_ipv4_packet([9, 9, 9, 9], [192, 168, 1, 2], 53, 53530, 400, 0x18, &frame),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .passive_dns
+                .get(&IpAddr::from([10, 9, 9, 9]))
+                .map(|entry| entry.name.as_str()),
+            Some("unmatched.example")
+        );
+    }
+
+    #[test]
+    fn rst_releases_tcp_flow_state() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
+        let hello = test_client_hello(b"closing.example");
+        let split = hello.len() / 2;
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 8000, 0x18, &hello[..split]),
+                DLT_EN10MB,
+            )],
+        );
+        assert!(!lock_state(&state).tcp_flows.is_empty());
+        process_packets(
+            &state,
+            &[(
+                client_packet(
+                    12345,
+                    [1, 1, 1, 1],
+                    443,
+                    8000 + split as u32,
+                    TCP_FLAG_RST,
+                    b"",
+                ),
+                DLT_EN10MB,
+            )],
+        );
+        assert!(lock_state(&state).tcp_flows.is_empty());
+    }
+
+    #[test]
+    fn metadata_still_extracted_for_single_segment_hello() {
+        let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
+        let hello = test_client_hello(b"single.example");
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 3000, 0x18, &hello),
+                DLT_EN10MB,
+            )],
+        );
+        let guard = lock_state(&state);
+        assert_eq!(
+            guard
+                .conn_metadata
+                .get("c1")
+                .map(|meta| meta.tls_sni.as_str()),
+            Some("single.example")
+        );
     }
 }

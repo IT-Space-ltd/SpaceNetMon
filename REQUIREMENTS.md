@@ -99,6 +99,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Passive DNS answer parsing with TTL-aware correlation taking precedence over reverse DNS
 - Plaintext HTTP Host/User-Agent metadata extraction when visible in captured packets
 - TLS ClientHello SNI extraction for exact per-connection hostname correlation
+- Bounded TCP stream reconstruction so fragmented or reordered segments still yield TLS SNI, HTTP request headers, and length-framed DNS-over-TCP answers
 - Capture anomaly detection for plaintext HTTP on TLS-associated ports, TLS on HTTP-associated ports, and DNS wire format on non-standard ports
 - Configurable process aliases, custom interpreter normalization, and custom helper-process attribution rules
 - Opt-in UDP NetFlow v5/v9 and IPFIX collector with template decoding, local flow-record persistence, status, recent-flow visibility, and CSV export
@@ -109,7 +110,8 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Capture uses the same interface selection as bandwidth sampling.
 - Linux uses available libpcap shared objects; macOS uses the system libpcap; Windows uses Npcap's `wpcap.dll` when installed.
 - Capture remains optional and permission-dependent. Basic monitoring continues unprivileged.
-- Remaining capture hardening: platform installation/privilege packaging, more complete TCP stream reconstruction, and stronger attribution for ambiguous unconnected UDP sockets.
+- Capture privilege is per-launch operating-system elevation: the same binary is respawned as a packet-only helper through pkexec (Linux), UAC `Start-Process -Verb RunAs` (Windows), or `osascript ... with administrator privileges` (macOS), and relays framed packets to the monitor over loopback. There is no persistent privilege packaging (no setcap, privileged helper service, or installer integration) yet.
+- Remaining capture hardening: platform installation/privilege packaging and stronger attribution for ambiguous unconnected UDP sockets.
 
 ## Phase 4 supporting features
 

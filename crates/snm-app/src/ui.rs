@@ -3727,7 +3727,7 @@ slint::slint! {
                                                     SelectableText { text: root.capture_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
                                                     SelectableText { text: root.capture_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 21px; single-line: true; wrap: no-wrap; }
                                                     Text {
-                                                        text: "Capture uses the operating-system libpcap/Npcap library. When permission is required, enabling capture opens the operating system’s administrator/authentication prompt inside the application flow; no terminal command is needed. Attributed download/upload bytes appear in connection and application details.";
+                                                        text: "Capture uses the operating-system libpcap/Npcap library. When permission is required, enabling capture opens the operating system’s administrator/authentication prompt inside the application flow; no terminal command is needed. Attributed download/upload bytes appear in connection and application details. TLS names, HTTP metadata, and DNS-over-TCP answers are recovered even when packets split them across segments; the elevation prompt re-runs for each session rather than installing a persistent privileged component.";
                                                         color: ItSpaceTheme.foreground;
                                                         font-size: 14px;
                                                         wrap: word-wrap;
