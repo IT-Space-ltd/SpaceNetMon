@@ -355,7 +355,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 7px;
                     Text { text: "Firewall rules"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit. Until app exits requires an exact application pin and is Linux-only. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows/macOS hit counters remain backend-limited.";
+                        text: "Create IP/CIDR, port, protocol, lifetime and interface rules. Once expires after the first verified hit on Linux and macOS (pf label counters, compile-checked). Until app exits requires an exact application pin and is Linux-only. Hits are kernel packet matches for ordinary rules and userspace-attributed attempts for per-application rules; Windows hit counters remain backend-limited.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;

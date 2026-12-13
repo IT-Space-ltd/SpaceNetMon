@@ -1189,25 +1189,48 @@ fn enforceable_status_rules(
 }
 
 fn rendered_macos_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
-    if status.forwarding.enabled {
-        return "macOS forwarding rules are not supported by the pf backend yet.".into();
-    }
     let Ok(policy) = snm_core::FirewallInputPolicy::parse(&status.input_policy) else {
         return "Could not parse the daemon input policy".into();
     };
     let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
         return "Could not parse the daemon firewall mode".into();
     };
-    match snm_fw::macos::render_pf_anchor(
+    // Indicator values are not part of the daemon status payload, so the
+    // preview renders the anchor shape with an empty threat set and notes the
+    // synchronized enforcement separately.
+    let threat = snm_core::ThreatFirewallConfig {
+        enabled: status.threat_firewall_enabled,
+        ..Default::default()
+    };
+    match snm_fw::macos::render_pf_anchor_full(
         &enforceable_status_rules(status),
         policy,
         &status.inbound_services,
         mode,
         &status.essential_dns_upstreams,
         &snm_core::DnsAnswerSnapshot::new(),
+        &status.forwarding,
+        &threat,
     ) {
-        Ok(mut text) => {
+        Ok(render) => {
+            let mut text = render.text;
+            if status.threat_firewall_enabled && status.threat_firewall_indicators > 0 {
+                text.push_str(&format!(
+                    "\n# {} synchronized numeric threat indicator(s) are enforced as the <{}> table (plus per-port <{}*> tables for ip:port entries) at apply time; indicator values are not part of this preview.\n",
+                    status.threat_firewall_indicators,
+                    snm_fw::macos::MACOS_PF_THREAT_TABLE,
+                    snm_fw::macos::MACOS_PF_THREAT_IPPORT_TABLE_PREFIX,
+                ));
+            }
+            if render.diagnostics.truncated_entries > 0
+                || !render.diagnostics.skipped_exceptions.is_empty()
+            {
+                text.push_str(
+                    "\n# Some threat entries could not be enforced; see daemon status warnings.\n",
+                );
+            }
             text.push_str("\n# The daemon installs this as the project-owned pf anchor and only maintains the marked anchor reference in /etc/pf.conf.\n");
+            text.push_str("# The pf backend and its pfctl label counters are compile-checked but not runtime-validated on macOS.\n");
             text
         }
         Err(e) => format!("Could not render the pf anchor: {e}"),
@@ -3627,7 +3650,7 @@ mod tests {
             ..Default::default()
         };
         let text = rendered_macos_ruleset_text(&status);
-        assert!(text.contains("pass out quick proto tcp from any to 192.0.2.53 port 853"));
+        assert!(text.contains("pass out quick proto tcp from self to 192.0.2.53 port 853"));
         assert!(text.contains("project-owned pf anchor"));
     }
 

@@ -423,12 +423,22 @@ trait FirewallExecutor: Send {
     fn backend_warnings(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Kernel-side per-rule hit counters keyed by the shared
+    /// `firewall_rule_counter_tag` namespace (nftables counters on Linux, pf
+    /// label counters on macOS). Backends without readable counters return an
+    /// empty map.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
+        Ok(std::collections::HashMap::new())
+    }
 }
 
 #[derive(Default)]
 struct PlatformFirewallExecutor {
     #[cfg(target_os = "windows")]
     windows: snm_fw::windows::WindowsWfpFirewall,
+    #[cfg(target_os = "macos")]
+    macos: snm_fw::macos::MacosPfFirewall,
 }
 
 impl FirewallExecutor for PlatformFirewallExecutor {
@@ -456,20 +466,16 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         }
         #[cfg(target_os = "macos")]
         {
-            if config.forwarding.enabled {
-                return Err(
-                    "macOS forwarding rules are not supported by the initial pf backend yet".into(),
-                );
-            }
-            let anchor = snm_fw::macos::render_pf_anchor(
+            self.macos.apply_config(
                 &config_with_enforceable_rules(config).rules,
-                config.input_policy,
                 &config.services,
+                config.input_policy,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
-            )?;
-            snm_fw::macos::MacosPfFirewall::default().apply_anchor(&anchor)
+                &config.forwarding,
+                &config.threat_firewall,
+            )
         }
         #[cfg(target_os = "windows")]
         {
@@ -495,14 +501,47 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         #[cfg(target_os = "linux")]
         return snm_fw::linux::LinuxNftablesFirewall::default().clear_all();
         #[cfg(target_os = "macos")]
-        return snm_fw::macos::MacosPfFirewall::default().clear_anchor();
+        return self.macos.clear_anchor();
         #[cfg(target_os = "windows")]
         return self.windows.clear_all();
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
+        snm_fw::linux::read_nftables_rule_counters(snm_fw::LINUX_NFT_TABLE)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
+        self.macos.rule_label_counters()
+    }
+
     fn backend_warnings(&self) -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let mut warnings = Vec::new();
+            if let Some(diagnostics) = self.macos.threat_diagnostics() {
+                if diagnostics.truncated_entries > 0 {
+                    warnings.push(format!(
+                        "macOS numeric threat enforcement renders at most {} distinct ip:port destination ports as pf tables; {} synchronized indicator(s) are stored but not firewall-enforced and remain covered by detection and the daemon DNS/TLS paths",
+                        snm_fw::macos::MAX_MACOS_THREAT_IPPORT_PORTS,
+                        diagnostics.truncated_entries
+                    ));
+                }
+                for entry in &diagnostics.skipped_exceptions {
+                    warnings.push(format!("routed threat exception is not enforced: {entry}"));
+                }
+                if diagnostics.zones_stored_unenforced > 0 {
+                    warnings.push(format!(
+                        "{} enabled forwarding zone(s) are stored for configuration compatibility, but pf zone traffic counters are not implemented; only the global forwarding policy is enforced",
+                        diagnostics.zones_stored_unenforced
+                    ));
+                }
+            }
+            return warnings;
+        }
         #[cfg(not(target_os = "windows"))]
         return Vec::new();
         #[cfg(target_os = "windows")]
@@ -779,13 +818,13 @@ pub struct FirewallManager {
     threat_hit_engine: Option<crate::threat_hits::ThreatHitEngine>,
     #[cfg(target_os = "linux")]
     threat_hit_error: Option<String>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     kernel_counter_samples: std::collections::HashMap<String, u64>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     kernel_counter_scanned_at: Option<Instant>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     kernel_counter_persisted_at: Option<Instant>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     kernel_counter_error: Option<String>,
     #[cfg(target_os = "linux")]
     lifetime_process_seen: HashSet<String>,
@@ -826,7 +865,7 @@ fn forwarding_detected() -> bool {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn firewall_rule_program_scoped(rule: &FirewallRule) -> bool {
     rule.program.is_some()
         || rule.program_sha256.is_some()
@@ -849,7 +888,7 @@ fn record_firewall_rule_hit_parts(
     true
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn merge_kernel_counter_samples(
     config: &mut FirewallConfigState,
     samples: &mut std::collections::HashMap<String, u64>,
@@ -971,7 +1010,9 @@ impl FirewallManager {
                 .flatten()
                 .and_then(|text| parse_persisted_firewall_config(&text))
                 .unwrap_or_default();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let _ = persisted_lifetime_process_seen;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let _ = (
             persisted_kernel_counter_samples,
             persisted_lifetime_process_seen,
@@ -1015,13 +1056,13 @@ impl FirewallManager {
             threat_hit_engine: None,
             #[cfg(target_os = "linux")]
             threat_hit_error: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             kernel_counter_samples: persisted_kernel_counter_samples,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             kernel_counter_scanned_at: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             kernel_counter_persisted_at: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             kernel_counter_error: None,
             #[cfg(target_os = "linux")]
             lifetime_process_seen: persisted_lifetime_process_seen,
@@ -1163,7 +1204,16 @@ impl FirewallManager {
                 ));
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        for rule in &config.rules {
+            if matches!(rule.lifetime, snm_core::RuleLifetime::UntilAppExits) {
+                return Err(
+                    "until-app-exits firewall rule lifetimes need per-process tracking that is implemented only on Linux"
+                        .into(),
+                );
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         for rule in &config.rules {
             if matches!(
                 rule.lifetime,
@@ -1175,7 +1225,7 @@ impl FirewallManager {
                 );
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let mut counter_tags = std::collections::HashMap::new();
             for rule in config
@@ -1211,18 +1261,31 @@ impl FirewallManager {
         )?;
         #[cfg(target_os = "macos")]
         {
-            if config.forwarding.enabled {
-                return Err(
-                    "macOS forwarding rules are not supported by the pf backend yet".into(),
-                );
+            // Rule forms the pf backend cannot express are rejected at edit
+            // time with precise reasons rather than failing the next apply;
+            // forwarding and threat configuration are render-validated the
+            // same way.
+            for rule in config_with_enforceable_rules(config)
+                .rules
+                .iter()
+                .filter(|rule| rule.enabled)
+            {
+                if let Err(error) = snm_fw::macos::macos_rule_support(rule) {
+                    return Err(format!(
+                        "firewall rule {:?} cannot be enforced on macOS: {error}",
+                        rule.id
+                    ));
+                }
             }
-            snm_fw::macos::render_pf_anchor(
+            snm_fw::macos::render_pf_anchor_full(
                 &config_with_enforceable_rules(config).rules,
                 config.input_policy,
                 &config.services,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 &snm_core::DnsAnswerSnapshot::new(),
+                &config.forwarding,
+                &config.threat_firewall,
             )?;
         }
         #[cfg(target_os = "windows")]
@@ -1412,7 +1475,7 @@ impl FirewallManager {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn persist_hit_metadata_if_due(&mut self, changed: bool) {
         if !changed {
             return;
@@ -1429,7 +1492,7 @@ impl FirewallManager {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn harvest_kernel_counters(&mut self, force: bool) {
         if !force {
             if !self.active || !self.config.enabled {
@@ -1461,7 +1524,7 @@ impl FirewallManager {
             return;
         }
         self.kernel_counter_scanned_at = Some(Instant::now());
-        match snm_fw::linux::read_nftables_rule_counters(snm_fw::LINUX_NFT_TABLE) {
+        match self.executor.kernel_rule_counters() {
             Ok(counters) => {
                 self.kernel_counter_error = None;
                 let changed = merge_kernel_counter_samples(
@@ -1482,7 +1545,7 @@ impl FirewallManager {
 
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.harvest_kernel_counters(true);
         let apply_result = self.executor.apply(&self.config, &self.dns_answers);
         match apply_result {
@@ -1493,7 +1556,7 @@ impl FirewallManager {
                     self.last_error = e.clone();
                     return Err(e);
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
                     self.kernel_counter_samples.clear();
                     self.kernel_counter_scanned_at = None;
@@ -1517,9 +1580,9 @@ impl FirewallManager {
     }
 
     fn persist(&self) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let kernel_counter_samples = self.kernel_counter_samples.clone();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let kernel_counter_samples = std::collections::HashMap::new();
         #[cfg(target_os = "linux")]
         let lifetime_process_seen = {
@@ -1860,7 +1923,7 @@ impl FirewallManager {
                 return Err(e);
             }
         } else {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.harvest_kernel_counters(true);
             if let Err(e) = self.executor.clear() {
                 let mut restored = previous;
@@ -1868,7 +1931,7 @@ impl FirewallManager {
                 self.config = restored;
                 return Err(e);
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 self.kernel_counter_samples.clear();
                 self.kernel_counter_scanned_at = None;
@@ -1922,7 +1985,7 @@ impl FirewallManager {
             self.apply_current()
                 .map_err(|e| format!("firewall rollback apply failed: {e}"))?;
         } else {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
             {
@@ -1937,7 +2000,7 @@ impl FirewallManager {
             self.executor
                 .clear()
                 .map_err(|e| format!("firewall rollback cleanup failed: {e}"))?;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
                 self.kernel_counter_samples.clear();
                 self.kernel_counter_scanned_at = None;
@@ -2112,7 +2175,7 @@ impl FirewallManager {
 
     pub fn tick(&mut self) {
         self.refresh_other_ruleset();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.harvest_kernel_counters(false);
         self.collect_blocked_events();
         #[cfg(target_os = "linux")]
@@ -2169,7 +2232,7 @@ impl FirewallManager {
                 self.last_error = format!("firewall rollback applied with error: {e}");
             }
         } else {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.harvest_kernel_counters(true);
             #[cfg(target_os = "linux")]
             {
@@ -2184,7 +2247,7 @@ impl FirewallManager {
             if let Err(e) = self.executor.clear() {
                 self.last_error = format!("firewall rollback cleanup failed: {e}");
             } else {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
                     self.kernel_counter_samples.clear();
                     self.kernel_counter_scanned_at = None;
@@ -2462,7 +2525,11 @@ impl FirewallManager {
             forwarding: self.config.forwarding.clone(),
             threat_firewall_enabled: self.config.threat_firewall.enabled,
             threat_firewall_active: self.active
-                && cfg!(any(target_os = "linux", target_os = "windows"))
+                && cfg!(any(
+                    target_os = "linux",
+                    target_os = "windows",
+                    target_os = "macos"
+                ))
                 && self.config.threat_firewall.enabled
                 && self.config.threat_firewall.indicator_count() > 0,
             threat_firewall_indicators: self.config.threat_firewall.indicator_count(),
@@ -2498,10 +2565,10 @@ impl FirewallManager {
                         "{prompt_overflow_count} connection(s) were blocked because the firewall prompt queue was full"
                     ));
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(error) = &self.kernel_counter_error {
                     warnings.push(format!(
-                        "Linux kernel hit counters are temporarily unavailable: {error}"
+                        "kernel firewall rule hit counters are temporarily unavailable: {error}"
                     ));
                 }
                 #[cfg(target_os = "linux")]
@@ -2516,10 +2583,17 @@ impl FirewallManager {
                             .into(),
                     );
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                 if self.config.rules.iter().any(|rule| rule.enabled) {
                     warnings.push(
                         "per-rule hit counters are not implemented by this firewall backend yet"
+                            .into(),
+                    );
+                }
+                #[cfg(target_os = "macos")]
+                if self.config.rules.iter().any(|rule| rule.enabled) {
+                    warnings.push(
+                        "per-rule hit counters are read from pf rule labels; the pfctl label-counter parsing is compile-checked but not runtime-validated"
                             .into(),
                     );
                 }
@@ -2544,10 +2618,21 @@ impl FirewallManager {
                             snm_fw::windows_plan::MAX_WINDOWS_THREAT_INDICATORS
                         ));
                     }
-                    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                    #[cfg(target_os = "macos")]
+                    if self.config.threat_firewall.indicator_count() > 0 {
+                        warnings.push(format!(
+                            "numeric threat firewall entries are enforced on macOS as pf tables in the SpaceNetMon anchor for local outbound, inbound, and routed/forwarded traffic; ip:port indicators render as at most {} per-port tables with excess stored but not enforced, per-indicator hit attribution is not implemented because pf labels count per rule line not per indicator, and the backend is compile-checked but not runtime-validated",
+                            snm_fw::macos::MAX_MACOS_THREAT_IPPORT_PORTS
+                        ));
+                    }
+                    #[cfg(not(any(
+                        target_os = "linux",
+                        target_os = "windows",
+                        target_os = "macos"
+                    )))]
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(
-                            "numeric threat firewall enforcement is currently implemented only on Linux and Windows; synchronized indicators are stored but not enforced by this backend"
+                            "numeric threat firewall enforcement is currently implemented only on Linux, Windows, and macOS; synchronized indicators are stored but not enforced by this backend"
                                 .into(),
                         );
                     }
@@ -2565,7 +2650,16 @@ impl FirewallManager {
                             "routed threat exceptions are enforced as higher-weight WFP permit filters at forward layers only while the forwarding tail accepts traffic; `if=` pins match the ingress interface index, `mac=` pins cannot be matched at Windows forward layers and those entries are skipped fail-closed"
                                 .into(),
                         );
-                        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                        #[cfg(target_os = "macos")]
+                        warnings.push(
+                            "routed threat exceptions are enforced as `pass in ... to ! self` pf rules only while the forwarding tail accepts traffic; under a Drop or Reject forwarding policy they are skipped fail-closed, `if=` pins match the ingress interface, and `mac=` pins cannot be matched by pf and are skipped fail-closed"
+                                .into(),
+                        );
+                        #[cfg(not(any(
+                            target_os = "linux",
+                            target_os = "windows",
+                            target_os = "macos"
+                        )))]
                         warnings.push(
                             "routed threat exceptions are stored but not enforced by this backend; numeric threat enforcement itself is not implemented on this platform"
                                 .into(),
@@ -2585,6 +2679,13 @@ impl FirewallManager {
                 if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
                     warnings.push(
                         "Windows forwarding zones are accepted for configuration compatibility, but zone traffic counters are not implemented; the global forwarding drop policy is enforced"
+                            .into(),
+                    );
+                }
+                #[cfg(target_os = "macos")]
+                if self.config.forwarding.enabled && !self.config.forwarding.zones.is_empty() {
+                    warnings.push(
+                        "macOS forwarding zones are accepted for configuration compatibility, but pf zone traffic counters are not implemented; the global forwarding policy is enforced"
                             .into(),
                     );
                 }

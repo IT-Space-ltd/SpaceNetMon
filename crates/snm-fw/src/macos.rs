@@ -1,8 +1,11 @@
 use crate::MACOS_PF_ANCHOR;
 use snm_core::{
-    FirewallInputPolicy, FirewallMode, FirewallRule, InboundService, InboundSource, RuleAction,
-    RuleDirection,
+    FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
+    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, RulePriority,
+    ThreatFirewallConfig,
 };
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::process::Command;
@@ -11,6 +14,7 @@ use std::process::Command;
 pub struct MacosPfFirewall {
     pub anchor: String,
     pub active: bool,
+    threat: Option<MacosApplyDiagnostics>,
 }
 
 impl Default for MacosPfFirewall {
@@ -18,6 +22,7 @@ impl Default for MacosPfFirewall {
         Self {
             anchor: MACOS_PF_ANCHOR.into(),
             active: false,
+            threat: None,
         }
     }
 }
@@ -248,19 +253,28 @@ fn rule_lines(
     } else {
         format!(" proto {protocol}")
     };
+    // pf evaluates both legs of routed traffic, unlike the Linux output/input
+    // base chains which only see host packets. `self` scopes every user rule
+    // to host traffic so routed packets stay governed by the threat drops and
+    // the forwarding tail instead of inheriting host rules silently.
+    let label = format!(
+        " label \"{}{}\"",
+        crate::linux::FIREWALL_RULE_COUNTER_COMMENT_PREFIX,
+        crate::linux::firewall_rule_counter_tag(&rule.id)
+    );
     let mut lines = Vec::new();
     for destination in expand_destinations(rule, dns_answers)? {
         for direction in directions {
             let peer_clause = if *direction == "in" {
                 destination
                     .as_deref()
-                    .map(|address| format!(" from {address} to any"))
-                    .unwrap_or_else(|| " from any to any".into())
+                    .map(|address| format!(" from {address} to self"))
+                    .unwrap_or_else(|| " from any to self".into())
             } else {
                 destination
                     .as_deref()
-                    .map(|address| format!(" from any to {address}"))
-                    .unwrap_or_else(|| " from any to any".into())
+                    .map(|address| format!(" from self to {address}"))
+                    .unwrap_or_else(|| " from self to any".into())
             };
             let state = if rule.action == RuleAction::Allow {
                 " keep state"
@@ -268,7 +282,7 @@ fn rule_lines(
                 ""
             };
             lines.push(format!(
-                "{action} {direction} quick{interface}{proto}{peer_clause}{port_text}{user}{state}"
+                "{action} {direction} quick{interface}{proto}{peer_clause}{port_text}{user}{state}{label}"
             ));
         }
     }
@@ -317,7 +331,7 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
             };
             for (family, protocol) in variants {
                 lines.push(format!(
-                    "pass in quick{interface} {family} proto {protocol} from {source} to any keep state"
+                    "pass in quick{interface} {family} proto {protocol} from {source} to self keep state"
                 ));
             }
         }
@@ -356,7 +370,7 @@ fn inbound_lines(service: &InboundService) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|source| {
             format!(
-                "pass in quick{interface} proto {protocol} from {source} to any port {{ {ports} }} keep state"
+                "pass in quick{interface} proto {protocol} from {source} to self port {{ {ports} }} keep state"
             )
         })
         .collect())
@@ -369,7 +383,7 @@ fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<S
     parse_ip_or_cidr(&address)?;
     let port = upstream.address.port();
     let render = |protocol: &str| {
-        format!("pass out quick proto {protocol} from any to {address} port {port} keep state")
+        format!("pass out quick proto {protocol} from self to {address} port {port} keep state")
     };
     match upstream.protocol.as_str() {
         "tcp" => Ok(vec![render("tcp")]),
@@ -381,6 +395,346 @@ fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<S
     }
 }
 
+/// Decide whether one user rule can be enforced by the pf backend. This is
+/// host-independent so the daemon can fail unsupported rule forms at edit
+/// time with a precise reason instead of silently storing an unenforced rule.
+/// pf filter rules cannot hold packets for an interactive decision, cannot
+/// match a process executable/script/hash identity, and cannot track a
+/// running application; `Once` lifetimes are supported through pf per-label
+/// rule counters while `UntilAppExits` needs Linux process tracking.
+pub fn macos_rule_support(rule: &FirewallRule) -> Result<(), String> {
+    if matches!(rule.action, RuleAction::Prompt) {
+        return Err(
+            "interactive prompt rules need held packet classification; pf rules are stateless verdicts without a userspace hold/verdict path and SpaceNetMon does not install a macOS kernel/system-extension callout"
+                .into(),
+        );
+    }
+    if matches!(rule.lifetime, RuleLifetime::UntilAppExits) {
+        return Err(
+            "until-app-exits lifetimes need per-process tracking that only the Linux backend implements"
+                .into(),
+        );
+    }
+    if rule.program.is_some() || rule.program_script.is_some() {
+        return Err(
+            "pf rules cannot match an application executable or interpreted script; use user, interface, destination and port scope instead"
+                .into(),
+        );
+    }
+    if rule.program_sha256.is_some() || rule.program_script_sha256.is_some() {
+        return Err(
+            "pf has no executable/script content-identity condition; SHA-256 pins are unsupported"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Maximum distinct destination ports materialized as per-port pf tables for
+/// `ip:port` threat indicators. pf tables hold addresses only, so each
+/// indicator port costs one table plus four verdict lines; the bound keeps a
+/// hostile feed from rendering an unbounded ruleset. Indicators beyond the
+/// bound are reported as truncated, never silently dropped.
+pub const MAX_MACOS_THREAT_IPPORT_PORTS: usize = 256;
+pub const MACOS_PF_THREAT_TABLE: &str = "snm_threat";
+pub const MACOS_PF_THREAT_IPPORT_TABLE_PREFIX: &str = "snm_tp_";
+pub const MACOS_PF_THREAT_OUT_LABEL: &str = "snm-threat-out";
+pub const MACOS_PF_THREAT_IN_LABEL: &str = "snm-threat-in";
+pub const MACOS_PF_THREAT_EXEMPT_LABEL: &str = "snm-threat-exempt";
+pub const MACOS_PF_FORWARD_DROP_LABEL: &str = "snm-fwd-drop";
+pub const MACOS_PF_FORWARD_REJECT_LABEL: &str = "snm-fwd-reject";
+
+/// Enforcement diagnostics attached to a rendered/applied anchor. They mirror
+/// the Windows backend's bounded-enforcement reporting so truncation and
+/// skipped exceptions surface in daemon status instead of failing silently.
+#[derive(Clone, Debug, Default)]
+pub struct MacosApplyDiagnostics {
+    /// Aggregated network entries plus enforced `ip:port` indicator rows.
+    pub enforced_entries: usize,
+    /// Indicators not enforced because a bound was reached.
+    pub truncated_entries: usize,
+    /// Human-readable `entry (reason)` lines for configured routed
+    /// exceptions that were deliberately not rendered.
+    pub skipped_exceptions: Vec<String>,
+    /// Enabled forwarding zones accepted for configuration compatibility
+    /// while zone traffic counters remain unimplemented.
+    pub zones_stored_unenforced: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MacosPfRender {
+    pub text: String,
+    pub diagnostics: MacosApplyDiagnostics,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MacosThreatPlan {
+    /// `table <...> persist { ... }` definitions, emitted before any rule.
+    pub definitions: String,
+    /// `pass in quick` exception lines for routed source exceptions.
+    pub exception_lines: Vec<String>,
+    /// Outbound drop lines matching local and routed egress traffic.
+    pub out_drop_lines: Vec<String>,
+    /// Inbound drop lines scoped to host-destined (`to self`) traffic.
+    pub in_drop_lines: Vec<String>,
+    pub enforced_entries: usize,
+    pub truncated_entries: usize,
+    pub skipped_exceptions: Vec<String>,
+}
+
+fn threat_table_definition(name: &str, elements: &[String]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "table <{name}> persist {{");
+    for chunk in elements.chunks(4) {
+        let _ = writeln!(out, "  {}", chunk.join(", "));
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// Plan numeric threat enforcement for the pf backend.
+///
+/// Semantics mirror the Linux nftables renderer within pf's model:
+/// - exact IPs and CIDRs are canonicalized/aggregated (`ipnet::IpNet`)
+///   into one `snm_threat` table; pf tables scale with radix lookups so no
+///   per-entry filter materialization is needed (unlike WFP);
+/// - `ip:port` indicators are grouped by destination port into bounded
+///   `snm_tp_<port>` address tables rendered for both TCP and UDP;
+/// - outbound drops match the indicator as destination and deliberately
+///   stay unscoped so they also cover the egress leg of routed traffic —
+///   pf has no separate forward hook, so the out rules serve both local and
+///   forwarded packets, matching Linux's output+forward coverage;
+/// - inbound drops are scoped `to self`, matching Linux's input chain
+///   (host-destined traffic only);
+/// - routed source exceptions render only while the forwarding tail can
+///   accept traffic; a `pass ... keep state` makes the flow skip the drops
+///   on the in-leg and lets the egress leg bypass the ruleset through the
+///   state match. Under Drop/Reject a quick pass would wrongly bypass the
+///   policy tail, so entries are skipped and reported instead (same as the
+///   Windows fail-closed handling). `if=` pins map to the pf `on` ingress
+///   match; `mac=` pins cannot be expressed in pf filter rules and are
+///   skipped fail-closed rather than broadened to a plain source match.
+pub fn plan_macos_threat_enforcement(
+    threat: &ThreatFirewallConfig,
+    forwarding: &FirewallForwardingConfig,
+) -> Result<MacosThreatPlan, String> {
+    threat.validate()?;
+    let mut plan = MacosThreatPlan::default();
+    if !threat.enabled || threat.indicator_count() == 0 {
+        return Ok(plan);
+    }
+    let mut networks = BTreeSet::new();
+    for value in &threat.ips {
+        let ip = value
+            .trim()
+            .parse::<IpAddr>()
+            .map_err(|_| format!("invalid threat IP indicator {value:?}"))?;
+        networks.insert(ipnet::IpNet::from(ip));
+    }
+    for value in &threat.cidrs {
+        networks.insert(snm_core::parse_threat_cidr(value)?);
+    }
+    let aggregated: BTreeSet<String> =
+        ipnet::IpNet::aggregate(&networks.into_iter().collect::<Vec<_>>())
+            .into_iter()
+            .map(|network| {
+                if network.prefix_len() == network.max_prefix_len() {
+                    network.network().to_string()
+                } else {
+                    format!("{}/{}", network.network(), network.prefix_len())
+                }
+            })
+            .collect();
+    if !aggregated.is_empty() {
+        let elements: Vec<String> = aggregated.into_iter().collect();
+        plan.enforced_entries += elements.len();
+        plan.definitions
+            .push_str(&threat_table_definition(MACOS_PF_THREAT_TABLE, &elements));
+        plan.out_drop_lines.push(format!(
+            "block drop out quick all from any to <{MACOS_PF_THREAT_TABLE}> label \"{MACOS_PF_THREAT_OUT_LABEL}\""
+        ));
+        plan.in_drop_lines.push(format!(
+            "block drop in quick all from <{MACOS_PF_THREAT_TABLE}> to self label \"{MACOS_PF_THREAT_IN_LABEL}\""
+        ));
+    }
+    let mut by_port: BTreeMap<u16, BTreeSet<IpAddr>> = BTreeMap::new();
+    for value in &threat.ipports {
+        let (ip, port) = snm_core::parse_threat_ipport(value)?;
+        by_port.entry(port).or_default().insert(ip);
+    }
+    for (index, (port, addresses)) in by_port.iter().enumerate() {
+        if index >= MAX_MACOS_THREAT_IPPORT_PORTS {
+            plan.truncated_entries += addresses.len();
+            continue;
+        }
+        let name = format!("{MACOS_PF_THREAT_IPPORT_TABLE_PREFIX}{port}");
+        let elements: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+        plan.enforced_entries += elements.len();
+        plan.definitions
+            .push_str(&threat_table_definition(&name, &elements));
+        for proto in ["tcp", "udp"] {
+            plan.out_drop_lines.push(format!(
+                "block drop out quick proto {proto} from any to <{name}> port {port} label \"{MACOS_PF_THREAT_OUT_LABEL}\""
+            ));
+            plan.in_drop_lines.push(format!(
+                "block drop in quick proto {proto} from <{name}> port {port} to self label \"{MACOS_PF_THREAT_IN_LABEL}\""
+            ));
+        }
+    }
+    // Routed exceptions are permits only while the forward tail can accept
+    // traffic; under Drop/Reject they must not bypass the policy verdict.
+    let tail_accepts = !(forwarding.enabled
+        && matches!(
+            forwarding.policy,
+            ForwardingPolicy::Drop | ForwardingPolicy::Reject
+        ));
+    for value in &threat.forward_exceptions {
+        let entry = snm_core::parse_threat_forward_exception(value)?;
+        if !tail_accepts {
+            plan.skipped_exceptions.push(format!(
+                "{value} (the Drop/Reject forwarding policy terminates all routed traffic; the exception is dead weight on Linux and cannot be permitted on macOS without also bypassing the policy)"
+            ));
+            continue;
+        }
+        if entry.mac.is_some() {
+            plan.skipped_exceptions.push(format!(
+                "{value} (pf filter rules cannot match a link-layer source MAC; the entry is not enforced rather than broadened to a plain source match)"
+            ));
+            continue;
+        }
+        let interface = match &entry.interface {
+            Some(name) => validate_pf_interface(name)?,
+            None => String::new(),
+        };
+        let network = entry.network;
+        let source = if network.prefix_len() == network.max_prefix_len() {
+            network.network().to_string()
+        } else {
+            format!("{}/{}", network.network(), network.prefix_len())
+        };
+        plan.exception_lines.push(format!(
+            "pass in quick{interface} from {source} to ! self keep state label \"{MACOS_PF_THREAT_EXEMPT_LABEL}\""
+        ));
+    }
+    Ok(plan)
+}
+
+/// Render only the project's pf anchor. The caller loads it with pfctl; this
+/// text never includes or modifies the host's main pf.conf ruleset.
+#[allow(clippy::too_many_arguments)]
+pub fn render_pf_anchor_full(
+    rules: &[FirewallRule],
+    input_policy: FirewallInputPolicy,
+    inbound_services: &[InboundService],
+    mode: FirewallMode,
+    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+    dns_answers: &snm_core::DnsAnswerSnapshot,
+    forwarding: &FirewallForwardingConfig,
+    threat: &ThreatFirewallConfig,
+) -> Result<MacosPfRender, String> {
+    if matches!(mode, FirewallMode::Ask) {
+        return Err("Ask mode requires packet holding/event integration and is not supported by the macOS pf backend".into());
+    }
+    forwarding.validate()?;
+    let threat_plan = plan_macos_threat_enforcement(threat, forwarding)?;
+    let diagnostics = MacosApplyDiagnostics {
+        enforced_entries: threat_plan.enforced_entries,
+        truncated_entries: threat_plan.truncated_entries,
+        skipped_exceptions: threat_plan.skipped_exceptions.clone(),
+        zones_stored_unenforced: if forwarding.enabled {
+            forwarding.zones.iter().filter(|zone| zone.enabled).count()
+        } else {
+            0
+        },
+    };
+    let mut out = String::from(
+        "# SpaceNetMon owned anchor; other pf anchors and the main ruleset are not modified\npass quick on lo0 all\n",
+    );
+    out.push_str(&threat_plan.definitions);
+    for upstream in essential_dns_upstreams {
+        for line in dns_upstream_lines(upstream)? {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    for line in &threat_plan.exception_lines {
+        let _ = writeln!(out, "{line}");
+    }
+    let ordered: Vec<&FirewallRule> = snm_core::ordered_firewall_rules(rules)
+        .into_iter()
+        .filter(|r| r.enabled)
+        .collect();
+    // Render order reproduces the nftables precedence inside pf's
+    // first-quick-match evaluation: essentials and routed exceptions first,
+    // then high-priority user rules, outbound threat drops, normal user
+    // rules, inbound threat drops (all user inbound rules are exceptions),
+    // inbound services, the forwarding tail, the input policy, and finally
+    // the silent-mode tail.
+    for rule in ordered
+        .iter()
+        .filter(|rule| matches!(rule.priority, RulePriority::High))
+    {
+        for line in rule_lines(rule, dns_answers)? {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    for line in &threat_plan.out_drop_lines {
+        let _ = writeln!(out, "{line}");
+    }
+    for rule in ordered
+        .iter()
+        .filter(|rule| !matches!(rule.priority, RulePriority::High))
+    {
+        for line in rule_lines(rule, dns_answers)? {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    for line in &threat_plan.in_drop_lines {
+        let _ = writeln!(out, "{line}");
+    }
+    for service in inbound_services {
+        for line in inbound_lines(service)? {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    // The forwarding tail only terminates traffic destined to non-local
+    // addresses (`to ! self`): packets the kernel would route. Multicast and
+    // limited broadcast reach local listeners and are never forwarded by
+    // this policy, so they pass before the tail. Zone interfaces are stored
+    // but zone counters are not rendered (see diagnostics).
+    if forwarding.enabled && !matches!(forwarding.policy, ForwardingPolicy::Accept) {
+        out.push_str("pass in quick inet from any to { 224.0.0.0/4, 255.255.255.255 }\n");
+        out.push_str("pass in quick inet6 from any to ff00::/8\n");
+        match forwarding.policy {
+            ForwardingPolicy::Drop => {
+                out.push_str("block drop in quick all from any to ! self label \"snm-fwd-drop\"\n")
+            }
+            ForwardingPolicy::Reject => out.push_str(
+                "block return in quick all from any to ! self label \"snm-fwd-reject\"\n",
+            ),
+            ForwardingPolicy::Accept => unreachable!(),
+        }
+    }
+    match input_policy {
+        FirewallInputPolicy::AllowAll => {}
+        FirewallInputPolicy::Drop => out.push_str("block drop in all from any to self\n"),
+        FirewallInputPolicy::Reject => out.push_str("block return in all from any to self\n"),
+    }
+    match mode {
+        FirewallMode::SilentAllow => {
+            out.push_str("pass out quick all from self to any keep state\n")
+        }
+        FirewallMode::SilentDeny => out.push_str("block drop out all from self to any\n"),
+        FirewallMode::Ask => unreachable!(),
+    }
+    Ok(MacosPfRender {
+        text: out,
+        diagnostics,
+    })
+}
+
+/// Compatibility wrapper keeping the pre-forwarding/threat signature for
+/// existing preview/test callers; new callers should use
+/// [`render_pf_anchor_full`].
 pub fn render_pf_anchor(
     rules: &[FirewallRule],
     input_policy: FirewallInputPolicy,
@@ -389,41 +743,17 @@ pub fn render_pf_anchor(
     essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
     dns_answers: &snm_core::DnsAnswerSnapshot,
 ) -> Result<String, String> {
-    if matches!(mode, FirewallMode::Ask) {
-        return Err("Ask mode requires packet holding/event integration and is not supported by the initial macOS pf backend".into());
-    }
-    let mut out = String::from(
-        "# SpaceNetMon owned anchor; other pf anchors and the main ruleset are not modified\npass quick on lo0 all\n",
-    );
-    for upstream in essential_dns_upstreams {
-        for line in dns_upstream_lines(upstream)? {
-            let _ = writeln!(out, "{line}");
-        }
-    }
-    let ordered = snm_core::ordered_firewall_rules(rules)
-        .into_iter()
-        .filter(|r| r.enabled);
-    for rule in ordered {
-        for line in rule_lines(rule, dns_answers)? {
-            let _ = writeln!(out, "{line}");
-        }
-    }
-    for service in inbound_services {
-        for line in inbound_lines(service)? {
-            let _ = writeln!(out, "{line}");
-        }
-    }
-    match input_policy {
-        FirewallInputPolicy::AllowAll => {}
-        FirewallInputPolicy::Drop => out.push_str("block drop in all\n"),
-        FirewallInputPolicy::Reject => out.push_str("block return in all\n"),
-    }
-    match mode {
-        FirewallMode::SilentAllow => out.push_str("pass out quick all keep state\n"),
-        FirewallMode::SilentDeny => out.push_str("block drop out all\n"),
-        FirewallMode::Ask => unreachable!(),
-    }
-    Ok(out)
+    render_pf_anchor_full(
+        rules,
+        input_policy,
+        inbound_services,
+        mode,
+        essential_dns_upstreams,
+        dns_answers,
+        &FirewallForwardingConfig::default(),
+        &ThreatFirewallConfig::default(),
+    )
+    .map(|render| render.text)
 }
 
 fn run_pfctl(args: &[&str]) -> Result<String, String> {
@@ -646,7 +976,7 @@ impl MacosPfFirewall {
     /// state when this backend was the component that enabled pf.
     pub fn clear_anchor(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
-        for kind in ["rules", "nat", "states"] {
+        for kind in ["rules", "nat", "states", "tables"] {
             if let Err(e) = run_pfctl(&["-a", &self.anchor, "-F", kind])
                 && !e.contains("No such")
                 && !e.contains("not found")
@@ -684,11 +1014,93 @@ impl MacosPfFirewall {
         }
         if errors.is_empty() {
             self.active = false;
+            self.threat = None;
             Ok(())
         } else {
             Err(errors.join("; "))
         }
     }
+
+    /// Render and install the full owned anchor including numeric threat
+    /// enforcement and the forwarding boundary, retaining the resulting
+    /// diagnostics for status reporting.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_config(
+        &mut self,
+        rules: &[FirewallRule],
+        inbound_services: &[InboundService],
+        input_policy: FirewallInputPolicy,
+        mode: FirewallMode,
+        essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
+        dns_answers: &snm_core::DnsAnswerSnapshot,
+        forwarding: &FirewallForwardingConfig,
+        threat: &ThreatFirewallConfig,
+    ) -> Result<(), String> {
+        let rendered = render_pf_anchor_full(
+            rules,
+            input_policy,
+            inbound_services,
+            mode,
+            essential_dns_upstreams,
+            dns_answers,
+            forwarding,
+            threat,
+        )?;
+        let diagnostics = rendered.diagnostics;
+        self.apply_anchor(&rendered.text)?;
+        self.threat = if threat.enabled && threat.indicator_count() > 0 {
+            Some(diagnostics)
+        } else {
+            None
+        };
+        Ok(())
+    }
+
+    pub fn threat_diagnostics(&self) -> Option<&MacosApplyDiagnostics> {
+        self.threat.as_ref()
+    }
+
+    /// Per-rule hit counters harvested from `pfctl -a <anchor> -s labels`.
+    /// Every user-rule line carries a deterministic `snm-rule-v1-*` label
+    /// (the same identity hash the Linux nftables comment uses), so the
+    /// returned map is keyed by the shared rule-counter tag. Label counters
+    /// are aggregate matches: all rendered lines of one rule share its tag.
+    /// The pfctl output format (`label packets bytes`) is the documented
+    /// `pfctl(8) -s labels` layout; this reader is compile-checked but has
+    /// not been executed on a macOS host.
+    pub fn rule_label_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
+        let output = run_pfctl(&["-a", &self.anchor, "-s", "labels"])?;
+        let mut counters = std::collections::HashMap::new();
+        for (label, (packets, _bytes)) in parse_pfctl_label_counters(&output) {
+            if let Some(tag) =
+                label.strip_prefix(crate::linux::FIREWALL_RULE_COUNTER_COMMENT_PREFIX)
+            {
+                counters.insert(tag.to_string(), packets);
+            }
+        }
+        Ok(counters)
+    }
+}
+
+/// Parse `pfctl -a <anchor> -s labels` output into `label -> (packets,
+/// bytes)`. The documented format is one `<label> <packets> <bytes> ...` row
+/// per labelled rule; extra verbose columns are ignored and malformed lines
+/// are skipped.
+pub fn parse_pfctl_label_counters(text: &str) -> BTreeMap<String, (u64, u64)> {
+    let mut counters = BTreeMap::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(label), Some(packets), Some(bytes)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let (Ok(packets), Ok(bytes)) = (packets.parse::<u64>(), bytes.parse::<u64>()) else {
+            continue;
+        };
+        counters.insert(label.to_string(), (packets, bytes));
+    }
+    counters
 }
 
 #[cfg(test)]
@@ -774,8 +1186,8 @@ mod tests {
             &snm_core::DnsAnswerSnapshot::new(),
         )
         .unwrap();
-        assert!(text.contains("block drop out quick proto tcp from any to 192.0.2.10 port 443"));
-        assert!(text.ends_with("block drop out all\n"));
+        assert!(text.contains("block drop out quick proto tcp from self to 192.0.2.10 port 443"));
+        assert!(text.ends_with("block drop out all from self to any\n"));
         let hostless_port_rule = FirewallRule {
             id: "hostless-port".into(),
             enabled: true,
@@ -795,11 +1207,11 @@ mod tests {
         )
         .unwrap();
         assert!(
-            hostless.contains("block drop out quick proto tcp from any to any port 443"),
+            hostless.contains("block drop out quick proto tcp from self to any port 443"),
             "hostless outbound ports must remain destination ports: {hostless}"
         );
         assert!(hostless.contains("pass quick on lo0 all"));
-        assert!(hostless.ends_with("pass out quick all keep state\n"));
+        assert!(hostless.ends_with("pass out quick all from self to any keep state\n"));
         assert!(!hostless.contains("set skip on lo\n"));
         rule.program = Some("/Applications/example".into());
         assert!(
@@ -964,7 +1376,7 @@ block all"
             &answers,
         )
         .unwrap();
-        assert!(text.contains("pass out quick proto tcp from any to 192.0.2.20"));
+        assert!(text.contains("pass out quick proto tcp from self to 192.0.2.20"));
     }
     #[test]
     fn essential_dns_upstreams_use_exact_protocols_and_ports() {
@@ -975,7 +1387,7 @@ block all"
         let lines = dns_upstream_lines(&upstream).unwrap();
         assert_eq!(
             lines,
-            vec!["pass out quick proto tcp from any to 192.0.2.53 port 853 keep state"]
+            vec!["pass out quick proto tcp from self to 192.0.2.53 port 853 keep state"]
         );
         let mut both = upstream.clone();
         both.protocol = "tcp_udp".into();
@@ -1013,8 +1425,355 @@ block all"
         assert!(pos("to 192.0.2.10") < pos("to 192.0.2.0/24"));
         assert!(pos("to 198.51.100.10") != usize::MAX);
         assert!(
-            pos("block drop out quick proto tcp from any to 198.51.100.10")
-                < pos("pass out quick proto tcp from any to 198.51.100.10")
+            pos("block drop out quick proto tcp from self to 198.51.100.10")
+                < pos("pass out quick proto tcp from self to 198.51.100.10")
         );
+    }
+
+    fn threat(
+        ips: &[&str],
+        cidrs: &[&str],
+        ipports: &[&str],
+        exceptions: &[&str],
+    ) -> ThreatFirewallConfig {
+        ThreatFirewallConfig {
+            enabled: true,
+            revision: 1,
+            ips: ips.iter().map(|v| v.to_string()).collect(),
+            cidrs: cidrs.iter().map(|v| v.to_string()).collect(),
+            ipports: ipports.iter().map(|v| v.to_string()).collect(),
+            domains: Vec::new(),
+            domain_indicators: 0,
+            forward_exceptions: exceptions.iter().map(|v| v.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn numeric_threat_indicators_render_as_tables_with_direction_scope() {
+        let threat = threat(
+            &["192.0.2.10", "2001:db8::10"],
+            &["198.51.100.0/24"],
+            &["192.0.2.20:443", "[2001:db8::20]:8443"],
+            &[],
+        );
+        let plan =
+            plan_macos_threat_enforcement(&threat, &FirewallForwardingConfig::default()).unwrap();
+        assert_eq!(plan.enforced_entries, 5);
+        assert!(plan.definitions.contains("table <snm_threat> persist {"));
+        assert!(plan.definitions.contains("192.0.2.10"));
+        assert!(plan.definitions.contains("2001:db8::10"));
+        assert!(plan.definitions.contains("198.51.100.0/24"));
+        assert!(plan.definitions.contains("table <snm_tp_443> persist {"));
+        assert!(plan.definitions.contains("table <snm_tp_8443> persist {"));
+        // Outbound drops cover local and routed egress traffic unscoped;
+        // inbound drops are host-destined only (`to self`), matching the
+        // Linux output/forward vs input-chain split.
+        assert_eq!(
+            plan.out_drop_lines,
+            vec![
+                "block drop out quick all from any to <snm_threat> label \"snm-threat-out\"",
+                "block drop out quick proto tcp from any to <snm_tp_443> port 443 label \"snm-threat-out\"",
+                "block drop out quick proto udp from any to <snm_tp_443> port 443 label \"snm-threat-out\"",
+                "block drop out quick proto tcp from any to <snm_tp_8443> port 8443 label \"snm-threat-out\"",
+                "block drop out quick proto udp from any to <snm_tp_8443> port 8443 label \"snm-threat-out\"",
+            ]
+        );
+        assert_eq!(
+            plan.in_drop_lines,
+            vec![
+                "block drop in quick all from <snm_threat> to self label \"snm-threat-in\"",
+                "block drop in quick proto tcp from <snm_tp_443> port 443 to self label \"snm-threat-in\"",
+                "block drop in quick proto udp from <snm_tp_443> port 443 to self label \"snm-threat-in\"",
+                "block drop in quick proto tcp from <snm_tp_8443> port 8443 to self label \"snm-threat-in\"",
+                "block drop in quick proto udp from <snm_tp_8443> port 8443 to self label \"snm-threat-in\"",
+            ]
+        );
+        let disabled = ThreatFirewallConfig {
+            enabled: false,
+            ..threat
+        };
+        let plan =
+            plan_macos_threat_enforcement(&disabled, &FirewallForwardingConfig::default()).unwrap();
+        assert!(plan.definitions.is_empty() && plan.out_drop_lines.is_empty());
+    }
+
+    #[test]
+    fn threat_drops_sit_between_priority_bands_and_before_inbound_rules() {
+        let threat = threat(&["192.0.2.10"], &[], &[], &[]);
+        let high = FirewallRule {
+            id: "high-exception".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            priority: RulePriority::High,
+            remote_host: Some("203.0.113.5".into()),
+            ..Default::default()
+        };
+        let normal = FirewallRule {
+            id: "normal".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("203.0.113.6".into()),
+            ..Default::default()
+        };
+        let inbound = FirewallRule {
+            id: "inbound-exception".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Inbound,
+            remote_host: Some("203.0.113.7".into()),
+            ..Default::default()
+        };
+        let rendered = render_pf_anchor_full(
+            &[high, normal, inbound],
+            FirewallInputPolicy::Drop,
+            &[],
+            FirewallMode::SilentDeny,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &FirewallForwardingConfig::default(),
+            &threat,
+        )
+        .unwrap();
+        let text = rendered.text;
+        let pos = |needle: &str| text.find(needle).unwrap_or(usize::MAX);
+        let threat_out = pos("block drop out quick all from any to <snm_threat>");
+        let threat_in = pos("block drop in quick all from <snm_threat> to self");
+        assert!(pos("to 203.0.113.5") < threat_out);
+        assert!(threat_out < pos("to 203.0.113.6"));
+        assert!(pos("from 203.0.113.7 to self") < threat_in);
+        assert!(threat_in < pos("block drop in all from any to self"));
+        assert!(threat_out < threat_in);
+        // Table definitions precede every rule that references them.
+        assert!(pos("table <snm_threat> persist") < pos("to <snm_threat>"));
+    }
+
+    #[test]
+    fn routed_threat_exceptions_render_only_when_the_forward_tail_accepts() {
+        let threat = threat(
+            &["198.51.100.9"],
+            &[],
+            &[],
+            &["192.0.2.0/24 | if=lan0", "10.0.0.0/8"],
+        );
+        let accepting =
+            plan_macos_threat_enforcement(&threat, &FirewallForwardingConfig::default()).unwrap();
+        assert_eq!(
+            accepting.exception_lines,
+            vec![
+                "pass in quick on lan0 from 192.0.2.0/24 to ! self keep state label \"snm-threat-exempt\"",
+                "pass in quick from 10.0.0.0/8 to ! self keep state label \"snm-threat-exempt\"",
+            ]
+        );
+        // Under Drop/Reject the exception pass would wrongly bypass the
+        // policy tail: entries are skipped fail-closed and reported.
+        for policy in [ForwardingPolicy::Drop, ForwardingPolicy::Reject] {
+            let plan = plan_macos_threat_enforcement(
+                &threat,
+                &FirewallForwardingConfig {
+                    enabled: true,
+                    policy,
+                    zones: Vec::new(),
+                },
+            )
+            .unwrap();
+            assert!(plan.exception_lines.is_empty());
+            assert_eq!(plan.skipped_exceptions.len(), 2);
+            assert!(plan.skipped_exceptions[0].contains("Drop/Reject"));
+        }
+    }
+
+    #[test]
+    fn mac_pinned_routed_exceptions_are_skipped_fail_closed() {
+        let threat = threat(
+            &["198.51.100.9"],
+            &[],
+            &[],
+            &["10.0.0.0/8 | mac=02:11:22:33:44:55"],
+        );
+        let plan =
+            plan_macos_threat_enforcement(&threat, &FirewallForwardingConfig::default()).unwrap();
+        assert!(plan.exception_lines.is_empty());
+        assert_eq!(plan.skipped_exceptions.len(), 1);
+        assert!(plan.skipped_exceptions[0].contains("source MAC"));
+    }
+
+    #[test]
+    fn ipport_tables_are_bounded_and_truncation_is_reported() {
+        let ipports: Vec<String> = (0..MAX_MACOS_THREAT_IPPORT_PORTS + 2)
+            .map(|index| format!("192.0.2.10:{}", 1000 + index))
+            .collect();
+        let mut config = ThreatFirewallConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        config.ipports = ipports;
+        let plan =
+            plan_macos_threat_enforcement(&config, &FirewallForwardingConfig::default()).unwrap();
+        assert_eq!(plan.enforced_entries, MAX_MACOS_THREAT_IPPORT_PORTS);
+        assert_eq!(plan.truncated_entries, 2);
+        assert_eq!(plan.out_drop_lines.len(), MAX_MACOS_THREAT_IPPORT_PORTS * 2);
+        assert!(!plan.definitions.contains("snm_tp_1256"));
+    }
+
+    #[test]
+    fn forwarding_policy_tail_uses_the_non_local_destination_boundary() {
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Drop,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["en1".into()],
+                note: String::new(),
+            }],
+        };
+        let rendered = render_pf_anchor_full(
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &forwarding,
+            &ThreatFirewallConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(rendered.diagnostics.zones_stored_unenforced, 1);
+        let text = rendered.text;
+        assert!(text.contains("pass in quick inet from any to { 224.0.0.0/4, 255.255.255.255 }"));
+        assert!(text.contains("pass in quick inet6 from any to ff00::/8"));
+        assert!(text.contains("block drop in quick all from any to ! self label \"snm-fwd-drop\""));
+        let multicast = text.find("224.0.0.0/4").unwrap();
+        let tail = text.find("! self").unwrap();
+        assert!(multicast < tail);
+
+        let rejecting = render_pf_anchor_full(
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &FirewallForwardingConfig {
+                enabled: true,
+                policy: ForwardingPolicy::Reject,
+                zones: forwarding.zones.clone(),
+            },
+            &ThreatFirewallConfig::default(),
+        )
+        .unwrap();
+        assert!(
+            rejecting
+                .text
+                .contains("block return in quick all from any to ! self label \"snm-fwd-reject\"")
+        );
+
+        let accepting = render_pf_anchor_full(
+            &[],
+            FirewallInputPolicy::AllowAll,
+            &[],
+            FirewallMode::SilentAllow,
+            &[],
+            &snm_core::DnsAnswerSnapshot::new(),
+            &FirewallForwardingConfig {
+                enabled: true,
+                policy: ForwardingPolicy::Accept,
+                zones: Vec::new(),
+            },
+            &ThreatFirewallConfig::default(),
+        )
+        .unwrap();
+        assert!(!accepting.text.contains("! self"));
+    }
+
+    #[test]
+    fn unexpressible_rule_forms_fail_with_precise_reasons() {
+        let mut rule = FirewallRule {
+            id: "rule".into(),
+            enabled: true,
+            action: RuleAction::Prompt,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        assert!(macos_rule_support(&rule).unwrap_err().contains("prompt"));
+        rule.action = RuleAction::Allow;
+        rule.lifetime = RuleLifetime::UntilAppExits;
+        assert!(
+            macos_rule_support(&rule)
+                .unwrap_err()
+                .contains("until-app-exits")
+        );
+        rule.lifetime = RuleLifetime::Once;
+        assert!(macos_rule_support(&rule).is_ok());
+        rule.program = Some("/Applications/tool.app/Contents/MacOS/tool".into());
+        assert!(
+            macos_rule_support(&rule)
+                .unwrap_err()
+                .contains("executable")
+        );
+        rule.program = None;
+        rule.program_script = Some("/opt/tool/main.py".into());
+        assert!(macos_rule_support(&rule).unwrap_err().contains("script"));
+        rule.program_script = None;
+        rule.program_sha256 = Some("ab".repeat(32));
+        assert!(macos_rule_support(&rule).unwrap_err().contains("SHA-256"));
+        rule.program_sha256 = None;
+        rule.program_script_sha256 = Some("ab".repeat(32));
+        assert!(macos_rule_support(&rule).unwrap_err().contains("SHA-256"));
+        // Allow/Block/Reject in every direction remain enforceable.
+        for direction in [
+            RuleDirection::Outbound,
+            RuleDirection::Inbound,
+            RuleDirection::Both,
+        ] {
+            let mut supported = rule.clone();
+            supported.program_script_sha256 = None;
+            supported.direction = direction;
+            for action in [RuleAction::Allow, RuleAction::Block, RuleAction::Reject] {
+                supported.action = action;
+                assert!(
+                    macos_rule_support(&supported).is_ok(),
+                    "{action:?}/{direction:?} must stay enforceable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rule_lines_carry_deterministic_shared_counter_labels() {
+        let rule = FirewallRule {
+            id: "counter-test".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        let lines = rule_lines(&rule, &snm_core::DnsAnswerSnapshot::new()).unwrap();
+        let tag = crate::linux::firewall_rule_counter_tag("counter-test");
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].ends_with(&format!("label \"snm-rule-v1-{tag}\"")),
+            "rule line must carry the shared counter label: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn parses_pfctl_label_counter_rows() {
+        let counters = parse_pfctl_label_counters(
+            "snm-rule-v1-abcdef0123456789 12 1633\n\
+             snm-threat-out 3 180\n\
+             malformed row\n\
+             snm-fwd-drop 0 0 extra columns tolerated\n",
+        );
+        assert_eq!(
+            counters.get("snm-rule-v1-abcdef0123456789"),
+            Some(&(12, 1633))
+        );
+        assert_eq!(counters.get("snm-threat-out"), Some(&(3, 180)));
+        assert_eq!(counters.get("snm-fwd-drop"), Some(&(0, 0)));
+        assert_eq!(counters.len(), 3);
     }
 }
