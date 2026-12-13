@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `652914` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `663761` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -201,6 +201,14 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - `.devin/check-cpu.sh` runs the release GUI under Xvfb for 30 s with an isolated `SPACENETMON_DATA_DIR`, samples `/proc` CPU ticks and RSS once per second, and fails on average CPU > 8%, first→second-half CPU growth > 3 points, or RSS growth > 10%. It now also gates RSS growth and detects the GUI PID by `/proc/<pid>/exe` equality because `pgrep -f` also matched the `xvfb-run`/`env` wrapper command lines. Result: PASS — 3.53% average, −1.60-point growth, −0.03% RSS growth (`.devin/CPU.md`).
 - Fixed-idle-cost findings and fixes: the GUI 150 ms timer re-ran both update-schedule checks (two `get_setting` SQLite reads plus url-source scans) every tick; they now run at most once per 10 s — far below their hour/day granularity. `detect_events` re-queried `db.favorites()` and rebuilt the blacklist matcher (`state.blacklist_data`) on every collected snapshot even with zero new connection keys; it now prunes `known_keys` for vanished rows and returns early.
 - Daemon side: the 100 ms maintenance loop cloned the entire DNS answer snapshot (`dns_answer_snapshot`) every tick; `FilterRuntime::dns_answer_revision`/`AdblockManager::dns_answer_revision` now expose the TTL-pruned revision so the poll clones only on change, and `FirewallManager::update_dns_answers` takes `Option<DnsAnswerSnapshot>` — `None` still advances deferred/coalesced reapplies. `refresh_other_ruleset` spawned `nft list ruleset` every 10 s forever even while disabled; the interval is now 10 s only while `active && enabled`, otherwise 60 s.
+
+### Final sequential verification and release handover (QL05)
+
+- Full final gate rerun on the completed tree, strictly sequential under run-capped: `cargo fmt --check` clean; `cargo check --workspace` clean; `cargo test --workspace --no-fail-fast` all pass (~313 tests, 0 failed, 5 ignored across 14 binaries); `cargo check -p snm-fw` and `-p snm-daemon --target x86_64-pc-windows-gnu` both pass (the daemon's Linux-only dead-code/unused-mut warnings on the Windows target remain the documented pre-existing set); `cargo build --release` clean.
+- `.devin/quality-gate.sh` PASS: clippy `-D warnings` zero findings; Valgrind Memcheck zero definite/indirect leaks across snm-core/snm-ipc/snm-dns/snm-fw lib tests; CPU gate PASS at 5.83% average CPU (limit 8), −6.60-point first→second-half growth (limit 3), −0.96% RSS growth (limit 10); `cargo audit --deny warnings`, `cargo deny check`, and the secret-pattern scan all clean (rc=0).
+- All 18 `netns_*` integration tests in `crates/snm-daemon/tests/ipc.rs` were run individually under `unshare -Urn env SNM_TEST_NETNS=1` and pass: QUIC-only install, IPv4/IPv6 transparent pass-through and application-scoped blocks, no-partial-redirection without the IPv6 listener, forwarded-device IPv4/IPv6 pass-through plus `if=`/`mac=` pin enforcement, NFQUEUE prompt hold/release, per-application Reject fast-connect failure, numeric threat outbound/forwarded drops, routed threat forward exceptions, exact rule attribution, `Once`/`UntilAppExits` lifetimes, program pin re-prompt, and scoped QUIC SNI classification.
+- Release GUI smoke: `target/release/spacenetmon` restarted as PID 663761; startup log shows healthy legacy XEmbed tray backend selection.
+- `REQUIREMENTS.md` needed no changes — DOC01's enforcement-platform-status section already reflects the final reality; all queue rows are done.
 
 ## Important architecture and limitations to reduce next
 

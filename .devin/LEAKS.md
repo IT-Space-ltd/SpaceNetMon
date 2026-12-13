@@ -1,6 +1,6 @@
 # Memory leak gate
 
-Date: 2026-12-13T01:43:33Z
+Date: 2026-12-13T02:07:01Z
 
 Valgrind Memcheck runs one package at a time through .devin/run-capped.sh with a single test thread: Memcheck serializes every guest thread onto one emulated CPU, so parallel test threads starve in-process loopback peers and turn fixed test timeouts into flakes. Definite and indirect leaks fail; still-reachable dependency/test-harness retention is reported but not automatically fatal. GUI coverage is excluded unless QL02 demonstrates it fits the memory cap.
 
@@ -9,13 +9,13 @@ Valgrind Memcheck runs one package at a time through .devin/run-capped.sh with a
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
      Running unittests src/lib.rs (target/debug/deps/snm_core-889956ee515f550b)
-==626475== Memcheck, a memory error detector
-==626475== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==626475== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==626475== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_core-889956ee515f550b --test-threads=1
-==626475== 
+==659519== Memcheck, a memory error detector
+==659519== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==659519== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==659519== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_core-889956ee515f550b --test-threads=1
+==659519== 
 
 running 21 tests
 test filter::tests::compiled_index_release_performance_300k_domains ... ignored, release-build performance acceptance check
@@ -40,24 +40,24 @@ test tests::tls_config_validation_and_never_intercept_matching ... ok
 test tests::tls_scope_entry_matching_uses_domain_or_exact_application_identity ... ok
 test tests::transparent_tls_validation_accepts_explicitly_ported_application_scope ... ok
 
-test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.30s
+test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.32s
 
-==626475== 
-==626475== HEAP SUMMARY:
-==626475==     in use at exit: 596 bytes in 3 blocks
-==626475==   total heap usage: 732,323 allocs, 732,320 frees, 189,245,326 bytes allocated
-==626475== 
-==626475== LEAK SUMMARY:
-==626475==    definitely lost: 0 bytes in 0 blocks
-==626475==    indirectly lost: 0 bytes in 0 blocks
-==626475==      possibly lost: 48 bytes in 1 blocks
-==626475==    still reachable: 548 bytes in 2 blocks
-==626475==         suppressed: 0 bytes in 0 blocks
-==626475== Reachable blocks (those to which a pointer was found) are not shown.
-==626475== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==626475== 
-==626475== For lists of detected and suppressed errors, rerun with: -s
-==626475== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==659519== 
+==659519== HEAP SUMMARY:
+==659519==     in use at exit: 596 bytes in 3 blocks
+==659519==   total heap usage: 732,323 allocs, 732,320 frees, 189,245,326 bytes allocated
+==659519== 
+==659519== LEAK SUMMARY:
+==659519==    definitely lost: 0 bytes in 0 blocks
+==659519==    indirectly lost: 0 bytes in 0 blocks
+==659519==      possibly lost: 48 bytes in 1 blocks
+==659519==    still reachable: 548 bytes in 2 blocks
+==659519==         suppressed: 0 bytes in 0 blocks
+==659519== Reachable blocks (those to which a pointer was found) are not shown.
+==659519== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==659519== 
+==659519== For lists of detected and suppressed errors, rerun with: -s
+==659519== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-ipc
@@ -65,13 +65,13 @@ test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; fin
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
      Running unittests src/lib.rs (target/debug/deps/snm_ipc-522fd426b1152fc1)
-==626595== Memcheck, a memory error detector
-==626595== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==626595== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==626595== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_ipc-522fd426b1152fc1 --test-threads=1
-==626595== 
+==659642== Memcheck, a memory error detector
+==659642== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==659642== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==659642== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_ipc-522fd426b1152fc1 --test-threads=1
+==659642== 
 
 running 2 tests
 test tests::oversized_length_is_rejected ... ok
@@ -79,22 +79,22 @@ test tests::request_envelope_roundtrip ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
-==626595== 
-==626595== HEAP SUMMARY:
-==626595==     in use at exit: 596 bytes in 3 blocks
-==626595==   total heap usage: 230 allocs, 227 frees, 33,376 bytes allocated
-==626595== 
-==626595== LEAK SUMMARY:
-==626595==    definitely lost: 0 bytes in 0 blocks
-==626595==    indirectly lost: 0 bytes in 0 blocks
-==626595==      possibly lost: 48 bytes in 1 blocks
-==626595==    still reachable: 548 bytes in 2 blocks
-==626595==         suppressed: 0 bytes in 0 blocks
-==626595== Reachable blocks (those to which a pointer was found) are not shown.
-==626595== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==626595== 
-==626595== For lists of detected and suppressed errors, rerun with: -s
-==626595== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==659642== 
+==659642== HEAP SUMMARY:
+==659642==     in use at exit: 596 bytes in 3 blocks
+==659642==   total heap usage: 230 allocs, 227 frees, 33,376 bytes allocated
+==659642== 
+==659642== LEAK SUMMARY:
+==659642==    definitely lost: 0 bytes in 0 blocks
+==659642==    indirectly lost: 0 bytes in 0 blocks
+==659642==      possibly lost: 48 bytes in 1 blocks
+==659642==    still reachable: 548 bytes in 2 blocks
+==659642==         suppressed: 0 bytes in 0 blocks
+==659642== Reachable blocks (those to which a pointer was found) are not shown.
+==659642== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==659642== 
+==659642== For lists of detected and suppressed errors, rerun with: -s
+==659642== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-dns
@@ -102,13 +102,13 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
      Running unittests src/lib.rs (target/debug/deps/snm_dns-61727f3f5b6608b6)
-==626639== Memcheck, a memory error detector
-==626639== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==626639== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==626639== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_dns-61727f3f5b6608b6 --test-threads=1
-==626639== 
+==659695== Memcheck, a memory error detector
+==659695== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==659695== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==659695== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_dns-61727f3f5b6608b6 --test-threads=1
+==659695== 
 
 running 34 tests
 test encrypted::tests::cloudflare_doh_roundtrip ... ignored, requires network access to Cloudflare
@@ -146,24 +146,24 @@ test system::tests::resolved_links_are_parsed ... ok
 test system::tests::tiny_base64_decoder_handles_windows_names ... ok
 test tests::recovery_is_idempotent ... ok
 
-test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 28.11s
+test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.96s
 
-==626639== 
-==626639== HEAP SUMMARY:
-==626639==     in use at exit: 596 bytes in 3 blocks
-==626639==   total heap usage: 4,891 allocs, 4,888 frees, 713,920,696 bytes allocated
-==626639== 
-==626639== LEAK SUMMARY:
-==626639==    definitely lost: 0 bytes in 0 blocks
-==626639==    indirectly lost: 0 bytes in 0 blocks
-==626639==      possibly lost: 48 bytes in 1 blocks
-==626639==    still reachable: 548 bytes in 2 blocks
-==626639==         suppressed: 0 bytes in 0 blocks
-==626639== Reachable blocks (those to which a pointer was found) are not shown.
-==626639== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==626639== 
-==626639== For lists of detected and suppressed errors, rerun with: -s
-==626639== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==659695== 
+==659695== HEAP SUMMARY:
+==659695==     in use at exit: 596 bytes in 3 blocks
+==659695==   total heap usage: 4,891 allocs, 4,888 frees, 713,920,696 bytes allocated
+==659695== 
+==659695== LEAK SUMMARY:
+==659695==    definitely lost: 0 bytes in 0 blocks
+==659695==    indirectly lost: 0 bytes in 0 blocks
+==659695==      possibly lost: 48 bytes in 1 blocks
+==659695==    still reachable: 548 bytes in 2 blocks
+==659695==         suppressed: 0 bytes in 0 blocks
+==659695== Reachable blocks (those to which a pointer was found) are not shown.
+==659695== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==659695== 
+==659695== For lists of detected and suppressed errors, rerun with: -s
+==659695== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-fw
@@ -171,13 +171,13 @@ test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; fin
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
      Running unittests src/lib.rs (target/debug/deps/snm_fw-59e2e244ffefd358)
-==627064== Memcheck, a memory error detector
-==627064== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==627064== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==627064== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_fw-59e2e244ffefd358 --test-threads=1
-==627064== 
+==660139== Memcheck, a memory error detector
+==660139== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==660139== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==660139== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_fw-59e2e244ffefd358 --test-threads=1
+==660139== 
 
 running 59 tests
 test linux::tests::applying_owned_table_in_namespace_leaves_other_tables_unchanged ... ok
@@ -240,24 +240,24 @@ test windows_plan::tests::outbound_reject_resolves_to_ale_block_but_inbound_reje
 test windows_plan::tests::program_sha256_pins_verify_against_executable_content ... ok
 test windows_plan::tests::unexpressible_rule_forms_fail_with_precise_reasons ... ok
 
-test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.81s
+test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.90s
 
-==627064== 
-==627064== HEAP SUMMARY:
-==627064==     in use at exit: 596 bytes in 3 blocks
-==627064==   total heap usage: 263,377 allocs, 263,374 frees, 20,387,700 bytes allocated
-==627064== 
-==627064== LEAK SUMMARY:
-==627064==    definitely lost: 0 bytes in 0 blocks
-==627064==    indirectly lost: 0 bytes in 0 blocks
-==627064==      possibly lost: 48 bytes in 1 blocks
-==627064==    still reachable: 548 bytes in 2 blocks
-==627064==         suppressed: 0 bytes in 0 blocks
-==627064== Reachable blocks (those to which a pointer was found) are not shown.
-==627064== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==627064== 
-==627064== For lists of detected and suppressed errors, rerun with: -s
-==627064== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==660139== 
+==660139== HEAP SUMMARY:
+==660139==     in use at exit: 596 bytes in 3 blocks
+==660139==   total heap usage: 263,377 allocs, 263,374 frees, 20,387,700 bytes allocated
+==660139== 
+==660139== LEAK SUMMARY:
+==660139==    definitely lost: 0 bytes in 0 blocks
+==660139==    indirectly lost: 0 bytes in 0 blocks
+==660139==      possibly lost: 48 bytes in 1 blocks
+==660139==    still reachable: 548 bytes in 2 blocks
+==660139==         suppressed: 0 bytes in 0 blocks
+==660139== Reachable blocks (those to which a pointer was found) are not shown.
+==660139== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==660139== 
+==660139== For lists of detected and suppressed errors, rerun with: -s
+==660139== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## Findings and triage
