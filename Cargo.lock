@@ -5221,6 +5221,7 @@ dependencies = [
  "serde",
  "serde_json",
  "snm-core",
+ "socket2 0.5.10",
  "tokio",
  "webpki-roots 0.26.11",
 ]

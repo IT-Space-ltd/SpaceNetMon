@@ -22,6 +22,7 @@ pub struct DaemonState {
     pub firewall: crate::firewall::FirewallManager,
     pub tls: crate::tls::TlsInspectionManager,
     threat_domain_sync_key: Option<(bool, bool, u64, usize)>,
+    doh_bypass_domain_sync_key: Option<(bool, bool, bool, bool)>,
 }
 
 impl DaemonState {
@@ -39,8 +40,10 @@ impl DaemonState {
             firewall: crate::firewall::FirewallManager::load(),
             tls: crate::tls::TlsInspectionManager::load(tls_runtime),
             threat_domain_sync_key: None,
+            doh_bypass_domain_sync_key: None,
         };
         state.sync_threat_domain_runtime(true);
+        state.sync_dns_bypass_runtime();
         state
     }
 
@@ -55,6 +58,39 @@ impl DaemonState {
         let domains = self.firewall.threat_runtime_domains();
         self.adblock.replace_threat_domains(&domains);
         self.threat_domain_sync_key = Some(key);
+    }
+
+    /// Keep the resolver-side DoH bypass domain index and the upstream socket
+    /// mark synchronized with the persisted bypass policy. The key is cheap
+    /// to evaluate in the maintenance loop; the mark is armed whenever the
+    /// opt-in is stored as enabled so marked upstream sockets already exist
+    /// before the nftables rejects can appear.
+    pub fn sync_doh_bypass_domain_runtime(&mut self, force: bool) {
+        let key = self.firewall.doh_bypass_domain_sync_key();
+        self.adblock
+            .set_dns_bypass_upstream_mark(if self.firewall.dns_bypass_enabled() {
+                snm_core::DNS_BYPASS_UPSTREAM_MARK
+            } else {
+                0
+            });
+        if !force && self.doh_bypass_domain_sync_key == Some(key) {
+            return;
+        }
+        let domains = self.firewall.doh_bypass_runtime_domains();
+        self.adblock.replace_doh_bypass_domains(&domains);
+        self.doh_bypass_domain_sync_key = Some(key);
+    }
+
+    /// Probe the two halves of the DNS-bypass readiness gate — resolver bound
+    /// on loopback and system DNS verified to point at it — and push the
+    /// result into the firewall manager, then re-sync the domain index. The
+    /// probe may spawn `resolvectl`, so callers are load, resolver state
+    /// changes, and the slow maintenance cadence — never the 100 ms tick.
+    pub fn sync_dns_bypass_runtime(&mut self) {
+        let ready =
+            self.adblock.resolver_running() && snm_dns::system::system_dns_points_to_loopback();
+        self.firewall.set_local_dns_ready(ready);
+        self.sync_doh_bypass_domain_runtime(false);
     }
 }
 

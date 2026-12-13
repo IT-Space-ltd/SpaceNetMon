@@ -202,6 +202,10 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> encrypted_timeout_text: "1800";
     in-out property <bool> encrypted_fallback: false;
     in-out property <string> encrypted_status_text: "Encrypted DNS off";
+    in-out property <bool> dns_bypass_enabled: false;
+    in-out property <bool> dns_bypass_block_doh: true;
+    in-out property <string> dns_bypass_exceptions_text: "";
+    in-out property <string> dns_bypass_status_text: "DNS-bypass protection: off";
     in-out property <int> section: 0;
     in-out property <bool> service_available: false;
     in-out property <bool> service_installing: false;
@@ -223,6 +227,9 @@ export component FirewallTab inherits Rectangle {
     callback encrypted_fallback_toggled(bool);
     callback encrypted_test();
     callback encrypted_captive_portal();
+    callback dns_bypass_toggled(bool);
+    callback dns_bypass_block_doh_toggled(bool);
+    callback dns_bypass_exceptions_changed(string);
     callback save_rule();
     callback catalog_service_selected(int);
     callback browse_rule_program();
@@ -724,6 +731,30 @@ export component FirewallTab inherits Rectangle {
                                 Text { text: "milliseconds before using the secondary resolver"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             }
                             Text { text: "Exceptions use discovered network DNS without counting as encrypted-DNS fallback. DNS-over-QUIC is not implemented yet."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; overflow: elide; }
+                        }
+                    }
+                    Rectangle {
+                        height: 176px;
+                        border-radius: 7px;
+                        background: ItSpaceTheme.surface;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 7px;
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                CheckBox { width: 176px; text: "DNS bypass protection"; checked <=> root.dns_bypass_enabled; toggled => { root.dns_bypass_toggled(self.checked); } }
+                                CheckBox { width: 142px; text: "Block public DoH"; checked <=> root.dns_bypass_block_doh; toggled => { root.dns_bypass_block_doh_toggled(self.checked); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 72px; text: "Exceptions"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; text <=> root.dns_bypass_exceptions_text; placeholder-text: "destination IP/CIDR allowed on ports 53/853, comma separated"; edited(text) => { root.dns_bypass_exceptions_changed(text); } }
+                            }
+                            Text { text: root.dns_bypass_status_text; color: ItSpaceTheme.info; font-size: 10.5px; wrap: word-wrap; }
+                            Text { text: "Linux only, opt-in: while the local resolver owns system DNS, remote DNS on ports 53/853 is refused so apps cannot silently bypass it. The daemon's own upstreams are exempted via a packet mark, and the exceptions above permit chosen destinations on 53/853. Public-DoH blocking covers a bounded list of well-known providers on port 443; other DoH endpoints, relays, or VPNs can still carry external DNS. Recovery: `spacenetmond --disable-all` removes the rules. Stored but unenforced on Windows/macOS."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; wrap: word-wrap; }
                         }
                     }
                 }

@@ -590,6 +590,25 @@ pub struct FirewallDaemonStatus {
     /// no per-indicator hit counters).
     #[serde(default)]
     pub threat_indicator_hits: Vec<ThreatIndicatorHit>,
+    /// Opt-in DNS-bypass protection setting as configured (off by default).
+    #[serde(default)]
+    pub dns_bypass_enabled: bool,
+    /// Whether DNS-bypass packet rules are currently installed. On Linux this
+    /// additionally requires the firewall to be active and the daemon
+    /// resolver to be bound on loopback with system DNS verified to point at
+    /// it; otherwise the setting stays stored-but-unenforced so client DNS
+    /// can never be cut off.
+    #[serde(default)]
+    pub dns_bypass_active: bool,
+    /// Configured DNS-bypass destination exceptions permitted on ports
+    /// 53/853.
+    #[serde(default)]
+    pub dns_bypass_exceptions: usize,
+    /// Full DNS-bypass configuration as persisted by the daemon; carried so
+    /// consumers (for example the ruleset preview) can render exactly what
+    /// the daemon would install.
+    #[serde(default)]
+    pub dns_bypass: DnsBypassConfig,
     #[serde(default)]
     pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
     pub last_error: String,
@@ -788,6 +807,281 @@ impl ThreatFirewallConfig {
         Ok(())
     }
 }
+
+/// Maximum number of explicit DNS-bypass destination exceptions (exact IP
+/// addresses or CIDR networks that keep answering TCP/UDP port 53/853 traffic).
+/// Keeps the rendered ruleset and the audited setting bounded.
+pub const MAX_DNS_BYPASS_EXCEPTIONS: usize = 32;
+
+/// Packet mark applied to upstream DNS sockets opened by the daemon resolver
+/// while DNS-bypass enforcement is active on Linux. The nftables output chain
+/// accepts marked packets before the port-53/853 rejects, so the daemon's own
+/// upstream queries keep working while unmarked client traffic is refused.
+/// The value is outside the firewall rule/program mark ranges
+/// (0x534e_0000..0x5350_0000) and the TLS upstream mark (0x534e544c).
+pub const DNS_BYPASS_UPSTREAM_MARK: u32 = 0x5344_4e53;
+
+fn dns_bypass_public_doh_default() -> bool {
+    true
+}
+
+/// Opt-in DNS-bypass protection configuration. `enabled` defaults to off and
+/// is deliberately separate from the firewall master switch. On Linux the
+/// nftables output chain rejects unmarked local TCP/UDP traffic to remote
+/// destination ports 53 and 853 and, when `block_public_doh` is set, TCP and
+/// UDP port 443 traffic to the bounded [`WELL_KNOWN_DOH_ENDPOINTS`] address
+/// set. The daemon resolver additionally refuses the bounded
+/// [`WELL_KNOWN_DOH_DOMAINS`] bootstrap hostnames while the option is on.
+/// `exceptions` holds canonical exact-IP or network-base CIDR destinations
+/// that remain reachable on ports 53/853 (for example a LAN resolver);
+/// they are user-configured, bounded, and status-visible. Other backends
+/// store the configuration but do not enforce the packet-level rules.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DnsBypassConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Block the bounded bundled set of well-known public DNS-over-HTTPS
+    /// endpoints (IP-level port-443 rules plus resolver hostname blocks).
+    #[serde(default = "dns_bypass_public_doh_default")]
+    pub block_public_doh: bool,
+    /// Canonical exact-IP or CIDR destinations exempt from the port 53/853
+    /// reject rules. Entries must already be canonical
+    /// (`normalize_threat_cidr` output), matching how threat indicators are
+    /// synchronized.
+    #[serde(default)]
+    pub exceptions: Vec<String>,
+}
+
+impl Default for DnsBypassConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            block_public_doh: true,
+            exceptions: Vec::new(),
+        }
+    }
+}
+
+impl DnsBypassConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.exceptions.len() > MAX_DNS_BYPASS_EXCEPTIONS {
+            return Err(format!(
+                "at most {MAX_DNS_BYPASS_EXCEPTIONS} DNS bypass exceptions are supported"
+            ));
+        }
+        for value in &self.exceptions {
+            let network = parse_threat_cidr(value)?;
+            if network.prefix_len() == 0 {
+                return Err(format!(
+                    "DNS bypass exception {value:?} would exempt every destination; use a narrower network"
+                ));
+            }
+            let normalized = normalize_threat_cidr(value)?;
+            if normalized != *value {
+                return Err(format!(
+                    "DNS bypass exception {value:?} is not canonical (expected {normalized:?})"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Bounded, documented set of dedicated public DNS-over-HTTPS service
+/// addresses enforced when [`DnsBypassConfig::block_public_doh`] is enabled.
+/// Each entry parses with [`parse_threat_cidr`]; only dedicated resolver
+/// ranges are listed so unrelated websites are not blocked. This list is
+/// intentionally not comprehensive — providers change addresses and countless
+/// smaller DoH endpoints exist — so it is a best-effort reduction, never a
+/// completeness claim.
+pub const WELL_KNOWN_DOH_ENDPOINTS: &[&str] = &[
+    // Cloudflare (1.1.1.1 family incl. security/family variants)
+    "1.1.1.1",
+    "1.0.0.1",
+    "1.1.1.2",
+    "1.0.0.2",
+    "1.1.1.3",
+    "1.0.0.3",
+    "2606:4700:4700::1111",
+    "2606:4700:4700::1001",
+    "2606:4700:4700::1112",
+    "2606:4700:4700::1002",
+    "2606:4700:4700::1113",
+    "2606:4700:4700::1003",
+    // Google Public DNS
+    "8.8.8.8",
+    "8.8.4.4",
+    "2001:4860:4860::8888",
+    "2001:4860:4860::8844",
+    "2001:4860:4860::6464",
+    "2001:4860:4860::64",
+    // Quad9 (filtered, unfiltered, secured variants)
+    "9.9.9.9",
+    "149.112.112.112",
+    "9.9.9.10",
+    "149.112.112.10",
+    "9.9.9.11",
+    "149.112.112.11",
+    "9.9.9.12",
+    "149.112.112.12",
+    "2620:fe::fe",
+    "2620:fe::9",
+    "2620:fe::10",
+    "2620:fe::fe:10",
+    "2620:fe::11",
+    "2620:fe::fe:11",
+    "2620:fe::12",
+    "2620:fe::fe:12",
+    // AdGuard DNS (default, family, unfiltered)
+    "94.140.14.14",
+    "94.140.15.15",
+    "94.140.14.15",
+    "94.140.15.16",
+    "94.140.14.140",
+    "94.140.14.141",
+    "2a10:50c0::ad1:ff",
+    "2a10:50c0::ad2:ff",
+    "2a10:50c0::bad1:ff",
+    "2a10:50c0::bad2:ff",
+    "2a10:50c0::1:ff",
+    "2a10:50c0::2:ff",
+    // Cisco OpenDNS / Umbrella
+    "208.67.222.222",
+    "208.67.220.220",
+    "208.67.222.220",
+    "208.67.220.222",
+    "208.67.222.123",
+    "208.67.220.123",
+    "2620:119:35::35",
+    "2620:119:53::53",
+    "2620:119:35::123",
+    "2620:119:53::123",
+    // CleanBrowsing (security/adult/family filters)
+    "185.228.168.9",
+    "185.228.169.9",
+    "185.228.168.10",
+    "185.228.169.11",
+    "185.228.168.168",
+    "185.228.169.168",
+    "2a0d:2a00:1::2",
+    "2a0d:2a00:2::2",
+    "2a0d:2a00:1::1",
+    "2a0d:2a00:2::1",
+    "2a0d:2a00:1::",
+    "2a0d:2a00:2::",
+    // Mullvad public DNS
+    "194.242.2.2",
+    "194.242.2.3",
+    "194.242.2.4",
+    "194.242.2.5",
+    "194.242.2.9",
+    "2a07:e340::2",
+    "2a07:e340::3",
+    "2a07:e340::4",
+    "2a07:e340::5",
+    "2a07:e340::9",
+    // dns0.eu
+    "193.110.81.0",
+    "185.253.5.0",
+    "2a0f:fc80::",
+    "2a0f:fc81::",
+    // NextDNS anycast ranges (dedicated DNS prefixes)
+    "45.90.28.0/24",
+    "45.90.30.0/24",
+    "2a07:a8c0::/48",
+    "2a07:a8c1::/48",
+    // ControlD free resolvers (dedicated DNS prefixes)
+    "76.76.2.0/24",
+    "76.76.10.0/24",
+    "2606:1a40::/32",
+    // Comcast/Xfinity public DNS
+    "75.75.75.75",
+    "75.75.76.76",
+    "2001:558:feed::1",
+    "2001:558:feed::2",
+    // DNS.SB
+    "185.222.222.222",
+    "45.11.45.11",
+    "2a09::",
+    "2a11::",
+    // Digitale Gesellschaft (CH)
+    "185.95.218.42",
+    "185.95.218.43",
+    "2a05:fc84::42",
+    "2a05:fc84::43",
+    // dnsforge.de
+    "176.9.93.198",
+    "176.9.1.117",
+    "2a01:4f8:151:34aa::198",
+    "2a01:4f8:141:316d::117",
+    // CZ.NIC ODVR
+    "193.17.47.1",
+    "185.43.135.1",
+    "2001:148f:ffff::1",
+    "2001:148f:fffe::1",
+    // UncensoredDNS
+    "91.239.100.100",
+    "89.233.43.71",
+    "2001:67c:28a4::",
+    "2a01:3a0:53:53::",
+    // SWITCH (CH)
+    "130.59.31.248",
+    "130.59.31.251",
+    "2001:620:0:ff::2",
+    "2001:620:0:ff::3",
+    // AliDNS
+    "223.5.5.5",
+    "223.6.6.6",
+    "2400:3200::1",
+    "2400:3200:baba::1",
+    // DNSPod (doh.pub)
+    "1.12.12.12",
+    "120.53.53.53",
+    // TWNIC Quad101
+    "101.101.101.101",
+    "2001:de4::101",
+    "2001:de4::102",
+    // Hurricane Electric ordns
+    "74.82.42.42",
+    "2001:470:20::2",
+];
+
+/// Bounded, documented set of well-known public DNS-over-HTTPS bootstrap
+/// hostnames refused by the daemon resolver while
+/// [`DnsBypassConfig::block_public_doh`] is enabled. Suffix semantics match
+/// threat-intelligence domains: each entry covers the exact name and its
+/// subdomains. The list is a best-effort reduction, not a completeness claim;
+/// the IP-level [`WELL_KNOWN_DOH_ENDPOINTS`] set remains the primary control.
+pub const WELL_KNOWN_DOH_DOMAINS: &[&str] = &[
+    "dns.google",
+    "cloudflare-dns.com",
+    "dns.quad9.net",
+    "dns9.quad9.net",
+    "dns10.quad9.net",
+    "dns11.quad9.net",
+    "dns.adguard-dns.com",
+    "dns-family.adguard-dns.com",
+    "dns-unfiltered.adguard-dns.com",
+    "doh.opendns.com",
+    "doh.familyshield.opendns.com",
+    "doh.cleanbrowsing.org",
+    "dns.mullvad.net",
+    "dns.nextdns.io",
+    "dns0.eu",
+    "freedns.controld.com",
+    "dns.controld.com",
+    "doh.dns.sb",
+    "dns.switch.ch",
+    "doh.xfinity.com",
+    "dnsforge.de",
+    "dns.digitale-gesellschaft.ch",
+    "odvr.nic.cz",
+    "uncensoreddns.org",
+    "doh.alidns.com",
+    "doh.pub",
+    "dns.twnic.tw",
+    "ordns.he.net",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct EssentialDnsUpstream {

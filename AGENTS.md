@@ -61,6 +61,7 @@ Enforcement workspace crates:
 
 ## Important behavior boundaries
 
+- DNS-bypass protection is opt-in and gated: the port-53/853 rejects render only while the daemon resolver is bound on loopback AND system DNS is verified to point at it (`system_dns_points_to_loopback`); an enabled-but-unverified setting must stay stored-but-unenforced so client DNS can never be locked out. The daemon exempts its own upstream sockets via `DNS_BYPASS_UPSTREAM_MARK` (SO_MARK, armed when the opt-in is stored enabled) and keeps essential-upstream accepts on non-blocked ports. The bundled well-known DoH endpoint/domain lists are deliberately bounded — never claim comprehensive DoH blocking; VPNs/relays/non-standard ports still bypass. `--disable-all` must remove every artifact.
 - Packet capture is optional and user-enabled. Unprivileged socket-table monitoring cannot provide exact per-process byte volumes; do not present estimates as exact.
 - Reverse DNS is forward-confirmed and TTL-cached. Capture adds passive-DNS and exact TLS SNI/HTTP-host correlation.
 - Zoom filtering uses capture-minute activity when available and otherwise observed socket lifetimes.

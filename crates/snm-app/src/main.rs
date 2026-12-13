@@ -2094,6 +2094,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (firewall_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
     firewall_ui::start_status_worker(firewall_tx.clone());
     firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
+    firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
     let (geo_tx, geo_rx) = unbounded::<Result<String, String>>();
     std::thread::spawn({
         let db = Arc::clone(&db);
@@ -2152,6 +2153,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         .into(),
     );
     app.set_threat_forward_exceptions_text(db.get_setting("threat_forward_exceptions", "").into());
+    app.set_dns_bypass_enabled(db.get_setting("dns_bypass_enabled", "0") == "1");
+    app.set_dns_bypass_block_doh(db.get_setting("dns_bypass_block_doh", "1") != "0");
+    app.set_dns_bypass_exceptions_text(db.get_setting("dns_bypass_exceptions", "").into());
+    app.set_dns_bypass_status(
+        if db.get_setting("dns_bypass_enabled", "0") == "1" {
+            "DNS-bypass protection: waiting for daemon synchronization"
+        } else {
+            "DNS-bypass protection: off; applications can use any external resolver"
+        }
+        .into(),
+    );
     app.set_notify_adblock(db.get_setting("notify_adblock", "1") != "0");
     app.set_notify_firewall(db.get_setting("notify_firewall", "1") != "0");
     app.set_notify_dns(db.get_setting("notify_dns", "1") != "0");
@@ -3997,6 +4009,38 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     });
+    app.on_dns_bypass_toggled({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |enabled| {
+            db.set_setting("dns_bypass_enabled", if enabled { "1" } else { "0" });
+            if let Some(app) = weak.upgrade() {
+                app.set_dns_bypass_status(
+                    if enabled {
+                        "DNS-bypass protection: synchronizing to daemon"
+                    } else {
+                        "DNS-bypass protection: turning off in daemon"
+                    }
+                    .into(),
+                );
+            }
+        }
+    });
+    app.on_dns_bypass_block_doh_toggled({
+        let db = Arc::clone(&db);
+        move |enabled| {
+            db.set_setting("dns_bypass_block_doh", if enabled { "1" } else { "0" });
+        }
+    });
+    app.on_dns_bypass_exceptions_changed({
+        let db = Arc::clone(&db);
+        move |text| {
+            // The raw text is stored so the field is never silently lost; the
+            // sync worker canonicalizes entries and surfaces parse failures in
+            // the status text.
+            db.set_setting("dns_bypass_exceptions", text.trim());
+        }
+    });
     for (set_callback, key) in [
         (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_adblock_changed(f))
@@ -5489,6 +5533,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut encrypted_dns_outage_notified = false;
     let mut firewall_daemon_outage_notified = false;
     let mut threat_sync_error = String::new();
+    let mut dns_bypass_sync_error = String::new();
     let mut adblock_daemon_outage_notified = false;
     let mut protection_states_initialized = false;
     let mut last_firewall_enabled = false;
@@ -5586,6 +5631,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 firewall_ui::threat_firewall_status_text(&status)
                             } else {
                                 format!("Firewall enforcement synchronization failed: {threat_sync_error}")
+                            }
+                            .into(),
+                        );
+                        app.set_dns_bypass_status(
+                            if dns_bypass_sync_error.is_empty() {
+                                firewall_ui::dns_bypass_status_text(&status)
+                            } else {
+                                format!("DNS-bypass synchronization failed: {dns_bypass_sync_error}")
                             }
                             .into(),
                         );
@@ -6056,6 +6109,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                             app.set_threat_firewall_status(message.into());
                         }
                     }
+                    FirewallUiMessage::DnsBypassSyncError(error) => {
+                        dns_bypass_sync_error = error;
+                        if dns_bypass_sync_error.is_empty() {
+                            db.log_event(
+                                "firewall",
+                                "DNS-bypass protection synchronized to the daemon",
+                            );
+                        } else {
+                            let message = format!(
+                                "DNS-bypass synchronization failed: {dns_bypass_sync_error}"
+                            );
+                            db.log_event("firewall", &message);
+                            app.set_dns_bypass_status(message.into());
+                        }
+                    }
                     FirewallUiMessage::TlsStatus(Ok(status)) => {
                         firewall_ui::apply_tls_status(&app, &status);
                     }
@@ -6090,6 +6158,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                         {
                             app.set_threat_firewall_status(
                                 "Threat enforcement: daemon unavailable; stored daemon policy may still apply until synchronization succeeds"
+                                    .into(),
+                            );
+                        }
+                        if dns_bypass_sync_error.is_empty()
+                            && db.get_setting("dns_bypass_enabled", "0") == "1"
+                        {
+                            app.set_dns_bypass_status(
+                                "DNS-bypass protection: daemon unavailable; stored daemon policy may still apply until synchronization succeeds"
                                     .into(),
                             );
                         }
@@ -10366,7 +10442,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Limits"),
                 detail_row(
                     "DNS-only filtering",
-                    "DNS blocking cannot remove advertisements served from the same domain as wanted content. Applications using their own encrypted DNS can bypass it until DNS-bypass protection is implemented in the firewall phases.",
+                    "DNS blocking cannot remove advertisements served from the same domain as wanted content. Applications using their own encrypted DNS can bypass it unless the optional DNS-bypass protection (Resolver options in this tab or Firewall → Encrypted DNS) is enabled; that Linux-only firewall feature refuses external DNS on ports 53/853 and well-known public DoH endpoints while the local resolver owns system DNS.",
                 ),
             ],
         ),
@@ -10389,7 +10465,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Encrypted DNS",
-                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists. DNS-over-QUIC is not implemented yet.",
+                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists, plus the opt-in Linux DNS-bypass protection that refuses remote DNS on ports 53/853 and bounded well-known public DoH endpoints while the daemon resolver owns system DNS. DNS-over-QUIC is not implemented yet.",
                 ),
                 detail_row(
                     "System ruleset",
@@ -10442,7 +10518,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
-                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, and numeric threat-indicator outbound blocks are implemented with backend-specific granularity; on macOS pf label hit counters, Once rules, and table-based threat enforcement are compile-checked but not runtime-validated. Windows hit counters, threat-hit attribution, and lifetime backends remain unsupported. Complete per-application kernel enforcement, hostname correlation for clients bypassing the daemon resolver or using pass-through TLS and direct-IP traffic, and per-indicator threat-hit attribution remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
+                    "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, numeric threat-indicator outbound blocks, and opt-in DNS-bypass rejects on ports 53/853 are implemented with backend-specific granularity; on macOS pf label hit counters, Once rules, and table-based threat enforcement are compile-checked but not runtime-validated. Windows hit counters, threat-hit attribution, lifetime backends, and DNS-bypass enforcement remain unsupported. Complete per-application kernel enforcement, hostname correlation for clients still bypassing the daemon resolver (VPN/relay tunnels, unenforced platforms) or using pass-through TLS and direct-IP traffic, and per-indicator threat-hit attribution remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
         ),

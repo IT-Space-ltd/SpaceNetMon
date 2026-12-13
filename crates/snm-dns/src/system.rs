@@ -882,6 +882,49 @@ pub fn apply_loopback_dns() -> Result<DnsChangeReport, String> {
     apply_loopback_dns_in_state_dir(&default_dns_state_dir())
 }
 
+/// Whether the operating system's current DNS configuration points every
+/// resolver at loopback — the state `apply_loopback_dns` is supposed to
+/// produce. The DNS-bypass firewall rules use this as a safety gate: blocking
+/// external port 53/853 while system DNS does not resolve through the daemon
+/// resolver would cut client resolution, so enforcement stays off whenever
+/// this check fails. It intentionally errs toward `false`.
+#[cfg(target_os = "linux")]
+pub fn system_dns_points_to_loopback() -> bool {
+    if let Ok(output) = run("resolvectl", &["--no-pager", "status"]) {
+        let servers = parse_resolvectl_dns_servers(&output);
+        return !servers.is_empty()
+            && servers
+                .iter()
+                .all(|server| server.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()));
+    }
+    if let Ok(contents) = fs::read("/etc/resolv.conf") {
+        let mut nameservers = 0_usize;
+        let mut all_loopback = true;
+        for line in String::from_utf8_lossy(&contents).lines() {
+            let line = line.split('#').next().unwrap_or_default().trim();
+            let Some(value) = line.strip_prefix("nameserver") else {
+                continue;
+            };
+            let Ok(ip) = value.trim().parse::<IpAddr>() else {
+                continue;
+            };
+            nameservers += 1;
+            if !ip.is_loopback() {
+                all_loopback = false;
+            }
+        }
+        return nameservers > 0 && all_loopback;
+    }
+    false
+}
+
+/// Packet-level DNS-bypass enforcement only exists on Linux; the gate mirrors
+/// that and reports false everywhere else.
+#[cfg(not(target_os = "linux"))]
+pub fn system_dns_points_to_loopback() -> bool {
+    false
+}
+
 /// Save the existing DNS configuration exactly once, then point the operating
 /// system at the local filtering resolver. If the backup already exists it is
 /// never overwritten; that original copy is what makes crash recovery safe.

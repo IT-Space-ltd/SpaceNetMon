@@ -1305,13 +1305,10 @@ pub(crate) fn adblock_block_reason(filter_runtime: &FilterRuntime, host: &str) -
     let decision = filter_runtime.protection_decision_normalized(&normalized);
     match decision {
         DomainDecision::Block(matched) => {
-            let source = if matches!(
-                matched.origin,
-                snm_core::filter::FilterRuleOrigin::ThreatIntel
-            ) {
-                "threat-intelligence"
-            } else {
-                "adblock"
+            let source = match matched.origin {
+                snm_core::filter::FilterRuleOrigin::ThreatIntel => "threat-intelligence",
+                snm_core::filter::FilterRuleOrigin::DnsBypass => "DNS-bypass",
+                _ => "adblock",
             };
             Some(format!(
                 "blocked by {:?} {source} rule {:?} (line {})",

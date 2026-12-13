@@ -3736,3 +3736,130 @@ fn netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni() 
         .expect("check TLS nft table cleanup");
     assert!(!output.status.success(), "TLS nft table was not removed");
 }
+
+#[test]
+fn netns_dns_bypass_config_syncs_but_stays_gated_without_local_resolver() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "set", "lo", "up"],
+        vec!["link", "add", "dummydb0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummydb0"],
+        vec!["link", "set", "dummydb0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in dns-bypass test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+
+    // Invalid exceptions are rejected before any state changes.
+    let invalid = snm_core::DnsBypassConfig {
+        enabled: true,
+        exceptions: vec!["0.0.0.0/0".into()],
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallDnsBypass { config: invalid },
+    )
+    .expect("invalid dns-bypass response");
+    assert!(
+        matches!(response, IpcResult::Error { .. }),
+        "invalid dns-bypass config was accepted: {response:?}"
+    );
+
+    // The stored opt-in syncs into daemon state, but without the daemon
+    // resolver bound and system DNS verified on loopback, the safety gate
+    // must keep the port-53/853 rejects out of the live ruleset.
+    let config = snm_core::DnsBypassConfig {
+        enabled: true,
+        block_public_doh: true,
+        exceptions: vec!["192.0.3.0/24".into()],
+    };
+    let response =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetFirewallDnsBypass { config })
+            .expect("dns-bypass config response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected dns-bypass response: {response:?}");
+    };
+    assert!(status.dns_bypass_enabled, "status: {status:?}");
+    assert!(
+        !status.dns_bypass_active,
+        "gate must stay closed without the local resolver: {status:?}"
+    );
+    assert_eq!(status.dns_bypass_exceptions, 1);
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+    assert!(
+        !status.dns_bypass_active,
+        "enabled-but-unverified bypass must not enforce: {status:?}"
+    );
+    assert!(
+        status
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("DNS-bypass protection is enabled but not enforcing")),
+        "the gated-off state must surface an explicit warning: {:?}",
+        status.warnings
+    );
+
+    // With the gate closed the rendered table contains no port-53/853 rejects
+    // and a client connect to a remote resolver is not refused.
+    let table = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon"])
+        .output()
+        .expect("list firewall table");
+    assert!(table.status.success(), "firewall table missing");
+    let table_text = String::from_utf8_lossy(&table.stdout);
+    assert!(
+        !table_text.contains("dport { 53, 853 }"),
+        "unenforced bypass must not render port rejects:\n{table_text}"
+    );
+    assert!(!table_text.contains("snm_doh_ipv4"));
+    let started = Instant::now();
+    let probe = std::net::TcpStream::connect_timeout(
+        &"192.0.2.2:53".parse().unwrap(),
+        Duration::from_millis(1500),
+    );
+    assert!(
+        probe.is_err() && started.elapsed() >= Duration::from_secs(1),
+        "unenforced bypass must not refuse DNS connects (probe: {probe:?}, elapsed {:?})",
+        started.elapsed()
+    );
+
+    // Disable-all removes the owned table including any bypass residue.
+    let report = snm_ipc::request_with_namespace(namespace, IpcCommand::DisableAll)
+        .expect("disable-all response");
+    let IpcResult::DisableReport(report) = report else {
+        panic!("unexpected disable-all response: {report:?}");
+    };
+    assert!(report.firewall_removed, "report: {report:?}");
+    let table = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon"])
+        .output()
+        .expect("check firewall table cleanup");
+    assert!(
+        !table.status.success(),
+        "owned nft table must be removed by disable-all"
+    );
+}

@@ -703,9 +703,20 @@ pub struct NftRenderRequest<'a> {
     pub forwarding: Option<&'a FirewallForwardingConfig>,
     /// Numeric threat enforcement; `None` or disabled renders no threat sets.
     pub threat: Option<&'a ThreatFirewallConfig>,
+    /// Opt-in DNS-bypass enforcement; `None` or disabled renders no bypass
+    /// rules.
+    pub dns_bypass: Option<&'a snm_core::DnsBypassConfig>,
+    /// Whether the daemon resolver is bound on loopback *and* system DNS was
+    /// verified to point at it. The port-53/853 reject rules are rendered
+    /// only while this holds: dropping external DNS without a working local
+    /// resolver would lock out all client resolution.
+    pub dns_bypass_local_dns_ready: bool,
 }
 
-fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<String>, String> {
+fn dns_upstream_lines(
+    upstream: &snm_core::EssentialDnsUpstream,
+    suppress_bypass_ports: bool,
+) -> Result<Vec<String>, String> {
     let ip = upstream.address.ip();
     let port = upstream.address.port();
     if port == 0 || ip.is_unspecified() || ip.is_multicast() {
@@ -723,6 +734,13 @@ fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<S
         other => return Err(format!("invalid essential DNS protocol {other:?}")),
     };
     for protocol in protocols {
+        // While DNS-bypass enforcement is installed, upstream sockets on the
+        // blocked ports are exempted through the packet mark instead of a
+        // destination accept: keeping destination accepts would reopen the
+        // same port to every local client.
+        if suppress_bypass_ports && matches!(port, 53 | 853) {
+            continue;
+        }
         lines.push(format!(
             "    {family} daddr {ip} {protocol} dport {port} counter accept\n"
         ));
@@ -968,6 +986,87 @@ fn threat_forward_exception_line(entry: &snm_core::ForwardedSourceEntry) -> Resu
     Ok(line)
 }
 
+/// Opt-in DNS-bypass output rules and their set definitions. Order inside the
+/// returned rule list is significant: bounded user destination exceptions are
+/// accepted first, then TCP/UDP 443 to the bundled well-known public DoH
+/// address set is refused, and finally remote TCP/UDP ports 53 and 853 are
+/// rejected so local clients cannot bypass the daemon resolver. Loopback,
+/// already-established flows, and the daemon's marked upstream sockets are
+/// accepted earlier in the chain. `reject` (not a silent drop) makes clients
+/// fail over to the working loopback resolver immediately instead of hanging
+/// on a timeout, and keeps a hard-blocked app visibly broken rather than
+/// mysteriously slow.
+fn render_dns_bypass_firewall(
+    dns_bypass: &snm_core::DnsBypassConfig,
+) -> Result<(String, Vec<String>), String> {
+    let mut definitions = String::new();
+    let mut output_rules = Vec::new();
+    for value in &dns_bypass.exceptions {
+        let network = snm_core::parse_threat_cidr(value)?;
+        let family = match network {
+            ipnet::IpNet::V4(_) => "ip",
+            ipnet::IpNet::V6(_) => "ip6",
+        };
+        let destination = if network.prefix_len() == network.max_prefix_len() {
+            network.network().to_string()
+        } else {
+            format!("{}/{}", network.network(), network.prefix_len())
+        };
+        for protocol in ["tcp", "udp"] {
+            output_rules.push(format!(
+                "    {family} daddr {destination} {protocol} dport {{ 53, 853 }} counter accept\n"
+            ));
+        }
+    }
+    if dns_bypass.block_public_doh {
+        // Interval sets reject overlapping elements; aggregation canonicalizes
+        // the bundled endpoint list the same way threat indicators are
+        // canonicalized.
+        let networks = snm_core::WELL_KNOWN_DOH_ENDPOINTS
+            .iter()
+            .map(|value| snm_core::parse_threat_cidr(value))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut ipv4 = std::collections::BTreeSet::new();
+        let mut ipv6 = std::collections::BTreeSet::new();
+        for network in ipnet::IpNet::aggregate(&networks) {
+            let text = if network.prefix_len() == network.max_prefix_len() {
+                network.network().to_string()
+            } else {
+                format!("{}/{}", network.network(), network.prefix_len())
+            };
+            match network {
+                ipnet::IpNet::V4(_) => {
+                    ipv4.insert(text);
+                }
+                ipnet::IpNet::V6(_) => {
+                    ipv6.insert(text);
+                }
+            }
+        }
+        for (name, family, address_type, elements) in [
+            ("snm_doh_ipv4", "ip", "ipv4_addr", &ipv4),
+            ("snm_doh_ipv6", "ip6", "ipv6_addr", &ipv6),
+        ] {
+            if elements.is_empty() {
+                continue;
+            }
+            let _ = writeln!(
+                definitions,
+                "  set {name} {{\n    type {address_type}\n    flags interval\n    elements = {{\n{}    }}\n  }}\n",
+                nft_set_elements(elements)
+            );
+            for protocol in ["tcp", "udp"] {
+                output_rules.push(format!(
+                    "    meta l4proto {protocol} {family} daddr @{name} {protocol} dport 443 counter reject\n"
+                ));
+            }
+        }
+    }
+    output_rules.push("    tcp dport { 53, 853 } counter reject\n".into());
+    output_rules.push("    udp dport { 53, 853 } counter reject\n".into());
+    Ok((definitions, output_rules))
+}
+
 fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String, String> {
     if zone.interfaces.is_empty() {
         return Err(format!(
@@ -1059,14 +1158,29 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
         dns_answers,
         forwarding,
         threat,
+        dns_bypass,
+        dns_bypass_local_dns_ready,
     } = request;
     let default_answers = snm_core::DnsAnswerSnapshot::new();
     let default_forwarding = FirewallForwardingConfig::default();
     let default_threat = ThreatFirewallConfig::default();
+    let default_bypass = snm_core::DnsBypassConfig::default();
     let dns_answers = dns_answers.unwrap_or(&default_answers);
     let forwarding = forwarding.unwrap_or(&default_forwarding);
     let threat = threat.unwrap_or(&default_threat);
+    let dns_bypass = dns_bypass.unwrap_or(&default_bypass);
     forwarding.validate()?;
+    dns_bypass.validate()?;
+    // The DNS-bypass rejects are installed only while the daemon resolver is
+    // bound and system DNS is verified to point at loopback; otherwise they
+    // would sever client resolution outright. The opt-in setting then stays
+    // stored-but-unenforced and the status surface explains why.
+    let dns_bypass_enforced = dns_bypass.enabled && dns_bypass_local_dns_ready;
+    let (dns_bypass_definitions, dns_bypass_rules) = if dns_bypass_enforced {
+        render_dns_bypass_firewall(dns_bypass)?
+    } else {
+        (String::new(), Vec::new())
+    };
     let table_name = nft_identifier(table)?;
     // The input base-chain policy stays accept because a terminal verdict is
     // always rendered for Drop/Reject. For Drop that verdict is a non-bypassing
@@ -1081,6 +1195,7 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
 "
     );
     out.push_str(&threat_definitions);
+    out.push_str(&dns_bypass_definitions);
     out.push_str(
         "  chain input {
     type filter hook input priority filter; policy accept;
@@ -1137,10 +1252,21 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
     // DNS upstreams are connectivity essentials. They are accepted before user
     // rules and before the final silent-deny/Ask fallback so enabling the
     // firewall cannot accidentally sever the resolver path it depends on.
+    // While DNS-bypass enforcement is active their port-53/853 accepts are
+    // suppressed: the daemon exempts its own upstream sockets through the
+    // packet mark instead so the same destination+port stays refused for
+    // unmarked clients.
     for upstream in essential_dns_upstreams {
-        for line in dns_upstream_lines(upstream)? {
+        for line in dns_upstream_lines(upstream, dns_bypass_enforced)? {
             out.push_str(&line);
         }
+    }
+    if dns_bypass_enforced {
+        let _ = writeln!(
+            out,
+            "    meta mark {:#010x} counter accept",
+            snm_core::DNS_BYPASS_UPSTREAM_MARK
+        );
     }
     // High-priority user rules remain explicit exceptions. Numeric threat
     // intelligence is then enforced before normal-priority user rules, so a
@@ -1160,6 +1286,11 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
         }
     }
     for line in &threat_rules {
+        out.push_str(line);
+    }
+    // Opt-in DNS-bypass enforcement sits in the same band as threat drops:
+    // after high-priority user exceptions, before normal-priority user rules.
+    for line in &dns_bypass_rules {
         out.push_str(line);
     }
     for rule in ordered_rules
@@ -2334,5 +2465,297 @@ mod tests {
         malformed.ipports.clear();
         malformed.ips = vec!["192.0.2.1".into(); snm_core::MAX_THREAT_FIREWALL_INDICATORS + 1];
         assert!(malformed.validate().is_err());
+    }
+
+    fn dns_bypass_render_request(
+        enabled: bool,
+        local_dns_ready: bool,
+        exceptions: &[&str],
+        upstreams: &[snm_core::EssentialDnsUpstream],
+    ) -> Result<String, String> {
+        let config = snm_core::DnsBypassConfig {
+            enabled,
+            block_public_doh: true,
+            exceptions: exceptions
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+        };
+        render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            mode: FirewallMode::SilentAllow,
+            essential_dns_upstreams: upstreams,
+            dns_bypass: Some(&config),
+            dns_bypass_local_dns_ready: local_dns_ready,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn dns_bypass_rules_render_only_while_enabled_and_local_dns_is_verified() {
+        // The stored opt-in alone never renders rejects: they are installed
+        // only while the daemon resolver provably owns system DNS, so the
+        // feature can never lock clients out of name resolution.
+        for (enabled, ready) in [(false, false), (false, true), (true, false)] {
+            let script = dns_bypass_render_request(enabled, ready, &["192.0.3.0/24"], &[]).unwrap();
+            assert!(
+                !script.contains("dport { 53, 853 }"),
+                "enabled={enabled} ready={ready} must not render bypass rules:\n{script}"
+            );
+            assert!(!script.contains("snm_doh_ipv4"));
+            assert!(!script.contains("0x53444e53"));
+        }
+        let enforced = dns_bypass_render_request(true, true, &["192.0.3.0/24"], &[]).unwrap();
+        assert!(enforced.contains("    tcp dport { 53, 853 } counter reject"));
+        assert!(enforced.contains("    udp dport { 53, 853 } counter reject"));
+        assert!(enforced.contains("meta mark 0x53444e53 counter accept"));
+        assert!(enforced.contains("set snm_doh_ipv4"));
+        assert!(enforced.contains("set snm_doh_ipv6"));
+        assert!(enforced.contains("ip daddr @snm_doh_ipv4 tcp dport 443 counter reject"));
+        assert!(enforced.contains("ip6 daddr @snm_doh_ipv6 udp dport 443 counter reject"));
+        // Dedicated resolver destinations are aggregated, never arbitrary
+        // websites sharing the provider's other address space.
+        assert!(enforced.contains("1.1.1.1"));
+        assert!(!enforced.contains("1.1.1.0/24\n"));
+    }
+
+    #[test]
+    fn dns_bypass_accepts_precede_rejects_and_suppress_upstream_port_accepts() {
+        let upstreams = vec![
+            snm_core::EssentialDnsUpstream {
+                address: std::net::SocketAddr::from(([192, 0, 2, 9], 53)),
+                protocol: "tcp_udp".into(),
+            },
+            snm_core::EssentialDnsUpstream {
+                address: std::net::SocketAddr::from(([192, 0, 2, 10], 443)),
+                protocol: "tcp".into(),
+            },
+        ];
+        let script =
+            dns_bypass_render_request(true, true, &["192.0.3.0/24", "fd00:9::/64"], &upstreams)
+                .unwrap();
+        // Port-53/853 upstream destination accepts are suppressed while
+        // enforcement is active — the daemon's own sockets are exempted via
+        // the packet mark instead. Other upstream ports stay accepted.
+        assert!(!script.contains("192.0.2.9 tcp dport 53 counter accept"));
+        assert!(!script.contains("192.0.2.9 udp dport 53 counter accept"));
+        assert!(script.contains("ip daddr 192.0.2.10 tcp dport 443 counter accept"));
+
+        let mark_accept = script.find("meta mark 0x53444e53 counter accept").unwrap();
+        let v4_exception = script
+            .find("    ip daddr 192.0.3.0/24 tcp dport { 53, 853 } counter accept")
+            .unwrap();
+        let v6_exception = script
+            .find("    ip6 daddr fd00:9::/64 udp dport { 53, 853 } counter accept")
+            .unwrap();
+        let doh_reject = script.find("ip daddr @snm_doh_ipv4").unwrap();
+        let blanket_reject = script
+            .find("    tcp dport { 53, 853 } counter reject")
+            .unwrap();
+        assert!(mark_accept < v4_exception);
+        assert!(v4_exception < doh_reject);
+        assert!(v6_exception < blanket_reject);
+        assert!(doh_reject < blanket_reject);
+
+        // Bypass rules precede normal-priority user rules and the terminal
+        // verdict so they cannot be shadowed by broad allows.
+        let normal_rule = FirewallRule {
+            id: "allow-all".into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            ..Default::default()
+        };
+        let config = snm_core::DnsBypassConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: std::slice::from_ref(&normal_rule),
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            mode: FirewallMode::SilentDeny,
+            dns_bypass: Some(&config),
+            dns_bypass_local_dns_ready: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let blanket_reject = script
+            .find("    tcp dport { 53, 853 } counter reject")
+            .unwrap();
+        let normal_allow = script.find("    counter accept").unwrap();
+        let fallback = script.find("queue num 101").unwrap();
+        assert!(blanket_reject < normal_allow && normal_allow < fallback);
+    }
+
+    #[test]
+    fn dns_bypass_rejects_invalid_and_unbounded_exceptions() {
+        for value in ["not-an-address", "0.0.0.0/0", "::/0", "192.0.2.1/24"] {
+            assert!(
+                dns_bypass_render_request(true, true, &[value], &[]).is_err(),
+                "exception {value:?} must be rejected"
+            );
+        }
+        // More than the documented bound is refused as well.
+        let config = snm_core::DnsBypassConfig {
+            enabled: true,
+            exceptions: (0..=snm_core::MAX_DNS_BYPASS_EXCEPTIONS)
+                .map(|n| format!("192.0.2.{n}"))
+                .collect(),
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn dns_bypass_netns_rules_refuse_unmarked_dns_and_exempt_marked_traffic() {
+        if std::env::var_os("SNM_FW_DNS_BYPASS_NETNS_INNER").is_some() {
+            dns_bypass_netns_inner();
+            return;
+        }
+        let probe = std::process::Command::new("unshare")
+            .args(["-Urn", "true"])
+            .status();
+        if !probe.is_ok_and(|status| status.success()) {
+            eprintln!("skipping DNS-bypass namespace test: user/network namespaces unavailable");
+            return;
+        }
+        let upstreams = [snm_core::EssentialDnsUpstream {
+            address: std::net::SocketAddr::from(([192, 0, 2, 9], 53)),
+            protocol: "tcp_udp".into(),
+        }];
+        let rendered =
+            dns_bypass_render_request(true, true, &["192.0.3.0/24"], &upstreams).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let script_path = dir.path().join("bypass.nft");
+        std::fs::write(&script_path, rendered).unwrap();
+        // Re-execute this test inside a fresh user+network namespace so the
+        // probes can create real sockets with CAP_NET_ADMIN.
+        let status = std::process::Command::new("unshare")
+            .arg("-Urn")
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::dns_bypass_netns_rules_refuse_unmarked_dns_and_exempt_marked_traffic",
+                "--test-threads=1",
+            ])
+            .env("SNM_FW_DNS_BYPASS_NETNS_INNER", &script_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "inner DNS-bypass namespace test failed");
+    }
+
+    fn dns_bypass_netns_inner() {
+        let script_path = std::env::var_os("SNM_FW_DNS_BYPASS_NETNS_INNER").unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let output = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .unwrap_or_else(|err| panic!("failed to run {program}: {err}"));
+            assert!(
+                output.status.success(),
+                "{program} {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output
+        };
+        run("ip", &["link", "set", "lo", "up"]);
+        run("ip", &["link", "add", "dummydb0", "type", "dummy"]);
+        for address in ["192.0.2.1/24", "192.0.3.1/24", "192.0.4.1/24"] {
+            run("ip", &["addr", "add", address, "dev", "dummydb0"]);
+        }
+        run("ip", &["link", "set", "dummydb0", "up"]);
+        // Cloudflare's DoH endpoint must route inside the namespace so the
+        // reject is what terminates the connect, not a missing route.
+        run("ip", &["route", "add", "1.1.1.0/24", "dev", "dummydb0"]);
+        run("nft", &["-f", script_path.to_str().unwrap()]);
+
+        // A refused connection fails fast through the ICMP/RST reject; an
+        // accepted-but-unreachable probe burns the full connect timeout.
+        let refused = |addr: std::net::SocketAddr| -> bool {
+            let started = std::time::Instant::now();
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(1500))
+                .is_err()
+                && started.elapsed() < std::time::Duration::from_secs(1)
+        };
+        for addr in [
+            std::net::SocketAddr::from(([192, 0, 2, 2], 53)),
+            std::net::SocketAddr::from(([192, 0, 2, 2], 853)),
+            // The bundled well-known DoH endpoint set rejects port 443.
+            std::net::SocketAddr::from(([1, 1, 1, 1], 443)),
+        ] {
+            assert!(refused(addr), "{addr} must be refused promptly");
+        }
+        // Plain HTTPS to a non-DoH destination and the configured port-53
+        // exception stay reachable (ARP/connect timeout, not a reject).
+        for addr in [
+            std::net::SocketAddr::from(([192, 0, 2, 2], 443)),
+            std::net::SocketAddr::from(([192, 0, 3, 7], 53)),
+        ] {
+            assert!(!refused(addr), "{addr} must not be refused");
+        }
+        // The daemon-side upstream accept for port 53 was suppressed, so the
+        // same destination is refused for unmarked clients too.
+        assert!(refused(std::net::SocketAddr::from(([192, 0, 2, 9], 53))));
+
+        // A UDP client probe increments the blanket UDP reject counter.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect("192.0.2.2:53").unwrap();
+        let _ = socket.send(b"dns-bypass-probe");
+        let chain = run("nft", &["list", "chain", "inet", "spacenetmon", "output"]);
+        let chain_text = String::from_utf8_lossy(&chain.stdout);
+        let udp_line = chain_text
+            .lines()
+            .find(|line| line.contains("udp dport { 53, 853 }"))
+            .expect("udp reject rule");
+        assert!(
+            !udp_line.contains("packets 0 "),
+            "udp reject counter did not count the probe: {udp_line}"
+        );
+
+        // Packets carrying the daemon resolver's upstream mark bypass the
+        // rejects entirely (the mark is what keeps daemon upstreams alive).
+        run("nft", &["add", "table", "inet", "bypassmark"]);
+        run(
+            "nft",
+            &[
+                "add",
+                "chain",
+                "inet",
+                "bypassmark",
+                "markset",
+                "{ type filter hook output priority filter - 1; policy accept; }",
+            ],
+        );
+        run(
+            "nft",
+            &[
+                "add",
+                "rule",
+                "inet",
+                "bypassmark",
+                "markset",
+                "ip",
+                "daddr",
+                "192.0.4.0/24",
+                "meta",
+                "mark",
+                "set",
+                "0x53444e53",
+            ],
+        );
+        assert!(!refused(std::net::SocketAddr::from(([192, 0, 4, 7], 53))));
+
+        // Clearing the owned table removes every DNS-bypass artifact.
+        LinuxNftablesFirewall::default().clear_all().unwrap();
+        assert!(!refused(std::net::SocketAddr::from(([192, 0, 2, 2], 53))));
+        let missing = std::process::Command::new("nft")
+            .args(["list", "table", "inet", "spacenetmon"])
+            .output()
+            .unwrap();
+        assert!(!missing.status.success());
     }
 }

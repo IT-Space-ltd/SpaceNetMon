@@ -8,7 +8,7 @@ use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -299,12 +299,18 @@ pub type AnswerObserver = Arc<dyn Fn() + Send + Sync>;
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     threat_index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
+    doh_bypass_index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
     stats: Arc<Mutex<DnsStatistics>>,
     encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
     answer_cache: Arc<Mutex<DnsAnswerCache>>,
     answer_observer: Arc<Mutex<Option<AnswerObserver>>>,
     filtering_enabled: Arc<AtomicBool>,
     paused_until_unix_ms: Arc<AtomicU64>,
+    /// Linux packet mark (SO_MARK) applied to upstream DNS sockets opened by
+    /// the resolver while DNS-bypass enforcement is active. Zero disables
+    /// marking. The daemon sets it together with the nftables bypass rules so
+    /// the resolver's own upstream traffic is never refused by them.
+    dns_bypass_upstream_mark: Arc<AtomicU32>,
 }
 
 impl Default for FilterRuntime {
@@ -318,12 +324,14 @@ impl FilterRuntime {
         Self {
             index: Arc::new(RwLock::new(Arc::new(index))),
             threat_index: Arc::new(RwLock::new(Arc::new(CompiledDomainIndex::default()))),
+            doh_bypass_index: Arc::new(RwLock::new(Arc::new(CompiledDomainIndex::default()))),
             stats: Arc::new(Mutex::new(DnsStatistics::default())),
             encrypted_status: Arc::new(Mutex::new(EncryptedDnsRuntimeStatus::default())),
             answer_cache: Arc::new(Mutex::new(DnsAnswerCache::default())),
             answer_observer: Arc::new(Mutex::new(None)),
             filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
+            dns_bypass_upstream_mark: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -359,12 +367,46 @@ impl FilterRuntime {
             .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
     }
 
+    /// Atomically swaps the DNS-bypass DoH-endpoint domain index independently
+    /// of adblock and threat rules, mirroring [`Self::replace_threat_index`].
+    /// The daemon keeps it empty unless the opt-in DNS-bypass option is
+    /// enabled.
+    pub fn replace_doh_bypass_index(&self, index: CompiledDomainIndex) {
+        if let Ok(mut guard) = self.doh_bypass_index.write() {
+            *guard = Arc::new(index);
+        }
+    }
+
+    pub fn doh_bypass_index(&self) -> Arc<CompiledDomainIndex> {
+        self.doh_bypass_index
+            .read()
+            .map(|guard| Arc::clone(&guard))
+            .unwrap_or_else(|_| Arc::new(CompiledDomainIndex::default()))
+    }
+
+    /// Set the Linux SO_MARK applied to upstream sockets opened by the
+    /// resolver (see the `dns_bypass_upstream_mark` field). `0` disables
+    /// marking; it is a no-op on platforms without packet-mark support.
+    pub fn set_dns_bypass_upstream_mark(&self, mark: u32) {
+        self.dns_bypass_upstream_mark.store(mark, Ordering::SeqCst);
+    }
+
+    pub fn dns_bypass_upstream_mark(&self) -> u32 {
+        self.dns_bypass_upstream_mark.load(Ordering::SeqCst)
+    }
+
     /// Combined domain decision for DNS and TLS-inspection enforcement.
     /// Built-in safety and explicit personal adblock allows are user/system
     /// exceptions. Subscription exceptions do not weaken high-confidence
     /// threat-intelligence blocks. Threat blocks remain active independently
     /// of the adblock filtering pause switch; ordinary adblock decisions still
     /// honor that switch.
+    ///
+    /// DNS-bypass DoH-endpoint blocks sit strictly between the two exception
+    /// tiers: only an explicit personal allow exempts a well-known public DoH
+    /// bootstrap hostname (the built-in safety allows for configured upstream
+    /// hostnames do not), while subscription content can never weaken the
+    /// opt-in boundary.
     pub fn protection_decision_normalized(&self, normalized_name: &str) -> DomainDecision {
         self.protection_decision_normalized_with_adblock_active(
             normalized_name,
@@ -384,10 +426,19 @@ impl FilterRuntime {
         let index = self.index();
         let adblock_decision = index.decide_normalized(normalized_name);
         if let DomainDecision::Allow(matched) = &adblock_decision
-            && matches!(
-                matched.origin,
-                FilterRuleOrigin::Safety | FilterRuleOrigin::Personal
-            )
+            && matches!(matched.origin, FilterRuleOrigin::Personal)
+        {
+            return adblock_decision;
+        }
+        let doh_bypass_index = self.doh_bypass_index();
+        if let DomainDecision::Block(matched) = doh_bypass_index.decide_normalized(normalized_name)
+        {
+            let mut matched = matched;
+            matched.origin = FilterRuleOrigin::DnsBypass;
+            return DomainDecision::Block(matched);
+        }
+        if let DomainDecision::Allow(matched) = &adblock_decision
+            && matches!(matched.origin, FilterRuleOrigin::Safety)
         {
             return adblock_decision;
         }
@@ -1094,8 +1145,9 @@ fn forward_packet(
     } else {
         &config.network_upstreams
     };
+    let upstream_mark = runtime.dns_bypass_upstream_mark();
     let upstream_result = if encrypted_active && !exception {
-        match forward_encrypted_upstream(packet, encrypted) {
+        match forward_encrypted_upstream(packet, encrypted, upstream_mark) {
             Ok(response) => {
                 runtime.record_encrypted_success(
                     &response.server_label,
@@ -1113,6 +1165,7 @@ fn forward_packet(
                         packet,
                         plaintext_upstreams,
                         Duration::from_millis(config.upstream_timeout_ms as u64),
+                        upstream_mark,
                     )
                     .map_err(|plain_error| {
                         format!("{encrypted_error}; plaintext fallback also failed: {plain_error}")
@@ -1127,6 +1180,7 @@ fn forward_packet(
             packet,
             plaintext_upstreams,
             Duration::from_millis(config.upstream_timeout_ms as u64),
+            upstream_mark,
         )
     };
 
@@ -1162,15 +1216,81 @@ fn forward_packet(
     }
 }
 
+/// Apply the DNS-bypass upstream packet mark (SO_MARK) to an already-created
+/// socket before it sends traffic. The nftables output chain accepts marked
+/// packets ahead of the port-53/853 rejects; a mark failure must fail the
+/// query rather than let an unmarked socket race past enforcement.
+#[cfg(target_os = "linux")]
+fn apply_upstream_mark<Fd: std::os::fd::AsRawFd>(socket: &Fd, mark: u32) -> std::io::Result<()> {
+    if mark == 0 {
+        return Ok(());
+    }
+    let value = mark as libc::c_int;
+    let result = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_MARK,
+            &value as *const libc::c_int as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn apply_upstream_mark<Fd>(_socket: &Fd, _mark: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Connect a TCP socket with the DNS-bypass upstream mark applied *before*
+/// the SYN leaves; `TcpStream::connect_timeout` offers no socket hook, so the
+/// marked path builds the socket explicitly. Unmarked callers keep the plain
+/// std connect path and never need CAP_NET_ADMIN.
+#[cfg(target_os = "linux")]
+pub(crate) fn connect_tcp_upstream(
+    address: SocketAddr,
+    timeout: Duration,
+    upstream_mark: u32,
+) -> std::io::Result<TcpStream> {
+    if upstream_mark == 0 {
+        return TcpStream::connect_timeout(&address, timeout);
+    }
+    let domain = if address.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, None)?;
+    socket.set_mark(upstream_mark)?;
+    socket.connect_timeout(&address.into(), timeout)?;
+    Ok(socket.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn connect_tcp_upstream(
+    address: SocketAddr,
+    timeout: Duration,
+    _upstream_mark: u32,
+) -> std::io::Result<TcpStream> {
+    TcpStream::connect_timeout(&address, timeout)
+}
+
 fn forward_tcp_upstream(
     packet: &[u8],
     upstream: &SocketAddr,
     timeout: Duration,
+    upstream_mark: u32,
 ) -> Result<Vec<u8>, String> {
     if packet.len() > u16::MAX as usize {
         return Err("DNS TCP query exceeds the protocol length limit".into());
     }
-    let mut stream = TcpStream::connect_timeout(upstream, timeout).map_err(|e| e.to_string())?;
+    let mut stream =
+        connect_tcp_upstream(*upstream, timeout, upstream_mark).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(timeout))
         .and_then(|_| stream.set_write_timeout(Some(timeout)))
@@ -1197,6 +1317,7 @@ fn forward_udp_upstream(
     packet: &[u8],
     upstreams: &[SocketAddr],
     timeout: Duration,
+    upstream_mark: u32,
 ) -> Result<Vec<u8>, String> {
     let mut errors = Vec::new();
     for upstream in upstreams {
@@ -1207,6 +1328,7 @@ fn forward_udp_upstream(
         };
         let result = (|| -> std::io::Result<Vec<u8>> {
             let socket = UdpSocket::bind(SocketAddr::from((bind_ip, 0)))?;
+            apply_upstream_mark(&socket, upstream_mark)?;
             socket.set_read_timeout(Some(timeout))?;
             socket.set_write_timeout(Some(timeout))?;
             socket.send_to(packet, upstream)?;
@@ -1217,7 +1339,7 @@ fn forward_udp_upstream(
                 .map(|message| message.metadata.truncation)
                 .unwrap_or(false)
             {
-                return forward_tcp_upstream(packet, upstream, timeout)
+                return forward_tcp_upstream(packet, upstream, timeout, upstream_mark)
                     .map_err(std::io::Error::other);
             }
             Ok(buf)
@@ -1455,6 +1577,90 @@ mod tests {
         assert!(
             matches!(decision, DomainDecision::Block(matched) if matched.origin == FilterRuleOrigin::ThreatIntel)
         );
+    }
+
+    fn runtime_with_doh_bypass_test() -> FilterRuntime {
+        let rules = vec![DomainFilterRule {
+            name: "doh-public.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::DnsBypass,
+            list_id: u32::MAX - 1,
+            line: 1,
+        }];
+        let runtime = FilterRuntime::default();
+        runtime.replace_doh_bypass_index(CompiledDomainIndex::compile(&rules));
+        runtime
+    }
+
+    #[test]
+    fn doh_bypass_domains_block_and_report_dns_bypass_origin() {
+        let runtime = runtime_with_doh_bypass_test();
+        let decision = runtime.protection_decision_normalized("sub.doh-public.test");
+        assert!(
+            matches!(decision, DomainDecision::Block(matched) if matched.origin == FilterRuleOrigin::DnsBypass)
+        );
+        // The resolver-side block works even while adblock filtering is
+        // paused; it follows the opt-in daemon index, not the adblock switch.
+        runtime.set_filtering_enabled(false);
+        assert!(matches!(
+            runtime.protection_decision_normalized("sub.doh-public.test"),
+            DomainDecision::Block(_)
+        ));
+    }
+
+    #[test]
+    fn personal_allow_is_an_explicit_exception_to_doh_bypass_domains() {
+        let runtime = runtime_with_doh_bypass_test();
+        let personal = vec![DomainFilterRule {
+            name: "doh-public.test".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Allow,
+            origin: FilterRuleOrigin::Personal,
+            list_id: 0,
+            line: 1,
+        }];
+        runtime.replace_index(CompiledDomainIndex::compile(&personal));
+        assert!(matches!(
+            runtime.protection_decision_normalized("sub.doh-public.test"),
+            DomainDecision::Allow(_)
+        ));
+    }
+
+    #[test]
+    fn safety_and_subscription_allows_do_not_override_doh_bypass_domains() {
+        let runtime = runtime_with_doh_bypass_test();
+        for origin in [FilterRuleOrigin::Safety, FilterRuleOrigin::Subscription] {
+            let rules = vec![DomainFilterRule {
+                name: "doh-public.test".into(),
+                kind: DomainPatternKind::DomainSuffix,
+                action: FilterRuleAction::Allow,
+                origin,
+                list_id: 2,
+                line: 1,
+            }];
+            runtime.replace_index(CompiledDomainIndex::compile(&rules));
+            let decision = runtime.protection_decision_normalized("sub.doh-public.test");
+            let still_blocked = matches!(
+                &decision,
+                DomainDecision::Block(matched)
+                    if matched.origin == FilterRuleOrigin::DnsBypass
+            );
+            assert!(
+                still_blocked,
+                "{origin:?} allow must not weaken DNS-bypass DoH blocks: {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clearing_doh_bypass_index_restores_normal_decisions() {
+        let runtime = runtime_with_doh_bypass_test();
+        runtime.replace_doh_bypass_index(CompiledDomainIndex::default());
+        assert!(matches!(
+            runtime.protection_decision_normalized("sub.doh-public.test"),
+            DomainDecision::Forward
+        ));
     }
 
     #[test]

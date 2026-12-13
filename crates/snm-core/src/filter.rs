@@ -15,6 +15,10 @@ pub enum FilterRuleOrigin {
     /// application firewall policy. These are kept in a separate runtime index;
     /// the origin is retained for query logs and TLS/DNS block explanations.
     ThreatIntel,
+    /// Well-known public DNS-over-HTTPS bootstrap hostnames blocked by the
+    /// opt-in DNS-bypass protection. These are kept in a separate runtime
+    /// index like threat-intelligence domains.
+    DnsBypass,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -536,6 +540,13 @@ impl CompiledDomainIndex {
                 // by FilterRuntime rather than by these subscription spaces.
                 (FilterRuleOrigin::ThreatIntel, FilterRuleAction::Block) => &mut threat_blocks,
                 (FilterRuleOrigin::ThreatIntel, FilterRuleAction::Allow) => {
+                    &mut subscription_exceptions
+                }
+                // DNS-bypass DoH rules live in their own dedicated runtime
+                // index; the space only needs to exist for compile(). The
+                // resolver rewrites the reported origin back to DnsBypass.
+                (FilterRuleOrigin::DnsBypass, FilterRuleAction::Block) => &mut threat_blocks,
+                (FilterRuleOrigin::DnsBypass, FilterRuleAction::Allow) => {
                     &mut subscription_exceptions
                 }
                 // A malformed safety block must not be capable of blocking the

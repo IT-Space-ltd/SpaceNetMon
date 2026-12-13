@@ -354,6 +354,8 @@ struct FirewallConfigState {
     forwarding: FirewallForwardingConfig,
     #[serde(default)]
     threat_firewall: snm_core::ThreatFirewallConfig,
+    #[serde(default)]
+    dns_bypass: snm_core::DnsBypassConfig,
 }
 
 impl Default for FirewallConfigState {
@@ -371,6 +373,7 @@ impl Default for FirewallConfigState {
             services: snm_core::inbound_service_presets(),
             forwarding: FirewallForwardingConfig::default(),
             threat_firewall: snm_core::ThreatFirewallConfig::default(),
+            dns_bypass: snm_core::DnsBypassConfig::default(),
         }
     }
 }
@@ -415,6 +418,7 @@ trait FirewallExecutor: Send {
         &mut self,
         config: &FirewallConfigState,
         dns_answers: &snm_core::DnsAnswerSnapshot,
+        local_dns_ready: bool,
     ) -> Result<(), String>;
     fn clear(&mut self) -> Result<(), String>;
     /// Extra backend enforcement diagnostics surfaced as status warnings
@@ -446,6 +450,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         &mut self,
         config: &FirewallConfigState,
         dns_answers: &snm_core::DnsAnswerSnapshot,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] local_dns_ready: bool,
     ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
@@ -461,6 +466,8 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                     dns_answers: Some(dns_answers),
                     forwarding: Some(&config.forwarding),
                     threat: Some(&config.threat_firewall),
+                    dns_bypass: Some(&config.dns_bypass),
+                    dns_bypass_local_dns_ready: local_dns_ready,
                 })?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
@@ -803,6 +810,12 @@ pub struct FirewallManager {
     dns_answer_revision: u64,
     dns_apply_pending: bool,
     dns_apply_not_before_unix_ms: u64,
+    /// Runtime gate (never persisted): true only while the daemon resolver is
+    /// bound on loopback *and* system DNS was verified to point at it. The
+    /// port-53/853 DNS-bypass rejects render only in that state so an enabled
+    /// setting can never lock out client DNS. `DaemonState` drives it from
+    /// resolver/probe state.
+    local_dns_ready: bool,
     other_ruleset: String,
     other_ruleset_scanned_at: Option<Instant>,
     executor: Box<dyn FirewallExecutor>,
@@ -1041,6 +1054,7 @@ impl FirewallManager {
             dns_answer_revision: 0,
             dns_apply_pending: false,
             dns_apply_not_before_unix_ms: 0,
+            local_dns_ready: false,
             other_ruleset: String::new(),
             other_ruleset_scanned_at: None,
             executor,
@@ -1246,6 +1260,7 @@ impl FirewallManager {
         }
         config.forwarding.validate()?;
         config.threat_firewall.validate()?;
+        config.dns_bypass.validate()?;
         #[cfg(target_os = "linux")]
         snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
             table: snm_fw::LINUX_NFT_TABLE,
@@ -1257,6 +1272,11 @@ impl FirewallManager {
             essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
             forwarding: Some(&config.forwarding),
             threat: Some(&config.threat_firewall),
+            // Edit-time validation renders the bypass section with the
+            // runtime gate assumed satisfied so malformed exception/DoH set
+            // output is caught here rather than at the next apply.
+            dns_bypass: Some(&config.dns_bypass),
+            dns_bypass_local_dns_ready: true,
             ..Default::default()
         })?;
         #[cfg(target_os = "macos")]
@@ -1547,7 +1567,9 @@ impl FirewallManager {
         Self::validate(&self.config)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.harvest_kernel_counters(true);
-        let apply_result = self.executor.apply(&self.config, &self.dns_answers);
+        let apply_result =
+            self.executor
+                .apply(&self.config, &self.dns_answers, self.local_dns_ready);
         match apply_result {
             Ok(()) => {
                 if let Err(e) = self.sync_prompt_engine() {
@@ -1624,6 +1646,7 @@ impl FirewallManager {
             || !matches!(config.mode, FirewallMode::SilentAllow)
             || (config.forwarding.enabled
                 && !matches!(config.forwarding.policy, ForwardingPolicy::Accept))
+            || config.dns_bypass.enabled
             || config.rules.iter().any(|rule| {
                 rule.enabled
                     && ((matches!(rule.action, RuleAction::Block | RuleAction::Reject)
@@ -1886,6 +1909,48 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.threat_firewall = threat_firewall;
         self.replace_config_with_safe_apply(next, actor, "set_firewall_threat_intel", false)
+    }
+
+    pub fn set_dns_bypass(
+        &mut self,
+        dns_bypass: snm_core::DnsBypassConfig,
+        actor: Actor,
+    ) -> Result<(), String> {
+        dns_bypass.validate()?;
+        let mut next = self.config.clone();
+        next.dns_bypass = dns_bypass;
+        self.replace_config_with_safe_apply(next, actor, "set_firewall_dns_bypass", false)
+    }
+
+    /// Whether bypass policy would render given the persisted config and the
+    /// runtime resolver gate — independent of whether the last apply
+    /// succeeded.
+    fn dns_bypass_would_enforce(&self) -> bool {
+        self.config.enabled && self.config.dns_bypass.enabled && self.local_dns_ready
+    }
+
+    /// Whether the configured DNS-bypass rules would actually render given the
+    /// runtime loopback-resolver gate.
+    pub fn dns_bypass_active(&self) -> bool {
+        self.active && self.dns_bypass_would_enforce()
+    }
+
+    /// Runtime gate driven by `DaemonState`: true only while the daemon
+    /// resolver is bound on loopback and system DNS is verified to point at
+    /// it. A transition re-renders the ruleset so the port-53/853 rejects
+    /// appear exactly when resolution is provably local.
+    pub fn set_local_dns_ready(&mut self, ready: bool) {
+        if self.local_dns_ready == ready {
+            return;
+        }
+        self.local_dns_ready = ready;
+        if self.active && self.config.dns_bypass.enabled {
+            if let Err(e) = self.apply_current() {
+                eprintln!(
+                    "spacenetmond: could not refresh DNS-bypass rules on resolver-state change: {e}"
+                );
+            }
+        }
     }
 
     pub fn set_enabled(&mut self, enabled: bool, actor: Actor) -> Result<(), String> {
@@ -2438,6 +2503,43 @@ impl FirewallManager {
         }
     }
 
+    /// Sync key covering every input that changes the resolver-side DoH
+    /// bypass domain index or the upstream socket mark: the firewall master
+    /// switch, the opt-in flags, and the loopback-resolver gate.
+    pub fn doh_bypass_domain_sync_key(&self) -> (bool, bool, bool, bool) {
+        (
+            self.config.enabled,
+            self.config.dns_bypass.enabled,
+            self.config.dns_bypass.block_public_doh,
+            self.local_dns_ready,
+        )
+    }
+
+    /// Whether the opt-in is stored as enabled, regardless of the runtime
+    /// gate. The resolver upstream socket mark keys off this (not the
+    /// enforced state) so marked sockets exist before the nftables rejects
+    /// appear — otherwise the mark-accept rule would be installed against
+    /// still-unmarked upstream sockets.
+    pub fn dns_bypass_enabled(&self) -> bool {
+        self.config.dns_bypass.enabled
+    }
+
+    /// Well-known DoH endpoint hostnames selected for resolver blocking while
+    /// DNS-bypass enforcement is installed. Emptied through the same gate as
+    /// the numeric rejects so recovery/disable-all cannot leave resolver
+    /// blocks behind, and so these names are never black-holed while bypass
+    /// is off or the local resolver is not provably in use.
+    pub fn doh_bypass_runtime_domains(&self) -> Vec<String> {
+        if self.dns_bypass_would_enforce() && self.config.dns_bypass.block_public_doh {
+            snm_core::WELL_KNOWN_DOH_DOMAINS
+                .iter()
+                .map(|domain| (*domain).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Receives fresh address correlations from the local DNS resolver and
     /// certificate-validated TLS observations. Only hostname-backed rules
     /// trigger a kernel reapply; ordinary numeric rules are completely
@@ -2561,6 +2663,10 @@ impl FirewallManager {
                 .threat_firewall
                 .forward_exceptions
                 .len(),
+            dns_bypass_enabled: self.config.dns_bypass.enabled,
+            dns_bypass_active: self.dns_bypass_active(),
+            dns_bypass_exceptions: self.config.dns_bypass.exceptions.len(),
+            dns_bypass: self.config.dns_bypass.clone(),
             threat_indicator_hits: {
                 #[cfg(target_os = "linux")]
                 {
@@ -2615,6 +2721,34 @@ impl FirewallManager {
                 if self.config.rules.iter().any(|rule| rule.enabled) {
                     warnings.push(
                         "per-rule hit counters are read from pf rule labels; the pfctl label-counter parsing is compile-checked but not runtime-validated"
+                            .into(),
+                    );
+                }
+                #[cfg(target_os = "linux")]
+                if self.config.dns_bypass.enabled {
+                    if self.dns_bypass_active() {
+                        if self.config.dns_bypass.block_public_doh {
+                            warnings.push(
+                                "DNS-bypass protection refuses remote TCP/UDP ports 53 and 853 and a bounded built-in list of well-known public DNS-over-HTTPS endpoints; other DoH providers on port 443 are not comprehensively covered, and encrypted-DNS relays or VPN tunnels can still carry external DNS"
+                                    .into(),
+                            );
+                        } else {
+                            warnings.push(
+                                "DNS-bypass protection refuses remote TCP/UDP ports 53 and 853; public DNS-over-HTTPS blocking is disabled, so clients can still bypass the resolver through any DoH provider"
+                                    .into(),
+                            );
+                        }
+                    } else if self.active {
+                        warnings.push(
+                            "DNS-bypass protection is enabled but not enforcing: the port-53/853 rules install only while the daemon resolver is bound on loopback and system DNS is verified to point at it"
+                                .into(),
+                        );
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                if self.config.dns_bypass.enabled {
+                    warnings.push(
+                        "DNS-bypass protection is stored but not enforced by this firewall backend yet"
                             .into(),
                     );
                 }
@@ -2736,6 +2870,7 @@ mod tests {
             &mut self,
             _config: &FirewallConfigState,
             dns_answers: &snm_core::DnsAnswerSnapshot,
+            _local_dns_ready: bool,
         ) -> Result<(), String> {
             self.calls.lock().unwrap().push("apply".into());
             self.answer_snapshots
@@ -2875,6 +3010,7 @@ mod tests {
             services: Vec::new(),
             forwarding: FirewallForwardingConfig::default(),
             threat_firewall: snm_core::ThreatFirewallConfig::default(),
+            dns_bypass: snm_core::DnsBypassConfig::default(),
         };
         let error = FirewallManager::validate(&config).unwrap_err();
         assert!(error.contains("duplicate or conflicting"));
@@ -3263,6 +3399,7 @@ mod tests {
             services: Vec::new(),
             forwarding: FirewallForwardingConfig::default(),
             threat_firewall: snm_core::ThreatFirewallConfig::default(),
+            dns_bypass: snm_core::DnsBypassConfig::default(),
         };
         assert!(config_with_enforceable_rules(&config).rules.is_empty());
         config
@@ -3431,6 +3568,123 @@ mod tests {
         manager.update_dns_answers(3, Some(removed));
         assert_eq!(calls.lock().unwrap().len(), settled);
         assert!(!manager.dns_apply_pending);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn dns_bypass_gate_controls_enforcement_and_doh_domains() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-bypass-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+            }),
+            false,
+        );
+        let actor = state::local_cli_actor();
+
+        // Invalid or non-canonical exceptions are rejected before any state
+        // changes.
+        assert!(
+            manager
+                .set_dns_bypass(
+                    snm_core::DnsBypassConfig {
+                        enabled: true,
+                        exceptions: vec!["0.0.0.0/0".into()],
+                        ..Default::default()
+                    },
+                    actor.clone(),
+                )
+                .is_err()
+        );
+        assert!(
+            manager
+                .set_dns_bypass(
+                    snm_core::DnsBypassConfig {
+                        enabled: true,
+                        exceptions: vec!["192.0.2.7/24".into()],
+                        ..Default::default()
+                    },
+                    actor.clone(),
+                )
+                .is_err()
+        );
+        assert!(!manager.status().dns_bypass_enabled);
+
+        // A valid opt-in is stored but stays gated while the runtime
+        // resolver-verified flag is false, even with the firewall active.
+        manager
+            .set_dns_bypass(
+                snm_core::DnsBypassConfig {
+                    enabled: true,
+                    block_public_doh: true,
+                    exceptions: vec!["192.0.3.0/24".into()],
+                },
+                actor.clone(),
+            )
+            .unwrap();
+        manager.set_enabled(true, actor.clone()).unwrap();
+        assert!(manager.status().dns_bypass_enabled);
+        assert!(!manager.status().dns_bypass_active);
+        assert_eq!(manager.status().dns_bypass_exceptions, 1);
+        assert!(manager.doh_bypass_runtime_domains().is_empty());
+        assert!(manager.dns_bypass_enabled());
+        let applies_at_gate_open = calls.lock().unwrap().len();
+
+        // Opening the runtime gate re-renders so the rejects appear exactly
+        // when resolution is provably local; the DoH domain index and the
+        // sync key follow the gate.
+        let key_before = manager.doh_bypass_domain_sync_key();
+        manager.set_local_dns_ready(true);
+        assert!(manager.dns_bypass_active());
+        assert!(manager.status().dns_bypass_active);
+        assert_eq!(
+            manager.doh_bypass_runtime_domains().len(),
+            snm_core::WELL_KNOWN_DOH_DOMAINS.len()
+        );
+        assert_ne!(manager.doh_bypass_domain_sync_key(), key_before);
+        assert_eq!(calls.lock().unwrap().len(), applies_at_gate_open + 1);
+        // Re-signaling the same state is a no-op.
+        manager.set_local_dns_ready(true);
+        assert_eq!(calls.lock().unwrap().len(), applies_at_gate_open + 1);
+
+        // block_public_doh=false keeps the packet rejects but empties the
+        // resolver-side domain set.
+        manager
+            .set_dns_bypass(
+                snm_core::DnsBypassConfig {
+                    enabled: true,
+                    block_public_doh: false,
+                    exceptions: vec!["192.0.3.0/24".into()],
+                },
+                actor.clone(),
+            )
+            .unwrap();
+        assert!(manager.dns_bypass_active());
+        assert!(manager.doh_bypass_runtime_domains().is_empty());
+
+        // Closing the gate re-renders again so the ruleset returns to a
+        // non-bypass state; the stored opt-in survives.
+        manager.set_local_dns_ready(false);
+        assert!(!manager.dns_bypass_active());
+        assert!(manager.status().dns_bypass_enabled);
+        assert!(manager.status().warnings.iter().any(|warning| {
+            warning.contains("DNS-bypass protection is enabled but not enforcing")
+        }));
+
+        // Disabling the opt-in syncs a disabled policy into the status.
+        manager
+            .set_dns_bypass(snm_core::DnsBypassConfig::default(), actor)
+            .unwrap();
+        assert!(!manager.status().dns_bypass_enabled);
+        assert!(!manager.dns_bypass_enabled());
 
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -49,11 +49,12 @@ fn connect_tls(
     server: &EncryptedDnsServer,
     protocol: EncryptedDnsProtocol,
     timeout: Duration,
+    upstream_mark: u32,
 ) -> Result<StreamOwned<ClientConnection, TcpStream>, String> {
     if server.server_name.trim().is_empty() || server.server_name.len() > 253 {
         return Err(format!("{} has an invalid TLS server name", server.name));
     }
-    let stream = TcpStream::connect_timeout(&server.address, timeout)
+    let stream = crate::resolver::connect_tcp_upstream(server.address, timeout, upstream_mark)
         .map_err(|e| format!("cannot connect to {}: {e}", server.address))?;
     stream
         .set_read_timeout(Some(timeout))
@@ -74,11 +75,12 @@ fn forward_dot(
     packet: &[u8],
     server: &EncryptedDnsServer,
     timeout: Duration,
+    upstream_mark: u32,
 ) -> Result<Vec<u8>, String> {
     if packet.len() > u16::MAX as usize {
         return Err("DNS query exceeds the TCP length limit".into());
     }
-    let mut tls = connect_tls(server, EncryptedDnsProtocol::Tls, timeout)?;
+    let mut tls = connect_tls(server, EncryptedDnsProtocol::Tls, timeout, upstream_mark)?;
     let len = (packet.len() as u16).to_be_bytes();
     tls.write_all(&len)
         .and_then(|_| tls.write_all(packet))
@@ -172,9 +174,14 @@ pub fn encrypted_exception_matches(name: &str, exceptions: &[String]) -> bool {
     })
 }
 
+/// `upstream_mark` is the Linux packet mark the resolver applies to upstream
+/// sockets while DNS-bypass enforcement is active (0 = unmarked). DoT TCP
+/// connections to port 853 need it before the SYN; DoH upstreams stay
+/// permitted through the essential-upstream accept on their own address/port.
 pub fn forward_encrypted_upstream(
     packet: &[u8],
     config: &EncryptedDnsConfig,
+    upstream_mark: u32,
 ) -> Result<EncryptedUpstreamResponse, String> {
     if config.servers.is_empty() {
         return Err("encrypted DNS is enabled but no encrypted resolver is configured".into());
@@ -184,7 +191,7 @@ pub fn forward_encrypted_upstream(
     for server in config.servers.iter().take(2) {
         let started = Instant::now();
         let result = match config.protocol {
-            EncryptedDnsProtocol::Tls => forward_dot(packet, server, timeout),
+            EncryptedDnsProtocol::Tls => forward_dot(packet, server, timeout, upstream_mark),
             EncryptedDnsProtocol::Https => forward_doh(packet, server, timeout),
         };
         match result {
@@ -203,7 +210,13 @@ pub fn forward_encrypted_upstream(
     Err(errors.join("; "))
 }
 
-pub fn test_encrypted_dns(config: &EncryptedDnsConfig) -> Result<String, String> {
+/// `upstream_mark` must carry the resolver's DNS-bypass mark so a manual test
+/// can still reach a port-853 DoT upstream while the bypass rejects are
+/// installed (port-443 DoH upstreams are already covered by essential accepts).
+pub fn test_encrypted_dns(
+    config: &EncryptedDnsConfig,
+    upstream_mark: u32,
+) -> Result<String, String> {
     let mut request = hickory_proto::op::Message::new(
         0x5eed,
         hickory_proto::op::MessageType::Query,
@@ -215,7 +228,7 @@ pub fn test_encrypted_dns(config: &EncryptedDnsConfig) -> Result<String, String>
         hickory_proto::rr::RecordType::A,
     ));
     let packet = request.to_vec().map_err(|e| e.to_string())?;
-    let response = forward_encrypted_upstream(&packet, config)?;
+    let response = forward_encrypted_upstream(&packet, config, upstream_mark)?;
     let message = hickory_proto::op::Message::from_vec(&response.packet)
         .map_err(|e| format!("encrypted resolver returned an invalid DNS response: {e}"))?;
     if message.metadata.id != 0x5eed || message.answers.is_empty() {
@@ -265,7 +278,7 @@ mod tests {
             protocol: EncryptedDnsProtocol::Tls,
             ..EncryptedDnsConfig::default()
         };
-        let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
+        let response = forward_encrypted_upstream(&example_query(), &config, 0).unwrap();
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
         assert_eq!(message.metadata.id, 1234);
         assert!(!message.answers.is_empty());
@@ -280,7 +293,7 @@ mod tests {
             ..EncryptedDnsConfig::default()
         };
         config.servers[0].address = "127.0.0.1:9".parse().unwrap();
-        let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
+        let response = forward_encrypted_upstream(&example_query(), &config, 0).unwrap();
         assert_eq!(response.server_label, "Cloudflare secondary");
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
         assert_eq!(message.metadata.id, 1234);
@@ -298,7 +311,7 @@ mod tests {
         for server in &mut config.servers {
             server.address.set_port(443);
         }
-        let response = forward_encrypted_upstream(&example_query(), &config).unwrap();
+        let response = forward_encrypted_upstream(&example_query(), &config, 0).unwrap();
         let message = hickory_proto::op::Message::from_vec(&response.packet).unwrap();
         assert_eq!(message.metadata.id, 1234);
         assert!(!message.answers.is_empty());

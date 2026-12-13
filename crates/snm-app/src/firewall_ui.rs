@@ -26,6 +26,7 @@ pub enum FirewallUiMessage {
     Status(Result<snm_core::FirewallDaemonStatus, String>),
     TlsStatus(Result<snm_core::TlsInspectionStatus, String>),
     ThreatSyncError(String),
+    DnsBypassSyncError(String),
     ListenSockets(Vec<FirewallListenSocket>),
     Prompts(Vec<snm_core::FirewallPrompt>),
     Notice(String),
@@ -260,6 +261,131 @@ pub fn start_threat_sync_worker(
             std::thread::sleep(Duration::from_secs(2));
         }
     });
+}
+
+/// Parse the user's DNS-bypass destination-exception setting into canonical
+/// IP/CIDR entries. These accept chosen destinations on remote ports 53/853
+/// while the bypass rejects are installed.
+fn dns_bypass_exceptions_from_setting(text: &str) -> Result<Vec<String>, String> {
+    let mut exceptions = Vec::new();
+    for value in text
+        .split([',', '\n', ';'])
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let canonical = snm_core::normalize_threat_cidr(value)?;
+        if !exceptions.contains(&canonical) {
+            exceptions.push(canonical);
+        }
+    }
+    exceptions.sort();
+    Ok(exceptions)
+}
+
+fn dns_bypass_config_from_db(db: &crate::db::Db) -> Result<snm_core::DnsBypassConfig, String> {
+    let config = snm_core::DnsBypassConfig {
+        enabled: db.get_setting("dns_bypass_enabled", "0") == "1",
+        block_public_doh: db.get_setting("dns_bypass_block_doh", "1") != "0",
+        exceptions: dns_bypass_exceptions_from_setting(
+            &db.get_setting("dns_bypass_exceptions", ""),
+        )?,
+    };
+    config.validate()?;
+    Ok(config)
+}
+
+/// Synchronize the app's DNS-bypass opt-in into the daemon. The daemon stores
+/// the last accepted config, so the setting survives app restarts and is only
+/// enforced while the firewall is enabled and the daemon resolver provably
+/// owns system DNS. Same full-snapshot/last-sync discipline as the threat
+/// worker: a previously accepted enabled policy is explicitly disabled on the
+/// next successful sync rather than left stale.
+pub fn start_dns_bypass_sync_worker(
+    db: Arc<crate::db::Db>,
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+) {
+    std::thread::spawn(move || {
+        let retry_interval = Duration::from_secs(15);
+        let mut synced_key = None::<(bool, bool, String)>;
+        let mut last_attempt = None::<std::time::Instant>;
+        let mut last_error = String::new();
+        loop {
+            let enabled = db.get_setting("dns_bypass_enabled", "0") == "1";
+            let key = (
+                enabled,
+                db.get_setting("dns_bypass_block_doh", "1") != "0",
+                db.get_setting("dns_bypass_exceptions", ""),
+            );
+            let last_synced = db.get_setting("dns_bypass_last_sync", "");
+            let needs_sync =
+                synced_key.as_ref() != Some(&key) && (enabled || last_synced.starts_with("1:"));
+            let retry_due = last_attempt
+                .map(|attempt| attempt.elapsed() >= retry_interval)
+                .unwrap_or(true);
+            if needs_sync && retry_due {
+                last_attempt = Some(std::time::Instant::now());
+                let result =
+                    dns_bypass_config_from_db(&db).and_then(firewall_client::set_dns_bypass);
+                match result {
+                    Ok(status) => {
+                        db.set_setting(
+                            "dns_bypass_last_sync",
+                            &format!("{}:{}", if enabled { 1 } else { 0 }, key.1 as u8),
+                        );
+                        synced_key = Some(key);
+                        if !last_error.is_empty() {
+                            last_error.clear();
+                            let _ = tx.send(FirewallUiMessage::DnsBypassSyncError(String::new()));
+                        }
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    }
+                    Err(error) => {
+                        if error != last_error {
+                            last_error = error.clone();
+                            let _ = tx.send(FirewallUiMessage::DnsBypassSyncError(error));
+                        }
+                    }
+                }
+            } else if !needs_sync && synced_key.as_ref() != Some(&key) {
+                synced_key = Some(key);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+pub fn dns_bypass_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    if !status.dns_bypass_enabled {
+        return "DNS-bypass protection: off; applications can use any external resolver".into();
+    }
+    let exceptions = if status.dns_bypass_exceptions == 0 {
+        String::new()
+    } else {
+        format!(
+            "; {} destination exception(s)",
+            status.dns_bypass_exceptions
+        )
+    };
+    if status.dns_bypass_active {
+        format!(
+            "DNS-bypass protection: active — remote DNS on ports 53/853 is refused and well-known public DoH endpoints are blocked; the daemon resolver's own upstreams are exempted{exceptions}"
+        )
+    } else if !matches!(status.backend.as_str(), "linux-nftables") {
+        format!(
+            "DNS-bypass protection: configured, but the {} backend does not enforce it yet{exceptions}",
+            status.backend
+        )
+    } else if !status.enabled {
+        format!(
+            "DNS-bypass protection: configured; enforcement starts when the firewall is enabled{exceptions}"
+        )
+    } else if !status.active {
+        format!("DNS-bypass protection: configured; firewall currently inactive{exceptions}")
+    } else {
+        format!(
+            "DNS-bypass protection: configured; enforcement starts once the daemon resolver is running on loopback and system DNS is verified to point at it{exceptions}"
+        )
+    }
 }
 
 pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
@@ -1307,11 +1433,21 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
                 mode,
                 essential_dns_upstreams: &status.essential_dns_upstreams,
                 forwarding: Some(&status.forwarding),
+                dns_bypass: Some(&status.dns_bypass),
+                // The daemon renders bypass rejects only while the loopback
+                // resolver gate holds; `dns_bypass_active` is the only status
+                // signal for that runtime condition.
+                dns_bypass_local_dns_ready: status.dns_bypass_active,
                 ..Default::default()
             }) {
                 Ok(script) => script,
                 Err(e) => format!("Could not render the nftables ruleset: {e}"),
             };
+        if status.dns_bypass_enabled && !status.dns_bypass_active {
+            text.push_str(
+                "\n\n# DNS-bypass protection is configured but not enforcing: its port-53/853 rejects render only while the daemon resolver owns system DNS.\n",
+            );
+        }
         text.push_str("\n\n# Other host nftables rules (read-only; SpaceNetMon never modifies them).\n# A drop in any of these tables remains final even when SpaceNetMon allows traffic.\n");
         if status.other_ruleset.is_empty() {
             text.push_str("# not read yet\n");

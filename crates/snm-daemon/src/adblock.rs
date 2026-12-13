@@ -456,7 +456,10 @@ impl AdblockManager {
         if !self.resolver_config.encrypted_dns.enabled {
             return Err("encrypted DNS is disabled".into());
         }
-        snm_dns::encrypted::test_encrypted_dns(&self.resolver_config.encrypted_dns)
+        snm_dns::encrypted::test_encrypted_dns(
+            &self.resolver_config.encrypted_dns,
+            self.runtime.dns_bypass_upstream_mark(),
+        )
     }
 
     pub fn set_resolver_options(
@@ -583,6 +586,44 @@ impl AdblockManager {
             .collect::<Vec<_>>();
         self.runtime
             .replace_threat_index(CompiledDomainIndex::compile(&rules));
+    }
+
+    /// Replace the independently owned DNS-bypass DoH domain index. These are
+    /// the bundled well-known public DoH endpoint hostnames; blocking them at
+    /// the resolver stops clients from bootstrap-resolving a provider name
+    /// through our own DNS before speaking DoH to it on port 443. The
+    /// personal allow list is checked before this index, so a deliberate user
+    /// exception still wins — but built-in safety allows deliberately do not
+    /// exempt these names. `u32::MAX - 1` is the reserved pseudo-list id
+    /// (`u32::MAX` already belongs to threat indicators).
+    pub fn replace_doh_bypass_domains(&mut self, domains: &[String]) {
+        let rules = domains
+            .iter()
+            .enumerate()
+            .map(|(index, domain)| DomainFilterRule {
+                name: domain.clone(),
+                kind: DomainPatternKind::DomainSuffix,
+                action: FilterRuleAction::Block,
+                origin: FilterRuleOrigin::DnsBypass,
+                list_id: u32::MAX - 1,
+                line: index as u32 + 1,
+            })
+            .collect::<Vec<_>>();
+        self.runtime
+            .replace_doh_bypass_index(CompiledDomainIndex::compile(&rules));
+    }
+
+    /// Whether the loopback resolver listener is currently bound. This is one
+    /// half of the DNS-bypass readiness gate; the other half is the verified
+    /// system-DNS probe driven from `DaemonState`.
+    pub fn resolver_running(&self) -> bool {
+        self.resolver.is_some()
+    }
+
+    /// Linux packet mark applied to the resolver's own upstream sockets so the
+    /// DNS-bypass nftables rejects can exempt them. A mark of 0 disables it.
+    pub fn set_dns_bypass_upstream_mark(&self, mark: u32) {
+        self.runtime.set_dns_bypass_upstream_mark(mark);
     }
 
     pub fn filter_runtime(&self) -> FilterRuntime {

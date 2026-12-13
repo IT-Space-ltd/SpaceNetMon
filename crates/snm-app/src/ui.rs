@@ -1268,6 +1268,10 @@ slint::slint! {
         in-out property <bool> threat_firewall_enabled: false;
         in-out property <string> threat_firewall_status: "Threat enforcement: off";
         in-out property <string> threat_forward_exceptions_text: "";
+        in-out property <bool> dns_bypass_enabled: false;
+        in-out property <bool> dns_bypass_block_doh: true;
+        in-out property <string> dns_bypass_status: "DNS-bypass protection: off";
+        in-out property <string> dns_bypass_exceptions_text: "";
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
@@ -1373,6 +1377,9 @@ slint::slint! {
         callback blacklist_toggle(int);
         callback threat_firewall_toggled(bool);
         callback threat_forward_exceptions_changed(string);
+        callback dns_bypass_toggled(bool);
+        callback dns_bypass_block_doh_toggled(bool);
+        callback dns_bypass_exceptions_changed(string);
         callback security_match_clicked(int);
         callback import_blacklist_file();
         callback import_blacklist_url();
@@ -3180,7 +3187,7 @@ slint::slint! {
 
                         Text {
                             height: 34px;
-                            text: "DNS blocking cannot remove advertisements served from the same domain as the content. Applications using their own encrypted DNS bypass it unless a later DNS-bypass protection option is enabled.";
+                            text: "DNS blocking cannot remove advertisements served from the same domain as the content. Applications using their own encrypted DNS can bypass it unless the optional DNS-bypass protection below is enabled (Linux firewall).";
                             color: ItSpaceTheme.foreground.transparentize(0.38);
                             font-size: 11.5px;
                             wrap: word-wrap;
@@ -3272,6 +3279,10 @@ slint::slint! {
                         encrypted_timeout_text <=> root.adblock_encrypted_timeout_text;
                         encrypted_fallback <=> root.adblock_encrypted_fallback;
                         encrypted_status_text: root.adblock_encrypted_status_text;
+                        dns_bypass_enabled <=> root.dns_bypass_enabled;
+                        dns_bypass_block_doh <=> root.dns_bypass_block_doh;
+                        dns_bypass_exceptions_text <=> root.dns_bypass_exceptions_text;
+                        dns_bypass_status_text: root.dns_bypass_status;
                         disable_all_confirm <=> root.firewall_disable_all_confirm;
                         enabled_toggled(enabled) => { root.firewall_enabled_toggled(enabled); }
                         input_policy_selected(index) => { root.firewall_input_policy_selected(index); }
@@ -3290,6 +3301,9 @@ slint::slint! {
                         encrypted_fallback_toggled(enabled) => { root.adblock_encrypted_fallback_toggled(enabled); }
                         encrypted_test() => { root.adblock_encrypted_test(); }
                         encrypted_captive_portal() => { root.adblock_captive_portal(); }
+                        dns_bypass_toggled(value) => { root.dns_bypass_toggled(value); }
+                        dns_bypass_block_doh_toggled(value) => { root.dns_bypass_block_doh_toggled(value); }
+                        dns_bypass_exceptions_changed(text) => { root.dns_bypass_exceptions_changed(text); }
                         save_rule() => { root.firewall_save_rule(); }
                         catalog_service_selected(index) => { root.firewall_catalog_service_selected(index); }
                         browse_rule_program() => { root.firewall_browse_rule_program(); }
@@ -4114,7 +4128,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 254px;
+                                                height: 346px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4193,8 +4207,39 @@ slint::slint! {
                                                         font-size: 11.5px;
                                                         overflow: elide;
                                                     }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        ToolbarSwitch {
+                                                            text: "DNS bypass protection";
+                                                            checked: root.dns_bypass_enabled;
+                                                            toggled(value) => { root.dns_bypass_enabled = value; root.dns_bypass_toggled(value); }
+                                                        }
+                                                        ToolbarSwitch {
+                                                            text: "Block public DoH";
+                                                            checked: root.dns_bypass_block_doh;
+                                                            toggled(value) => { root.dns_bypass_block_doh = value; root.dns_bypass_block_doh_toggled(value); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Bypass exceptions"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            horizontal-stretch: 1;
+                                                            text <=> root.dns_bypass_exceptions_text;
+                                                            placeholder-text: "destination IP/CIDR allowed on ports 53/853, comma separated";
+                                                            edited(text) => { root.dns_bypass_exceptions_changed(text); }
+                                                        }
+                                                    }
                                                     Text {
-                                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. DNS bypass protection requires the firewall backend phase. Query logs remain local.";
+                                                        height: 17px;
+                                                        text: root.dns_bypass_status;
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "The selected encrypted-DNS provider can see lookups. Certificates are verified, DoH uses HTTP/2, and plaintext fallback is off unless explicitly enabled. The optional DNS-bypass protection above is a Linux firewall rule set that refuses external DNS while this resolver owns system DNS. Query logs remain local.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.28);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;

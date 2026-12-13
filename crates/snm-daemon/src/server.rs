@@ -65,8 +65,13 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                     if dns_maintenance_ticks >= 300 {
                         dns_maintenance_ticks = 0;
                         guard.adblock.ensure_system_dns();
+                        // Re-probe the loopback-resolver gate on the same slow
+                        // cadence: `ensure_system_dns` may have just restored
+                        // loopback DNS, or an outside change may have broken it.
+                        guard.sync_dns_bypass_runtime();
                     }
                     guard.sync_threat_domain_runtime(false);
+                    guard.sync_doh_bypass_domain_runtime(false);
                     // Compare revisions first: the full snapshot clone (every
                     // cached name and address) only happens when the answer
                     // map actually changed or when no snapshot was applied
@@ -391,7 +396,13 @@ fn dispatch(
         },
         IpcCommand::SetAdblockEnabled { enabled } => match state.lock() {
             Ok(mut guard) => match guard.adblock.set_enabled(enabled, actor) {
-                Ok(()) => IpcResult::Ack,
+                Ok(()) => {
+                    // Resolver start/stop changes the DNS-bypass readiness
+                    // gate; re-probe immediately rather than waiting for the
+                    // slow maintenance cadence.
+                    guard.sync_dns_bypass_runtime();
+                    IpcResult::Ack
+                }
                 Err(e) => error_result("adblock_state_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -457,6 +468,12 @@ fn dispatch(
             Ok(mut guard) => match guard.adblock.set_encrypted_dns_config(config, actor) {
                 Ok(()) => {
                     guard.firewall.refresh_derived_rules();
+                    // Encrypted-DNS enable/disable starts or stops the resolver
+                    // and releases loopback DNS ownership; re-probe the
+                    // DNS-bypass readiness gate immediately instead of waiting
+                    // for the slow maintenance cadence so the port-53/853
+                    // rejects can never outlive the local resolver.
+                    guard.sync_dns_bypass_runtime();
                     IpcResult::Ack
                 }
                 Err(e) => error_result("encrypted_dns_failed", e),
@@ -465,7 +482,12 @@ fn dispatch(
         },
         IpcCommand::SetEncryptedDnsCaptivePortal { active } => match state.lock() {
             Ok(mut guard) => match guard.adblock.set_encrypted_captive_portal(active, actor) {
-                Ok(()) => IpcResult::Ack,
+                Ok(()) => {
+                    // Captive-portal mode restarts the resolver; a failed
+                    // restart must close the DNS-bypass gate immediately.
+                    guard.sync_dns_bypass_runtime();
+                    IpcResult::Ack
+                }
                 Err(e) => error_result("encrypted_dns_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -578,6 +600,18 @@ fn dispatch(
             Ok(mut guard) => match guard.firewall.set_threat_firewall(config, actor) {
                 Ok(()) => {
                     guard.sync_threat_domain_runtime(true);
+                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                }
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallDnsBypass { config } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.set_dns_bypass(config, actor) {
+                Ok(()) => {
+                    // The readiness probe re-runs on every opt-in change so an
+                    // already-ready resolver activates the rejects immediately.
+                    guard.sync_dns_bypass_runtime();
                     IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
                 }
                 Err(e) => error_result("firewall_failed", e),
@@ -750,6 +784,10 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
             warnings.push(format!("could not disable firewall policy: {e}"));
         }
         guard.sync_threat_domain_runtime(false);
+        // The resolver was just stopped and loopback DNS released: drop the
+        // readiness gate, disarm the upstream mark, and empty the DoH domain
+        // index so recovery never leaves bypass enforcement residue behind.
+        guard.sync_dns_bypass_runtime();
         let mut tls_config = guard.tls.config();
         tls_config.enabled = false;
         if let Err(e) = guard.tls.set_config(tls_config, actor.clone()) {

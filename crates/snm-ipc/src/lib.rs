@@ -1,10 +1,10 @@
 use interprocess::local_socket::{GenericFilePath, GenericNamespaced, Name, prelude::*};
 use serde::{Deserialize, Serialize};
 use snm_core::{
-    AdblockStatus, DaemonStatus, DisableReport, DomainTestResult, EncryptedDnsConfig,
-    FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt, FirewallPromptDecision,
-    FirewallRule, IPC_PROTOCOL_VERSION, InboundService, ThreatFirewallConfig, TlsInspectionConfig,
-    TlsInspectionStatus,
+    AdblockStatus, DaemonStatus, DisableReport, DnsBypassConfig, DomainTestResult,
+    EncryptedDnsConfig, FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt,
+    FirewallPromptDecision, FirewallRule, IPC_PROTOCOL_VERSION, InboundService,
+    ThreatFirewallConfig, TlsInspectionConfig, TlsInspectionStatus,
 };
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -97,6 +97,9 @@ pub enum IpcCommand {
     },
     SetFirewallThreatIntel {
         config: ThreatFirewallConfig,
+    },
+    SetFirewallDnsBypass {
+        config: DnsBypassConfig,
     },
     TlsInspectionStatus,
     SetTlsInspectionConfig {
