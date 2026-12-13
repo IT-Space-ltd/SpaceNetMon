@@ -997,7 +997,7 @@ fn local_day_start_unix_ms() -> u64 {
     ms.max(0) as u64
 }
 
-fn sync_tray_menu_state(menu: &TrayMenu) {
+fn current_tray_menu_text_state() -> tray::TrayMenuTextState {
     let adblock = LAST_ADBLOCK_STATUS
         .lock()
         .ok()
@@ -1012,128 +1012,124 @@ fn sync_tray_menu_state(menu: &TrayMenu) {
     let firewall_active = firewall
         .as_ref()
         .is_some_and(|status| status.enabled && status.active);
-    menu.set_protection_title(
-        if adblock_active && firewall_active {
-            "Space Net Monitor — Protected"
-        } else if adblock_active || firewall_active {
-            "Space Net Monitor — Partial protection"
-        } else {
-            "Space Net Monitor — Protection off"
-        }
-        .into(),
-    );
+    let protection_title = if adblock_active && firewall_active {
+        "Space Net Monitor — Protected"
+    } else if adblock_active || firewall_active {
+        "Space Net Monitor — Partial protection"
+    } else {
+        "Space Net Monitor — Protection off"
+    }
+    .to_string();
 
     let adblock_paused = adblock.as_ref().is_some_and(|status| {
         status.paused_until_unix_ms != 0 && status.paused_until_unix_ms > now
     });
-    menu.set_adblock_state(
-        if adblock_active {
-            "Adblock: On"
-        } else {
-            "Adblock: Off"
-        }
-        .into(),
+    let adblock_state = if adblock_active {
+        "Adblock: On"
+    } else {
+        "Adblock: Off"
+    }
+    .to_string();
+    let adblock_detail = adblock.as_ref().map_or_else(
+        || "daemon unavailable".to_string(),
+        |status| {
+            if adblock_paused {
+                "paused".to_string()
+            } else {
+                format!("{} blocked today", status.stats.blocked_total)
+            }
+        },
     );
-    menu.set_adblock_detail(
-        adblock
-            .as_ref()
-            .map_or_else(
-                || "daemon unavailable".to_string(),
-                |status| {
-                    if adblock_paused {
-                        "paused".to_string()
-                    } else {
-                        format!("{} blocked today", status.stats.blocked_total)
-                    }
-                },
-            )
-            .into(),
-    );
-    menu.set_pause_title(
-        if adblock_paused {
-            "Resume Adblock"
-        } else {
-            "Pause Adblock"
-        }
-        .into(),
-    );
+    let pause_title = if adblock_paused {
+        "Resume Adblock"
+    } else {
+        "Pause Adblock"
+    }
+    .to_string();
 
-    menu.set_firewall_state(
-        if firewall_active {
-            "Firewall: On"
-        } else {
-            "Firewall: Off"
-        }
-        .into(),
-    );
-    menu.set_firewall_detail(
-        firewall
-            .as_ref()
-            .map_or_else(
-                || "daemon unavailable".to_string(),
-                |status| format!("{} rules", status.rule_count),
-            )
-            .into(),
+    let firewall_state = if firewall_active {
+        "Firewall: On"
+    } else {
+        "Firewall: Off"
+    }
+    .to_string();
+    let firewall_detail = firewall.as_ref().map_or_else(
+        || "daemon unavailable".to_string(),
+        |status| format!("{} rules", status.rule_count),
     );
     let mode = firewall
         .as_ref()
         .map_or("ask", |status| status.mode.as_str());
-    menu.set_firewall_mode_detail(
-        match mode {
-            "silent_allow" => "Silent allow",
-            "silent_deny" => "Silent deny",
-            _ => "Ask",
-        }
-        .into(),
-    );
-    menu.set_input_policy_detail(
-        match firewall
-            .as_ref()
-            .map_or("allow", |status| status.input_policy.as_str())
-        {
-            "drop" => "Block",
-            "reject" => "Reject",
-            _ => "Allow all",
-        }
-        .into(),
-    );
-    menu.set_pending_detail(if pending == 0 {
-        "0".into()
-    } else {
-        pending.to_string().into()
-    });
+    let firewall_mode_detail = match mode {
+        "silent_allow" => "Silent allow",
+        "silent_deny" => "Silent deny",
+        _ => "Ask",
+    }
+    .to_string();
+    let input_policy_detail = match firewall
+        .as_ref()
+        .map_or("allow", |status| status.input_policy.as_str())
+    {
+        "drop" => "Block",
+        "reject" => "Reject",
+        _ => "Allow all",
+    }
+    .to_string();
+    let pending_detail = pending.to_string();
 
     let encrypted_enabled = adblock
         .as_ref()
         .is_some_and(|status| status.encrypted_dns.enabled);
-    menu.set_encrypted_dns_state(
-        if encrypted_enabled {
-            "Encrypted DNS: On"
-        } else {
-            "Encrypted DNS: Off"
-        }
-        .into(),
+    let encrypted_dns_state = if encrypted_enabled {
+        "Encrypted DNS: On"
+    } else {
+        "Encrypted DNS: Off"
+    }
+    .to_string();
+    let encrypted_dns_detail = adblock.as_ref().map_or_else(
+        || "daemon unavailable".to_string(),
+        |status| {
+            if status.encrypted_dns.enabled {
+                let server = status.encrypted_dns_status.last_server.trim();
+                if server.is_empty() {
+                    "configured".to_string()
+                } else {
+                    server.to_string()
+                }
+            } else {
+                "plain upstream".to_string()
+            }
+        },
     );
-    menu.set_encrypted_dns_detail(
-        adblock
-            .as_ref()
-            .map_or_else(
-                || "daemon unavailable".to_string(),
-                |status| {
-                    if status.encrypted_dns.enabled {
-                        let server = status.encrypted_dns_status.last_server.trim();
-                        if server.is_empty() {
-                            "configured".to_string()
-                        } else {
-                            server.to_string()
-                        }
-                    } else {
-                        "plain upstream".to_string()
-                    }
-                },
-            )
-            .into(),
-    );
+
+    tray::TrayMenuTextState {
+        protection_title,
+        adblock_state,
+        adblock_detail,
+        pause_title,
+        firewall_state,
+        firewall_detail,
+        firewall_mode_detail,
+        input_policy_detail,
+        pending_detail,
+        encrypted_dns_state,
+        encrypted_dns_detail,
+    }
+}
+
+fn sync_tray_menu_state(menu: &TrayMenu) {
+    let text = current_tray_menu_text_state();
+    menu.set_protection_title(text.protection_title.into());
+    menu.set_adblock_state(text.adblock_state.into());
+    menu.set_adblock_detail(text.adblock_detail.into());
+    menu.set_pause_title(text.pause_title.into());
+    menu.set_firewall_state(text.firewall_state.into());
+    menu.set_firewall_detail(text.firewall_detail.into());
+    menu.set_firewall_mode_detail(text.firewall_mode_detail.into());
+    menu.set_input_policy_detail(text.input_policy_detail.into());
+    menu.set_pending_detail(text.pending_detail.into());
+    menu.set_encrypted_dns_state(text.encrypted_dns_state.into());
+    menu.set_encrypted_dns_detail(text.encrypted_dns_detail.into());
 }
 
 fn open_main_window_at_tab(app: &AppWindow, tab: i32) {

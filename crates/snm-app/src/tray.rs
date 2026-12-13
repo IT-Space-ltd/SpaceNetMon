@@ -22,6 +22,21 @@ impl TrayAnchor {
     }
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TrayMenuTextState {
+    pub protection_title: String,
+    pub adblock_state: String,
+    pub adblock_detail: String,
+    pub pause_title: String,
+    pub firewall_state: String,
+    pub firewall_detail: String,
+    pub firewall_mode_detail: String,
+    pub input_policy_detail: String,
+    pub pending_detail: String,
+    pub encrypted_dns_state: String,
+    pub encrypted_dns_detail: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrayCommand {
     TogglePanel {
@@ -495,7 +510,7 @@ pub fn new_tray(
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use super::{
-        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand,
+        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, TrayMenuTextState,
         add_attention_overlay, add_protection_overlay, fmt_rate, make_tray_icon_rgba,
         tray_protection_state,
     };
@@ -503,14 +518,70 @@ mod platform {
     use std::rc::Rc;
     use std::sync::Arc;
     use std::time::Duration;
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+    const PROTECTION_MENU_ID: &str = "spacenetmon-protection-state";
+    const OPEN_QUICK_MENU_ID: &str = "spacenetmon-open-quick";
+    const OPEN_MAIN_MENU_ID: &str = "spacenetmon-open-main";
+    const TOGGLE_ADBLOCK_MENU_ID: &str = "spacenetmon-toggle-adblock";
+    const PAUSE_ADBLOCK_MENU_ID: &str = "spacenetmon-pause-adblock";
+    const UPDATE_LISTS_MENU_ID: &str = "spacenetmon-update-lists";
+    const TOGGLE_FIREWALL_MENU_ID: &str = "spacenetmon-toggle-firewall";
+    const FIREWALL_MODE_MENU_ID: &str = "spacenetmon-firewall-mode";
+    const INPUT_POLICY_MENU_ID: &str = "spacenetmon-input-policy";
+    const REVIEW_PENDING_MENU_ID: &str = "spacenetmon-review-pending";
+    const TOGGLE_ENCRYPTED_DNS_MENU_ID: &str = "spacenetmon-toggle-encrypted-dns";
+    const OPEN_ADBLOCK_MENU_ID: &str = "spacenetmon-open-adblock";
+    const OPEN_FIREWALL_MENU_ID: &str = "spacenetmon-open-firewall";
     const QUIT_MENU_ID: &str = "spacenetmon-quit";
+    const QUIT_STOP_MENU_ID: &str = "spacenetmon-quit-stop-protection";
+
+    struct NativeMenuItems {
+        protection: MenuItem,
+        adblock: MenuItem,
+        pause_adblock: MenuItem,
+        firewall: MenuItem,
+        firewall_mode: MenuItem,
+        input_policy: MenuItem,
+        pending: MenuItem,
+        encrypted_dns: MenuItem,
+    }
+
+    impl NativeMenuItems {
+        fn update_text(&self, text: &TrayMenuTextState) {
+            self.protection.set_text(&text.protection_title);
+            self.adblock
+                .set_text(menu_text(&text.adblock_state, &text.adblock_detail));
+            self.pause_adblock.set_text(&text.pause_title);
+            self.firewall
+                .set_text(menu_text(&text.firewall_state, &text.firewall_detail));
+            self.firewall_mode
+                .set_text(menu_text("Firewall mode", &text.firewall_mode_detail));
+            self.input_policy
+                .set_text(menu_text("Inbound policy", &text.input_policy_detail));
+            self.pending
+                .set_text(menu_text("Pending connections", &text.pending_detail));
+            self.encrypted_dns.set_text(menu_text(
+                &text.encrypted_dns_state,
+                &text.encrypted_dns_detail,
+            ));
+        }
+    }
+
+    fn menu_text(title: &str, detail: &str) -> String {
+        if detail.is_empty() {
+            title.to_string()
+        } else {
+            format!("{title} · {detail}")
+        }
+    }
 
     pub struct AppTray {
         tray: Rc<RefCell<Option<TrayIcon>>>,
+        menu_items: Rc<RefCell<Option<NativeMenuItems>>>,
         last_signature: RefCell<Option<u64>>,
+        last_menu_text: RefCell<Option<TrayMenuTextState>>,
         attention: RefCell<bool>,
     }
 
@@ -519,7 +590,9 @@ mod platform {
             install_event_handlers(&command_tx);
 
             let tray_slot = Rc::new(RefCell::new(None));
+            let menu_items_slot = Rc::new(RefCell::new(None));
             let timer_slot = Rc::clone(&tray_slot);
+            let timer_menu_items = Rc::clone(&menu_items_slot);
             // Windows and macOS tray backends require a running platform event
             // loop. Defer creation into the Slint loop rather than constructing
             // the status item while the application is still initializing.
@@ -532,11 +605,9 @@ mod platform {
                         return;
                     }
                 };
-                let menu = Menu::new();
-                let quit = MenuItem::with_id(QUIT_MENU_ID, "Quit Space Net Monitor", true, None);
-                if let Err(error) = menu.append(&quit) {
-                    eprintln!("native tray quit menu unavailable: {error}");
-                }
+                let (menu, menu_items) = build_native_menu();
+                menu_items.update_text(&crate::current_tray_menu_text_state());
+                timer_menu_items.borrow_mut().replace(menu_items);
                 match TrayIconBuilder::new()
                     .with_id("spacenetmon")
                     .with_menu(Box::new(menu))
@@ -560,9 +631,24 @@ mod platform {
 
             Self {
                 tray: tray_slot,
+                menu_items: menu_items_slot,
                 last_signature: RefCell::new(None),
+                last_menu_text: RefCell::new(None),
                 attention: RefCell::new(false),
             }
+        }
+
+        fn update_menu_text(&self) {
+            let text = crate::current_tray_menu_text_state();
+            let menu_items = self.menu_items.borrow();
+            let Some(items) = menu_items.as_ref() else {
+                return;
+            };
+            if self.last_menu_text.borrow().as_ref() == Some(&text) {
+                return;
+            }
+            items.update_text(&text);
+            self.last_menu_text.replace(Some(text));
         }
 
         pub fn set_attention(&self, attention: bool) {
@@ -572,6 +658,7 @@ mod platform {
         }
 
         pub fn update(&self, history: &History) {
+            self.update_menu_text();
             let latest = history.back().copied().unwrap_or_default();
             let mut tooltip = format!("↓ {}  ↑ {}", fmt_rate(latest.rx), fmt_rate(latest.tx));
             let protection = tray_protection_state();
@@ -684,6 +771,68 @@ mod platform {
         tray_icon::Icon::from_rgba_with_scale(rgba, width, height, tray_icon_scale_factor())
     }
 
+    fn append_menu_item(
+        menu: &Menu,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+    ) -> MenuItem {
+        let item = MenuItem::with_id(id, label, enabled, None);
+        if let Err(error) = menu.append(&item) {
+            eprintln!("native tray menu item '{label}' unavailable: {error}");
+        }
+        item
+    }
+
+    fn append_menu_separator(menu: &Menu) {
+        let separator = PredefinedMenuItem::separator();
+        if let Err(error) = menu.append(&separator) {
+            eprintln!("native tray menu separator unavailable: {error}");
+        }
+    }
+
+    fn build_native_menu() -> (Menu, NativeMenuItems) {
+        let menu = Menu::new();
+        let protection = append_menu_item(&menu, PROTECTION_MENU_ID, "Space Net Monitor", false);
+        append_menu_item(&menu, OPEN_QUICK_MENU_ID, "Open quick activity", true);
+        append_menu_item(&menu, OPEN_MAIN_MENU_ID, "Open Space Net Monitor", true);
+        append_menu_separator(&menu);
+        let adblock = append_menu_item(&menu, TOGGLE_ADBLOCK_MENU_ID, "Adblock on/off", true);
+        let pause_adblock =
+            append_menu_item(&menu, PAUSE_ADBLOCK_MENU_ID, "Pause/resume Adblock", true);
+        append_menu_item(&menu, UPDATE_LISTS_MENU_ID, "Update lists now", true);
+        append_menu_separator(&menu);
+        let firewall = append_menu_item(&menu, TOGGLE_FIREWALL_MENU_ID, "Firewall on/off", true);
+        let firewall_mode = append_menu_item(&menu, FIREWALL_MODE_MENU_ID, "Firewall mode", true);
+        let input_policy = append_menu_item(&menu, INPUT_POLICY_MENU_ID, "Inbound policy", true);
+        let pending = append_menu_item(&menu, REVIEW_PENDING_MENU_ID, "Pending connections", true);
+        append_menu_separator(&menu);
+        let encrypted_dns = append_menu_item(
+            &menu,
+            TOGGLE_ENCRYPTED_DNS_MENU_ID,
+            "Encrypted DNS on/off",
+            true,
+        );
+        append_menu_item(&menu, OPEN_ADBLOCK_MENU_ID, "Open Adblock tab", true);
+        append_menu_item(&menu, OPEN_FIREWALL_MENU_ID, "Open Firewall tab", true);
+        append_menu_separator(&menu);
+        append_menu_item(&menu, QUIT_MENU_ID, "Quit (protection keeps running)", true);
+        append_menu_item(&menu, QUIT_STOP_MENU_ID, "Quit and stop protection", true);
+        (
+            menu,
+            NativeMenuItems {
+                protection,
+                adblock,
+                pause_adblock,
+                firewall,
+                firewall_mode,
+                input_policy,
+                pending,
+                encrypted_dns,
+            },
+        )
+    }
+
     fn install_event_handlers(command_tx: &Sender<TrayCommand>) {
         TrayIconEvent::set_event_handler(Some({
             let command_tx = command_tx.clone();
@@ -717,9 +866,27 @@ mod platform {
         MenuEvent::set_event_handler(Some(Arc::new({
             let command_tx = command_tx.clone();
             move |event: MenuEvent| {
-                if event.id.0 == QUIT_MENU_ID {
-                    let _ = command_tx.send(TrayCommand::Quit);
-                }
+                let command = match event.id.0.as_str() {
+                    OPEN_QUICK_MENU_ID => TrayCommand::TogglePanel {
+                        activation_token: None,
+                        position: None,
+                    },
+                    OPEN_MAIN_MENU_ID => TrayCommand::OpenMain,
+                    TOGGLE_ADBLOCK_MENU_ID => TrayCommand::ToggleAdblock,
+                    PAUSE_ADBLOCK_MENU_ID => TrayCommand::PauseAdblock,
+                    UPDATE_LISTS_MENU_ID => TrayCommand::UpdateLists,
+                    TOGGLE_FIREWALL_MENU_ID => TrayCommand::ToggleFirewall,
+                    FIREWALL_MODE_MENU_ID => TrayCommand::CycleFirewallMode,
+                    INPUT_POLICY_MENU_ID => TrayCommand::CycleInputPolicy,
+                    REVIEW_PENDING_MENU_ID => TrayCommand::ReviewPending,
+                    TOGGLE_ENCRYPTED_DNS_MENU_ID => TrayCommand::ToggleEncryptedDns,
+                    OPEN_ADBLOCK_MENU_ID => TrayCommand::OpenAdblockTab,
+                    OPEN_FIREWALL_MENU_ID => TrayCommand::OpenFirewallTab,
+                    QUIT_MENU_ID => TrayCommand::Quit,
+                    QUIT_STOP_MENU_ID => TrayCommand::QuitStopProtection,
+                    _ => return,
+                };
+                let _ = command_tx.send(command);
             }
         })));
     }
