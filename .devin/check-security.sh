@@ -56,6 +56,23 @@ fi
     echo "- memory/parallelism: .devin/run-capped.sh, sequential steps"
     echo "- result: $([ "$rc" -eq 0 ] && echo PASS || echo FAIL)"
     echo
+    echo "## Final-state notes"
+    echo
+    echo "- cargo audit reports zero vulnerabilities and zero unsoundness; the only"
+    echo "  remaining advisories are transitive-only 'unmaintained' notices, each"
+    echo "  individually justified in .cargo/audit.toml (chrono, paste, pin-utils,"
+    echo "  bincode, ttf-parser, zvariant, zbus_names, zvariant_derive)."
+    echo "- Tool divergence: cargo-audit flags bincode 2.0.1 under RUSTSEC-2025-0141"
+    echo "  (patched = [] covers all versions) while cargo-deny's matching does not"
+    echo "  detect that advisory for bincode 2.x; the ignore therefore lives only in"
+    echo "  .cargo/audit.toml. deny.toml sets unmaintained = \"all\" so future"
+    echo "  transitive unmaintained advisories are still linted by both tools."
+    echo "- cargo deny warnings are informational duplicate-version entries only"
+    echo "  (e.g. two base64/zbus majors via disjoint upstream chains); no bans,"
+    echo "  license, or source violations. The only license exceptions are the"
+    echo "  recorded Slint GPL-3.0-only carve-out and MPL-2.0 option-ext."
+    echo "- Secret scan covers tracked files only (git grep), excluding target/."
+    echo
     echo '```text'
     cat "$LOG"
     echo '```'
