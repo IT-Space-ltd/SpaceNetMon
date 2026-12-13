@@ -5439,6 +5439,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut protection_states_initialized = false;
     let mut last_firewall_enabled = false;
     let mut last_adblock_enabled = false;
+    let mut schedule_checked_at: Option<std::time::Instant> = None;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(150), {
         let state = Rc::clone(&state);
@@ -5454,8 +5455,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             Rc::clone(&attention_reviewed_firewall_prompts);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            maybe_schedule_blacklist_updates(&db, &security_tx);
-            maybe_schedule_adblock_updates(&db, &adblock_tx);
+            // Update schedules work on hour/day granularity and persist their
+            // own timestamps, so polling their settings every 150 ms only
+            // repeats identical SQLite queries on the UI thread. Ten seconds
+            // is far below the coarsest meaningful granularity while still
+            // starting a due update promptly.
+            if schedule_checked_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
+            {
+                schedule_checked_at = Some(std::time::Instant::now());
+                maybe_schedule_blacklist_updates(&db, &security_tx);
+                maybe_schedule_adblock_updates(&db, &adblock_tx);
+            }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
                 geo_results.push(result);
@@ -7686,6 +7697,12 @@ fn detect_events(
     if state.first_pass {
         state.known_keys = rows.keys().cloned().collect();
         state.first_pass = false;
+        return;
+    }
+    if new_keys.is_empty() {
+        // Nothing new to classify; only drop tracking for vanished rows so
+        // favorites/blacklist tables are not re-queried on every snapshot.
+        state.known_keys.retain(|key| rows.contains_key(key));
         return;
     }
     let favorites = db.favorites();

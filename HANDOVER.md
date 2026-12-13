@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `595005` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `652914` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -195,6 +195,12 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - The one SpaceNetMon-owned leak found was in the snm-dns test `answer_observer_fires_only_when_the_snapshot_changes`: the observer `Arc` strongly captured its own `FilterRuntime` while the runtime owns the observer slot — an Arc cycle that leaked ~250 KB. The observer now uses `Arc::downgrade` on the answer cache, matching the daemon's existing `Weak`-on-state registration in `crates/snm-daemon/src/server.rs`. `FilterRuntime::set_answer_observer` documents that observers must not strongly capture runtime state.
 - Residual noise is std/libtest-owned and identical across all four binaries (48 bytes "possibly lost" main-thread `ArcInner<thread::Inner>` inside libtest's mpmc context; 548 bytes "still reachable" `stack_overflow::thread_info` map + thread name registered at `lang_start`), so `.devin/valgrind.supp` deliberately remains empty.
 - Memcheck serializes every guest thread onto one emulated CPU; the snm-dns loopback forwarding tests therefore use 5–10 s test timeouts and the gate serializes test threads. Those are harness tolerances, not product changes. `snm-daemon`/`snm-app` binaries stay out of the corpus because their daemon/GUI stacks do not fit the 4 GiB cap under Memcheck.
+
+### CPU/resource gate (QL03)
+
+- `.devin/check-cpu.sh` runs the release GUI under Xvfb for 30 s with an isolated `SPACENETMON_DATA_DIR`, samples `/proc` CPU ticks and RSS once per second, and fails on average CPU > 8%, first→second-half CPU growth > 3 points, or RSS growth > 10%. It now also gates RSS growth and detects the GUI PID by `/proc/<pid>/exe` equality because `pgrep -f` also matched the `xvfb-run`/`env` wrapper command lines. Result: PASS — 3.53% average, −1.60-point growth, −0.03% RSS growth (`.devin/CPU.md`).
+- Fixed-idle-cost findings and fixes: the GUI 150 ms timer re-ran both update-schedule checks (two `get_setting` SQLite reads plus url-source scans) every tick; they now run at most once per 10 s — far below their hour/day granularity. `detect_events` re-queried `db.favorites()` and rebuilt the blacklist matcher (`state.blacklist_data`) on every collected snapshot even with zero new connection keys; it now prunes `known_keys` for vanished rows and returns early.
+- Daemon side: the 100 ms maintenance loop cloned the entire DNS answer snapshot (`dns_answer_snapshot`) every tick; `FilterRuntime::dns_answer_revision`/`AdblockManager::dns_answer_revision` now expose the TTL-pruned revision so the poll clones only on change, and `FirewallManager::update_dns_answers` takes `Option<DnsAnswerSnapshot>` — `None` still advances deferred/coalesced reapplies. `refresh_other_ruleset` spawned `nft list ruleset` every 10 s forever even while disabled; the interval is now 10 s only while `active && enabled`, otherwise 60 s.
 
 ## Important architecture and limitations to reduce next
 

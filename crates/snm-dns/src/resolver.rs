@@ -247,6 +247,16 @@ impl DnsAnswerCache {
         changed
     }
 
+    /// Current snapshot revision with TTL pruning applied. This is the cheap
+    /// polling half of `snapshot`: callers that only need to know whether the
+    /// snapshot changed avoid cloning every name/address each poll.
+    fn revision(&mut self) -> u64 {
+        if self.prune_expired(now_unix_ms()) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        self.revision
+    }
+
     fn snapshot(&mut self) -> (u64, DnsAnswerSnapshot) {
         if self.prune_expired(now_unix_ms()) {
             self.revision = self.revision.wrapping_add(1);
@@ -436,6 +446,17 @@ impl FilterRuntime {
         self.answer_cache
             .lock()
             .map(|mut cache| cache.snapshot())
+            .unwrap_or_default()
+    }
+
+    /// Current answer-snapshot revision with TTL pruning applied, without
+    /// cloning the map. Pollers that call [`Self::dns_answer_snapshot`] on a
+    /// fixed cadence can compare revisions first and only pay for a snapshot
+    /// clone when this value differs from the revision they last consumed.
+    pub fn dns_answer_revision(&self) -> u64 {
+        self.answer_cache
+            .lock()
+            .map(|mut cache| cache.revision())
             .unwrap_or_default()
     }
 

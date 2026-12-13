@@ -593,6 +593,13 @@ impl AdblockManager {
         self.runtime.dns_answer_snapshot()
     }
 
+    /// Revision-only variant of [`Self::dns_answer_snapshot`] for fixed-cadence
+    /// pollers; the maintenance loop uses it to avoid cloning the whole answer
+    /// map on every tick.
+    pub fn dns_answer_revision(&self) -> u64 {
+        self.runtime.dns_answer_revision()
+    }
+
     /// Register the daemon-side observer invoked synchronously whenever
     /// resolver or certificate-validated TLS observations change the answer
     /// snapshot. See `FilterRuntime::set_answer_observer`.

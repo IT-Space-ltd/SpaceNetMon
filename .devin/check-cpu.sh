@@ -11,6 +11,7 @@ cd "$ROOT" || exit 1
 seconds=${SNM_CPU_SECONDS:-30}
 max_avg=${SNM_CPU_MAX_PERCENT:-8}
 max_growth=${SNM_CPU_MAX_GROWTH_PERCENT:-3}
+max_rss_growth=${SNM_RSS_MAX_GROWTH_PERCENT:-10}
 
 if [ ! -x "$ROOT/target/release/spacenetmon" ]; then
     echo "cpu: target/release/spacenetmon missing; build release first" >&2
@@ -35,7 +36,15 @@ mkdir -p "$tmp/data"
     >"$tmp/gui.log" 2>&1 &
 wrapper_pid=$!
 sleep 3
-app_pid=$(pgrep -f "$tmp/spacenetmon-cpu" | head -1 || true)
+# pgrep -f also matches the xvfb-run/env wrapper command lines because they
+# contain the binary path; select the PID whose executable really is the GUI.
+app_pid=""
+for pid in $(pgrep -f "$tmp/spacenetmon-cpu" || true); do
+    if [ "$(readlink "/proc/$pid/exe" 2>/dev/null || true)" = "$tmp/spacenetmon-cpu" ]; then
+        app_pid=$pid
+        break
+    fi
+done
 if [ -z "$app_pid" ]; then
     echo "cpu: release GUI did not start; log follows" >&2
     cat "$tmp/gui.log" >&2
@@ -69,11 +78,12 @@ for ((i=1; i<=seconds; i++)); do
 done
 end_ticks=$last_ticks
 
-python3 - "$clock" "$seconds" "$max_avg" "$max_growth" "$LOG" "$REPORT" "$tmp/gui.log" "${samples[@]}" <<'PY'
+python3 - "$clock" "$seconds" "$max_avg" "$max_growth" "$max_rss_growth" "$LOG" "$REPORT" "$tmp/gui.log" "${samples[@]}" <<'PY'
 import sys
 clock=int(sys.argv[1]); seconds=int(sys.argv[2]); max_avg=float(sys.argv[3]); max_growth=float(sys.argv[4])
-log,report,gui_log=sys.argv[5:8]
-samples=[int(x) for x in sys.argv[8:]]
+max_rss_growth=float(sys.argv[5])
+log,report,gui_log=sys.argv[6:9]
+samples=[int(x) for x in sys.argv[9:]]
 cpu=[x*100.0/clock for x in samples]
 avg=sum(cpu)/len(cpu) if cpu else 999.0
 half=max(1,len(cpu)//2)
@@ -85,16 +95,23 @@ for line in open(log,encoding='utf-8').read().splitlines()[1:]:
     try: rss_values.append(int(line.split(',')[2]))
     except Exception: pass
 peak_rss=max(rss_values or [0])
-ok = avg <= max_avg and growth <= max_growth
+rhalf=max(1,len(rss_values)//2)
+rss_first=sum(rss_values[:rhalf])/rhalf if rss_values else 0.0
+rss_second=sum(rss_values[-rhalf:])/rhalf if rss_values else 0.0
+rss_growth_pct=(rss_second-rss_first)/rss_first*100.0 if rss_first>0 else 0.0
+ok = avg <= max_avg and growth <= max_growth and rss_growth_pct <= max_rss_growth
 with open(report,'w',encoding='utf-8') as out:
     out.write('# CPU/resource gate\n\n')
-    out.write('Average CPU uses one-hardware-thread percent units over the measurement window; growth compares the second half with the first half to catch runaway/idle CPU leaks.\n\n')
+    out.write('Average CPU uses one-hardware-thread percent units over the measurement window; growth compares the second half with the first half to catch runaway/idle CPU leaks. RSS growth compares average resident memory the same way to catch steady-state memory leaks.\n\n')
     out.write(f'- seconds: {seconds}\n')
     out.write(f'- average cpu: {avg:.2f}% (limit {max_avg:.2f}%)\n')
     out.write(f'- first-half average: {first:.2f}%\n')
     out.write(f'- second-half average: {second:.2f}%\n')
     out.write(f'- growth: {growth:.2f} percentage points (limit {max_growth:.2f})\n')
     out.write(f'- peak RSS: {peak_rss} KiB\n')
+    out.write(f'- first-half RSS average: {rss_first:.0f} KiB\n')
+    out.write(f'- second-half RSS average: {rss_second:.0f} KiB\n')
+    out.write(f'- RSS growth: {rss_growth_pct:.2f}% (limit {max_rss_growth:.2f}%)\n')
     out.write(f'- result: {"PASS" if ok else "FAIL"}\n\n')
     out.write('```text\n')
     try: out.write(open(gui_log,encoding='utf-8',errors='replace').read()[-4000:])

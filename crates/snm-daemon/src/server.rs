@@ -38,7 +38,9 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                 };
                 if let Ok(mut guard) = state.try_lock() {
                     let (dns_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
-                    guard.firewall.update_dns_answers(dns_revision, dns_answers);
+                    guard
+                        .firewall
+                        .update_dns_answers(dns_revision, Some(dns_answers));
                 }
             }));
         }
@@ -48,6 +50,7 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
         let shutdown = Arc::clone(&shutdown);
         thread::spawn(move || {
             let mut dns_maintenance_ticks = 0_u32;
+            let mut last_dns_revision = u64::MAX;
             loop {
                 // Poll DNS observations and firewall timers at 100 ms rather
                 // than once per second. The first packets after a DNS answer
@@ -64,8 +67,20 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                         guard.adblock.ensure_system_dns();
                     }
                     guard.sync_threat_domain_runtime(false);
-                    let (dns_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
-                    guard.firewall.update_dns_answers(dns_revision, dns_answers);
+                    // Compare revisions first: the full snapshot clone (every
+                    // cached name and address) only happens when the answer
+                    // map actually changed or when no snapshot was applied
+                    // yet, instead of unconditionally on every 100 ms tick.
+                    let dns_revision = guard.adblock.dns_answer_revision();
+                    if dns_revision != last_dns_revision {
+                        let (applied_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
+                        last_dns_revision = applied_revision;
+                        guard
+                            .firewall
+                            .update_dns_answers(applied_revision, Some(dns_answers));
+                    } else {
+                        guard.firewall.update_dns_answers(dns_revision, None);
+                    }
                     guard.firewall.tick();
                 }
             }

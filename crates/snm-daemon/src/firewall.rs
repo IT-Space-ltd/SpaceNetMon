@@ -2153,9 +2153,19 @@ impl FirewallManager {
     }
 
     fn refresh_other_ruleset(&mut self) {
+        // Reading the host ruleset spawns `nft list ruleset`. Ten seconds is
+        // reasonable while this daemon is actively enforcing, but in the
+        // common stored-but-disabled state that would fork a process every
+        // ten seconds forever only to refresh an informational preview, so
+        // it slows to once a minute until enforcement is active again.
+        let interval = if self.active && self.config.enabled {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_secs(60)
+        };
         if self
             .other_ruleset_scanned_at
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+            .is_some_and(|at| at.elapsed() < interval)
         {
             return;
         }
@@ -2433,6 +2443,11 @@ impl FirewallManager {
     /// trigger a kernel reapply; ordinary numeric rules are completely
     /// unaffected by resolver traffic.
     ///
+    /// `None` means "no new snapshot since the last delivery" — the fixed-rate
+    /// maintenance poll passes it after comparing revisions so unchanged
+    /// answer maps are not cloned every tick. Pending deferred reapplies still
+    /// advance on `None` calls so a queued correlation is never stranded.
+    ///
     /// The first changed snapshot applies immediately so the correlation is
     /// in the kernel before the triggering DNS response/TLS flow proceeds.
     /// Bursts coalesce to at most one reapply per
@@ -2440,8 +2455,14 @@ impl FirewallManager {
     /// pending and are picked up by the next maintenance-poll or observer
     /// call once the interval elapses, keeping the apply rate bounded under
     /// hostile or pathological resolver churn.
-    pub fn update_dns_answers(&mut self, revision: u64, answers: snm_core::DnsAnswerSnapshot) {
-        if !(revision == self.dns_answer_revision && answers == self.dns_answers) {
+    pub fn update_dns_answers(
+        &mut self,
+        revision: u64,
+        answers: Option<snm_core::DnsAnswerSnapshot>,
+    ) {
+        if let Some(answers) = answers
+            && !(revision == self.dns_answer_revision && answers == self.dns_answers)
+        {
             self.dns_answer_revision = revision;
             self.dns_answers = answers;
             self.dns_apply_pending = true;
@@ -3335,7 +3356,7 @@ mod tests {
             "blocked.example.test".into(),
             vec![std::net::IpAddr::from([192, 0, 2, 77])],
         );
-        manager.update_dns_answers(1, answers.clone());
+        manager.update_dns_answers(1, Some(answers.clone()));
         assert_eq!(calls.lock().unwrap().len(), baseline + 1);
         assert_eq!(
             snapshots.lock().unwrap().last().unwrap(),
@@ -3369,17 +3390,21 @@ mod tests {
                 std::net::IpAddr::from([192, 0, 2, 78]),
             ],
         );
-        manager.update_dns_answers(2, wider.clone());
+        manager.update_dns_answers(2, Some(wider.clone()));
         assert_eq!(calls.lock().unwrap().len(), baseline + 1);
         assert_eq!(manager.dns_answers, wider);
         // The deferred snapshot is applied by the next maintenance-poll or
-        // observer call once the interval has elapsed.
+        // observer call once the interval has elapsed; the revision-gated
+        // poll passes `None` when no newer snapshot exists, and the pending
+        // apply must still advance.
         manager.dns_apply_not_before_unix_ms = 0;
-        manager.update_dns_answers(2, wider.clone());
+        manager.update_dns_answers(2, None);
         assert_eq!(calls.lock().unwrap().len(), baseline + 2);
 
         // An unchanged snapshot with nothing pending never reapplies.
-        manager.update_dns_answers(2, wider);
+        manager.update_dns_answers(2, None);
+        assert_eq!(calls.lock().unwrap().len(), baseline + 2);
+        manager.update_dns_answers(2, Some(wider));
         assert_eq!(calls.lock().unwrap().len(), baseline + 2);
 
         // Removing the hostname rule stops correlation-driven applies and
@@ -3403,7 +3428,7 @@ mod tests {
             "gone.example.test".into(),
             vec![std::net::IpAddr::from([192, 0, 2, 90])],
         );
-        manager.update_dns_answers(3, removed);
+        manager.update_dns_answers(3, Some(removed));
         assert_eq!(calls.lock().unwrap().len(), settled);
         assert!(!manager.dns_apply_pending);
 
