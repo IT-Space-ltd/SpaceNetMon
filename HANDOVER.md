@@ -183,6 +183,12 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - `owned_ttf_parser` updated off the yanked 0.25.1 to 0.25.3 with `ab_glyph` 0.2.33 (0.25.1/0.25.0 were yanked because of an API break ab_glyph had to absorb).
 - `.cargo/audit.toml` + `deny.toml` `[advisories].ignore` hold individually justified ignores for the eight remaining transitive-only unmaintained advisories (slint/zbus-5/netstat2 pinned; see "Known dependency/security debt"). `cargo audit --deny warnings` and `cargo deny check` now pass; lockfile shrank 749 → 716 crates.
 
+### Static-analysis gate (QL01)
+
+- `.devin/check-static.sh` enforces `cargo clippy --workspace --all-targets -- -D warnings` under run-capped and writes `.devin/STATIC.md`; SonarLint has no standalone local Rust CLI, so clippy-with-denied-warnings is the documented SonarLint-equivalent enforcement point. The gate passes with zero findings.
+- The findings fixed to reach zero were all mechanical: `field_reassign_with_default` (struct update syntax), `too_many_arguments` (new `NftRenderRequest` and `MitmSpec` bundles replaced the `render_nftables_script_full_with_mode_*` wrapper chain), `result_large_err`/`large_enum_variant` (`Box<AdblockStatus>`, `Box<HttpStreamInspector>`, `Box<Http2StreamInspector>`), `type_complexity` (named aliases), `filter_next` → `find`, `collapsible_if` let-chains, `manual_is_multiple_of`, and `get().is_none()` → `!contains_key`. No suppressions were needed and no lint groups were disabled; all changes are behavior-preserving.
+- Windows-target `cargo check -p snm-daemon` still emits pre-existing dead-code/unused-mut warnings for Linux-only transparent-TLS functions called only under `#[cfg(target_os = "linux")]`; these are rustc (not clippy) warnings on a non-gated target and were left as-is.
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.

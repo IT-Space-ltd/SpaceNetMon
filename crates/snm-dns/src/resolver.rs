@@ -281,6 +281,10 @@ fn now_unix_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// Synchronous callback invoked when recorded observations change the DNS
+/// answer snapshot. See [`FilterRuntime::set_answer_observer`].
+pub type AnswerObserver = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone)]
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
@@ -288,7 +292,7 @@ pub struct FilterRuntime {
     stats: Arc<Mutex<DnsStatistics>>,
     encrypted_status: Arc<Mutex<EncryptedDnsRuntimeStatus>>,
     answer_cache: Arc<Mutex<DnsAnswerCache>>,
-    answer_observer: Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
+    answer_observer: Arc<Mutex<Option<AnswerObserver>>>,
     filtering_enabled: Arc<AtomicBool>,
     paused_until_unix_ms: Arc<AtomicU64>,
 }
@@ -465,7 +469,7 @@ impl FilterRuntime {
     /// reentrancy-safe and bounded: it runs on resolver and TLS proxy worker
     /// threads. Notifications skipped because the observer is absent are
     /// covered by the daemon's periodic maintenance poll.
-    pub fn set_answer_observer(&self, observer: Arc<dyn Fn() + Send + Sync>) {
+    pub fn set_answer_observer(&self, observer: AnswerObserver) {
         if let Ok(mut slot) = self.answer_observer.lock() {
             *slot = Some(observer);
         }
@@ -1341,8 +1345,10 @@ mod tests {
         request.set_id(7);
         let name = hickory_proto::rr::Name::from_ascii("bad.test.").unwrap();
         request.add_query(hickory_proto::op::Query::query(name, RecordType::A));
-        let mut config = DnsResolverConfig::default();
-        config.blocked_answer = BlockedAnswer::Nxdomain;
+        let config = DnsResolverConfig {
+            blocked_answer: BlockedAnswer::Nxdomain,
+            ..Default::default()
+        };
         let response = process_query_packet(
             &request.to_vec().unwrap(),
             &runtime_with_bad_test(),
@@ -1700,8 +1706,10 @@ mod tests {
     fn udp_resolver_serves_blocked_query_on_loopback() {
         let port = unused_udp_port();
         let runtime = runtime_with_bad_test();
-        let mut config = DnsResolverConfig::default();
-        config.listen_port = port;
+        let config = DnsResolverConfig {
+            listen_port: port,
+            ..Default::default()
+        };
         let handle = start_resolver(config, runtime).unwrap();
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         client
@@ -1748,9 +1756,11 @@ mod tests {
 
         let port = unused_udp_port();
         let runtime = runtime_with_bad_test();
-        let mut config = DnsResolverConfig::default();
-        config.listen_port = port;
-        config.upstreams = vec![upstream_addr];
+        let config = DnsResolverConfig {
+            listen_port: port,
+            upstreams: vec![upstream_addr],
+            ..Default::default()
+        };
         let handle = start_resolver(config, runtime).unwrap();
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         client
@@ -1801,8 +1811,10 @@ mod tests {
         plain_upstream: SocketAddr,
         allow_plain_fallback: bool,
     ) -> DnsResolverConfig {
-        let mut config = DnsResolverConfig::default();
-        config.upstreams = vec![plain_upstream];
+        let mut config = DnsResolverConfig {
+            upstreams: vec![plain_upstream],
+            ..Default::default()
+        };
         config.encrypted_dns.enabled = true;
         config.encrypted_dns.allow_plain_fallback = allow_plain_fallback;
         config.encrypted_dns.failover_timeout_ms = 250;
@@ -1820,8 +1832,10 @@ mod tests {
         let (plain_addr, plain_handle) = spawn_plain_upstream();
         let runtime = runtime_with_bad_test();
         runtime.set_filtering_enabled(false);
-        let mut config = DnsResolverConfig::default();
-        config.upstreams = vec![plain_addr];
+        let config = DnsResolverConfig {
+            upstreams: vec![plain_addr],
+            ..Default::default()
+        };
         let packet = query_packet(204, "bad.test.", RecordType::A);
         let response = process_query_packet(&packet, &runtime, &config).unwrap();
         let response = Message::from_vec(&response).unwrap();

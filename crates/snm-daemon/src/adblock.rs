@@ -11,7 +11,6 @@ use snm_dns::resolver::{
     validate_resolver_config,
 };
 use std::io;
-use std::sync::Arc;
 
 const PERSONAL_ALLOW_KEY: &str = "adblock_personal_allow";
 const PERSONAL_BLOCK_KEY: &str = "adblock_personal_block";
@@ -597,7 +596,7 @@ impl AdblockManager {
     /// Register the daemon-side observer invoked synchronously whenever
     /// resolver or certificate-validated TLS observations change the answer
     /// snapshot. See `FilterRuntime::set_answer_observer`.
-    pub fn set_answer_observer(&self, observer: Arc<dyn Fn() + Send + Sync>) {
+    pub fn set_answer_observer(&self, observer: snm_dns::resolver::AnswerObserver) {
         self.runtime.set_answer_observer(observer);
     }
 

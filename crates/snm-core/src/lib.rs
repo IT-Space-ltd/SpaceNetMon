@@ -2020,9 +2020,11 @@ mod tests {
     }
     #[test]
     fn transparent_tls_validation_accepts_explicitly_ported_application_scope() {
-        let mut config = TlsInspectionConfig::default();
-        config.transparent_enabled = true;
-        config.proxy_port = 18080;
+        let mut config = TlsInspectionConfig {
+            transparent_enabled: true,
+            proxy_port: 18080,
+            ..Default::default()
+        };
         config.scope.push(TlsInspectionScopeEntry {
             id: "app".into(),
             enabled: true,
@@ -2052,8 +2054,10 @@ mod tests {
         assert!(crate::parse_tls_forwarded_device("192.0.2.10/24").is_err());
         assert!(crate::parse_tls_forwarded_device("2001:db8::1/48").is_err());
 
-        let mut config = TlsInspectionConfig::default();
-        config.forwarded_devices = vec!["192.0.2.10".into(), "2001:db8:2::/48".into()];
+        let mut config = TlsInspectionConfig {
+            forwarded_devices: vec!["192.0.2.10".into(), "2001:db8:2::/48".into()],
+            ..Default::default()
+        };
         assert!(config.validate().is_ok());
         config.forwarded_devices.push("192.0.2.10/32".into());
         assert!(config.validate().is_err());
@@ -2122,12 +2126,14 @@ mod tests {
 
         // The same network cannot be enrolled twice even with different pins;
         // the looser entry would silently shadow the stricter one.
-        let mut config = TlsInspectionConfig::default();
-        config.forwarded_devices = vec![
-            "192.0.2.10 | if=lan0".into(),
-            "192.0.2.0/24 | mac=02:00:00:00:00:10".into(),
-            "2001:db8:2::/48".into(),
-        ];
+        let mut config = TlsInspectionConfig {
+            forwarded_devices: vec![
+                "192.0.2.10 | if=lan0".into(),
+                "192.0.2.0/24 | mac=02:00:00:00:00:10".into(),
+                "2001:db8:2::/48".into(),
+            ],
+            ..Default::default()
+        };
         assert!(config.validate().is_ok());
         config.forwarded_devices.push("192.0.2.10".into());
         assert!(config.validate().is_err());
@@ -2397,8 +2403,10 @@ mod tests {
             (0..3).map(|_| "a".repeat(63)).collect::<Vec<_>>().join(".")
         );
         assert!(long_domain.len() <= 253);
-        let mut byte_oversized_domains = crate::ThreatFirewallConfig::default();
-        byte_oversized_domains.domains = vec![long_domain; 130_000];
+        let byte_oversized_domains = crate::ThreatFirewallConfig {
+            domains: vec![long_domain; 130_000],
+            ..Default::default()
+        };
         assert!(byte_oversized_domains.validate().is_err());
     }
 

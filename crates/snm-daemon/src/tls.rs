@@ -115,8 +115,10 @@ impl TlsLeafIssuer {
 #[cfg(test)]
 pub(crate) fn test_leaf_issuer() -> (TlsLeafIssuer, String, String, String) {
     let ca = generate_ca(&[]).expect("generate test TLS CA");
-    let mut config = TlsInspectionConfig::default();
-    config.enabled = true;
+    let mut config = TlsInspectionConfig {
+        enabled: true,
+        ..Default::default()
+    };
     config.scope.push(snm_core::TlsInspectionScopeEntry {
         id: "example".into(),
         enabled: true,
@@ -813,17 +815,19 @@ fn read_ipv6_neighbors() -> Result<std::collections::HashMap<std::net::Ipv6Addr,
     Ok(table)
 }
 
+/// Shared IPv6 neighbor table keyed by address; wrapped in `Arc` so cached
+/// snapshots are cheap to hand out.
+#[cfg(target_os = "linux")]
+type Ipv6NeighborTable = Arc<std::collections::HashMap<std::net::Ipv6Addr, String>>;
+
+#[cfg(target_os = "linux")]
+type Ipv6NeighborCache = Mutex<Option<(Instant, Result<Ipv6NeighborTable, String>)>>;
+
 /// IPv6 neighbors are only readable through the `ip` tool; cache the table
 /// briefly so periodic status polling does not spawn a process every time.
 #[cfg(target_os = "linux")]
-fn linux_ipv6_neighbors()
--> Result<Arc<std::collections::HashMap<std::net::Ipv6Addr, String>>, String> {
-    static CACHE: Mutex<
-        Option<(
-            Instant,
-            Result<Arc<std::collections::HashMap<std::net::Ipv6Addr, String>>, String>,
-        )>,
-    > = Mutex::new(None);
+fn linux_ipv6_neighbors() -> Result<Ipv6NeighborTable, String> {
+    static CACHE: Ipv6NeighborCache = Mutex::new(None);
     let mut cache = CACHE
         .lock()
         .map_err(|_| "IPv6 neighbor cache is poisoned".to_string())?;
@@ -1091,8 +1095,10 @@ mod tests {
     }
     #[test]
     fn status_surfaces_stored_but_unenforced_scope_kinds() {
-        let mut config = TlsInspectionConfig::default();
-        config.enabled = true;
+        let mut config = TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        };
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "app".into(),
             enabled: true,
@@ -1143,8 +1149,10 @@ mod tests {
             .map(|v| v.to_string())
             .collect::<Vec<_>>();
         let ca = generate_ca(&excluded).unwrap();
-        let mut config = TlsInspectionConfig::default();
-        config.enabled = true;
+        let mut config = TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        };
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "example".into(),
             enabled: true,
@@ -1192,8 +1200,10 @@ mod tests {
     #[test]
     fn leaf_signing_enforces_application_scope_process_identity() {
         let ca = generate_ca(&[]).unwrap();
-        let mut config = TlsInspectionConfig::default();
-        config.enabled = true;
+        let mut config = TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        };
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "app".into(),
             enabled: true,
@@ -1275,8 +1285,10 @@ mod tests {
     #[test]
     fn leaf_signing_enforces_application_scope_script_identity() {
         let ca = generate_ca(&[]).unwrap();
-        let mut config = TlsInspectionConfig::default();
-        config.enabled = true;
+        let mut config = TlsInspectionConfig {
+            enabled: true,
+            ..Default::default()
+        };
         config.scope.push(snm_core::TlsInspectionScopeEntry {
             id: "script-app".into(),
             enabled: true,

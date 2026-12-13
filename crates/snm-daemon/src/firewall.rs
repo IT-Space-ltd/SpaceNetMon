@@ -450,18 +450,18 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         #[cfg(target_os = "linux")]
         {
             let script =
-                snm_fw::linux::render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-                    snm_fw::LINUX_NFT_TABLE,
-                    &config_with_enforceable_rules(config).rules,
-                    config.input_policy,
-                    &config.services,
-                    config.prompt_fail_open,
-                    config.mode,
-                    &crate::adblock::configured_essential_dns_upstreams(),
-                    dns_answers,
-                    &config.forwarding,
-                    &config.threat_firewall,
-                )?;
+                snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
+                    table: snm_fw::LINUX_NFT_TABLE,
+                    rules: &config_with_enforceable_rules(config).rules,
+                    input_policy: config.input_policy,
+                    inbound_services: &config.services,
+                    prompt_fail_open: config.prompt_fail_open,
+                    mode: config.mode,
+                    essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
+                    dns_answers: Some(dns_answers),
+                    forwarding: Some(&config.forwarding),
+                    threat: Some(&config.threat_firewall),
+                })?;
             snm_fw::linux::LinuxNftablesFirewall::default().apply_script(&script)
         }
         #[cfg(target_os = "macos")]
@@ -1247,18 +1247,18 @@ impl FirewallManager {
         config.forwarding.validate()?;
         config.threat_firewall.validate()?;
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-            snm_fw::LINUX_NFT_TABLE,
-            &config_with_enforceable_rules(config).rules,
-            config.input_policy,
-            &config.services,
-            config.prompt_fail_open,
-            config.mode,
-            &crate::adblock::configured_essential_dns_upstreams(),
-            &snm_core::DnsAnswerSnapshot::new(),
-            &config.forwarding,
-            &config.threat_firewall,
-        )?;
+        snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
+            table: snm_fw::LINUX_NFT_TABLE,
+            rules: &config_with_enforceable_rules(config).rules,
+            input_policy: config.input_policy,
+            inbound_services: &config.services,
+            prompt_fail_open: config.prompt_fail_open,
+            mode: config.mode,
+            essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
+            forwarding: Some(&config.forwarding),
+            threat: Some(&config.threat_firewall),
+            ..Default::default()
+        })?;
         #[cfg(target_os = "macos")]
         {
             // Rule forms the pf backend cannot express are rejected at edit
@@ -3344,17 +3344,19 @@ mod tests {
         );
         // The observed address expands the dormant hostname rule in the
         // rendered nftables ruleset.
-        let script = snm_fw::linux::render_nftables_script_full_with_mode_and_dns(
-            snm_fw::LINUX_NFT_TABLE,
-            &manager.config.rules,
-            manager.config.input_policy,
-            &manager.config.services,
-            manager.config.prompt_fail_open,
-            manager.config.mode,
-            &crate::adblock::configured_essential_dns_upstreams(),
-            &manager.dns_answers,
-        )
-        .unwrap();
+        let script =
+            snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
+                table: snm_fw::LINUX_NFT_TABLE,
+                rules: &manager.config.rules,
+                input_policy: manager.config.input_policy,
+                inbound_services: &manager.config.services,
+                prompt_fail_open: manager.config.prompt_fail_open,
+                mode: manager.config.mode,
+                essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
+                dns_answers: Some(&manager.dns_answers),
+                ..Default::default()
+            })
+            .unwrap();
         assert!(script.contains("ip daddr 192.0.2.77"));
 
         // Bursts coalesce: a second change inside the interval is stored and

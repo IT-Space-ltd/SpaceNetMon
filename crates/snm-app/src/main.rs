@@ -576,7 +576,7 @@ const SUGGESTED_ADBLOCK_FEEDS: &[SuggestedAdblockFeed] = &[
 ];
 
 enum AdblockUiMessage {
-    Status(Result<snm_core::AdblockStatus, String>),
+    Status(Result<Box<snm_core::AdblockStatus>, String>),
     Test(Result<snm_core::DomainTestResult, String>),
     PersonalImported(bool, String),
     Notice(String),
@@ -1353,7 +1353,7 @@ fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) 
             {
                 status = adblock_client::status();
             }
-            let _ = tx.send(AdblockUiMessage::Status(status));
+            let _ = tx.send(AdblockUiMessage::Status(status.map(Box::new)));
             std::thread::sleep(Duration::from_secs(5));
         }
     });
@@ -1459,7 +1459,9 @@ fn start_adblock_list_updates(
             let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
         }
         let _ = tx.send(AdblockUiMessage::UpdatesFinished(succeeded));
-        let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+        let _ = tx.send(AdblockUiMessage::Status(
+            adblock_client::status().map(Box::new),
+        ));
         ADBLOCK_UPDATE_RUNNING.store(false, Ordering::SeqCst);
     });
     true
@@ -1789,6 +1791,19 @@ struct MapPointInfo {
     detail: String,
 }
 
+/// Per-feed security rows: `(source, total, enabled, matches, last_used)`.
+type BlacklistFeedStats = Rc<Vec<(String, usize, usize, i64, i64)>>;
+/// Canonical `(kind, enforcement value)` -> enabled feed-row ids used to map
+/// kernel-attributed threat hits back to blacklist entries.
+type ThreatIndicatorRowMap = Rc<HashMap<(String, String), Vec<i64>>>;
+/// Cached blacklist snapshot handed to each render pass.
+type BlacklistData = (
+    Rc<Vec<BlacklistEntry>>,
+    Rc<BlacklistMatcher>,
+    BlacklistFeedStats,
+    ThreatIndicatorRowMap,
+);
+
 struct AppState {
     rows: HashMap<String, Connection>,
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
@@ -1806,8 +1821,8 @@ struct AppState {
     blacklist_revision: u64,
     blacklists: Rc<Vec<BlacklistEntry>>,
     blacklist_matcher: Rc<BlacklistMatcher>,
-    blacklist_feed_stats: Rc<Vec<(String, usize, usize, i64, i64)>>,
-    threat_indicator_rows: Rc<HashMap<(String, String), Vec<i64>>>,
+    blacklist_feed_stats: BlacklistFeedStats,
+    threat_indicator_rows: ThreatIndicatorRowMap,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -1910,15 +1925,7 @@ impl AppState {
         }
     }
 
-    fn blacklist_data(
-        &mut self,
-        db: &Db,
-    ) -> (
-        Rc<Vec<BlacklistEntry>>,
-        Rc<BlacklistMatcher>,
-        Rc<Vec<(String, usize, usize, i64, i64)>>,
-        Rc<HashMap<(String, String), Vec<i64>>>,
-    ) {
+    fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
         if db.blacklist_revision() != self.blacklist_revision {
             let mut matcher = BlacklistMatcher::default();
             let mut preview = Vec::new();
@@ -2467,7 +2474,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock state: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -2491,7 +2500,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock pause: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -2508,10 +2519,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Ok((message, failures)) => (true, message, failures),
                     Err(e) => (false, e, Vec::new()),
                 };
-                if succeeded {
-                    if let Ok(status) = adblock_client::status() {
-                        let _ = tx.send(AdblockUiMessage::Status(Ok(status)));
-                    }
+                if succeeded && let Ok(status) = adblock_client::status() {
+                    let _ = tx.send(AdblockUiMessage::Status(Ok(Box::new(status))));
                 }
                 for (list, failure) in failures {
                     let _ = tx.send(AdblockUiMessage::Notice(format!("{list}: {failure}")));
@@ -2605,7 +2614,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change encrypted DNS: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -2646,7 +2657,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock state: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4582,7 +4595,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 ADBLOCK_INSTALL_RUNNING.store(false, Ordering::SeqCst);
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4592,7 +4607,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4610,7 +4627,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock state: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4651,7 +4670,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not save personal adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4719,7 +4740,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not import personal adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4757,7 +4780,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "Adblock list update: {}",
                     messages.join("; ")
                 )));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4817,7 +4842,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not import adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4879,7 +4906,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     pending.remove(&feed_index);
                 }
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4926,7 +4955,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not import adblock file: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4941,7 +4972,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not remove adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -4959,7 +4992,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock list state: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5017,7 +5052,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let _ = tx.send(AdblockUiMessage::ListUpdateFailed(name, error));
                     }
                 }
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5068,7 +5105,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not change adblock pause state: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status().map(Box::new)));
             });
         }
     });
@@ -5102,14 +5139,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(conn) = state
                 .rows
                 .values()
-                .filter(|conn| {
+                .find(|conn| {
                     let host = crate::identify::normalize_domain(&conn.remote_host);
                     host == wanted
                         || host
                             .strip_suffix(&wanted)
                             .is_some_and(|prefix| prefix.ends_with('.'))
                 })
-                .next()
                 .cloned()
             else {
                 app.set_status_text(
@@ -5190,7 +5226,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not update the personal adblock list: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5217,7 +5255,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not update blocked-answer mode: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5237,7 +5277,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not update query logging: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5263,7 +5305,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not update encrypted DNS: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5292,7 +5336,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Err(e) => format!("Could not apply encrypted DNS settings: {e}"),
                     };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5310,7 +5356,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not update plaintext fallback: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5325,7 +5373,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Encrypted DNS test failed: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -5343,7 +5393,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => format!("Could not enable captive-portal mode: {e}"),
                 };
                 let _ = tx.send(AdblockUiMessage::Notice(message));
-                let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+                let _ = tx.send(AdblockUiMessage::Status(
+                    adblock_client::status().map(Box::new),
+                ));
             });
         }
     });
@@ -7817,9 +7869,7 @@ fn connection_firewall_rule_matches(rule: &snm_core::FirewallRule, conn: &Connec
         || matches!(rule.direction, snm_core::RuleDirection::Inbound)
         || rule.remote_host.as_deref().is_some_and(|host| {
             let host = host.trim();
-            if host.is_empty() || host.eq_ignore_ascii_case("any") {
-                false
-            } else if host == conn.remote_ip {
+            if host.is_empty() || host.eq_ignore_ascii_case("any") || host == conn.remote_ip {
                 false
             } else if let Ok(network) = host.parse::<ipnet::IpNet>() {
                 conn.remote_ip
@@ -7902,7 +7952,9 @@ fn add_connection_domain_to_adblock(
             Err(e) => format!("Could not block domain: {e}"),
         };
         let _ = tx.send(AdblockUiMessage::Notice(message));
-        let _ = tx.send(AdblockUiMessage::Status(adblock_client::status()));
+        let _ = tx.send(AdblockUiMessage::Status(
+            adblock_client::status().map(Box::new),
+        ));
     });
 }
 

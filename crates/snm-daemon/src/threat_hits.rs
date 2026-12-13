@@ -264,9 +264,13 @@ impl ThreatDirection {
     }
 }
 
+/// Accumulated per-indicator hit deltas since the last drained status poll:
+/// `(kind, canonical value)` -> `(packets, bytes)`.
+type IndicatorHitDeltas = HashMap<(&'static str, String), (u64, u64)>;
+
 struct ThreatHitShared {
     index: Mutex<ThreatIndicatorIndex>,
-    hits: Mutex<HashMap<(&'static str, String), (u64, u64)>>,
+    hits: Mutex<IndicatorHitDeltas>,
     events: Mutex<Vec<FirewallBlockedConnection>>,
     logged: Mutex<HashMap<String, Instant>>,
     next_event_id: AtomicU64,

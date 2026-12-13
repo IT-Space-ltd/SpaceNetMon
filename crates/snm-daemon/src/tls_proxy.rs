@@ -532,13 +532,15 @@ fn handle_client(
             .fetch_add(1, Ordering::Relaxed);
         mitm_connect_established(
             client,
-            host,
-            port,
-            application.clone(),
-            issuer,
-            filter_runtime,
-            config.store_headers,
-            Arc::clone(&stats),
+            MitmSpec {
+                host,
+                port,
+                application: application.clone(),
+                issuer,
+                filter_runtime,
+                store_headers: config.store_headers,
+                stats: Arc::clone(&stats),
+            },
             upstream_conn,
             upstream_sock,
             upstream_close,
@@ -892,13 +894,15 @@ fn handle_transparent_client(
             .fetch_add(1, Ordering::Relaxed);
         mitm_connect_established(
             client,
-            host,
-            port,
-            application.clone(),
-            issuer,
-            filter_runtime,
-            config.store_headers,
-            Arc::clone(&stats),
+            MitmSpec {
+                host,
+                port,
+                application: application.clone(),
+                issuer,
+                filter_runtime,
+                store_headers: config.store_headers,
+                stats: Arc::clone(&stats),
+            },
             upstream_conn,
             upstream_sock,
             upstream_close,
@@ -964,8 +968,10 @@ impl ResolvesServerCert for DynamicResolver {
     }
 }
 
-fn mitm_connect_established(
-    client: TcpStream,
+/// Everything the MITM phase needs besides the two tunnel ends: the client
+/// socket plus the `(conn, sock, close)` upstream triple produced by
+/// `connect_upstream_tls`.
+struct MitmSpec {
     host: String,
     port: u16,
     application: Option<snm_core::TlsApplicationIdentity>,
@@ -973,10 +979,24 @@ fn mitm_connect_established(
     filter_runtime: FilterRuntime,
     store_headers: bool,
     stats: Arc<TlsProxyStats>,
+}
+
+fn mitm_connect_established(
+    client: TcpStream,
+    spec: MitmSpec,
     upstream_conn: ClientConnection,
     upstream_sock: TcpStream,
     upstream_close: TcpStream,
 ) {
+    let MitmSpec {
+        host,
+        port,
+        application,
+        issuer,
+        filter_runtime,
+        store_headers,
+        stats,
+    } = spec;
     clear_socket_timeouts(&client);
     let upstream_alpn = upstream_conn
         .alpn_protocol()
@@ -1024,7 +1044,7 @@ fn mitm_connect_established(
                 downstream,
                 upstream,
                 CopyHook::Inspect {
-                    inspector,
+                    inspector: Box::new(inspector),
                     inject: inject_queue,
                 },
             );
@@ -1137,7 +1157,7 @@ enum CopyHook {
     /// is the shared queue handing forged downstream bytes to the other copy
     /// direction on HTTP/2 connections.
     Inspect {
-        inspector: HttpStreamInspector,
+        inspector: Box<HttpStreamInspector>,
         inject: Option<Arc<Mutex<Vec<u8>>>>,
     },
     /// Upstream->client plaintext where locally generated HTTP/2 frames are
@@ -1553,7 +1573,7 @@ struct InspectOutcome {
 
 enum HttpStreamInspector {
     Http1(Http1StreamInspector),
-    Http2(Http2StreamInspector),
+    Http2(Box<Http2StreamInspector>),
 }
 
 impl HttpStreamInspector {
@@ -1566,7 +1586,7 @@ impl HttpStreamInspector {
     ) -> Self {
         let core = Http1StreamInspector::new(connect_host, filter_runtime, store_headers, stats);
         if alpn == Some(b"h2") {
-            Self::Http2(Http2StreamInspector::new(core))
+            Self::Http2(Box::new(Http2StreamInspector::new(core)))
         } else {
             Self::Http1(core)
         }
@@ -1927,7 +1947,7 @@ impl Http2StreamInspector {
         }
         match frame.kind {
             TYPE_HEADERS => {
-                if frame.stream_id == 0 || frame.stream_id % 2 == 0 {
+                if frame.stream_id == 0 || frame.stream_id.is_multiple_of(2) {
                     return self.fail_with_frame(frame, &mut outcome.forward);
                 }
                 let mut payload = frame.payload.as_slice();
@@ -3334,24 +3354,18 @@ mod tests {
         // re-encoded upstream bytes must not contain the dynamic reference.
         let (mut inspector, _) = h2_inspector(blocking_h2_runtime());
         let mut client_encoder = hpack_patched::Encoder::new();
-        let block1 = client_encoder.encode(
-            [
-                (b":method".as_slice(), b"GET".as_slice()),
-                (b":authority".as_slice(), b"ads.example".as_slice()),
-                (b":path".as_slice(), b"/tracker".as_slice()),
-                (b"x-tag".as_slice(), b"abc".as_slice()),
-            ]
-            .into_iter(),
-        );
-        let block3 = client_encoder.encode(
-            [
-                (b":method".as_slice(), b"GET".as_slice()),
-                (b":authority".as_slice(), b"example.com".as_slice()),
-                (b":path".as_slice(), b"/ok".as_slice()),
-                (b"x-tag".as_slice(), b"abc".as_slice()),
-            ]
-            .into_iter(),
-        );
+        let block1 = client_encoder.encode([
+            (b":method".as_slice(), b"GET".as_slice()),
+            (b":authority".as_slice(), b"ads.example".as_slice()),
+            (b":path".as_slice(), b"/tracker".as_slice()),
+            (b"x-tag".as_slice(), b"abc".as_slice()),
+        ]);
+        let block3 = client_encoder.encode([
+            (b":method".as_slice(), b"GET".as_slice()),
+            (b":authority".as_slice(), b"example.com".as_slice()),
+            (b":path".as_slice(), b"/ok".as_slice()),
+            (b"x-tag".as_slice(), b"abc".as_slice()),
+        ]);
         // Sanity: the second encoding must actually use a dynamic-table
         // reference for `x-tag` (index 62 encodes as 0x80|62 = 0xbe),
         // otherwise this test proves nothing.

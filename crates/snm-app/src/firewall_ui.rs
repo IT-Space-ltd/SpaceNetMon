@@ -1297,20 +1297,21 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
         let Ok(mode) = snm_core::FirewallMode::parse(&status.mode) else {
             return "Could not parse the daemon firewall mode".into();
         };
-        let mut text = match snm_fw::linux::render_nftables_script_full_with_mode_dns_and_forwarding(
-            snm_fw::LINUX_NFT_TABLE,
-            &enforceable_status_rules(status),
-            policy,
-            &status.inbound_services,
-            status.prompt_fail_open,
-            mode,
-            &status.essential_dns_upstreams,
-            &snm_core::DnsAnswerSnapshot::new(),
-            &status.forwarding,
-        ) {
-            Ok(script) => script,
-            Err(e) => format!("Could not render the nftables ruleset: {e}"),
-        };
+        let mut text =
+            match snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
+                table: snm_fw::LINUX_NFT_TABLE,
+                rules: &enforceable_status_rules(status),
+                input_policy: policy,
+                inbound_services: &status.inbound_services,
+                prompt_fail_open: status.prompt_fail_open,
+                mode,
+                essential_dns_upstreams: &status.essential_dns_upstreams,
+                forwarding: Some(&status.forwarding),
+                ..Default::default()
+            }) {
+                Ok(script) => script,
+                Err(e) => format!("Could not render the nftables ruleset: {e}"),
+            };
         text.push_str("\n\n# Other host nftables rules (read-only; SpaceNetMon never modifies them).\n# A drop in any of these tables remains final even when SpaceNetMon allows traffic.\n");
         if status.other_ruleset.is_empty() {
             text.push_str("# not read yet\n");

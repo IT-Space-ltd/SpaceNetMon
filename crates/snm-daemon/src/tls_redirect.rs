@@ -111,17 +111,23 @@ impl ForwardedSourceGroup {
     }
 }
 
+/// Forwarded sources grouped by their `(interface, MAC)` pin pair so each
+/// group renders one nftables source set; values are the `(IPv4, IPv6)`
+/// network expressions sharing that pin.
+#[cfg(target_os = "linux")]
+type ForwardedSourceGroups = std::collections::BTreeMap<
+    (Option<String>, Option<String>),
+    (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ),
+>;
+
 #[cfg(target_os = "linux")]
 fn forwarded_source_groups(
     config: &TlsInspectionConfig,
 ) -> Result<Vec<ForwardedSourceGroup>, String> {
-    let mut groups: std::collections::BTreeMap<
-        (Option<String>, Option<String>),
-        (
-            std::collections::BTreeSet<String>,
-            std::collections::BTreeSet<String>,
-        ),
-    > = std::collections::BTreeMap::new();
+    let mut groups: ForwardedSourceGroups = std::collections::BTreeMap::new();
     for device in &config.forwarded_devices {
         let entry = snm_core::parse_tls_forwarded_device_entry(device)?;
         let address = entry.network.network();
@@ -656,14 +662,16 @@ mod tests {
 
     #[test]
     fn forwarded_device_entries_group_by_identity_pins() {
-        let mut config = TlsInspectionConfig::default();
-        config.forwarded_devices = vec![
-            "192.0.2.10 | if=lan0 | mac=02:00:00:00:00:10".into(),
-            "192.0.2.11 | if=lan0 | mac=02:00:00:00:00:10".into(),
-            "192.0.2.12 | mac=02:00:00:00:00:10".into(),
-            "2001:db8:2::/48 | if=lan0".into(),
-            "198.51.100.7".into(),
-        ];
+        let config = TlsInspectionConfig {
+            forwarded_devices: vec![
+                "192.0.2.10 | if=lan0 | mac=02:00:00:00:00:10".into(),
+                "192.0.2.11 | if=lan0 | mac=02:00:00:00:00:10".into(),
+                "192.0.2.12 | mac=02:00:00:00:00:10".into(),
+                "2001:db8:2::/48 | if=lan0".into(),
+                "198.51.100.7".into(),
+            ],
+            ..Default::default()
+        };
         let groups = forwarded_source_groups(&config).unwrap();
         assert_eq!(groups.len(), 4);
         let find = |interface: Option<&str>, mac: Option<&str>| {

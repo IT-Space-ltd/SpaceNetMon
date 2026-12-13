@@ -2208,7 +2208,7 @@ mod tests {
         );
         {
             let guard = lock_state(&state);
-            assert!(guard.conn_metadata.get("c1").is_none());
+            assert!(!guard.conn_metadata.contains_key("c1"));
             assert!(!guard.tcp_flows.is_empty());
         }
         process_packets(
@@ -2257,7 +2257,7 @@ mod tests {
         );
         {
             let guard = lock_state(&state);
-            assert!(guard.conn_metadata.get("c1").is_none());
+            assert!(!guard.conn_metadata.contains_key("c1"));
         }
         process_packets(
             &state,
@@ -2296,7 +2296,7 @@ mod tests {
         {
             // A header cut mid-value must not be stored as partial metadata.
             let guard = lock_state(&state);
-            assert!(guard.conn_metadata.get("c1").is_none());
+            assert!(!guard.conn_metadata.contains_key("c1"));
         }
         process_packets(
             &state,
@@ -2417,10 +2417,9 @@ mod tests {
         {
             let guard = lock_state(&state);
             assert!(
-                guard
+                !guard
                     .passive_dns
-                    .get(&IpAddr::from([10, 20, 30, 40]))
-                    .is_none()
+                    .contains_key(&IpAddr::from([10, 20, 30, 40]))
             );
         }
         process_packets(

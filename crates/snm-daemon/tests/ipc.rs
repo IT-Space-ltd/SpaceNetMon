@@ -199,22 +199,24 @@ fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
 
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange {
-            start: 443,
-            end: 443,
+        proxy_port: 0,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange {
+                start: 443,
+                end: 443,
+            }],
+            note: String::new(),
+            ..Default::default()
         }],
-        note: String::new(),
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -473,17 +475,19 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     assert_eq!(status.blocked_answer, "Nxdomain");
     assert_eq!(status.query_log_mode, "Full");
 
-    let mut encrypted = snm_core::EncryptedDnsConfig::default();
-    encrypted.enabled = true;
-    encrypted.protocol = snm_core::EncryptedDnsProtocol::Https;
-    encrypted.servers = vec![snm_core::EncryptedDnsServer {
-        name: "unreachable integration resolver".into(),
-        server_name: "dns.test".into(),
-        address: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 9)),
-        path: "/dns-query".into(),
-    }];
-    encrypted.exceptions = vec!["lan".into(), "corp.example".into()];
-    encrypted.allow_plain_fallback = true;
+    let encrypted = snm_core::EncryptedDnsConfig {
+        enabled: true,
+        protocol: snm_core::EncryptedDnsProtocol::Https,
+        servers: vec![snm_core::EncryptedDnsServer {
+            name: "unreachable integration resolver".into(),
+            server_name: "dns.test".into(),
+            address: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 9)),
+            path: "/dns-query".into(),
+        }],
+        exceptions: vec!["lan".into(), "corp.example".into()],
+        allow_plain_fallback: true,
+        ..Default::default()
+    };
     let ack = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetEncryptedDnsConfig { config: encrypted },
@@ -642,20 +646,22 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
     }
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.quic_mode = snm_core::TlsQuicMode::Block;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        quic_mode: snm_core::TlsQuicMode::Block,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -740,20 +746,22 @@ fn netns_transparent_application_block_uses_local_process_attribution() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "app".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Application,
-        action: snm_core::TlsInspectionAction::Block,
-        value: executable,
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Block,
+            value: executable,
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -856,20 +864,22 @@ fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
 
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -963,20 +973,22 @@ fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() 
 
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -1076,20 +1088,22 @@ fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "app".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Application,
-        action: snm_core::TlsInspectionAction::Block,
-        value: executable,
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "app".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Application,
+            action: snm_core::TlsInspectionAction::Block,
+            value: executable,
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -1177,20 +1191,22 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
 
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 18080;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 18080,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -1515,22 +1531,24 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
 
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.quic_mode = snm_core::TlsQuicMode::Block;
-    config.forwarded_devices = vec!["192.0.2.10".into(), "2001:db8:1::/64".into()];
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        quic_mode: snm_core::TlsQuicMode::Block,
+        forwarded_devices: vec!["192.0.2.10".into(), "2001:db8:1::/64".into()],
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {
@@ -1810,20 +1828,22 @@ fn netns_forwarded_device_interface_and_mac_pins_are_enforced() {
 
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.transparent_enabled = true;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        transparent_enabled: true,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
 
     // Correct interface+MAC pins: the forwarded flow is redirected.
     config.forwarded_devices = vec![format!("192.0.2.10 | if=veth-pcli | mac={client_mac}")];
@@ -3590,20 +3610,22 @@ fn netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni() 
     );
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
-    let mut config = snm_core::TlsInspectionConfig::default();
-    config.enabled = true;
-    config.proxy_port = 0;
-    config.quic_mode = snm_core::TlsQuicMode::Block;
-    config.scope.push(snm_core::TlsInspectionScopeEntry {
-        id: "docs".into(),
+    let mut config = snm_core::TlsInspectionConfig {
         enabled: true,
-        kind: snm_core::TlsInspectionScopeKind::Domain,
-        action: snm_core::TlsInspectionAction::Inspect,
-        value: "example.com".into(),
-        ports: vec![snm_core::PortRange::single(443)],
-        note: String::new(),
+        proxy_port: 0,
+        quic_mode: snm_core::TlsQuicMode::Block,
+        scope: vec![snm_core::TlsInspectionScopeEntry {
+            id: "docs".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: snm_core::TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ports: vec![snm_core::PortRange::single(443)],
+            note: String::new(),
+            ..Default::default()
+        }],
         ..Default::default()
-    });
+    };
     let result = snm_ipc::request_with_namespace(
         namespace,
         IpcCommand::SetTlsInspectionConfig {

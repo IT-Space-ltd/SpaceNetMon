@@ -665,16 +665,44 @@ pub fn render_nftables_script_full_with_mode(
     prompt_fail_open: bool,
     mode: FirewallMode,
 ) -> Result<String, String> {
-    render_nftables_script_full_with_mode_and_dns(
+    render_nftables_script_request(NftRenderRequest {
         table,
         rules,
         input_policy,
         inbound_services,
         prompt_fail_open,
         mode,
-        &[],
-        &snm_core::DnsAnswerSnapshot::new(),
-    )
+        ..Default::default()
+    })
+}
+
+/// Bundled inputs for the full nftables renderer. New enforcement inputs
+/// extend this request instead of growing another `render_nftables_script_*`
+/// wrapper with an ever-longer argument list. `Default` renders the minimal
+/// historical ruleset: allow-all input policy, no inbound services,
+/// fail-closed prompting, silent-allow mode, and no optional inputs.
+#[derive(Clone, Copy, Default)]
+pub struct NftRenderRequest<'a> {
+    /// Owned nftables table name (normally [`LINUX_NFT_TABLE`]).
+    pub table: &'a str,
+    /// User firewall rules to render.
+    pub rules: &'a [FirewallRule],
+    /// Terminal input policy rendered after user rules and inbound services.
+    pub input_policy: FirewallInputPolicy,
+    /// Enabled inbound services accepted after user rules and threat drops.
+    pub inbound_services: &'a [InboundService],
+    /// Whether the Ask-mode NFQUEUE verdict carries the kernel `bypass` flag.
+    pub prompt_fail_open: bool,
+    /// Fallback verdict mode rendered at the end of the output chain.
+    pub mode: FirewallMode,
+    /// Resolver upstreams accepted before user rules and the fallback verdict.
+    pub essential_dns_upstreams: &'a [snm_core::EssentialDnsUpstream],
+    /// Observed DNS/TLS answers used to expand hostname-scoped rules.
+    pub dns_answers: Option<&'a snm_core::DnsAnswerSnapshot>,
+    /// Forwarding zones/policy; `None` renders no forward hook chain.
+    pub forwarding: Option<&'a FirewallForwardingConfig>,
+    /// Numeric threat enforcement; `None` or disabled renders no threat sets.
+    pub threat: Option<&'a ThreatFirewallConfig>,
 }
 
 fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<String>, String> {
@@ -700,29 +728,6 @@ fn dns_upstream_lines(upstream: &snm_core::EssentialDnsUpstream) -> Result<Vec<S
         ));
     }
     Ok(lines)
-}
-
-pub fn render_nftables_script_full_with_mode_and_dns(
-    table: &str,
-    rules: &[FirewallRule],
-    input_policy: FirewallInputPolicy,
-    inbound_services: &[InboundService],
-    prompt_fail_open: bool,
-    mode: FirewallMode,
-    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
-    dns_answers: &snm_core::DnsAnswerSnapshot,
-) -> Result<String, String> {
-    render_nftables_script_full_with_mode_dns_and_forwarding(
-        table,
-        rules,
-        input_policy,
-        inbound_services,
-        prompt_fail_open,
-        mode,
-        essential_dns_upstreams,
-        dns_answers,
-        &FirewallForwardingConfig::default(),
-    )
 }
 
 fn nft_set_elements(elements: &std::collections::BTreeSet<String>) -> String {
@@ -1042,18 +1047,8 @@ fn append_forwarding_chain(
     Ok(())
 }
 
-pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
-    table: &str,
-    rules: &[FirewallRule],
-    input_policy: FirewallInputPolicy,
-    inbound_services: &[InboundService],
-    prompt_fail_open: bool,
-    mode: FirewallMode,
-    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
-    dns_answers: &snm_core::DnsAnswerSnapshot,
-    forwarding: &FirewallForwardingConfig,
-) -> Result<String, String> {
-    render_nftables_script_full_with_mode_dns_forwarding_and_threat(
+pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<String, String> {
+    let NftRenderRequest {
         table,
         rules,
         input_policy,
@@ -1063,22 +1058,14 @@ pub fn render_nftables_script_full_with_mode_dns_and_forwarding(
         essential_dns_upstreams,
         dns_answers,
         forwarding,
-        &ThreatFirewallConfig::default(),
-    )
-}
-
-pub fn render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-    table: &str,
-    rules: &[FirewallRule],
-    input_policy: FirewallInputPolicy,
-    inbound_services: &[InboundService],
-    prompt_fail_open: bool,
-    mode: FirewallMode,
-    essential_dns_upstreams: &[snm_core::EssentialDnsUpstream],
-    dns_answers: &snm_core::DnsAnswerSnapshot,
-    forwarding: &FirewallForwardingConfig,
-    threat: &ThreatFirewallConfig,
-) -> Result<String, String> {
+        threat,
+    } = request;
+    let default_answers = snm_core::DnsAnswerSnapshot::new();
+    let default_forwarding = FirewallForwardingConfig::default();
+    let default_threat = ThreatFirewallConfig::default();
+    let dns_answers = dns_answers.unwrap_or(&default_answers);
+    let forwarding = forwarding.unwrap_or(&default_forwarding);
+    let threat = threat.unwrap_or(&default_threat);
     forwarding.validate()?;
     let table_name = nft_identifier(table)?;
     // The input base-chain policy stays accept because a terminal verdict is
@@ -1609,16 +1596,14 @@ mod tests {
                 protocol: "tcp_udp".into(),
             },
         ];
-        let script = render_nftables_script_full_with_mode_and_dns(
-            LINUX_NFT_TABLE,
-            &[],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentDeny,
-            &upstreams,
-            &snm_core::DnsAnswerSnapshot::new(),
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            mode: FirewallMode::SilentDeny,
+            essential_dns_upstreams: &upstreams,
+            ..Default::default()
+        })
         .unwrap();
         assert!(script.contains("ip daddr 1.1.1.1 tcp dport 853 counter accept"));
         assert!(script.contains("ip daddr 192.168.1.1 tcp dport 53 counter accept"));
@@ -1648,7 +1633,6 @@ mod tests {
             )
             .is_err()
         );
-        let mut service = service;
         service.ports[0] = snm_core::PortRange::single(22);
         service.interface = Some("bad\"name".into());
         assert!(
@@ -1756,16 +1740,14 @@ mod tests {
             "api.example.com".into(),
             vec!["203.0.113.20".parse().unwrap()],
         );
-        let script = render_nftables_script_full_with_mode_and_dns(
-            LINUX_NFT_TABLE,
-            &rules,
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &answers,
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: &rules,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            dns_answers: Some(&answers),
+            ..Default::default()
+        })
         .unwrap();
         let pos = |needle: &str| script.find(needle).unwrap_or(usize::MAX);
         assert!(pos("ip daddr 192.0.2.10") < pos("ip daddr 192.0.2.0/28"));
@@ -1871,30 +1853,26 @@ mod tests {
             remote_host: Some("www.example.com".into()),
             ..Default::default()
         };
-        let exact = render_nftables_script_full_with_mode_and_dns(
-            LINUX_NFT_TABLE,
-            std::slice::from_ref(&rule),
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &answers,
-        )
+        let exact = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: std::slice::from_ref(&rule),
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            dns_answers: Some(&answers),
+            ..Default::default()
+        })
         .unwrap();
         assert!(exact.contains("ip daddr 192.0.2.10"));
         assert!(!exact.contains("ip daddr 192.0.2.11"));
         rule.remote_host = Some("*.example.com".into());
-        let wildcard = render_nftables_script_full_with_mode_and_dns(
-            LINUX_NFT_TABLE,
-            &[rule],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &answers,
-        )
+        let wildcard = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: &[rule],
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            dns_answers: Some(&answers),
+            ..Default::default()
+        })
         .unwrap();
         assert!(wildcard.contains("ip daddr 192.0.2.10"));
         assert!(wildcard.contains("ip daddr 192.0.2.11"));
@@ -1983,17 +1961,13 @@ mod tests {
                 note: String::new(),
             }],
         };
-        let script = render_nftables_script_full_with_mode_dns_and_forwarding(
-            LINUX_NFT_TABLE,
-            &[],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &snm_core::DnsAnswerSnapshot::new(),
-            &forwarding,
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            forwarding: Some(&forwarding),
+            ..Default::default()
+        })
         .unwrap();
         assert!(script.contains("chain forward"));
         assert!(script.contains("type filter hook forward priority filter - 1"));
@@ -2015,17 +1989,13 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            render_nftables_script_full_with_mode_dns_and_forwarding(
-                LINUX_NFT_TABLE,
-                &[],
-                FirewallInputPolicy::AllowAll,
-                &[],
-                true,
-                FirewallMode::SilentAllow,
-                &[],
-                &snm_core::DnsAnswerSnapshot::new(),
-                &empty,
-            )
+            render_nftables_script_request(NftRenderRequest {
+                table: LINUX_NFT_TABLE,
+                input_policy: FirewallInputPolicy::AllowAll,
+                prompt_fail_open: true,
+                forwarding: Some(&empty),
+                ..Default::default()
+            })
             .is_err()
         );
     }
@@ -2103,18 +2073,14 @@ mod tests {
             priority: RulePriority::High,
             ..Default::default()
         };
-        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-            LINUX_NFT_TABLE,
-            &[rule, high_exception],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &snm_core::DnsAnswerSnapshot::new(),
-            &FirewallForwardingConfig::default(),
-            &threat,
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: &[rule, high_exception],
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            threat: Some(&threat),
+            ..Default::default()
+        })
         .unwrap();
         assert!(script.contains("set snm_threat_ipv4"));
         assert!(script.contains("type ipv4_addr\n"));
@@ -2174,18 +2140,13 @@ mod tests {
             enabled: false,
             ..threat
         };
-        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-            LINUX_NFT_TABLE,
-            &[],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &snm_core::DnsAnswerSnapshot::new(),
-            &FirewallForwardingConfig::default(),
-            &disabled,
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            threat: Some(&disabled),
+            ..Default::default()
+        })
         .unwrap();
         assert!(!script.contains("snm_threat_ipv4"));
     }
@@ -2200,18 +2161,14 @@ mod tests {
             ..Default::default()
         };
         let render = |forwarding: &FirewallForwardingConfig| {
-            render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-                LINUX_NFT_TABLE,
-                &[],
-                FirewallInputPolicy::AllowAll,
-                &[],
-                true,
-                FirewallMode::SilentAllow,
-                &[],
-                &snm_core::DnsAnswerSnapshot::new(),
-                forwarding,
-                &threat,
-            )
+            render_nftables_script_request(NftRenderRequest {
+                table: LINUX_NFT_TABLE,
+                input_policy: FirewallInputPolicy::AllowAll,
+                prompt_fail_open: true,
+                forwarding: Some(forwarding),
+                threat: Some(&threat),
+                ..Default::default()
+            })
             .unwrap()
         };
         fn chain_section<'a>(script: &'a str, name: &str) -> &'a str {
@@ -2291,18 +2248,14 @@ mod tests {
                 note: String::new(),
             }],
         };
-        let script = render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-            LINUX_NFT_TABLE,
-            &[],
-            FirewallInputPolicy::AllowAll,
-            &[],
-            true,
-            FirewallMode::SilentAllow,
-            &[],
-            &snm_core::DnsAnswerSnapshot::new(),
-            &forwarding,
-            &threat,
-        )
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            forwarding: Some(&forwarding),
+            threat: Some(&threat),
+            ..Default::default()
+        })
         .unwrap();
         let start = script
             .find("  chain snm_threat_forward {")
@@ -2349,18 +2302,14 @@ mod tests {
             ..threat
         };
         assert!(
-            render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-                LINUX_NFT_TABLE,
-                &[],
-                FirewallInputPolicy::AllowAll,
-                &[],
-                true,
-                FirewallMode::SilentAllow,
-                &[],
-                &snm_core::DnsAnswerSnapshot::new(),
-                &forwarding,
-                &invalid,
-            )
+            render_nftables_script_request(NftRenderRequest {
+                table: LINUX_NFT_TABLE,
+                input_policy: FirewallInputPolicy::AllowAll,
+                prompt_fail_open: true,
+                forwarding: Some(&forwarding),
+                threat: Some(&invalid),
+                ..Default::default()
+            })
             .is_err()
         );
     }
@@ -2373,18 +2322,13 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            render_nftables_script_full_with_mode_dns_forwarding_and_threat(
-                LINUX_NFT_TABLE,
-                &[],
-                FirewallInputPolicy::AllowAll,
-                &[],
-                true,
-                FirewallMode::SilentAllow,
-                &[],
-                &snm_core::DnsAnswerSnapshot::new(),
-                &FirewallForwardingConfig::default(),
-                &malformed,
-            )
+            render_nftables_script_request(NftRenderRequest {
+                table: LINUX_NFT_TABLE,
+                input_policy: FirewallInputPolicy::AllowAll,
+                prompt_fail_open: true,
+                threat: Some(&malformed),
+                ..Default::default()
+            })
             .is_err()
         );
         malformed.ipports.clear();

@@ -793,29 +793,29 @@ fn owned_main_block(anchor: &str) -> String {
 
 fn upsert_owned_main_block(input: &str, anchor: &str) -> String {
     let block = owned_main_block(anchor);
-    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN) {
-        if let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END) {
-            let end = begin + end_offset + MAIN_BLOCK_END.len();
-            let mut out = String::with_capacity(input.len() + block.len());
-            out.push_str(&input[..begin]);
-            out.push_str(&block);
-            out.push_str(&input[end..]);
-            return out;
-        }
+    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN)
+        && let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END)
+    {
+        let end = begin + end_offset + MAIN_BLOCK_END.len();
+        let mut out = String::with_capacity(input.len() + block.len());
+        out.push_str(&input[..begin]);
+        out.push_str(&block);
+        out.push_str(&input[end..]);
+        return out;
     }
     format!("{}\n{}\n", input.trim_end(), block)
 }
 
 fn remove_owned_main_block(input: &str) -> String {
-    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN) {
-        if let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END) {
-            let end = begin + end_offset + MAIN_BLOCK_END.len();
-            let mut out = String::with_capacity(input.len());
-            out.push_str(input[..begin].trim_end());
-            out.push('\n');
-            out.push_str(input[end..].trim_start());
-            return out;
-        }
+    if let Some(begin) = input.find(MAIN_BLOCK_BEGIN)
+        && let Some(end_offset) = input[begin..].find(MAIN_BLOCK_END)
+    {
+        let end = begin + end_offset + MAIN_BLOCK_END.len();
+        let mut out = String::with_capacity(input.len());
+        out.push_str(input[..begin].trim_end());
+        out.push('\n');
+        out.push_str(input[end..].trim_start());
+        return out;
     }
     input.to_string()
 }
