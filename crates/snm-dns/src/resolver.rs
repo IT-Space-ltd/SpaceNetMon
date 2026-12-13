@@ -469,6 +469,11 @@ impl FilterRuntime {
     /// reentrancy-safe and bounded: it runs on resolver and TLS proxy worker
     /// threads. Notifications skipped because the observer is absent are
     /// covered by the daemon's periodic maintenance poll.
+    ///
+    /// The runtime owns the observer strongly. An observer that strongly
+    /// captures the runtime (or any of its shared state) creates an Arc
+    /// cycle that leaks the whole runtime; capture a `Weak` handle like the
+    /// daemon's `Arc::downgrade` on its state instead.
     pub fn set_answer_observer(&self, observer: AnswerObserver) {
         if let Ok(mut slot) = self.answer_observer.lock() {
             *slot = Some(observer);
@@ -1531,12 +1536,22 @@ mod tests {
         runtime.set_answer_observer({
             let calls = Arc::clone(&calls);
             let observed = Arc::clone(&observed);
-            let runtime = runtime.clone();
+            // Observers must not strongly capture the runtime: the runtime
+            // owns the observer, so a strong capture is an Arc cycle that
+            // leaks the whole FilterRuntime. Mirror the daemon and reach the
+            // answer cache through a Weak.
+            let cache = Arc::downgrade(&runtime.answer_cache);
             Arc::new(move || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 // The cache is already updated (and not locked by the
                 // notifier) when the observer runs on the recording thread.
-                let (_, snapshot) = runtime.dns_answer_snapshot();
+                let Some(cache) = cache.upgrade() else {
+                    return;
+                };
+                let Ok(mut cache) = cache.lock() else {
+                    return;
+                };
+                let (_, snapshot) = cache.snapshot();
                 if snapshot.contains_key("sync.example.test") {
                     observed.store(true, Ordering::SeqCst);
                 }
@@ -1713,7 +1728,7 @@ mod tests {
         let handle = start_resolver(config, runtime).unwrap();
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         client
-            .set_read_timeout(Some(Duration::from_secs(2)))
+            .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         client
             .send_to(
@@ -1759,12 +1774,13 @@ mod tests {
         let config = DnsResolverConfig {
             listen_port: port,
             upstreams: vec![upstream_addr],
+            upstream_timeout_ms: 5_000,
             ..Default::default()
         };
         let handle = start_resolver(config, runtime).unwrap();
         let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         client
-            .set_read_timeout(Some(Duration::from_secs(2)))
+            .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
         client
             .send_to(
@@ -1785,7 +1801,7 @@ mod tests {
         let address = socket.local_addr().unwrap();
         let handle = thread::spawn(move || {
             socket
-                .set_read_timeout(Some(Duration::from_millis(700)))
+                .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut buf = [0u8; 2048];
             let Ok((len, peer)) = socket.recv_from(&mut buf) else {
@@ -1813,6 +1829,7 @@ mod tests {
     ) -> DnsResolverConfig {
         let mut config = DnsResolverConfig {
             upstreams: vec![plain_upstream],
+            upstream_timeout_ms: 5_000,
             ..Default::default()
         };
         config.encrypted_dns.enabled = true;
@@ -1834,6 +1851,7 @@ mod tests {
         runtime.set_filtering_enabled(false);
         let config = DnsResolverConfig {
             upstreams: vec![plain_addr],
+            upstream_timeout_ms: 5_000,
             ..Default::default()
         };
         let packet = query_packet(204, "bad.test.", RecordType::A);

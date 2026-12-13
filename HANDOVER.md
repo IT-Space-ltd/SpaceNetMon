@@ -189,6 +189,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - The findings fixed to reach zero were all mechanical: `field_reassign_with_default` (struct update syntax), `too_many_arguments` (new `NftRenderRequest` and `MitmSpec` bundles replaced the `render_nftables_script_full_with_mode_*` wrapper chain), `result_large_err`/`large_enum_variant` (`Box<AdblockStatus>`, `Box<HttpStreamInspector>`, `Box<Http2StreamInspector>`), `type_complexity` (named aliases), `filter_next` → `find`, `collapsible_if` let-chains, `manual_is_multiple_of`, and `get().is_none()` → `!contains_key`. No suppressions were needed and no lint groups were disabled; all changes are behavior-preserving.
 - Windows-target `cargo check -p snm-daemon` still emits pre-existing dead-code/unused-mut warnings for Linux-only transparent-TLS functions called only under `#[cfg(target_os = "linux")]`; these are rustc (not clippy) warnings on a non-gated target and were left as-is.
 
+### Memory-leak gate (QL02)
+
+- `.devin/check-leaks.sh` runs `cargo test -p {snm-core,snm-ipc,snm-dns,snm-fw} --lib -- --test-threads=1` under Valgrind Memcheck via run-capped (definite/indirect leaks fail with exit 99) and writes `.devin/LEAKS.md` including a durable findings/triage footer. The gate passes: zero definite/indirect leaks in all four packages.
+- The one SpaceNetMon-owned leak found was in the snm-dns test `answer_observer_fires_only_when_the_snapshot_changes`: the observer `Arc` strongly captured its own `FilterRuntime` while the runtime owns the observer slot — an Arc cycle that leaked ~250 KB. The observer now uses `Arc::downgrade` on the answer cache, matching the daemon's existing `Weak`-on-state registration in `crates/snm-daemon/src/server.rs`. `FilterRuntime::set_answer_observer` documents that observers must not strongly capture runtime state.
+- Residual noise is std/libtest-owned and identical across all four binaries (48 bytes "possibly lost" main-thread `ArcInner<thread::Inner>` inside libtest's mpmc context; 548 bytes "still reachable" `stack_overflow::thread_info` map + thread name registered at `lang_start`), so `.devin/valgrind.supp` deliberately remains empty.
+- Memcheck serializes every guest thread onto one emulated CPU; the snm-dns loopback forwarding tests therefore use 5–10 s test timeouts and the gate serializes test threads. Those are harness tolerances, not product changes. `snm-daemon`/`snm-app` binaries stay out of the corpus because their daemon/GUI stacks do not fit the 4 GiB cap under Memcheck.
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.

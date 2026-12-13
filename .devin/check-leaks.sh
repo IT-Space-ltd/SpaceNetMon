@@ -28,7 +28,7 @@ rc=0
     echo
     echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo
-    echo "Valgrind Memcheck runs one package at a time through .devin/run-capped.sh. Definite and indirect leaks fail; still-reachable dependency/test-harness retention is reported but not automatically fatal. GUI coverage is excluded unless QL02 demonstrates it fits the memory cap."
+    echo "Valgrind Memcheck runs one package at a time through .devin/run-capped.sh with a single test thread: Memcheck serializes every guest thread onto one emulated CPU, so parallel test threads starve in-process loopback peers and turn fixed test timeouts into flakes. Definite and indirect leaks fail; still-reachable dependency/test-harness retention is reported but not automatically fatal. GUI coverage is excluded unless QL02 demonstrates it fits the memory cap."
     echo
 } >"$REPORT"
 
@@ -36,7 +36,7 @@ for pkg in "${packages[@]}"; do
     log="$LOGDIR/$pkg.log"
     echo "leaks: cargo test -p $pkg --lib under valgrind"
     step_rc=0
-    "$ROOT/.devin/run-capped.sh" cargo test -p "$pkg" --lib >"$log" 2>&1 || step_rc=$?
+    "$ROOT/.devin/run-capped.sh" cargo test -p "$pkg" --lib -- --test-threads=1 >"$log" 2>&1 || step_rc=$?
     [ "$step_rc" -eq 0 ] || rc=1
     {
         echo "## $pkg"
@@ -49,6 +49,15 @@ for pkg in "${packages[@]}"; do
         echo
     } >>"$REPORT"
 done
+
+{
+    echo "## Findings and triage"
+    echo
+    echo '- Fixed (SpaceNetMon-owned): `snm-dns` test `resolver::tests::answer_observer_fires_only_when_the_snapshot_changes` registered an observer `Arc` that strongly captured its own `FilterRuntime` while the runtime owns the observer slot — an Arc cycle that definitely leaked the whole runtime (~250 KB: observer Arc, DNS answer cache, compiled indexes, stats). The observer now reaches the answer cache through `Arc::downgrade`, mirroring the daemon (`crates/snm-daemon/src/server.rs` already uses a `Weak` on its state). `FilterRuntime::set_answer_observer` documents the no-strong-capture contract.'
+    echo '- Test-harness noise, non-fatal: every test binary reports 48 bytes "possibly lost" — the main thread `ArcInner<thread::Inner>` allocated lazily inside libtest `mpmc::Context` TLS init (interior-pointer classification) — and 548 bytes "still reachable" — the `std::sys::pal::unix::stack_overflow::thread_info` BTreeMap node plus the main-thread name registered during `lang_start` and never drained at exit. Both are Rust std/libtest owned, identical across all four packages, outside the definite/indirect fail kinds, and require no suppressions; `.devin/valgrind.supp` stays empty.'
+    echo '- Timing hardening: snm-dns loopback forwarding tests use generous client/upstream timeouts (5-10 s) because Memcheck serializes all guest threads onto one emulated CPU; the gate also runs each test binary single-threaded. These are test-harness tolerances only.'
+    echo '- Coverage: `--lib` unit tests for snm-core, snm-ipc, snm-dns, and snm-fw under Memcheck full leak check. `snm-daemon` and the `snm-app` GUI binary stay excluded — pulling in the privileged-daemon/GUI stacks under Memcheck would not fit the 4 GiB cap; any expansion must remain sequential and capped.'
+} >>"$REPORT"
 
 cat "$REPORT"
 exit "$rc"
