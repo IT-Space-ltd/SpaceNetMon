@@ -203,6 +203,8 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> encrypted_fallback: false;
     in-out property <string> encrypted_status_text: "Encrypted DNS off";
     in-out property <int> section: 0;
+    in-out property <bool> service_available: false;
+    in-out property <bool> service_installing: false;
     in-out property <bool> disable_all_confirm: false;
     callback enabled_toggled(bool);
     callback input_policy_selected(int);
@@ -249,6 +251,7 @@ export component FirewallTab inherits Rectangle {
     callback tls_export_ca();
     callback tls_rotate_ca();
     callback refresh();
+    callback install_service();
     callback disable_all();
 
     background: transparent;
@@ -272,6 +275,18 @@ export component FirewallTab inherits Rectangle {
                 FirewallNavButton { label: "Forwarding"; selected: root.section == 6; clicked => { root.section = 6; } }
                 FirewallNavButton { label: "TLS inspection"; selected: root.section == 7; clicked => { root.section = 7; } }
                 Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: root.service_available ? "Protection service: connected" : "Protection service: unavailable or not installed";
+                    color: root.service_available ? ItSpaceTheme.success : ItSpaceTheme.warning-text;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                if !root.service_available: FirewallActionButton {
+                    width: 140px;
+                    text: root.service_installing ? "Installing…" : "Install service";
+                    enabled: !root.service_installing;
+                    clicked => { root.install_service(); }
+                }
                 Text { text: root.active ? "Enforcement active" : "Enforcement inactive"; color: root.active ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
             }
         }

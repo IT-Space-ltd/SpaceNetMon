@@ -3193,6 +3193,8 @@ slint::slint! {
                         status_text: root.firewall_status_text;
                         backend_text: root.firewall_backend_text;
                         section <=> root.firewall_section;
+                        service_available: root.adblock_daemon_available;
+                        service_installing: root.adblock_installing;
                         error_text: root.firewall_error_text;
                         enabled: root.firewall_enabled;
                         active: root.firewall_active;
@@ -3316,6 +3318,7 @@ slint::slint! {
                         tls_export_ca() => { root.tls_export_ca(); }
                         tls_rotate_ca() => { root.tls_rotate_ca(); }
                         refresh() => { root.firewall_refresh(); }
+                        install_service() => { root.adblock_install_open = true; }
                         disable_all() => { root.firewall_disable_all(); }
                     }
 
@@ -4658,6 +4661,7 @@ slint::slint! {
                 y: (root.height - self.height) / 2;
                 width: 620px;
                 height: 392px;
+                background: ItSpaceTheme.surface-opaque;
                 border-color: ItSpaceTheme.accent.transparentize(0.45);
                 VerticalLayout {
                     padding: 18px;
@@ -4669,7 +4673,7 @@ slint::slint! {
                         font-weight: 800;
                     }
                     Text {
-                        text: "Adblock lists are compiled and applied by the small privileged spacenetmond service. The service is required before lists can be added or enabled.";
+                        text: "Firewall enforcement, DNS adblock, encrypted DNS and TLS inspection are applied by the small privileged spacenetmond service. The service is required before these protection features can be configured or enforced.";
                         color: ItSpaceTheme.foreground.transparentize(0.12);
                         font-size: 13px;
                         wrap: word-wrap;
