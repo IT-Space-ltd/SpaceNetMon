@@ -759,6 +759,10 @@ impl AdblockManager {
                     result: entry.result.clone(),
                     matched_pattern: entry.matched_pattern.clone(),
                     list_id: entry.list_id,
+                    client_addr: entry.client_addr.map(|addr| addr.to_string()),
+                    client_pid: entry.client_pid,
+                    client_process_name: entry.client_process_name.clone(),
+                    client_exe: entry.client_exe.clone(),
                 })
                 .collect(),
             last_error: self.last_error.clone(),

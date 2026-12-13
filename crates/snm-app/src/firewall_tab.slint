@@ -25,6 +25,7 @@ export struct FirewallRuleGroupRow {
     built_in: bool,
     protected: bool,
     note: string,
+    coverage: string,
 }
 
 export struct FirewallRuleRow {
@@ -500,7 +501,7 @@ export component FirewallTab inherits Rectangle {
                             padding-right: 8px;
                             spacing: 6px;
                             Text { width: 146px; text: group.name + (group.protected ? " · protected" : group.built_in ? " · built-in" : ""); color: ItSpaceTheme.info; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.note.is-empty ? "" : " · " + group.note); color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: group.enabled_count + "/" + group.total + " enabled" + (group.coverage.is-empty ? "" : " · covers " + group.coverage) + (group.note.is-empty ? "" : " · " + group.note); color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             if root.group_delete_confirm == group.name: Text { text: "Deletes rules"; color: ItSpaceTheme.warning-text; font-size: 10px; vertical-alignment: center; }
                             FirewallActionButton { width: 56px; text: "Enable"; enabled: !group.enabled || !group.protected; clicked => { root.group_set_enabled(group.name, true); } }
                             FirewallActionButton { width: 60px; text: "Disable"; enabled: !group.protected; clicked => { root.group_set_enabled(group.name, false); } }

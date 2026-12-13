@@ -398,3 +398,10 @@ certificate-revocation-checks	domain_suffix	ocsp.digicert.com		any
 certificate-revocation-checks	domain_suffix	ocsp.sectigo.com		any
 certificate-revocation-checks	domain_suffix	ocsp.pki.goog		any
 certificate-revocation-checks	domain_suffix	ocsp.usertrust.com		any
+apple-update	domain_suffix	swscan.apple.com		any
+apple-update	domain_suffix	swdownload.apple.com		any
+apple-update	domain_suffix	swcdn.apple.com		any
+apple-update	domain_suffix	updates.cdn-apple.com		any
+apple-update	domain_suffix	mesu.apple.com		any
+apple-update	domain_suffix	gdmf.apple.com		any
+ntp-pool	domain_suffix	pool.ntp.org		any

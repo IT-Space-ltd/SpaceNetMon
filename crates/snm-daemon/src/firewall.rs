@@ -172,105 +172,26 @@ fn builtin_allow_rule(
 /// Built-in connectivity rules curated from catalog service entries and
 /// fixed local-network protocol endpoints. They are seeded once; users may
 /// delete individual rules or disable the non-protected groups afterward.
+///
+/// The System updates and Time sync destinations come from the shared
+/// `snm_core::builtin_service_rule_seeds` table, which names the bundled
+/// catalog service entry backing each domain. The daemon cannot read the
+/// catalog itself; the GUI expands the same entries to show which domains
+/// each group covers, and an app-side test keeps the table aligned with the
+/// catalog identifiers.
 fn catalog_builtin_rules(created_unix_ms: u64) -> Vec<FirewallRule> {
     let mut rules = Vec::new();
-    let mut update = |id: &str, domain: &str, catalog_entry: &str| {
+    for seed in snm_core::builtin_service_rule_seeds(std::env::consts::OS) {
         rules.push(builtin_allow_rule(
-            id,
-            "System updates",
-            Some(domain),
-            &[80, 443],
-            "tcp",
-            &format!("Built-in catalog service destination: {catalog_entry}"),
-            created_unix_ms,
-        ));
-    };
-    #[cfg(target_os = "linux")]
-    {
-        update(
-            "builtin-update-ubuntu-archive",
-            "*.archive.ubuntu.com",
-            "ubuntu-package-updates",
-        );
-        update(
-            "builtin-update-ubuntu-security",
-            "*.security.ubuntu.com",
-            "ubuntu-package-updates",
-        );
-        update(
-            "builtin-update-debian",
-            "*.deb.debian.org",
-            "debian-package-updates",
-        );
-        update(
-            "builtin-update-debian-security",
-            "*.security.debian.org",
-            "debian-package-updates",
-        );
-        update(
-            "builtin-update-fedora-download",
-            "*.download.fedoraproject.org",
-            "fedora-package-updates",
-        );
-        update(
-            "builtin-update-fedora-mirrors",
-            "*.mirrors.fedoraproject.org",
-            "fedora-package-updates",
-        );
-    }
-    #[cfg(target_os = "windows")]
-    {
-        update(
-            "builtin-update-windows",
-            "*.windowsupdate.com",
-            "microsoft-update",
-        );
-        update(
-            "builtin-update-microsoft",
-            "*.update.microsoft.com",
-            "microsoft-update",
-        );
-        update(
-            "builtin-update-windows-delivery",
-            "*.delivery.mp.microsoft.com",
-            "microsoft-update",
-        );
-    }
-    #[cfg(target_os = "macos")]
-    {
-        for (index, domain) in [
-            "*.swscan.apple.com",
-            "*.swdownload.apple.com",
-            "*.swcdn.apple.com",
-            "*.updates.cdn-apple.com",
-            "*.mesu.apple.com",
-            "*.gdmf.apple.com",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            update(
-                &format!("builtin-update-apple-{index}"),
-                domain,
-                "apple-update",
-            );
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    let time_domains = [("builtin-time-ntp-pool", "*.pool.ntp.org", "system NTP pool")];
-    #[cfg(target_os = "windows")]
-    let time_domains = [("builtin-time-windows", "*.time.windows.com", "windows-time")];
-    #[cfg(target_os = "macos")]
-    let time_domains = [("builtin-time-apple", "*.time.apple.com", "apple-time")];
-    for (id, domain, catalog_entry) in time_domains {
-        rules.push(builtin_allow_rule(
-            id,
-            "Time sync",
-            Some(domain),
-            &[123],
-            "udp",
-            &format!("Built-in catalog service destination: {catalog_entry}"),
+            seed.id,
+            seed.group,
+            Some(seed.domain),
+            seed.ports,
+            seed.protocol,
+            &format!(
+                "Built-in catalog service destination: {}",
+                seed.catalog_entry
+            ),
             created_unix_ms,
         ));
     }
@@ -315,13 +236,27 @@ fn catalog_builtin_rules(created_unix_ms: u64) -> Vec<FirewallRule> {
 }
 
 fn migrate_builtin_catalog_rules(config: &mut FirewallConfigState) -> bool {
-    const SEED_VERSION: u32 = 1;
+    // Version 2 adds ports.ubuntu.com / dl.fedoraproject.org on Linux and
+    // switches the seed source to the shared snm_core table.
+    const SEED_VERSION: u32 = 2;
     if config.builtin_rules_seed_version >= SEED_VERSION {
         return false;
     }
     let now = state::now_unix_ms();
     for rule in catalog_builtin_rules(now) {
-        if !config.rules.iter().any(|existing| existing.id == rule.id) {
+        // Skip ids already present, and also skip a seed whose destination
+        // is already covered by an existing rule with a different id —
+        // earlier seed versions used positional macOS ids such as
+        // `builtin-update-apple-0`, which must not produce a duplicate rule
+        // alongside the renamed seed covering the same domain.
+        let already_covered = config.rules.iter().any(|existing| {
+            existing.id == rule.id
+                || (existing.group == rule.group
+                    && existing.remote_host == rule.remote_host
+                    && existing.remote_ports == rule.remote_ports
+                    && existing.protocol == rule.protocol)
+        });
+        if !already_covered {
             config.rules.push(rule);
         }
     }
@@ -3049,6 +2984,40 @@ mod tests {
             FirewallMode::SilentAllow,
         )
         .expect("built-in catalog rules must render");
+    }
+
+    /// A rule already covering a seed's destination under a different id —
+    /// such as the positional `builtin-update-apple-0` ids produced by seed
+    /// version 1 on macOS — must not receive a renamed duplicate.
+    #[test]
+    fn builtin_seed_migration_skips_existing_coverage_under_other_ids() {
+        let mut config = FirewallConfigState::default();
+        let seed = snm_core::builtin_service_rule_seeds(std::env::consts::OS)
+            .into_iter()
+            .find(|seed| seed.group == "System updates")
+            .expect("an update seed exists");
+        config.rules.push(builtin_allow_rule(
+            "legacy-positional-id",
+            "System updates",
+            Some(seed.domain),
+            seed.ports,
+            seed.protocol,
+            "Built-in catalog service destination: legacy",
+            state::now_unix_ms(),
+        ));
+        assert!(migrate_builtin_catalog_rules(&mut config));
+        let covering = config
+            .rules
+            .iter()
+            .filter(|rule| {
+                rule.remote_host.as_deref() == Some(seed.domain) && rule.group == "System updates"
+            })
+            .count();
+        assert_eq!(covering, 1, "seed destination must not be duplicated");
+        assert!(
+            !config.rules.iter().any(|rule| rule.id == seed.id),
+            "renamed seed id must not be added next to the legacy rule"
+        );
     }
 
     #[test]

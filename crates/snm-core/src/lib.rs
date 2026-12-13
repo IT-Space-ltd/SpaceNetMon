@@ -191,6 +191,20 @@ pub struct AdblockQueryLogEntry {
     pub result: String,
     pub matched_pattern: Option<String>,
     pub list_id: Option<u32>,
+    /// Loopback client socket address that sent the query, when captured.
+    #[serde(default)]
+    pub client_addr: Option<String>,
+    /// Loopback client process id captured from socket credentials
+    /// (Linux `SO_PASSCRED`/`SO_PEERCRED`); absent on other platforms.
+    #[serde(default)]
+    pub client_pid: Option<u32>,
+    /// Process name derived from the client's executable path, when the
+    /// daemon could read it (Linux `/proc`). Raw fact, not a catalog label.
+    #[serde(default)]
+    pub client_process_name: Option<String>,
+    /// Executable path of the client process, when resolvable.
+    #[serde(default)]
+    pub client_exe: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -1362,6 +1376,237 @@ pub fn builtin_firewall_rule_groups() -> &'static [&'static str] {
         "User rules",
         "Uncategorized",
     ]
+}
+
+/// A built-in connectivity rule destination backed by a bundled catalog
+/// service entry. The daemon never reads the catalog (CAT-01), so this table
+/// is the shared source of truth: the daemon renders the rules, the GUI
+/// shows each group's covered domains from the catalog, and a snm-app test
+/// keeps the listed domains aligned with the catalog entry's identifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltinServiceSeed {
+    /// Stable rule id; seeded once and then user-managed.
+    pub id: &'static str,
+    /// Target operating system: `std::env::consts::OS` values.
+    pub os: &'static str,
+    /// Built-in rule group that owns the rule.
+    pub group: &'static str,
+    /// Bundled catalog service-entry name documenting this destination.
+    pub catalog_entry: &'static str,
+    /// Hostname destination pattern (`*.suffix` covers subdomains and the
+    /// bare name, matching `domain_suffix` catalog identifiers).
+    pub domain: &'static str,
+    pub ports: &'static [u16],
+    pub protocol: &'static str,
+}
+
+/// Catalog-derived built-in connectivity destinations for `os`
+/// (`std::env::consts::OS`: `linux`, `windows`, `macos`).
+pub fn builtin_service_rule_seeds(os: &str) -> Vec<BuiltinServiceSeed> {
+    BUILTIN_SERVICE_RULE_SEEDS
+        .iter()
+        .copied()
+        .filter(|seed| seed.os == os)
+        .collect()
+}
+
+static BUILTIN_SERVICE_RULE_SEEDS: &[BuiltinServiceSeed] = &[
+    BuiltinServiceSeed {
+        id: "builtin-update-ubuntu-archive",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "ubuntu-package-updates",
+        domain: "*.archive.ubuntu.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-ubuntu-security",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "ubuntu-package-updates",
+        domain: "*.security.ubuntu.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-ubuntu-ports",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "ubuntu-package-updates",
+        domain: "*.ports.ubuntu.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-debian",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "debian-package-updates",
+        domain: "*.deb.debian.org",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-debian-security",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "debian-package-updates",
+        domain: "*.security.debian.org",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-fedora-download",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "fedora-package-updates",
+        domain: "*.download.fedoraproject.org",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-fedora-mirrors",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "fedora-package-updates",
+        domain: "*.mirrors.fedoraproject.org",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-fedora-dl",
+        os: "linux",
+        group: "System updates",
+        catalog_entry: "fedora-package-updates",
+        domain: "*.dl.fedoraproject.org",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-windows",
+        os: "windows",
+        group: "System updates",
+        catalog_entry: "microsoft-update",
+        domain: "*.windowsupdate.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-microsoft",
+        os: "windows",
+        group: "System updates",
+        catalog_entry: "microsoft-update",
+        domain: "*.update.microsoft.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-windows-delivery",
+        os: "windows",
+        group: "System updates",
+        catalog_entry: "microsoft-update",
+        domain: "*.delivery.mp.microsoft.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-swscan",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.swscan.apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-swdownload",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.swdownload.apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-swcdn",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.swcdn.apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-cdn",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.updates.cdn-apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-mesu",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.mesu.apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-update-apple-gdmf",
+        os: "macos",
+        group: "System updates",
+        catalog_entry: "apple-update",
+        domain: "*.gdmf.apple.com",
+        ports: &[80, 443],
+        protocol: "tcp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-time-ntp-pool",
+        os: "linux",
+        group: "Time sync",
+        catalog_entry: "ntp-pool",
+        domain: "*.pool.ntp.org",
+        ports: &[123],
+        protocol: "udp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-time-windows",
+        os: "windows",
+        group: "Time sync",
+        catalog_entry: "windows-time",
+        domain: "*.time.windows.com",
+        ports: &[123],
+        protocol: "udp",
+    },
+    BuiltinServiceSeed {
+        id: "builtin-time-apple",
+        os: "macos",
+        group: "Time sync",
+        catalog_entry: "apple-time",
+        domain: "*.time.apple.com",
+        ports: &[123],
+        protocol: "udp",
+    },
+];
+
+/// Distinct bundled catalog service-entry names backing a built-in rule
+/// group on `os`, in seed order. The GUI uses this to display which domains
+/// each built-in group covers from the offline catalog.
+pub fn builtin_group_catalog_entries(os: &str, group: &str) -> Vec<&'static str> {
+    let mut entries = Vec::new();
+    for seed in BUILTIN_SERVICE_RULE_SEEDS
+        .iter()
+        .filter(|seed| seed.os == os && seed.group == group)
+    {
+        if !entries.contains(&seed.catalog_entry) {
+            entries.push(seed.catalog_entry);
+        }
+    }
+    entries
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

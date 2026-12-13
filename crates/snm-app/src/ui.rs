@@ -158,6 +158,8 @@ slint::slint! {
         query-type: string,
         result: string,
         pattern: string,
+        client: string,
+        catalog: string,
     }
 
     export struct AdblockListRow {
@@ -3134,9 +3136,11 @@ slint::slint! {
                                         padding-left: 10px; padding-right: 10px; spacing: 8px;
                                         HeaderText { text: "Time"; width: 86px; }
                                         HeaderText { text: "Domain"; horizontal-stretch: 1; }
-                                        HeaderText { text: "Type"; width: 58px; }
-                                        HeaderText { text: "Result"; width: 82px; }
-                                        HeaderText { text: "Matching rule"; width: 188px; }
+                                        HeaderText { text: "Known as"; width: 168px; }
+                                        HeaderText { text: "Asked by"; width: 200px; }
+                                        HeaderText { text: "Type"; width: 50px; }
+                                        HeaderText { text: "Result"; width: 72px; }
+                                        HeaderText { text: "Matching rule"; width: 148px; }
                                         HeaderText { text: "Actions"; width: 94px; }
                                     }
                                 }
@@ -3149,9 +3153,11 @@ slint::slint! {
                                             padding-left: 10px; padding-right: 10px; spacing: 8px;
                                             RowText { text: row.time; width: 86px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.3); }
                                             SelectableText { text: row.name; horizontal-stretch: 1; font-size: 12.5px; single-line: true; wrap: no-wrap; }
-                                            RowText { text: row.query-type; width: 58px; font-size: 12px; }
-                                            RowText { text: row.result; width: 82px; font-size: 12px; color: row.result == "blocked" ? #f2555a : ItSpaceTheme.success; }
-                                            SelectableText { text: row.pattern; width: 188px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.2); }
+                                            SelectableText { text: row.catalog; width: 168px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.info; }
+                                            SelectableText { text: row.client; width: 200px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.15); }
+                                            RowText { text: row.query-type; width: 50px; font-size: 12px; }
+                                            RowText { text: row.result; width: 72px; font-size: 12px; color: row.result == "blocked" ? #f2555a : ItSpaceTheme.success; }
+                                            SelectableText { text: row.pattern; width: 148px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.2); }
                                             Rectangle {
                                                 width: 94px;
                                                 ToolbarButton {

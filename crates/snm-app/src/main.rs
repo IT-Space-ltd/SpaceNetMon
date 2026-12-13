@@ -1176,7 +1176,7 @@ fn open_main_window_at_tab(app: &AppWindow, tab: i32) {
     let _ = app.show();
 }
 
-fn apply_tray_panel_protection(panel: &TrayPanel) {
+fn apply_tray_panel_protection(panel: &TrayPanel, state: &mut AppState) {
     let adblock = LAST_ADBLOCK_STATUS
         .lock()
         .ok()
@@ -1246,24 +1246,43 @@ fn apply_tray_panel_protection(panel: &TrayPanel) {
             .iter()
             .filter(|query| query.result == "blocked")
         {
+            // CAT-11: tray rows use the catalog display name where a local
+            // match exists while keeping the queried name alongside.
+            let label = cached_domain_lookup(state, &query.name)
+                .map(|found| {
+                    format!(
+                        "{} ({})",
+                        catalog_match_display_name(&found, &query.name),
+                        query.name
+                    )
+                })
+                .unwrap_or_else(|| query.name.clone());
             blocks.push((
                 query.time_unix_ms,
                 format!(
                     "{}  DNS {}",
                     format_unix_time((query.time_unix_ms / 1000) as i64),
-                    query.name
+                    label
                 ),
             ));
         }
     }
     if let Some(status) = firewall.as_ref() {
         for event in &status.blocked {
+            // CAT-11: tray text uses the catalog display name while keeping
+            // the technical process name for disambiguation.
+            let process_label = catalog_process_notification_label(
+                state,
+                event.pid.unwrap_or_default(),
+                &event.process_name,
+                event.process_path.as_deref().unwrap_or_default(),
+            );
             blocks.push((
                 event.time_unix_ms,
                 format!(
                     "{}  FW {} → {}:{}",
                     format_unix_time((event.time_unix_ms / 1000) as i64),
-                    event.process_name,
+                    process_label,
                     event.destination,
                     event.destination_port.unwrap_or(0)
                 ),
@@ -1628,7 +1647,12 @@ fn refresh_suggested_adblock_rows(app: &AppWindow) {
     app.set_suggested_adblock_rows(ModelRc::new(VecModel::from(suggested_adblock_rows())));
 }
 
-fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_personal: bool) {
+fn apply_adblock_status(
+    app: &AppWindow,
+    status: &snm_core::AdblockStatus,
+    load_personal: bool,
+    state: Option<&mut AppState>,
+) {
     if let Ok(mut cached) = LAST_ADBLOCK_STATUS.lock() {
         *cached = Some(status.clone());
     }
@@ -1765,6 +1789,7 @@ fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_
     refresh_suggested_adblock_rows(app);
 
     let filter = app.get_adblock_query_filter().trim().to_lowercase();
+    let mut state = state;
     let queries = status
         .recent_queries
         .iter()
@@ -1780,18 +1805,52 @@ fn apply_adblock_status(app: &AppWindow, status: &snm_core::AdblockStatus, load_
                     .unwrap_or_default()
                     .to_lowercase()
                     .contains(&filter)
+                || query
+                    .client_process_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&filter)
         })
-        .map(|query| AdblockQueryRow {
-            time: format_unix_time((query.time_unix_ms / 1000) as i64).into(),
-            name: query.name.clone().into(),
-            query_type: query.query_type.clone().into(),
-            result: query.result.clone().into(),
-            pattern: query
-                .matched_pattern
-                .clone()
-                .or_else(|| query.list_id.map(|id| format!("list {id}")))
-                .unwrap_or_else(|| "—".into())
-                .into(),
+        .map(|query| {
+            // CAT-10/CAT-12: the "asking application" and the domain's catalog
+            // name are resolved only at display time, from the GUI's own
+            // catalog and session caches — the daemon records raw facts only.
+            let client = state
+                .as_deref()
+                .map(|s| adblock_query_client_label(s, query))
+                .unwrap_or_else(|| {
+                    query
+                        .client_process_name
+                        .clone()
+                        .unwrap_or_else(|| "—".into())
+                });
+            let catalog = state
+                .as_deref_mut()
+                .and_then(|s| cached_domain_lookup(s, &query.name))
+                .map(|found| {
+                    let display = catalog_match_display_name(&found, &query.name);
+                    if found.category.is_empty() {
+                        display
+                    } else {
+                        format!("{display} · {}", found.category)
+                    }
+                })
+                .unwrap_or_else(|| "—".into());
+            AdblockQueryRow {
+                time: format_unix_time((query.time_unix_ms / 1000) as i64).into(),
+                name: query.name.clone().into(),
+                query_type: query.query_type.clone().into(),
+                result: query.result.clone().into(),
+                pattern: query
+                    .matched_pattern
+                    .clone()
+                    .or_else(|| query.list_id.map(|id| format!("list {id}")))
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+                client: client.into(),
+                catalog: catalog.into(),
+            }
         })
         .collect::<Vec<_>>();
     app.set_adblock_query_rows(ModelRc::new(VecModel::from(queries)));
@@ -5207,6 +5266,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     app.on_adblock_query_filter_edited({
+        let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |text| {
             let Some(app) = weak.upgrade() else { return };
@@ -5216,7 +5276,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .ok()
                 .and_then(|cached| cached.clone());
             if let Some(status) = status {
-                apply_adblock_status(&app, &status, false);
+                let mut state = state.borrow_mut();
+                apply_adblock_status(&app, &status, false, Some(&mut state));
             }
         }
     });
@@ -5756,9 +5817,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 {
                                     continue;
                                 }
+                                let app_label = {
+                                    let state = state.borrow();
+                                    catalog_process_notification_label(
+                                        &state,
+                                        event.pid.unwrap_or_default(),
+                                        &event.process_name,
+                                        event.process_path.as_deref().unwrap_or_default(),
+                                    )
+                                };
                                 let message = format!(
                                     "{} → {}:{} blocked: no prompt answer",
-                                    event.process_name,
+                                    app_label,
                                     event.destination,
                                     event.destination_port.unwrap_or(0)
                                 );
@@ -5832,9 +5902,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 && notified_program_changed.insert(prompt.id.clone())
                                 && db.get_setting("notify_program_changed", "1") != "0"
                             {
+                                let app_label = {
+                                    let state = state.borrow();
+                                    catalog_process_notification_label(
+                                        &state,
+                                        prompt.pid.unwrap_or_default(),
+                                        &prompt.process_name,
+                                        prompt.process_path.as_deref().unwrap_or_default(),
+                                    )
+                                };
                                 let message = format!(
                                     "{} changed. Review its firewall decision",
-                                    prompt.process_name
+                                    app_label
                                 );
                                 db.log_event("firewall", &message);
                                 notify_private(
@@ -5885,7 +5964,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 || "An application".to_string(),
                                 |prompt| {
                                     let state = state.borrow();
-                                    catalog_process_display_label(
+                                    catalog_process_notification_label(
                                         &state,
                                         prompt.pid.unwrap_or_default(),
                                         &prompt.process_name,
@@ -6227,7 +6306,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     AdblockUiMessage::Status(Ok(status)) => {
                         adblock_daemon_outage_notified = false;
                         let load_personal = !adblock_personal_loaded;
-                        apply_adblock_status(&app, &status, load_personal);
+                        let mut app_state = state.borrow_mut();
+                        apply_adblock_status(&app, &status, load_personal, Some(&mut app_state));
+                        drop(app_state);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
                         if status.encrypted_dns.enabled && !dns_error.is_empty() {
                             if !encrypted_dns_outage_notified {
@@ -6289,9 +6370,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 } else {
                                     "malware"
                                 };
+                                let requester = query.client_process_name.as_deref().map_or_else(
+                                    || "this machine".to_string(),
+                                    |name| {
+                                        let state = state.borrow();
+                                        catalog_process_notification_label(
+                                            &state,
+                                            query.client_pid.unwrap_or_default(),
+                                            name,
+                                            query.client_exe.as_deref().unwrap_or_default(),
+                                        )
+                                    },
+                                );
                                 let message = format!(
-                                    "Blocked {kind} domain {} requested by this machine",
-                                    query.name
+                                    "Blocked {kind} domain {} requested by {}",
+                                    query.name, requester
                                 );
                                 if notify_private(
                                     &db,
@@ -7843,11 +7936,12 @@ fn detect_events(
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
         if !conn.remote_ip.is_empty() {
+            let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
             state.connection_log.push_front((
                 now_unix(),
                 format!(
                     "{} started {} {}:{} ({}/{})",
-                    conn.app,
+                    app_label,
                     conn.proto,
                     conn.remote_host,
                     conn.remote_port,
@@ -8562,6 +8656,61 @@ fn catalog_process_display_label(state: &AppState, pid: u32, app_name: &str, exe
         .unwrap_or_else(|| app_name.to_string())
 }
 
+/// Notification text shows the catalog display name with the technical
+/// process name kept alongside for disambiguation (CAT-11).
+fn catalog_process_notification_label(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> String {
+    let display = catalog_process_display_label(state, pid, app_name, exe);
+    if display == app_name {
+        display
+    } else {
+        format!("{display} ({app_name})")
+    }
+}
+
+/// CAT-10: the adblock query-log "Asked by" cell shows the catalog display
+/// name and category for the asking application when a local catalog match
+/// exists, keeping the technical process name for disambiguation. Name-only
+/// matches are marked so a low-confidence label never reads as verified.
+fn adblock_query_client_label(state: &AppState, query: &snm_core::AdblockQueryLogEntry) -> String {
+    let Some(name) = query.client_process_name.as_deref() else {
+        return "—".into();
+    };
+    let found = lookup_process_catalog_match(
+        state,
+        query.client_pid.unwrap_or_default(),
+        name,
+        query.client_exe.as_deref().unwrap_or_default(),
+    );
+    adblock_client_label_text(found.as_ref(), name)
+}
+
+/// Pure formatting for `adblock_query_client_label` so the label can be
+/// tested without a catalog or user database.
+fn adblock_client_label_text(found: Option<&CatalogMatch>, process_name: &str) -> String {
+    let Some(found) = found else {
+        return process_name.to_string();
+    };
+    let display = catalog_match_display_name(found, process_name);
+    let mut label = if display == process_name {
+        display
+    } else {
+        format!("{display} ({process_name})")
+    };
+    if !found.category.is_empty() {
+        label.push_str(" · ");
+        label.push_str(&found.category);
+    }
+    if found.confidence == "probable" {
+        label.push_str(" · name only");
+    }
+    label
+}
+
 fn catalog_app_display_label(state: &AppState, app_name: &str) -> String {
     let Some(conn) = state.rows.values().find(|conn| conn.app == app_name) else {
         return app_name.to_string();
@@ -8608,6 +8757,11 @@ fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
     } else {
         found.display_name.clone()
     };
+    let overridden = if found.user_overridden {
+        " · name/details edited by you"
+    } else {
+        ""
+    };
     if label == "Destination" {
         let shared_infrastructure = found.category.to_lowercase();
         let infrastructure =
@@ -8617,13 +8771,13 @@ fn catalog_prompt_line(label: &str, found: Option<CatalogMatch>) -> String {
                 ""
             };
         format!(
-            "{label}: associated with {} — {} · {} · {} · {}{}",
-            display, summary, publisher, recommendation, confidence, infrastructure
+            "{label}: associated with {} — {} · {} · {} · {}{}{}",
+            display, summary, publisher, recommendation, confidence, infrastructure, overridden
         )
     } else {
         format!(
-            "{label}: {} — {} · {} · {} · {}",
-            display, summary, publisher, recommendation, confidence
+            "{label}: {} — {} · {} · {} · {}{}",
+            display, summary, publisher, recommendation, confidence, overridden
         )
     }
 }
@@ -10106,7 +10260,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         );
     }
 
-    apply_tray_panel_protection(panel);
+    apply_tray_panel_protection(panel, state);
     refresh_tray_protection_state();
     tray.update(&state.history);
 }
@@ -10408,6 +10562,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Test domain",
                     "Use the test field to check whether a domain is blocked, allowed by a personal exception, or passed through. The result names the matching list or pattern when known.",
+                ),
+                detail_row(
+                    "Query log",
+                    "Rows show the queried name plus its offline catalog name/category when known (\"Known as\") and the asking application (\"Asked by\"): catalog display name when the local catalog knows the process, otherwise the raw process name. Client attribution is best-effort — on Linux the daemon maps the client's loopback socket to a process; other platforms record the loopback address only. Names come only from the bundled offline catalog and your local user database; no catalog lookup uses the network or the DNS path.",
                 ),
                 detail_row(
                     "Pause",
@@ -10752,15 +10910,19 @@ fn lookup_process_catalog_match(
     let overrides = state.userdb.overrides(&key);
     if let Some(value) = overrides.get("display_name") {
         found.display_name = value.clone();
+        found.user_overridden = true;
     }
     if let Some(value) = overrides.get("summary") {
         found.summary = value.clone();
+        found.user_overridden = true;
     }
     if let Some(value) = overrides.get("description") {
         found.description = value.clone();
+        found.user_overridden = true;
     }
     if let Some(value) = overrides.get("category") {
         found.category = value.clone();
+        found.user_overridden = true;
     }
     Some(found)
 }
@@ -11082,6 +11244,7 @@ fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
         confidence: "exact".into(),
         alternative_descriptions: 0,
         alternative_text: String::new(),
+        user_overridden: false,
     }
 }
 
@@ -12880,6 +13043,7 @@ mod tests {
             confidence: confidence.into(),
             alternative_descriptions: 0,
             alternative_text: String::new(),
+            user_overridden: false,
         }
     }
 
@@ -12902,6 +13066,44 @@ mod tests {
         assert!(text.contains("associated with Example Service"));
         assert!(text.contains("not a safety verdict"));
         assert!(text.contains("shared cloud/CDN infrastructure"));
+    }
+
+    /// CAT-14: display text never presents user-edited values as catalog
+    /// provenance; an explicit marker keeps the distinction visible.
+    #[test]
+    fn prompt_catalog_line_marks_user_overridden_provenance() {
+        let mut found = prompt_catalog_match("exact", "application");
+        let catalog_text = catalog_prompt_line("Application", Some(found.clone()));
+        assert!(!catalog_text.contains("edited by you"));
+        found.user_overridden = true;
+        let overridden_text = catalog_prompt_line("Application", Some(found));
+        assert!(overridden_text.contains("edited by you"));
+        assert!(overridden_text.contains("Example Service"));
+    }
+
+    /// CAT-10: the asking-application cell shows catalog name plus category,
+    /// keeps the technical process name, and marks name-only matches.
+    #[test]
+    fn adblock_client_label_shows_name_category_and_confidence() {
+        let found = prompt_catalog_match("exact", "application");
+        assert_eq!(
+            adblock_client_label_text(Some(&found), "examplesvc"),
+            "Example Service (examplesvc) · application"
+        );
+        let probable = prompt_catalog_match("probable", "application");
+        assert_eq!(
+            adblock_client_label_text(Some(&probable), "examplesvc"),
+            "Example Service (examplesvc) · application · name only"
+        );
+        // A match whose display equals the technical name stays unadorned,
+        // and an unknown process shows its raw name.
+        let mut same = prompt_catalog_match("exact", "");
+        same.display_name = "examplesvc".into();
+        assert_eq!(
+            adblock_client_label_text(Some(&same), "examplesvc"),
+            "examplesvc"
+        );
+        assert_eq!(adblock_client_label_text(None, "examplesvc"), "examplesvc");
     }
     #[test]
     fn explicit_attention_review_overrides_environment_prompt_suppression() {

@@ -5,13 +5,13 @@ use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
 use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch, FilterRuleOrigin};
 use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_BLOCKED_TTL: u32 = 30;
 pub const MAX_UDP_PACKET: usize = 4096;
@@ -32,6 +32,17 @@ pub enum QueryLogMode {
     #[default]
     BlockedOnly,
     Off,
+}
+
+/// Whether a query with this result is written to the visible query log
+/// under `mode`. Governs both the record itself and any work done only to
+/// describe it (such as client-process attribution).
+fn query_log_records(mode: QueryLogMode, result: &str) -> bool {
+    match mode {
+        QueryLogMode::Full => true,
+        QueryLogMode::BlockedOnly => result == "blocked",
+        QueryLogMode::Off => false,
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -75,6 +86,145 @@ pub struct QueryLogEntry {
     pub result: String,
     pub matched_pattern: Option<String>,
     pub list_id: Option<u32>,
+    /// Loopback client socket address that sent the query, when captured.
+    #[serde(default)]
+    pub client_addr: Option<SocketAddr>,
+    /// Loopback client process id captured from socket credentials on Linux
+    /// (`SO_PASSCRED` on UDP, `SO_PEERCRED` on TCP); absent on other platforms.
+    #[serde(default)]
+    pub client_pid: Option<u32>,
+    /// Executable-path basename of the client process read at query time
+    /// (Linux `/proc`); raw fact only, never a catalog label.
+    #[serde(default)]
+    pub client_process_name: Option<String>,
+    /// Executable path of the client process, when resolvable.
+    #[serde(default)]
+    pub client_exe: Option<String>,
+}
+
+/// Loopback DNS client identity captured at the socket layer. The GUI turns
+/// these raw facts into catalog labels at display time; nothing here touches
+/// the catalog or performs network access.
+#[derive(Clone, Debug, Default)]
+pub struct QueryClient {
+    pub addr: Option<SocketAddr>,
+    pub pid: Option<u32>,
+    pub process_name: Option<String>,
+    pub exe: Option<String>,
+}
+
+impl QueryClient {
+    fn for_peer(addr: SocketAddr, pid: Option<u32>) -> Self {
+        let exe = pid.and_then(client_exe_path);
+        let process_name = exe
+            .as_deref()
+            .and_then(|path| std::path::Path::new(path).file_name())
+            .map(|name| name.to_string_lossy().into_owned());
+        Self {
+            addr: Some(addr),
+            pid,
+            process_name,
+            exe,
+        }
+    }
+}
+
+/// Resolve the process holding the client's loopback socket (Linux only).
+///
+/// `SCM_CREDENTIALS`/`SO_PASSCRED` do not exist on IP sockets — credentials
+/// are an AF_UNIX/AF_PACKET facility — so loopback attribution maps the
+/// client socket's local address to its inode in `/proc/net/{udp,udp6,tcp,
+/// tcp6}` and then finds the owning pid via `/proc/<pid>/fd` symlinks. This
+/// is best-effort: the process may exit between query and lookup, in which
+/// case the entry simply carries no client identity.
+#[cfg(target_os = "linux")]
+fn proc_socket_pid(addr: SocketAddr, udp: bool) -> Option<u32> {
+    let inode = proc_socket_inode(addr, udp)?;
+    pid_for_socket_inode(inode)
+}
+
+#[cfg(target_os = "linux")]
+fn proc_socket_inode(addr: SocketAddr, udp: bool) -> Option<u64> {
+    let path = match (udp, addr.is_ipv4()) {
+        (true, true) => "/proc/net/udp",
+        (true, false) => "/proc/net/udp6",
+        (false, true) => "/proc/net/tcp",
+        (false, false) => "/proc/net/tcp6",
+    };
+    let content = std::fs::read_to_string(path).ok()?;
+    let wanted = proc_socket_address(addr);
+    for line in content.lines().skip(1) {
+        let mut fields = line.split_whitespace();
+        let Some(_slot) = fields.next() else { continue };
+        if fields.next() != Some(wanted.as_str()) {
+            continue;
+        }
+        // Columns: sl, local_address, rem_address, st, tx:rx, tr:tm->when,
+        // retrnsmt, uid, timeout, inode — the inode is field index 9.
+        if let Some(inode) = fields.nth(7).and_then(|value| value.parse().ok()) {
+            return Some(inode);
+        }
+    }
+    None
+}
+
+/// `/proc/net/*` addresses print each address word as hex in host byte order
+/// (so 127.0.0.1 becomes `0100007F`) followed by `:` and a hex port.
+#[cfg(target_os = "linux")]
+fn proc_socket_address(addr: SocketAddr) -> String {
+    match addr.ip() {
+        IpAddr::V4(v4) => {
+            format!(
+                "{:08X}:{:04X}",
+                u32::from_le_bytes(v4.octets()),
+                addr.port()
+            )
+        }
+        IpAddr::V6(v6) => {
+            let mut hex = String::with_capacity(32);
+            for word in v6.octets().chunks(4) {
+                hex.push_str(&format!(
+                    "{:08X}",
+                    u32::from_le_bytes([word[0], word[1], word[2], word[3]])
+                ));
+            }
+            format!("{hex}:{:04X}", addr.port())
+        }
+    }
+}
+
+/// Find the pid whose `/proc/<pid>/fd` table links to `socket:[inode]`.
+#[cfg(target_os = "linux")]
+fn pid_for_socket_inode(inode: u64) -> Option<u32> {
+    let needle = format!("socket:[{inode}]");
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            if std::fs::read_link(fd.path())
+                .map(|target| target.to_string_lossy() == needle)
+                .unwrap_or(false)
+            {
+                return Some(pid);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn client_exe_path(pid: u32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn client_exe_path(_pid: u32) -> Option<String> {
+    None
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -97,6 +247,7 @@ impl DnsStatistics {
         query_type: RecordType,
         result: &str,
         matched: Option<DomainMatch>,
+        client: &QueryClient,
     ) {
         let day = now_unix_ms() / 86_400_000;
         if self.statistics_day != day {
@@ -119,12 +270,7 @@ impl DnsStatistics {
             "forwarded" => self.forwarded_total += 1,
             _ => {}
         }
-        let should_log = match mode {
-            QueryLogMode::Full => true,
-            QueryLogMode::BlockedOnly => result == "blocked",
-            QueryLogMode::Off => false,
-        };
-        if should_log {
+        if query_log_records(mode, result) {
             if self.recent_queries.len() >= MAX_QUERY_LOG {
                 self.recent_queries.pop_front();
             }
@@ -135,6 +281,10 @@ impl DnsStatistics {
                 result: result.to_string(),
                 matched_pattern: matched.as_ref().map(|m| m.pattern.clone()),
                 list_id: matched.as_ref().map(|m| m.list_id),
+                client_addr: client.addr,
+                client_pid: client.pid,
+                client_process_name: client.process_name.clone(),
+                client_exe: client.exe.clone(),
             });
         }
     }
@@ -311,6 +461,10 @@ pub struct FilterRuntime {
     /// marking. The daemon sets it together with the nftables bypass rules so
     /// the resolver's own upstream traffic is never refused by them.
     dns_bypass_upstream_mark: Arc<AtomicU32>,
+    /// `(client address, is_udp)` → `(captured at, pid)` for loopback client
+    /// attribution. The `/proc/net` + `/proc/*/fd` resolution is bounded but
+    /// not free, so results (including misses) are cached briefly.
+    socket_pid_cache: Arc<Mutex<HashMap<(SocketAddr, bool), (Instant, Option<u32>)>>>,
 }
 
 impl Default for FilterRuntime {
@@ -332,7 +486,41 @@ impl FilterRuntime {
             filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
             dns_bypass_upstream_mark: Arc::new(AtomicU32::new(0)),
+            socket_pid_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Build a `QueryClient` for a loopback peer. Callers must only invoke
+    /// this when a query log entry will actually be recorded — the `/proc`
+    /// scan only serves display attribution, so it is skipped entirely when
+    /// nothing would consume it (`query_log_records` gate).
+    fn client_for_peer(&self, peer: SocketAddr, udp: bool) -> QueryClient {
+        QueryClient::for_peer(peer, self.lookup_socket_pid(peer, udp))
+    }
+
+    /// Short-lived `(address, protocol)` → pid cache around the `/proc`
+    /// socket-inode scan. Negative results are cached too: a burst of queries
+    /// from an already-exited process must not rescan all of `/proc` per
+    /// datagram.
+    fn lookup_socket_pid(&self, peer: SocketAddr, udp: bool) -> Option<u32> {
+        const TTL: Duration = Duration::from_secs(3);
+        if let Ok(cache) = self.socket_pid_cache.lock()
+            && let Some((at, pid)) = cache.get(&(peer, udp))
+            && at.elapsed() < TTL
+        {
+            return *pid;
+        }
+        #[cfg(target_os = "linux")]
+        let pid = proc_socket_pid(peer, udp);
+        #[cfg(not(target_os = "linux"))]
+        let pid: Option<u32> = None;
+        if let Ok(mut cache) = self.socket_pid_cache.lock() {
+            if cache.len() >= 512 {
+                cache.clear();
+            }
+            cache.insert((peer, udp), (Instant::now(), pid));
+        }
+        pid
     }
 
     /// Atomically swaps the complete rule index. Readers never see a partially
@@ -634,9 +822,19 @@ impl FilterRuntime {
         query_type: RecordType,
         result: &str,
         matched: Option<DomainMatch>,
+        peer: Option<(SocketAddr, bool)>,
     ) {
+        // Client identity is resolved only when this entry will actually be
+        // logged, and outside the stats lock so the `/proc` scan cannot stall
+        // other recorder threads.
+        let client = if query_log_records(mode, result) {
+            peer.map(|(addr, udp)| self.client_for_peer(addr, udp))
+                .unwrap_or_default()
+        } else {
+            QueryClient::default()
+        };
         if let Ok(mut stats) = self.stats.lock() {
-            stats.record_query(mode, name, query_type, result, matched);
+            stats.record_query(mode, name, query_type, result, matched, &client);
         }
     }
 
@@ -833,7 +1031,9 @@ fn process_udp_query(
     config: DnsResolverConfig,
 ) {
     let Some(socket) = socket else { return };
-    if let Some(response) = process_query_packet(&packet, &runtime, &config) {
+    if let Some(response) =
+        process_query_packet_client(&packet, &runtime, &config, Some((peer, true)))
+    {
         let _ = socket.send_to(&response, peer);
     }
 }
@@ -851,10 +1051,10 @@ fn spawn_tcp_worker(
     Ok(thread::spawn(move || {
         while !shutdown.load(Ordering::SeqCst) {
             match listener.accept() {
-                Ok((stream, _)) => {
+                Ok((stream, peer)) => {
                     let task_config = config.clone();
                     if !spawn_query_task(&in_flight, &runtime, move |runtime| {
-                        handle_tcp_client(stream, runtime, task_config);
+                        handle_tcp_client(stream, peer, runtime, task_config);
                     }) {
                         runtime.record_overload_drop();
                     }
@@ -868,7 +1068,12 @@ fn spawn_tcp_worker(
     }))
 }
 
-fn handle_tcp_client(mut stream: TcpStream, runtime: FilterRuntime, config: DnsResolverConfig) {
+fn handle_tcp_client(
+    mut stream: TcpStream,
+    peer: SocketAddr,
+    runtime: FilterRuntime,
+    config: DnsResolverConfig,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     loop {
@@ -884,7 +1089,9 @@ fn handle_tcp_client(mut stream: TcpStream, runtime: FilterRuntime, config: DnsR
         if stream.read_exact(&mut packet).is_err() {
             return;
         }
-        let Some(response) = process_query_packet(&packet, &runtime, &config) else {
+        let Some(response) =
+            process_query_packet_client(&packet, &runtime, &config, Some((peer, false)))
+        else {
             return;
         };
         if response.len() > u16::MAX as usize {
@@ -926,10 +1133,22 @@ fn normalized_name_into<'a>(
     std::str::from_utf8(&buf[..pos]).ok()
 }
 
+/// Test-facing wrapper: production paths carry the client's socket address
+/// so a `QueryClient` can be resolved lazily at record time.
+#[cfg(test)]
 fn process_query_packet(
     packet: &[u8],
     runtime: &FilterRuntime,
     config: &DnsResolverConfig,
+) -> Option<Vec<u8>> {
+    process_query_packet_client(packet, runtime, config, None)
+}
+
+fn process_query_packet_client(
+    packet: &[u8],
+    runtime: &FilterRuntime,
+    config: &DnsResolverConfig,
+    peer: Option<(SocketAddr, bool)>,
 ) -> Option<Vec<u8>> {
     let request = match Message::from_vec(packet) {
         Ok(message) => message,
@@ -962,12 +1181,19 @@ fn process_query_packet(
             query.query_type(),
             "blocked",
             matched,
+            peer,
         );
         blocked_response(&request, query.clone(), config).and_then(|message| message.to_vec().ok())
     } else {
         {
             let forwarded = forward_packet(packet, &request, runtime, config, name)?;
             if let Some((pattern, list_id)) = forwarded.cname_match {
+                let client = if query_log_records(config.query_log_mode, "blocked") {
+                    peer.map(|(addr, udp)| runtime.client_for_peer(addr, udp))
+                        .unwrap_or_default()
+                } else {
+                    QueryClient::default()
+                };
                 if let Ok(mut stats) = runtime.stats.lock() {
                     stats.record_query(
                         config.query_log_mode,
@@ -975,6 +1201,7 @@ fn process_query_packet(
                         query.query_type(),
                         "blocked",
                         None,
+                        &client,
                     );
                     // CNAME answers are discovered only after the upstream
                     // response. Preserve the exact target rule in the log even
@@ -992,6 +1219,7 @@ fn process_query_packet(
                     query.query_type(),
                     "forwarded",
                     matched,
+                    peer,
                 );
             }
             Some(forwarded.packet)
@@ -2152,5 +2380,80 @@ mod tests {
         assert_eq!(response.response_code(), ResponseCode::NoError);
         assert!(plain_handle.join().unwrap());
         assert_eq!(runtime.encrypted_status().plain_fallback_total, 0);
+    }
+
+    /// Linux loopback query attribution: a bound client socket's inode maps
+    /// back to its owning pid through `/proc/net` + `/proc/*/fd`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn udp_client_socket_resolves_own_pid() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        assert_eq!(
+            proc_socket_address(addr),
+            format!("0100007F:{:04X}", addr.port())
+        );
+        assert_eq!(proc_socket_pid(addr, true), Some(std::process::id()));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tcp_client_socket_resolves_own_pid() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (_stream, _peer) = listener.accept().unwrap();
+        assert_eq!(
+            proc_socket_pid(client.local_addr().unwrap(), false),
+            Some(std::process::id())
+        );
+    }
+
+    /// Client identity resolves only when a query log entry is recorded:
+    /// `BlockedOnly` resolves for blocked results but skips the `/proc` scan
+    /// entirely for forwarded ones, and `Off` never records.
+    #[test]
+    fn client_identity_resolves_only_for_logged_queries() {
+        let runtime = FilterRuntime::default();
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let peer = socket.local_addr().unwrap();
+        runtime.record_query(
+            QueryLogMode::BlockedOnly,
+            "example.com",
+            RecordType::A,
+            "forwarded",
+            None,
+            Some((peer, true)),
+        );
+        assert!(runtime.stats.lock().unwrap().recent_queries.is_empty());
+        runtime.record_query(
+            QueryLogMode::BlockedOnly,
+            "example.com",
+            RecordType::A,
+            "blocked",
+            None,
+            Some((peer, true)),
+        );
+        let entry = runtime
+            .stats
+            .lock()
+            .unwrap()
+            .recent_queries
+            .back()
+            .cloned()
+            .expect("blocked query recorded");
+        assert_eq!(entry.client_addr, Some(peer));
+        #[cfg(target_os = "linux")]
+        assert_eq!(entry.client_pid, Some(std::process::id()));
+        #[cfg(not(target_os = "linux"))]
+        assert!(entry.client_pid.is_none());
+    }
+
+    /// `/proc/<pid>/exe` resolves this test process to a real executable path.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn client_exe_path_reads_proc_exe() {
+        let exe = client_exe_path(std::process::id()).expect("own exe path");
+        assert!(!exe.is_empty());
+        assert_eq!(client_exe_path(u32::MAX), None);
     }
 }

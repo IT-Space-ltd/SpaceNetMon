@@ -1821,6 +1821,14 @@ pub fn apply_status(
         .into_iter()
         .map(|group| {
             let (total, enabled_count) = counts.get(&group.name).copied().unwrap_or((0, 0));
+            // CAT-08: built-in service groups show which catalog domains they
+            // cover. The daemon only knows the seed table; the GUI expands
+            // the shared catalog entries at display time.
+            let coverage = if group.built_in {
+                builtin_group_coverage_text(catalog, &group.name)
+            } else {
+                String::new()
+            };
             FirewallRuleGroupRow {
                 name: group.name.into(),
                 total,
@@ -1829,6 +1837,7 @@ pub fn apply_status(
                 built_in: group.built_in,
                 protected: group.protected,
                 note: group.note.into(),
+                coverage: coverage.into(),
             }
         })
         .collect::<Vec<_>>();
@@ -1849,6 +1858,57 @@ pub fn apply_status(
         })
         .collect::<Vec<_>>();
     app.set_firewall_service_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+/// Expand a built-in rule group into the catalog domains its service entries
+/// cover ("Display name: d1, d2 …"). Seed domains are unioned with the
+/// catalog entry's identifiers so the display stays honest even when the
+/// catalog knows more destinations than the fixed rules.
+fn builtin_group_coverage_text(catalog: &crate::catalog::Catalog, group: &str) -> String {
+    let mut parts = Vec::<String>::new();
+    for entry_name in snm_core::builtin_group_catalog_entries(std::env::consts::OS, group) {
+        let seed_domains: Vec<&'static str> =
+            snm_core::builtin_service_rule_seeds(std::env::consts::OS)
+                .iter()
+                .filter(|seed| seed.group == group && seed.catalog_entry == entry_name)
+                .map(|seed| seed.domain)
+                .collect();
+        let entry = catalog.service_entry(entry_name);
+        let label = entry
+            .as_ref()
+            .map(|entry| entry.display_name.clone())
+            .unwrap_or_else(|| entry_name.to_string());
+        let mut domains: Vec<String> = seed_domains.iter().map(|d| d.to_string()).collect();
+        if let Some(entry) = entry {
+            for (domain, suffix) in entry.domains {
+                let display = if suffix {
+                    format!("*.{domain}")
+                } else {
+                    domain
+                };
+                let normalized = display.trim_start_matches("*.");
+                if !domains
+                    .iter()
+                    .any(|d| d.trim_start_matches("*.") == normalized)
+                {
+                    domains.push(display);
+                }
+            }
+        }
+        const SHOWN: usize = 4;
+        let shown: Vec<String> = domains.iter().take(SHOWN).cloned().collect();
+        let suffix = if domains.len() > SHOWN {
+            format!(" +{} more", domains.len() - SHOWN)
+        } else {
+            String::new()
+        };
+        if shown.is_empty() {
+            parts.push(label);
+        } else {
+            parts.push(format!("{label}: {}{suffix}", shown.join(", ")));
+        }
+    }
+    parts.join(" · ")
 }
 
 pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
@@ -3685,6 +3745,28 @@ pub fn wire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CAT-08: built-in service groups expand to their catalog-covered
+    /// domains at display time; non-catalog groups stay empty.
+    #[test]
+    fn builtin_group_coverage_lists_catalog_domains() {
+        let catalog = crate::catalog::Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+        let coverage = builtin_group_coverage_text(&catalog, "System updates");
+        assert!(
+            coverage.contains("*."),
+            "System updates coverage lacks domain suffixes: {coverage}"
+        );
+        let time = builtin_group_coverage_text(&catalog, "Time sync");
+        assert!(
+            time.contains("ntp") || time.contains("time."),
+            "Time sync coverage lacks a time-service domain: {time}"
+        );
+        assert!(builtin_group_coverage_text(&catalog, "Local network").is_empty());
+        assert!(builtin_group_coverage_text(&catalog, "User rules").is_empty());
+    }
 
     #[test]
     fn firewall_port_ranges_and_custom_services_are_validated() {

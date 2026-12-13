@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `1481311` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `1549993` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -52,6 +52,15 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc` was missing, although the Windows-target `cargo check -p snm-fw` passed.
 
 ## Recently completed work
+
+### Catalog surfacing in adblock/tray/notifications (CT02)
+
+- Adblock query-log rows gained two display-time-resolved columns: "Known as" (queried domain → offline catalog display name + category, bounded `domain_catalog_cache`) and "Asked by" (asking application → catalog display name + category with the technical process name kept, or the raw process name; `· name only` marks name-only matches). Both columns are `—` when nothing is known; nothing is fabricated.
+- The daemon records raw client facts only. `snm-dns` `QueryLogEntry` carries `client_addr`/`client_pid`/`client_process_name`/`client_exe`; on Linux the client socket is attributed through `/proc/net/{udp,udp6,tcp,tcp6}` socket-inode → `/proc/<pid>/fd` → `/proc/<pid>/exe` (`SCM_CREDENTIALS` does not exist on IP sockets). Resolution is lazy: `query_log_records(mode, result)` gates it so `BlockedOnly` (the default) resolves only for blocked queries and `Off` never resolves; a 3 s TTL 512-entry cache (including misses) bounds the `/proc` scans. Non-Linux records address only.
+- Notifications (blocked flows, program-changed, waiting prompts, blocked-domain requester, connection-log/alert text) use `catalog_process_notification_label` → "Display Name (procname)"; tray quick-activity top-app rows already used catalog labels, and tray blocked rows now resolve process/domain display names the same display-time way.
+- CAT-08: built-in "System updates"/"Time sync" rules are derived from a shared `snm_core::builtin_service_rule_seeds` table keyed by OS whose entries name their backing catalog service entry; the Firewall tab group rows expand `builtin_group_catalog_entries` into a `covers …` domain list, and a snm-app test keeps seed domains aligned with catalog identifiers. Seed v2 added `ports.ubuntu.com`/`dl.fedoraproject.org`, named the macOS Apple update seeds, and added new catalog entries `apple-update` + `ntp-pool` (rebuilt `assets/catalog*.sqlite`). Migration dedups on (group, destination, ports, protocol) so legacy positional ids do not duplicate renamed seeds.
+- CAT-14: user notes/overrides already flowed into the prompt (`catalog_prompt_line_with_note`) and the rule list (`firewall_rule_user_annotation` "user catalog:" notes); `CatalogMatch.user_overridden` now flags override-sourced fields and prompt lines append "· name/details edited by you" so user edits are never presented as verified catalog provenance.
+- CAT-12/CAT-13 hold: every catalog lookup happens in the GUI at display/notification time through session caches; the daemon ships raw facts only and no catalog path performs network I/O.
 
 ### Opt-in DNS-bypass protection (AB01)
 

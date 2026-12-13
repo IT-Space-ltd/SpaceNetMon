@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -35,6 +35,10 @@ pub struct CatalogMatch {
     pub confidence: String,
     pub alternative_descriptions: usize,
     pub alternative_text: String,
+    /// True when `display_name`/`summary`/`description`/`category` came from
+    /// the user's own overrides rather than the verified catalog source.
+    /// UI text must not present overridden values as catalog provenance.
+    pub user_overridden: bool,
 }
 
 pub struct Catalog {
@@ -174,6 +178,67 @@ impl Catalog {
             }
         }
         output
+    }
+
+    /// Fetch a catalog entry by its stable entry name (the `name` column,
+    /// not an identifier lookup) with its display fields and domain
+    /// identifiers. Used to show which domains a catalog service covers.
+    pub fn service_entry(&self, entry_name: &str) -> Option<CatalogServiceEntry> {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let mut stmt = match conn
+                .prepare("SELECT display_name,category,summary FROM entry WHERE name=?1 LIMIT 1")
+            {
+                Ok(stmt) => stmt,
+                Err(_) => continue,
+            };
+            let Some((display, category, summary)) = stmt
+                .query_row([entry_name], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .optional()
+                .ok()
+                .flatten()
+            else {
+                continue;
+            };
+            let mut domains = Vec::new();
+            if let Ok(mut domain_stmt) = conn.prepare(
+                "SELECT DISTINCT i.value,i.id_type FROM identifier i
+                 JOIN entry e ON e.id=i.entry_id
+                 WHERE e.name=?1 AND i.id_type IN ('domain','domain_suffix')
+                 ORDER BY i.value",
+            ) && let Ok(rows) = domain_stmt.query_map([entry_name], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                for row in rows.flatten() {
+                    if !domains
+                        .iter()
+                        .any(|(value, _): &(String, _)| *value == row.0)
+                    {
+                        domains.push((row.0, row.1 == "domain_suffix"));
+                    }
+                }
+            }
+            return Some(CatalogServiceEntry {
+                name: entry_name.to_string(),
+                display_name: if display.is_empty() {
+                    entry_name.to_string()
+                } else {
+                    display
+                },
+                category,
+                summary,
+                domains,
+            });
+        }
+        None
     }
 
     pub fn domains_for_entry(&self, entry_name: &str) -> Vec<String> {
@@ -393,6 +458,7 @@ fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
         confidence: confidence.to_string(),
         alternative_descriptions: 0,
         alternative_text: String::new(),
+        user_overridden: false,
     }
 }
 
@@ -525,6 +591,39 @@ pub fn import_catalog_file(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_firewall_rule_seeds_resolve_to_catalog_domains() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+        for os in ["linux", "windows", "macos"] {
+            let seeds = snm_core::builtin_service_rule_seeds(os);
+            assert!(!seeds.is_empty(), "no built-in service seeds for {os}");
+            for seed in seeds {
+                let entry = catalog
+                    .service_entry(seed.catalog_entry)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{}: catalog entry '{}' missing",
+                            seed.id, seed.catalog_entry
+                        )
+                    });
+                let bare = seed.domain.trim_start_matches("*.");
+                assert!(
+                    entry
+                        .domains
+                        .iter()
+                        .any(|(value, _)| value == bare || value == seed.domain),
+                    "{}: domain {} not among catalog identifiers of {}",
+                    seed.id,
+                    seed.domain,
+                    entry.name
+                );
+            }
+        }
+    }
 
     #[test]
     fn bundled_catalog_reads_core_and_port_entries() {

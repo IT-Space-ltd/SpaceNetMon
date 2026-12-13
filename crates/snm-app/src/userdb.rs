@@ -113,6 +113,16 @@ impl UserDb {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::initialize(conn)
+    }
+
+    /// In-memory user database for tests; never touches `user_db_path`.
+    #[cfg(test)]
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::initialize(Connection::open_in_memory()?)
+    }
+
+    fn initialize(conn: Connection) -> rusqlite::Result<Self> {
         conn.execute_batch(SCHEMA)?;
         for (column, definition) in [
             (
@@ -401,10 +411,7 @@ mod tests {
 
     #[test]
     fn overrides_and_entries_round_trip() {
-        let dir =
-            std::env::temp_dir().join(format!("spacenetmon-userdb-test-{}", std::process::id()));
-        unsafe { std::env::set_var("SPACENETMON_DATA_DIR", &dir) };
-        let db = UserDb::open().expect("open user db");
+        let db = UserDb::open_in_memory().expect("open user db");
         db.set_note("exe:test", "hello");
         db.set_override("exe:test", "summary", "custom");
         assert_eq!(db.note("exe:test"), "hello");
@@ -434,6 +441,5 @@ mod tests {
                 .map(|entry| entry.summary),
             Some("mine".into())
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
