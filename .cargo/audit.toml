@@ -1,0 +1,45 @@
+# cargo-audit configuration.
+#
+# Each ignored advisory is individually justified. All remaining entries are
+# transitive-only "unmaintained" notices with no fixed upstream release today;
+# they are reviewed each dependency refresh and re-audited by
+# .devin/check-security.sh (cargo audit --deny warnings) and QL04.
+
+[advisories]
+ignore = [
+    # chrono — unmaintained (RUSTSEC-2026-0543). All direct SpaceNetMon usage
+    # was migrated to `time` in DEP01; the only remaining puller is
+    # i-slint-core. slint 1.19.1 is the newest release, so no upgrade path
+    # exists. Only datetime formatting is involved.
+    "RUSTSEC-2026-0543",
+    # paste — unmaintained (RUSTSEC-2024-0436). Reached only through
+    # netlink-packet-utils 0.5.2, which netstat2 0.11.2 (latest) still pins
+    # alongside netlink-packet-sock-diag 0.4. Replacing netstat2 would mean
+    # reimplementing cross-platform socket-table enumeration. Macro-only
+    # crate; no code path in the shipped binary depends on it at runtime.
+    "RUSTSEC-2024-0436",
+    # pin-utils — unmaintained (RUSTSEC-2026-0441). Reached only through
+    # spin_on inside slint-macros/i-slint-compiler; proc-macro/build-time
+    # dependency, never shipped in the release binary.
+    "RUSTSEC-2026-0441",
+    # bincode — unmaintained (RUSTSEC-2025-0141). Reached only through
+    # typed-index-collections inside i-slint-compiler (slint-macros);
+    # build-time only, never shipped in the release binary.
+    "RUSTSEC-2025-0141",
+    # ttf-parser — unmaintained (RUSTSEC-2026-0192). Reached through
+    # ab_glyph -> sctk-adwaita -> winit 0.30 -> i-slint-backend-winit.
+    # slint 1.19.1 is the newest release and winit 0.31 is still beta, so no
+    # fixed upgrade path exists. Used for client-side decoration title text.
+    "RUSTSEC-2026-0192",
+    # zbus_names — unmaintained (RUSTSEC-2026-0371), merged into zbus >=6.
+    # zbus 5.19 is still required by ksni 0.3.9, atspi/accesskit_unix and
+    # i-slint-backend-winit; none of those have a zbus 6 release today
+    # (atspi 0.30.0 still requires zbus ^5.5).
+    "RUSTSEC-2026-0371",
+    # zvariant — unmaintained (RUSTSEC-2026-0370), merged into zbus >=6.
+    # Same upstream constraint as zbus_names above.
+    "RUSTSEC-2026-0370",
+    # zvariant_derive — unmaintained (RUSTSEC-2026-0372), merged into
+    # zbus >=6. Same upstream constraint as zbus_names above.
+    "RUSTSEC-2026-0372",
+]

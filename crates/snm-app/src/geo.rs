@@ -114,9 +114,9 @@ fn download_one(kind: &str, destination: &PathBuf) -> Result<f64, String> {
 }
 
 fn current_and_previous_month() -> Vec<(i32, u32)> {
-    let now = chrono::Utc::now();
-    let mut month = now.format("%m").to_string().parse::<u32>().unwrap_or(1);
-    let mut year = now.format("%Y").to_string().parse::<i32>().unwrap_or(1970);
+    let now = time::OffsetDateTime::now_utc();
+    let mut month = u32::from(u8::from(now.month()));
+    let mut year = now.year();
     let current = (year, month);
     if month == 1 {
         year -= 1;

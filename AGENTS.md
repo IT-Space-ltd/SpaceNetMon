@@ -15,6 +15,7 @@
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
 - Release: `cargo build --release`
+- `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
 ## Autonomous task/quality automation

@@ -1,3 +1,17 @@
+[advisories]
+version = 2
+# Individually justified ignores; see .cargo/audit.toml for the same list.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained: only transitive via i-slint-core (slint 1.19.1 is latest); direct usage migrated to `time`" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained: only via netlink-packet-utils 0.5.2 pinned by netstat2 0.11.2 (latest); macro-only crate" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained: build-time only via spin_on/slint-macros (slint 1.19.1 is latest)" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode unmaintained: build-time only via typed-index-collections/i-slint-compiler" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained: via ab_glyph/sctk-adwaita/winit 0.30 in i-slint-backend-winit; no released upgrade path" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained: zbus 5.19 via ksni/atspi/i-slint-backend-winit; zbus >=6 not available upstream for those consumers" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained: same zbus 5.19 constraint as zvariant" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: same zbus 5.19 constraint as zvariant" },
+]
+
 [licenses]
 version = 2
 allow = [

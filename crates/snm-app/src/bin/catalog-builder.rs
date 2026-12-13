@@ -903,9 +903,14 @@ fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
         ("schema_version", "1".to_string()),
         (
             "catalog_version",
-            chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            time::OffsetDateTime::now_utc().date().to_string(),
         ),
-        ("build_date", chrono::Utc::now().to_rfc3339()),
+        (
+            "build_date",
+            time::OffsetDateTime::now_utc()
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+        ),
         ("sha256", checksum),
     ] {
         conn.execute(
@@ -1172,7 +1177,7 @@ fn recorded_retrieval_date(file: &str) -> String {
 }
 
 fn retrieval_date() -> String {
-    chrono::Utc::now().format("%Y-%m-%d").to_string()
+    time::OffsetDateTime::now_utc().date().to_string()
 }
 
 #[cfg(test)]

@@ -969,14 +969,32 @@ fn apply_encrypted_detail_text(
     Ok(())
 }
 
+const FMT_LOCAL_HM: &[time::format_description::FormatItem<'static>] =
+    time::macros::format_description!("[hour]:[minute]");
+const FMT_LOCAL_HMS: &[time::format_description::FormatItem<'static>] =
+    time::macros::format_description!("[hour]:[minute]:[second]");
+const FMT_LOCAL_FULL: &[time::format_description::FormatItem<'static>] =
+    time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
+const FMT_UTC_SHORT: &[time::format_description::FormatItem<'static>] =
+    time::macros::format_description!("[month]-[day] [hour]:[minute]");
+const FMT_UTC_FULL: &[time::format_description::FormatItem<'static>] =
+    time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]:[second] UTC");
+
+fn local_offset() -> time::UtcOffset {
+    time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC)
+}
+
 fn local_day_start_unix_ms() -> u64 {
-    use chrono::TimeZone;
-    let now = chrono::Local::now();
-    now.date_naive()
-        .and_hms_opt(0, 0, 0)
-        .and_then(|midnight| chrono::Local.from_local_datetime(&midnight).earliest())
-        .map(|time| time.timestamp_millis().max(0) as u64)
-        .unwrap_or_else(|| epoch_millis().saturating_sub(24 * 60 * 60 * 1000))
+    let Ok(now) = time::OffsetDateTime::now_local() else {
+        return epoch_millis().saturating_sub(24 * 60 * 60 * 1000);
+    };
+    let ms = now
+        .date()
+        .midnight()
+        .assume_offset(now.offset())
+        .unix_timestamp_nanos()
+        .div_euclid(1_000_000);
+    ms.max(0) as u64
 }
 
 fn sync_tray_menu_state(menu: &TrayMenu) {
@@ -6098,9 +6116,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         seen_adblock_queries = current_queries;
                         if db.get_setting("notify_ads_summary", "0") == "1" {
-                            let today = chrono::Local::now().date_naive().to_string();
+                            let now_local = time::OffsetDateTime::now_local()
+                                .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+                            let today = now_local.date().to_string();
                             if db.get_setting("last_ads_summary_date", "") != today
-                                && chrono::Local::now().time() >= chrono::NaiveTime::from_hms_opt(20, 0, 0).unwrap()
+                                && now_local.hour() >= 20
                             {
                                 let message = format!(
                                     "{} ads and trackers blocked today",
@@ -7209,18 +7229,7 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
     // Estimated per-country volume: distribute today's measured bytes by each
     // country's share of active connection-seconds (honest estimate, not a
     // measurement — capture mode provides exact per-flow volumes).
-    let midnight = {
-        let now = chrono::Local::now();
-        now.date_naive()
-            .and_hms_opt(0, 0, 0)
-            .map(|t| {
-                t.and_local_timezone(chrono::Local)
-                    .single()
-                    .map(|d| d.timestamp())
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0)
-    };
+    let midnight = (local_day_start_unix_ms() / 1000) as i64;
     let today_bytes = db
         .traffic_hourly_since(midnight)
         .iter()
@@ -7231,8 +7240,10 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         if ts <= 0 {
             return "—".into();
         }
-        chrono::DateTime::from_timestamp(ts, 0)
-            .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        let offset = local_offset();
+        time::OffsetDateTime::from_unix_timestamp(ts)
+            .ok()
+            .and_then(|d| d.to_offset(offset).format(FMT_LOCAL_HM).ok())
             .unwrap_or_else(|| "—".into())
     };
     let fmt_vol = |bytes: u64| -> String {
@@ -9970,8 +9981,8 @@ fn format_instant_clock(instant: std::time::Instant) -> String {
             .checked_add(instant.duration_since(now_instant))
             .unwrap_or(now_system)
     };
-    let datetime: chrono::DateTime<chrono::Local> = system_time.into();
-    datetime.format("%H:%M:%S").to_string()
+    let datetime = time::OffsetDateTime::from(system_time).to_offset(local_offset());
+    datetime.format(FMT_LOCAL_HMS).unwrap_or_default()
 }
 
 fn format_duration(duration: Duration) -> String {
@@ -10368,12 +10379,10 @@ fn format_unix_time(ts: i64) -> String {
     if ts <= 0 {
         return "—".into();
     }
-    chrono::DateTime::from_timestamp(ts, 0)
-        .map(|time| {
-            time.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M:%S")
-                .to_string()
-        })
+    let offset = local_offset();
+    time::OffsetDateTime::from_unix_timestamp(ts)
+        .ok()
+        .and_then(|dt| dt.to_offset(offset).format(FMT_LOCAL_FULL).ok())
         .unwrap_or_else(|| "—".into())
 }
 
@@ -12475,14 +12484,16 @@ fn count_app_names(rows: &[Connection], query: &str) -> usize {
 }
 
 fn format_short_ts(ts: i64) -> String {
-    chrono::DateTime::from_timestamp(ts, 0)
-        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+    time::OffsetDateTime::from_unix_timestamp(ts)
+        .ok()
+        .and_then(|dt| dt.format(FMT_UTC_SHORT).ok())
         .unwrap_or_else(|| ts.to_string())
 }
 
 fn format_ts(ts: i64) -> String {
-    chrono::DateTime::from_timestamp(ts, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+    time::OffsetDateTime::from_unix_timestamp(ts)
+        .ok()
+        .and_then(|dt| dt.format(FMT_UTC_FULL).ok())
         .unwrap_or_else(|| ts.to_string())
 }
 
@@ -12728,5 +12739,33 @@ mod tests {
             strip_notification_urls("plain host example.com remains"),
             "plain host example.com remains"
         );
+    }
+
+    #[test]
+    fn utc_time_formats_match_previous_chrono_layouts() {
+        // 2024-06-15 08:44:07 UTC
+        let ts = 1_718_441_047;
+        assert_eq!(format_ts(ts), "2024-06-15 08:44:07 UTC");
+        assert_eq!(format_short_ts(ts), "06-15 08:44");
+        assert_eq!(format_unix_time(0), "—");
+        assert_eq!(format_unix_time(-5), "—");
+        assert_eq!(format_short_ts(i64::MAX), i64::MAX.to_string());
+    }
+
+    #[test]
+    fn local_day_start_is_a_midnight_boundary() {
+        let day_start = local_day_start_unix_ms();
+        assert!(day_start <= epoch_millis());
+        assert!(day_start > epoch_millis().saturating_sub(24 * 60 * 60 * 1000));
+        let Ok(now) = time::OffsetDateTime::now_local() else {
+            return;
+        };
+        let expected = now
+            .date()
+            .midnight()
+            .assume_offset(now.offset())
+            .unix_timestamp_nanos()
+            .div_euclid(1_000_000) as u64;
+        assert_eq!(day_start, expected);
     }
 }

@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `433281` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `595005` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -176,6 +176,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - Authoritative negative answers now evict stale correlations immediately instead of waiting for the original TTL: NXDOMAIN drops the name's whole entry; NODATA (NOERROR with no records of the queried family) drops only that family's addresses (`DnsAnswerCache::evict`, `AnswerFamily::{V4,V6}`). SERVFAIL and non-address query types never evict.
 - Still uncovered and documented: clients resolving through other resolvers/bypassed loopback DNS, pass-through/never-intercepted TLS (no certificate validation exists on those paths), direct-IP traffic, and correlations recorded while another apply holds the state lock (deferred ≤ ~200 ms under sustained churn). Unauthenticated SNI/HTTP Host remains unusable as enforcement evidence.
 
+### Dependency/security debt resolution (DEP01)
+
+- `vendor/systemicons` is a stripped vendored copy of `systemicons` 0.9.13 (MIT): the Linux module and its `gtk`/`gio`/`glib` dependency stack were removed. Those dependencies were `cfg(target_os = "linux")`-gated *inside* systemicons while snm-app only enables the crate on Windows/macOS, so they were unreachable lockfile noise carrying the only unsound advisory (glib `VariantStrIter`, RUSTSEC-2024-0429). Windows/macOS code is upstream-derived; the vendored Windows path additionally fixes two deny-by-default `uninit_vec` issues (`Vec::with_capacity` + `set_len` → `vec![0u8; n]`), replaces `mem::transmute` ref→pointer casts with direct casts, and drops dead code. Cargo auto-includes the vendored crate as a workspace member.
+- All direct `chrono` usage migrated to `time` (features `formatting`, `local-offset`, `macros`); format layouts and local/UTC semantics are preserved by tests. `time`'s `local-offset` carries the same latent localtime/env-mutation caveat chrono already had — the app's only runtime env mutations (`XDG_ACTIVATION_TOKEN`) are UI-thread and local-time formatting is unchanged in risk profile.
+- `owned_ttf_parser` updated off the yanked 0.25.1 to 0.25.3 with `ab_glyph` 0.2.33 (0.25.1/0.25.0 were yanked because of an API break ab_glyph had to absorb).
+- `.cargo/audit.toml` + `deny.toml` `[advisories].ignore` hold individually justified ignores for the eight remaining transitive-only unmaintained advisories (slint/zbus-5/netstat2 pinned; see "Known dependency/security debt"). `cargo audit --deny warnings` and `cargo deny check` now pass; lockfile shrank 749 → 716 crates.
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.
@@ -245,7 +252,9 @@ These are good next implementation candidates, but choose one coherent piece and
 
 ## Known dependency/security debt
 
-`cargo audit` still has unresolved debt. Previously visible issues included unmaintained `bincode`, `chrono`, `paste`, `pin-utils`, `proc-macro-error`, `ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`, and unsoundness in `glib 0.18.5`. Many vulnerabilities were dominated by `hickory-proto 0.25.2`; migration to `0.26.x` is substantial because Hickory moved networking into `hickory-net` and changed resolver/protocol APIs. Do not attempt this casually in a small UI/firewall commit.
+`cargo audit --deny warnings` and `cargo deny check` both pass as of DEP01. The earlier hickory-proto 0.25 advisories were resolved by the 0.26 migration (`hickory-proto`/`hickory-net` 0.26.4). The `glib 0.18.5` unsoundness and `proc-macro-error` warnings were eliminated by vendoring `systemicons` stripped of its Linux-only GTK stack — those dependencies could never compile into a SpaceNetMon artifact anyway (snm-app only enables systemicons on Windows/macOS). The yanked `owned_ttf_parser 0.25.1` was updated to 0.25.3 together with `ab_glyph` 0.2.33.
+
+Remaining warnings are individually justified transitive-only "unmaintained" advisories with no released upstream fix today; they are ignored by ID with reasons in `.cargo/audit.toml` and `deny.toml` (`[advisories]`): `chrono` and `ttf-parser`/`pin-utils`/`bincode` via slint 1.19.1 (latest release; the two latter are build-time only), `zvariant`/`zbus_names`/`zvariant_derive` via the zbus 5.19 required by ksni/atspi/i-slint-backend-winit (zbus 6 consumers not yet released), and `paste` via netstat2's netlink-packet-utils 0.5.2. Re-run `cargo audit`/`cargo deny check` after any dependency refresh.
 
 ## UI conventions discovered
 

@@ -1441,8 +1441,11 @@ fn firewall_last_hit_text(unix_ms: u64) -> String {
 }
 
 fn short_unix_time(unix_ms: u64) -> String {
-    chrono::DateTime::from_timestamp_millis(unix_ms as i64)
-        .map(|time| time.format("%H:%M:%S").to_string())
+    const FMT_HMS: &[time::format_description::FormatItem<'static>] =
+        time::macros::format_description!("[hour]:[minute]:[second]");
+    time::OffsetDateTime::from_unix_timestamp_nanos(unix_ms as i128 * 1_000_000)
+        .ok()
+        .and_then(|dt| dt.format(FMT_HMS).ok())
         .unwrap_or_default()
 }
 
