@@ -28,7 +28,7 @@ with that single task. --all repeats strictly sequentially until no runnable
 task remains. Nothing is run in parallel.
 
 Agent command: set SNM_AGENT_CMD to a command prefix accepting the prompt as
-its final argument. Default: "devin --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --".
+its final argument. Default: "devin --model swe-2-1-medium --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --".
 Example override:
   SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respect-workspace-trust=false --print --" .devin/taskloop.sh --once
 
@@ -46,7 +46,7 @@ DEFAULT_AGENT_BIN=devin
 if ! command -v devin >/dev/null 2>&1 && [ -x /usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin ]; then
     DEFAULT_AGENT_BIN=/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin
 fi
-AGENT_PREFIX=${SNM_AGENT_CMD:-"$DEFAULT_AGENT_BIN --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --"}
+AGENT_PREFIX=${SNM_AGENT_CMD:-"$DEFAULT_AGENT_BIN --model swe-2-1-medium --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --"}
 # Prefixes are intentionally whitespace-split like a shell command line. Do
 # not use shell evaluation; the prompt is always passed as one final argument.
 # In-process mode is required so the agent and its children remain inside the

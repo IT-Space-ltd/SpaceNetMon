@@ -32,7 +32,7 @@ This directory contains a sequential command-line task queue modeled on the earl
 The default agent command is:
 
 ```bash
-devin --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --
+devin --model swe-2-1-medium --process-model in-process --permission-mode dangerous --respect-workspace-trust=false --print --
 ```
 
 Override it when needed:
@@ -45,7 +45,7 @@ SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respec
 
 Each agent systemd scope is named `snm-task-<ID>-<pid>-<launch>`. If the user journal records `oom-kill`/OOM-killer termination for that scope, the task loop automatically restarts the same row. It performs up to three memory restarts by default to avoid an unbounded failure loop; override with `SNM_MEMORY_RESTART_LIMIT`. Ordinary non-memory agent failures are not retried automatically.
 
-If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
+If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--model swe-2-1-medium` pins the required SWE-2.1 Medium engine explicitly. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
 
 ## Terminal row states
 
