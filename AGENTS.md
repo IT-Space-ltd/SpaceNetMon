@@ -49,7 +49,7 @@
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
 - `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
-- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable threat-feed snapshots (`threat-feeds/`, see its `NOTICES.md`)
+- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`)
 
 Enforcement workspace crates:
 

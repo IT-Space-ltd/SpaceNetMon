@@ -210,6 +210,13 @@ Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc
 - Release GUI smoke: `target/release/spacenetmon` restarted as PID 663761; startup log shows healthy legacy XEmbed tray backend selection.
 - `REQUIREMENTS.md` needed no changes — DOC01's enforcement-platform-status section already reflects the final reality; all queue rows are done.
 
+### Threat-feed license consistency (LC01)
+
+- The automatic feed inventory is small and now runtime-gated: `RECOMMENDED_BLOCKLISTS` (Security-tab first-run bundled seed plus the Recommended button) contains only Phishing.Database active domains (MIT), and `ADBLOCK_DEFAULT_FEEDS` contains only StevenBlack unified hosts (MIT) and Phishing.Database (MIT). Every automatic load path (`on_load_recommended_security`, `seed_bundled_default_feeds`, the post-seed refresh list) now filters entries through `PERMISSIVE_FEED_LICENSES` (MIT/Apache-2.0/BSD/ISC/Zlib/CC0/public domain), so a non-permissive entry cannot be loaded automatically even if added to the tables later.
+- `restricted_feed_marker` flags URLs from sources the audit named non-permissive (feodo/abuse.ch, openphish, phishunt, malware-filter/botnet-filter/phishing-filter/curbengh). Manually adding such a URL feed remains allowed — this governs defaults only — but now logs a security event and a status warning that the source's terms are not covered by the permissive default-feed policy and must be reviewed; existing user rows are untouched.
+- Aligned documentation: `REQUIREMENTS.md` no longer claims Feodo/OpenPhish/Phishunt download automatically; the threat-intelligence import panel, community adblock caption, Security/Settings help rows, README, and `assets/adblock-lists/NOTICES.md` all state that manual feeds are user-responsibility downloads containing indicator lists only. The two curbengh-derived malware-filter entries in the opt-in suggested catalog stay because user-selected downloads are permitted; their license column already renders `upstream terms` in warning color and the new caption makes the review duty explicit.
+- Focused regression test `automatic_feeds_use_only_permissively_licensed_sources` asserts every automatic feed carries a permissive license, no restricted source URL reappears in the default load, the marker helper recognizes a Feodo URL, and the bundled license texts ship in `assets/adblock-lists/`.
+
 ## Important architecture and limitations to reduce next
 
 Priority should be given to reducing silent/major enforcement limitations rather than cosmetic work.

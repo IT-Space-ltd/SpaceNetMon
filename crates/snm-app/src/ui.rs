@@ -3813,13 +3813,13 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 318px;
+                                                height: 356px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
                                                     Text { text: "Threat intelligence import"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     Text {
-                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Optional Linux enforcement drops numeric indicators for local outbound, inbound, and routed traffic. When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions. Optional routed exceptions below skip threat drops only for forwarded traffic from the listed sources — they never weaken local enforcement or the forwarding policy. Established connections and per-indicator blocked-history attribution are not covered yet.";
+                                                        text: "The permissively licensed Phishing.Database starter feed is bundled for offline use and refreshed upstream. Add one domain per line, hosts-file entries, plain IP addresses, CIDR ranges, or IP:port pairs. Matching is local-only; no connection data leaves this machine. Feeds added by URL download indicator lists directly to this machine only — you are responsible for reviewing each source's license and terms first; restricted sources such as Feodo, OpenPhish, and Phishunt are not preselected for that reason. Optional Linux enforcement drops numeric indicators for local outbound, inbound, and routed traffic. When the firewall is enabled, domains are exact-name/subdomain blocks if the daemon resolver (adblock/encrypted DNS) or TLS inspection is active; direct-IP and other-DNS bypasses remain; noncanonical feed rows are skipped. High-priority host exceptions apply to numeric output rules and user inbound rules are inbound exceptions. Optional routed exceptions below skip threat drops only for forwarded traffic from the listed sources — they never weaken local enforcement or the forwarding policy. Established connections and per-indicator blocked-history attribution are not covered yet.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
@@ -3991,7 +3991,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 336px;
+                                                height: 354px;
                                                 VerticalLayout {
                                                     padding: 8px;
                                                     spacing: 4px;
@@ -3999,6 +3999,13 @@ slint::slint! {
                                                     Text {
                                                         height: 18px;
                                                         text: "Curated community presets. These are opt-in downloads; only StevenBlack and Phishing.Database are bundled/enabled by default. Only domain rules affect DNS in this phase; cosmetic and scriptlet rules are counted as unsupported.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.26);
+                                                        font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        height: 18px;
+                                                        text: "You are responsible for reviewing each source's terms before adding it — rows marked 'upstream terms' are not permissively licensed. Downloads contain indicator lists only; no connection data is uploaded.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.26);
                                                         font-size: 11.5px;
                                                         overflow: elide;

@@ -71,6 +71,7 @@ static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
 
 struct RecommendedFeed {
     name: &'static str,
+    license: &'static str,
     url: &'static str,
     bundled: Option<&'static [u8]>,
 }
@@ -79,15 +80,53 @@ const DEFAULT_FEED_SEED_VERSION: &str = "2";
 static PHISHING_DATABASE_SNAPSHOT: &[u8] =
     include_bytes!("../assets/adblock-lists/phishing-database-active-domains.txt.gz");
 
+// Licenses whose terms permit the project to ship a first-run snapshot and
+// select the feed automatically (MIT, BSD, Apache-2.0, ISC, Zlib, CC0, or
+// public domain per the requirements table). GPL lists may only ever be
+// user-selected downloads and are never bundled.
+const PERMISSIVE_FEED_LICENSES: &[&str] = &[
+    "MIT",
+    "Apache-2.0",
+    "BSD",
+    "ISC",
+    "Zlib",
+    "CC0",
+    "public domain",
+];
+
+// URL markers for sources whose terms were audited as not permissive enough
+// for automatic loading: abuse.ch Feodo, OpenPhish, Phishunt, and the
+// curbengh/malware-filter aggregates derived from them. They may only ever be
+// manual user-added URLs with the user responsible for the terms.
+const RESTRICTED_FEED_MARKERS: &[&str] = &[
+    "feodo",
+    "abuse.ch",
+    "openphish",
+    "phishunt",
+    "malware-filter",
+    "botnet-filter",
+    "phishing-filter",
+    "curbengh",
+];
+
 // Requirements-table default: the only automatic Security-tab feed is the
 // permissively licensed Phishing.Database domain list. Botnet/IP reputation
 // feeds remain manual user choices until permissively licensed terms are
 // established.
 const RECOMMENDED_BLOCKLISTS: &[RecommendedFeed] = &[RecommendedFeed {
     name: "Phishing.Database active domains",
+    license: "MIT",
     url: "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-domains-ACTIVE.txt",
     bundled: Some(PHISHING_DATABASE_SNAPSHOT),
 }];
+
+fn restricted_feed_marker(url: &str) -> Option<&'static str> {
+    let url = url.to_ascii_lowercase();
+    RESTRICTED_FEED_MARKERS
+        .iter()
+        .copied()
+        .find(|marker| url.contains(marker))
+}
 
 struct AdblockDefaultFeed {
     list_id: u32,
@@ -3448,6 +3487,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_import_blacklist_url({
         let weak = app.as_weak();
+        let db = Arc::clone(&db);
         let security_tx = security_tx.clone();
         move || {
             let Some(app) = weak.upgrade() else { return };
@@ -3455,7 +3495,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             if url.is_empty() {
                 return;
             }
-            app.set_status_text(format!("Downloading indicators from {url}…").into());
+            if let Some(marker) = restricted_feed_marker(&url) {
+                db.log_event(
+                    "security",
+                    &format!(
+                        "Adding indicator feed {url} ({marker}); its terms are not covered by the permissive default-feed policy — review the source license before use"
+                    ),
+                );
+                app.set_status_text(format!(
+                    "Downloading indicators from {url}… review the source's terms; it is not covered by the permissive default-feed policy"
+                )
+                .into());
+            } else {
+                app.set_status_text(format!("Downloading indicators from {url}…").into());
+            }
             let tx = security_tx.clone();
             std::thread::spawn(move || {
                 let result = ureq::get(&url)
@@ -3520,7 +3573,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_status_text("Downloading recommended threat-intelligence feeds…".into());
             let tx = security_tx.clone();
             std::thread::spawn(move || {
-                for feed in RECOMMENDED_BLOCKLISTS {
+                for feed in RECOMMENDED_BLOCKLISTS
+                    .iter()
+                    .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
+                {
                     let result = ureq::get(feed.url)
                         .timeout(std::time::Duration::from_secs(25))
                         .call()
@@ -5402,18 +5458,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         let seed_db = Arc::clone(&db);
         let seed_tx = security_tx.clone();
         std::thread::spawn(move || {
-            let (feed_count, indicator_count) = seed_bundled_default_feeds(&seed_db);
+            let (seeded_feeds, indicator_count) = seed_bundled_default_feeds(&seed_db);
             seed_db.set_setting("seeded_default_feeds", "1");
             seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
             seed_db.log_event(
                 "security",
                 &format!(
-                    "Seeded {indicator_count} bundled threat indicators from {feed_count} feeds"
+                    "Seeded {indicator_count} bundled threat indicators from feeds: {}",
+                    seeded_feeds.join(", ")
                 ),
             );
             seed_db.set_setting("last_blacklist_update", &now_unix().to_string());
             let sources = RECOMMENDED_BLOCKLISTS
                 .iter()
+                .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
                 .map(|feed| feed.url.to_string())
                 .collect::<Vec<_>>();
             start_blacklist_updates(sources, &seed_tx);
@@ -7558,10 +7616,13 @@ fn decode_embedded_feed(compressed: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
-fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
-    let mut feed_count = 0;
+fn seed_bundled_default_feeds(db: &Db) -> (Vec<String>, usize) {
+    let mut seeded_feeds = Vec::new();
     let mut indicator_count = 0;
-    for feed in RECOMMENDED_BLOCKLISTS {
+    for feed in RECOMMENDED_BLOCKLISTS
+        .iter()
+        .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
+    {
         let Some(compressed) = feed.bundled else {
             continue;
         };
@@ -7582,7 +7643,7 @@ fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
                     indicator_count += db.add_blacklist_entries(chunk, feed.url);
                     std::thread::yield_now();
                 }
-                feed_count += 1;
+                seeded_feeds.push(format!("{} ({})", feed.name, feed.license));
             }
             Err(error) => {
                 db.log_event(
@@ -7595,7 +7656,7 @@ fn seed_bundled_default_feeds(db: &Db) -> (usize, usize) {
     if indicator_count > 0 {
         db.touch_blacklist_revision();
     }
-    (feed_count, indicator_count)
+    (seeded_feeds, indicator_count)
 }
 
 fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
@@ -10175,7 +10236,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Restricted feeds",
-                    "OpenPhish, Feodo Tracker, and derived botnet/phishing aggregates are not used automatically because their upstream terms are not permissive enough for default use.",
+                    "OpenPhish, Feodo Tracker, Phishunt, and derived botnet/phishing aggregates are not used automatically because their upstream terms are not permissive enough for default use. If you add such a feed by URL yourself, you are responsible for reviewing its terms; downloads contain indicator lists only and connection data is never uploaded.",
                 ),
                 detail_row(
                     "Attribution",
@@ -10238,7 +10299,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Feeds",
-                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
+                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
                 ),
                 detail_section("Data and storage"),
                 detail_row(
@@ -12673,6 +12734,54 @@ mod tests {
         }
         assert_eq!(bundled_count, 1);
     }
+
+    #[test]
+    fn automatic_feeds_use_only_permissively_licensed_sources() {
+        // The automatic load is the first-run bundled seed plus the
+        // Security-tab Recommended button (RECOMMENDED_BLOCKLISTS) and the
+        // daemon adblock bundled defaults (ADBLOCK_DEFAULT_FEEDS). Every
+        // entry must carry a license that permits redistribution/automatic
+        // selection, and no audited restricted source may reappear.
+        for feed in RECOMMENDED_BLOCKLISTS {
+            assert!(
+                PERMISSIVE_FEED_LICENSES.contains(&feed.license),
+                "automatic threat feed {} carries non-permissive license {}",
+                feed.name,
+                feed.license
+            );
+            assert!(
+                restricted_feed_marker(feed.url).is_none(),
+                "automatic threat feed {} reintroduces a restricted source",
+                feed.name
+            );
+        }
+        for feed in ADBLOCK_DEFAULT_FEEDS {
+            assert!(
+                PERMISSIVE_FEED_LICENSES.contains(&feed.license),
+                "bundled adblock default {} carries non-permissive license {}",
+                feed.name,
+                feed.license
+            );
+            assert!(
+                restricted_feed_marker(feed.url).is_none(),
+                "bundled adblock default {} reintroduces a restricted source",
+                feed.name
+            );
+        }
+        assert_eq!(
+            restricted_feed_marker("https://feodotracker.abuse.ch/downloads/ipblocklist.txt"),
+            Some("feodo")
+        );
+        // Every bundled snapshot must ship its upstream license text.
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/adblock-lists");
+        for license_text in ["StevenBlack-LICENSE.txt", "Phishing.Database-LICENSE.txt"] {
+            assert!(
+                assets.join(license_text).is_file(),
+                "{license_text} missing from bundled assets"
+            );
+        }
+    }
+
     fn prompt_catalog_match(confidence: &str, category: &str) -> CatalogMatch {
         CatalogMatch {
             kind: "process".into(),

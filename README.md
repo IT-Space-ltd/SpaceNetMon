@@ -11,7 +11,7 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 - Persistent traffic-rate and connection-lifetime history with retention limits, JSON import/export, CSV reports, and cleanup controls
 - Offline GeoIP/ASN enrichment using DB-IP Lite or compatible MMDB databases
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
-- Recommended threat feeds, manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
+- Recommended threat feeds (only permissively licensed sources load automatically; restricted feeds are manual user-added URLs after terms review), manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
 - Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and neighbor-table inventory
 - Optional packet capture through the operating-system libpcap/Npcap runtime, with explicit enablement, permission/status reporting, per-process byte attribution, passive DNS, plaintext HTTP metadata, TLS SNI hostname correlation, and protocol anomaly detection
 - mDNS local device enrichment, configurable process aliases/interpreter/helper attribution, and system-service endpoint splitting

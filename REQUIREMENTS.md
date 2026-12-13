@@ -128,7 +128,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 
 ## Control-center and long-term analysis additions
 
-- Curated community threat-intelligence feeds (abuse.ch Feodo, OpenPhish, Phishunt) download automatically on first run and refresh on the configured schedule
+- Recommended threat-intelligence feeds are limited to permissively licensed sources: the MIT-licensed Phishing.Database active-domains list ships as a compressed first-run snapshot for offline use and refreshes from upstream on the configured schedule. abuse.ch Feodo, OpenPhish, Phishunt, and derived botnet/phishing aggregates are not loaded automatically because their upstream terms are not permissive enough for default use; such feeds remain manual user-added URL choices where the user is responsible for reviewing the source terms, and downloads contain indicator lists only
 - Tray quick-activity panel follows the control-center model: live rate widgets, connection/threat/volume insight widgets, traffic chart, proportional per-application activity bars, and recent events in a fixed compact window
 - Chart range selector (Live / 24h / 7d / 30d) renders long-term hourly average rates directly in the main traffic chart
 - Interface selection filters socket rows across every tab using per-interface address ownership, while wildcard-bound listeners remain visible
