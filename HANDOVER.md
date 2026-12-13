@@ -223,7 +223,7 @@ Priority should be given to reducing silent/major enforcement limitations rather
 ### Linux firewall
 
 - Per-application outbound TCP/UDP enforcement is userspace NFQUEUE attribution with executable/script inode-hash pinning, not pure kernel cgroup enforcement.
-- Per-application Reject and ICMP/raw-socket attribution remain unsupported and must continue to fail explicitly.
+- Per-application Reject destroys the exact attributed socket via inet_diag `SOCK_DESTROY` (`crates/snm-daemon/src/inet_destroy.rs`) after an exact-tuple kernel query; unconnected UDP sockets are never destroyed (broader than the refused flow) and keep silent-drop semantics. ICMP/raw-socket attribution remains unsupported and must continue to fail explicitly.
 
 ### Cross-cutting unfinished requirement areas
 

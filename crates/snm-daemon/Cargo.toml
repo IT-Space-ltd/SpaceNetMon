@@ -33,6 +33,9 @@ libc = "0.2.183"
 [target.'cfg(target_os = "linux")'.dependencies]
 nfq = "0.2.6"
 netstat2 = "0.11.2"
+netlink-sys = "0.8"
+netlink-packet-core = "0.7"
+netlink-packet-sock-diag = "0.4"
 sha2 = "0.10.9"
 
 [target.'cfg(windows)'.dependencies]

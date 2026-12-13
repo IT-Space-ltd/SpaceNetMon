@@ -987,17 +987,39 @@ fn handle_program_packet(
                             shared.next_blocked_id.load(Ordering::SeqCst)
                         ),
                     );
-                    let action = if matches!(rule.action, RuleAction::Reject) {
-                        "rejected"
+                    let (action, teardown_note) = if matches!(rule.action, RuleAction::Reject) {
+                        // NFQUEUE cannot emit a TCP reset or ICMP unreachable,
+                        // so Reject instead destroys the exact attributed
+                        // socket through inet_diag SOCK_DESTROY (the `ss -K`
+                        // mechanism): a killed SYN_SENT socket fails the
+                        // application's connect() immediately instead of
+                        // letting it retransmit into a timeout. Unconnected
+                        // UDP sockets are deliberately not destroyed because
+                        // they are broader than the refused flow; they keep
+                        // silent-drop semantics.
+                        match crate::inet_destroy::destroy_flow_socket(&flow) {
+                            crate::inet_destroy::FlowTeardown::Destroyed => (
+                                "rejected",
+                                "; the exact local socket was torn down via inet_diag SOCK_DESTROY",
+                            ),
+                            crate::inet_destroy::FlowTeardown::NoExactSocket => (
+                                "rejected",
+                                "; no exact connected socket could be torn down, so the refusal is a silent packet drop",
+                            ),
+                            crate::inet_destroy::FlowTeardown::Failed(_) => (
+                                "rejected",
+                                "; socket teardown failed, so the refusal is a silent packet drop",
+                            ),
+                        }
                     } else {
-                        "blocked"
+                        ("blocked", "")
                     };
                     shared.record_blocked(
                         Some(&prompt),
                         Some(rule.id.clone()),
                         &flow,
                         &format!(
-                            "Outbound connection {action} by per-application firewall rule {}",
+                            "Outbound connection {action} by per-application firewall rule {}{teardown_note}",
                             rule.id
                         ),
                         "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",

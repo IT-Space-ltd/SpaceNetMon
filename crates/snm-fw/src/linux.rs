@@ -371,12 +371,6 @@ fn rule_line(
         if rule.program.as_deref().is_none_or(str::is_empty) {
             return Err("a pinned executable hash needs an executable path".into());
         }
-        if matches!(rule.action, RuleAction::Reject) {
-            return Err(
-                "per-application Reject is not implemented because userspace NFQUEUE cannot yet emit a correct TCP reset/ICMP unreachable"
-                    .into(),
-            );
-        }
         if !rule
             .protocol
             .as_deref()
@@ -1809,6 +1803,29 @@ mod tests {
         assert!(program_script.contains("queue num 103"));
         rule.direction = RuleDirection::Both;
         assert!(render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).is_err());
+    }
+
+    #[test]
+    fn program_scoped_reject_uses_the_userspace_queue_and_icmp_still_fails() {
+        // The queue verdict is identical for every program-scoped action: the
+        // daemon attributes the first packet and applies the verdict itself.
+        // Reject additionally tears down the exact attributed socket through
+        // inet_diag SOCK_DESTROY, so it needs no different kernel rule.
+        let mut rule = FirewallRule {
+            id: "program-reject".into(),
+            enabled: true,
+            action: RuleAction::Reject,
+            direction: RuleDirection::Outbound,
+            program: Some("/usr/bin/test".into()),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let script = render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap();
+        assert!(script.contains("queue num 103"));
+        rule.protocol = Some("icmp".into());
+        let error =
+            render_nftables_script(LINUX_NFT_TABLE, std::slice::from_ref(&rule)).unwrap_err();
+        assert!(error.contains("TCP or UDP"), "{error}");
     }
 
     #[test]

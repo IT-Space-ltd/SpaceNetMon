@@ -791,12 +791,6 @@ fn firewall_rule_from_form_with_destination(
                     .into(),
             );
         }
-        if app.get_firewall_rule_action_index() == 2 {
-            return Err(
-                "per-application Reject is not available until userspace TCP-reset/ICMP rejection is implemented"
-                    .into(),
-            );
-        }
         let canonical = std::fs::canonicalize(&program_input).map_err(|e| {
             format!("could not resolve application executable path {program_input:?}: {e}")
         })?;

@@ -3,6 +3,8 @@ mod firewall;
 #[cfg(target_os = "linux")]
 mod firewall_prompt;
 #[cfg(target_os = "linux")]
+mod inet_destroy;
+#[cfg(target_os = "linux")]
 mod quic;
 mod server;
 mod service;

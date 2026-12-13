@@ -2052,6 +2052,93 @@ fn netns_prompt_rule_holds_and_releases_outbound_tcp_packet() {
 }
 
 #[test]
+fn netns_per_application_reject_fails_outbound_tcp_connect_fast() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    for args in [
+        vec!["link", "add", "dummyrej0", "type", "dummy"],
+        vec!["addr", "add", "192.0.2.1/24", "dev", "dummyrej0"],
+        vec!["link", "set", "dummyrej0", "up"],
+    ] {
+        let output = Command::new("ip")
+            .args(&args)
+            .output()
+            .expect("run ip in test namespace");
+        assert!(
+            output.status.success(),
+            "ip {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let executable = std::env::current_exe()
+        .expect("current test binary path")
+        .to_string_lossy()
+        .into_owned();
+    let reject_rule = snm_core::FirewallRule {
+        id: "reject-self".into(),
+        enabled: true,
+        action: snm_core::RuleAction::Reject,
+        direction: snm_core::RuleDirection::Outbound,
+        program: Some(executable),
+        protocol: Some("tcp".into()),
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceFirewallRules {
+            rules: vec![reject_rule],
+        },
+    )
+    .expect("replace reject rule response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    // Reject must refuse the connecting socket promptly: a silent Block-style
+    // drop would let connect() retransmit into its full timeout instead.
+    let started = Instant::now();
+    let result = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::V4(std::net::SocketAddrV4::new(
+            std::net::Ipv4Addr::new(192, 0, 2, 2),
+            80,
+        )),
+        Duration::from_secs(20),
+    );
+    let elapsed = started.elapsed();
+    assert!(result.is_err(), "the rejected connect must fail");
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "per-application Reject must refuse the socket promptly instead of dropping into a retransmit timeout (elapsed {elapsed:?})"
+    );
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
 fn netns_numeric_threat_indicators_enforce_outbound_drops() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
