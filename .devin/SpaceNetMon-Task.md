@@ -50,7 +50,7 @@ Rules for the agent working this file:
 | FW07 | Complete firewall decision explanations and Ask-mode recent-application offers | done | 1 | FW-02/FW-25 done: exact recorded decision taxonomy shared across prompts, details, blocked rows, events and notifications; kernel marks exact ordinary Block/non-application Ask rules; threat/input-policy/mode/fallback/protected-essential evidence is explicit and unknown when missing or ambiguous. Ask mode now opens a bounded review of recent outbound destinations before activation; nothing is automatic/preselected, only ticked narrow IP/port/protocol allows are created, application scope requires revalidated live Linux process identity, covering allows deduplicate, cancellation creates nothing and starts no safe apply. FW-04 context rule creation regression-tested. Verified cargo fmt --check, run-capped cargo check --workspace, focused FW02/FW25/FW04 tests, RUST_TEST_THREADS=1 run-capped cargo test --workspace --no-fail-fast (377 pass, 0 fail, 5 ignored), check-static PASS, run-capped snm-fw windows-gnu check, run-capped release build, release GUI PID 2742157. Caveats: ordinary successful allows usually lack exact per-connection kernel evidence; direct kernel Reject verdicts without tuple logs stay unknown; Windows/macOS remain compile-only/stored-unenforced where applicable. |
 | DNS02 | Verify and complete encrypted-DNS resolver test status | done | 1 | DNS-07 done: manual encrypted-DNS Test now uses the daemon resolver selection path (captive-portal/exception no-probe skips, configured failover, explicit plaintext fallback only, upstream bypass SO_MARK, bounded timeout, no config mutation); DoH upstream TCP sockets are marked before connect, fixing custom DoH port-853 bypass cutoff. Firewall and Settings show configured server/protocol/backups, last server/protocol/latency, failures/fallbacks, inactive/captive state, persistent test result, and updated help. Verified fmt --check, run-capped workspace check, focused app/dns/timeout/IPC tests, serial workspace tests 387 pass/0 fail/5 ignored, static PASS, snm-fw windows-gnu check, release build, release GUI PID 2813249. Caveats: public Cloudflare roundtrips remain ignored network-dependent tests; no Windows/macOS runtime claim. |
 | AV01 | Audit notification inbound-service coexistence and group-format coverage | done | 1 | notification section 9 defaults/grouping/cooldown/redaction/hidden-name evidence added; IN-01..IN-08, NF-03/04, FW-12, P-02/03 regression coverage verified with focused tests; centralized import validation and bounded unique imported group names; fmt+workspace check pass, workspace serial tests 400 pass/0 fail/5 ignored, static PASS, snm-fw windows check pass, release build pass, GUI PID 2858083 |
-| PL01 | Assess Windows/macOS per-indicator threat-hit attribution parity | pending | 0 |  |
+| PL01 | Assess Windows/macOS per-indicator threat-hit attribution parity | in_progress | 2 |  |
 | PL02 | Assess Windows/macOS TLS application-scope enforcement parity | pending | 0 |  |
 | PL03 | Assess Windows/macOS forwarded-device TLS enforcement parity | pending | 0 |  |
 | PF01 | Benchmark/tune adblock engine and remove fixed polling | pending | 0 |  |
@@ -62,6 +62,14 @@ Rules for the agent working this file:
 | SC04 | Add local baseline unusualness model | pending | 0 |  |
 | SC05 | Add scorecard feedback and preference suggestions | pending | 0 |  |
 | SC06 | Integrate scorecard with tray notifications and docs | pending | 0 |  |
+| IC01 | Build resilient application icon pipeline and non-empty fallbacks | pending | 0 |  |
+| IC02 | Build offline permissive icon pack and coverage report | pending | 0 |  |
+| IC03 | Link catalog entries to bundled icons and add icon settings | pending | 0 |  |
+| NG01 | Add network device model and cross-platform neighbor readers | pending | 0 |  |
+| NG02 | Add OUI vendor lookup and device classification | pending | 0 |  |
+| NG03 | Add passive and opt-in active LAN discovery | pending | 0 |  |
+| NG04 | Add Network graph tab layout drawing settings and details | pending | 0 |  |
+| NG05 | Finish network graph notifications tests and documentation | pending | 0 |  |
 | QL06 | Final continuation quality gate and release handover | pending | 0 |  |
 
 ## Task details
@@ -522,9 +530,128 @@ Scope:
 
 Verification: tray panel/menu behavior tested or compile-evidenced per platform; notification cooldown and Events tests; docs consistency; no network use in scorecard; no new dependency; learning-off behavior verified; standard fmt/check/test/static sequence plus `.devin/quality-gate.sh` if practical in this row. Windows/macOS runtime claims remain prohibited without hardware evidence.
 
+### IC01
+
+Implement the resilient application-icon pipeline from `docs/icon-network-graph-requirements.md` Part 1. Read the complete file first; it is the authoritative specification. This row covers ICON-01 and ICON-03 through ICON-07.
+
+Required behavior:
+
+- Establish one resolution chain for every row: platform/installed icon, then catalog or bundled category glyph when available, then a deterministic letter tile. Never return an empty image.
+- Linux: implement freedesktop icon-theme lookup with theme inheritance, size/scalable matching, hicolor and pixmaps, plus flatpak, snap and AppImage locations. Build the index on a background thread; rows must show the fallback first and swap in the real icon when ready instead of blocking the UI.
+- Windows: resolve empty executable paths from process/service identity where possible and handle Store/UWP applications honestly. macOS: walk up to the enclosing `.app` bundle and use its icon. Compile-check what cannot be runtime-tested.
+- Rework the cache: key by executable path plus bundle/service identity rather than only display name, bounded LRU eviction rather than clear-all, negative-entry lifetime of 10 minutes, memory cap 5 MB.
+- Every row type with an `icon` property gets a non-empty image. Add a regression test that rejects `Image::default()` where an icon is expected. Country rows use a flag or globe glyph.
+- HiDPI: load at twice displayed sizes (17/24/32 px) and let Slint scale down.
+- Keep interfaces ready for the offline icon pack/catalog ids arriving in IC02/IC03; do not fake brand or category coverage in this row.
+
+Verification: focused icon-cache/key/fallback/theme-parser tests, a row-builder non-empty-icon test, Linux smoke evidence including first-use UI nonblocking behavior, standard sequential fmt/check/workspace-test/static sequence, Windows cross-check where practical, release build because UI executable behavior changes. Report memory/cache bounds in the commit body.
+
+### IC02
+
+Implement the offline permissive icon pack and reporting requirements from `docs/icon-network-graph-requirements.md` Part 1. This row covers ICON-02 and ICON-08 through ICON-11.
+
+Required behavior:
+
+- Ship original or permissively licensed SVG glyphs for system service, daemon, browser, terminal/CLI, script, container, kernel, package manager and unknown, plus category glyphs for ads, tracker, update, time, cloud and local/domain/service rows.
+- Build a pinned, reproducible offline icon pack at `assets/icons/icons.pack` from `icons-manifest.tsv`: icon id, source, upstream file, license. Include the full Simple Icons brand set if the compressed size budget permits, plus required Tabler or Lucide category/device glyphs. Verify licenses at the pinned upstream versions. No GPL or CC BY-SA icon themes.
+- Use zstd or a permissive equivalent, lazy decode on demand through the bounded cache, and report the real compressed size. Soft budget is 5 MB; if exceeded, drop least-common brands first according to a documented deterministic rule.
+- Write `assets/icons/NOTICES.md` with source/version/license text and the required trademark note. Runtime icon use must require no network access.
+- Add small category glyphs to Adblock, Firewall and connection rows using display-time catalog/category lookup only; no daemon or DNS-path lookup.
+- Add `--icon-report` and a Settings → Data & storage row showing resolution-stage counts and fallback entries. Use real coverage numbers to guide fixes.
+
+Verification: manifest/license validation tests, pack round-trip/index/lazy-decode tests, corrupted-pack behavior, no-network runtime evidence by construction, UI row tests, standard sequential sequence and release build. Commit body must report pack size, icon counts by source/license, dropped brands if any, and exact coverage-report output.
+
+### IC03
+
+Implement catalog-linked icons and user icon preferences from `docs/icon-network-graph-requirements.md` Part 1. This row covers ICON-12 through ICON-14 and depends on CT01 plus IC01/IC02.
+
+Required behavior:
+
+- Add an `icon` column/icon id to `catalog-sources/core-entries.tsv` and the catalog-builder schema with an explicit schema-version migration/compatibility story. Rebuild catalog assets reproducibly.
+- Map catalog entries, especially the 122 TestMon additions, to bundled brand icon ids where an icon exists. Add a bounded name-alias table so common process names map to the correct brand/catalog entry. Entries without an icon fall back to category glyph and then letter tile.
+- Implement final resolution order: installed system icon, bundled brand mark through the catalog, category glyph, letter tile.
+- Add Settings controls: `Prefer built-in icons` for a uniform look and `Show brand logos` (default on) to use glyphs only. Persist them and make row refresh behavior explicit.
+- Brand marks identify only the software being run. Do not alter them or use them in the app icon, README banner or promotional material. Ensure the trademark note in `assets/icons/NOTICES.md` is accurate; do not present this as legal advice.
+
+Verification: catalog-builder/schema tests, checksum/rebuild tests, alias/icon resolution tests, settings persistence and resolution-order tests, reduced-width UI smoke, standard sequential sequence and release build. Commit body must state schema version, icon-mapped entry counts, alias counts and any catalog entries intentionally left unmapped.
+
+### NG01
+
+Implement the network-device data foundation from `docs/icon-network-graph-requirements.md` Part 2. This row covers NG-02, NG-05 and NG-06.
+
+Required behavior:
+
+- Create the device model: stable id (MAC when stable, otherwise IP), IPv4/IPv6 addresses, MAC, vendor placeholder, hostname, mDNS name/services, interface, kind, confidence, first/last seen, online/offline, user label and user-chosen kind. Store durable user/device state in the user database with bounded migration-tested schema.
+- Detect gateways from the routing table on Linux, Windows and macOS. Gateway is the graph hub; virtual interfaces such as Docker bridges, VPNs and tunnels form separate clusters. This computer is its own node.
+- Replace locale-dependent `arp -a` text parsing: Linux netlink or `/proc/net/arp` plus `ip neigh` as appropriate; Windows `GetIpNetTable2`; macOS routing sysctl. Keep cross-platform code behind small abstractions and compile-check unavailable platforms.
+- Reuse existing ARP/neighbour and mDNS data rather than duplicating collection. No active probing in this row.
+- Preserve privacy: all data stays local; no cloud lookup.
+
+Verification: parser/fixture tests for every supported input shape, database migration/bounding tests, gateway/interface classification tests, Windows cross-target compile checks where practical, standard sequential fmt/check/workspace-test/static sequence. Do not claim Windows/macOS runtime validation.
+
+### NG02
+
+Implement OUI lookup and device classification from `docs/icon-network-graph-requirements.md` Part 2. This row covers NG-07 and NG-08.
+
+Required behavior:
+
+- Build a compact sorted or FST OUI table from the IEEE public registry only after verifying and recording redistribution terms. Do not use GPL-licensed vendor lists. Ship required notices and a reproducible build/manifest.
+- Locally administered/randomised MACs must display as private addresses with no vendor guess.
+- Implement device-kind guesses for laptop, desktop, phone, tablet, TV, speaker, printer, router, switch/access point, NAS, camera, game console, smart-home/IoT, this computer and unknown using mDNS service/model strings, hostname patterns, vendor, and later active-port evidence. Every guess carries confidence and reason.
+- User overrides for name/kind always win and are preserved in the user database.
+- No cloud lookups and no per-row database reads in UI rendering; use bounded session caches.
+
+Verification: OUI lookup tests including boundary/private MACs, classification table tests, override precedence tests, redistribution/license evidence, standard sequential sequence. Commit body must state OUI source/version/terms and compressed asset size.
+
+### NG03
+
+Implement passive and active LAN discovery from `docs/icon-network-graph-requirements.md` Part 2. This row covers NG-03, NG-04, NG-15 and NG-17.
+
+Required behavior:
+
+- Passive mode remains the default: neighbour table plus mDNS only.
+- Active mode is opt-in and uses unprivileged probes only: ICMP echo where available without raw sockets, short TCP connects to a few common ports, and SSDP/UPnP M-SEARCH. No privileged daemon requirement.
+- Active scanning is limited to directly attached private ranges (RFC1918, ULA, link-local), at most one /24 per interface, never public ranges. Property-test target validation.
+- First-use consent screen, per-interface switch, stop button, off by default, and explicit warning to scan only networks the user owns or administers.
+- Budgets: at most 64 probes in flight and 200 packets/second; a /24 sweep target about 30 seconds or less; memory at most 5 MB; no scan work while the tab is hidden when active mode is off.
+- Privacy: local-only data, offline-device retention default 30 days with setting, export and clear controls.
+
+Verification: property tests refusing public ranges, rate/concurrency tests, consent/settings persistence tests, Linux network-namespace scanner test where practical, standard sequential sequence. Document exact namespace topology and anything impossible in the sandbox.
+
+### NG04
+
+Implement the Network graph tab from `docs/icon-network-graph-requirements.md` Part 2. This row covers NG-01 and NG-09 through NG-13 plus NG-16.
+
+Required behavior:
+
+- Add a new `Network graph` tab with original `assets/tabs/network.svg`, taking the next free tab id rather than assuming 10 because Scorecard may already occupy it. Add help mapping and use shared `AppButton`/`AppComboBox` controls.
+- Use device SVG icons from the permissive offline pack where available, completed with project-drawn originals so each kind visually resembles the device. IP above, name below; offline nodes dimmed and also marked by shape/text rather than color alone.
+- Worker-thread deterministic radial or force layout, saved positions, draggable nodes, Auto layout and Fit buttons, maximum 500 nodes, pan/zoom, off-screen nodes not drawn.
+- Draw with Slint elements, update at most once per second, no continuous animation and no timers while hidden.
+- Optional overlay: lines from this computer to devices currently talked to, thickness from existing connection data, plus one Internet node behind the gateway.
+- Node click opens the existing details panel with NG-02 fields and actions: rename, set type, copy IP/MAC, show connections, create forwarding rule when forwarding is on, forget device.
+- Add Settings category `Network graph` at the next free index with discovery mode, scan interval, interfaces, retention and notifications. Fix any category title/subtitle ternary fall-through before adding it.
+- Display honest limits: only visible directly attached networks, no physical wiring/switches/access points/other subnets, type guesses with confidence.
+
+Verification: layout determinism and bounds tests, hidden-tab no-work tests, row/node drawing logic tests, settings indexing regression tests, reduced-width light/dark smoke, standard sequential sequence and `.devin/check-cpu.sh` relevance documented. Windows/macOS runtime claims remain prohibited.
+
+### NG05
+
+Finish Network graph notification, tests and documentation from `docs/icon-network-graph-requirements.md` Part 2. This row covers NG-14 and NG-18 and closes integration gaps from NG01-NG04.
+
+Required behavior:
+
+- Optional new-device-joined notification and Events row, off by default, using the existing notifier cooldown semantics and tying consistently to FWD-12 unknown-device detection without duplicate noisy notifications.
+- Complete the required test matrix: classification table, OUI lookup, randomised-MAC detection, scan-target validation property tests, layout determinism, parser tests for each OS input shape, and Linux network-namespace scanner coverage.
+- Update README, REQUIREMENTS, AGENTS architecture notes, HANDOVER, cleanup/uninstall documentation for retained device data, and user-facing help/privacy text.
+- Verify no cloud lookups, no network access for icons, no raw sockets, no privileged daemon dependency, and no work while hidden when passive/off.
+- Re-measure CPU/memory impact and report release binary size change. Coordinate with the final QL06 gate rather than duplicating it wholesale.
+
+Verification: focused notification/event/cooldown tests, complete NG-18 matrix, workspace tests, static gate, release build and GUI smoke. Commit body must include exact tests, resource numbers, limitations and remaining manual platform-validation needs.
+
 ### QL06
 
-Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, and SC01-SC06. This repeats and extends the original QL05 final gate for the TestMon continuation.
+Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, SC01-SC06, and IC01-NG05. This repeats and extends the original QL05 final gate for the TestMon continuation.
 
 Before starting, inspect the queue. Do not mark this row done while any requirement row remains `pending` or `in_progress`. `blocked-manual` is acceptable only for WM02 because real Windows/macOS hardware is unavailable; its notes must contain exact evidence that the manual kit was committed.
 
