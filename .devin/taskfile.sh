@@ -15,6 +15,7 @@ usage:
   taskfile.sh set <ID> field=value
   taskfile.sh bump <ID>
   taskfile.sh add <ID> <task text>   # append a pending row to the task table
+  taskfile.sh insert-after <after-ID> <ID> <task text>   # insert a pending row after an existing row
   taskfile.sh append-detail <ID>     # markdown on stdin
   taskfile.sh list
 fields: task|status|attempts|notes
@@ -158,6 +159,55 @@ with open(path,'w',encoding='utf-8') as out:
 PY
 }
 
+py_insert_after() {
+python3 - "$FILE" "$1" "$2" "$3" <<'PY'
+import re
+import sys
+path,after,want,task=sys.argv[1:5]
+if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', want):
+    raise SystemExit('invalid task id '+want)
+task=' '.join(task.replace('|','/').split())
+if not task:
+    raise SystemExit('empty task text')
+lines=open(path, encoding='utf-8').read().splitlines(keepends=True)
+header=None
+for n,line in enumerate(lines):
+    if line.startswith('## Task details'):
+        break
+    text=line.strip()
+    if text.startswith('|') and text.endswith('|'):
+        cells=[c.strip() for c in text.strip('|').split('|')]
+        if cells==['ID','Task','Status','Attempts','Notes']:
+            header=n
+            break
+if header is None:
+    raise SystemExit('task table header not found')
+seen_want=False
+insert_at=None
+for n in range(header+1, len(lines)):
+    text=lines[n].strip()
+    row=text.startswith('|') and text.endswith('|')
+    if not row:
+        if insert_at is not None:
+            break
+        continue
+    cells=[c.strip() for c in text.strip('|').split('|')]
+    if len(cells)!=5 or cells[0].startswith('---'):
+        continue
+    if cells[0]==want:
+        seen_want=True
+    if cells[0]==after:
+        insert_at=n+1
+if seen_want:
+    raise SystemExit('task already exists '+want)
+if insert_at is None:
+    raise SystemExit('anchor task not found '+after)
+lines.insert(insert_at, '| {} | {} | pending | 0 |  |\n'.format(want, task))
+with open(path,'w',encoding='utf-8') as out:
+    out.writelines(lines)
+PY
+}
+
 append_detail() {
 addition=$(cat)
 SNM_TASK_DETAIL_ADDITION="$addition" python3 - "$FILE" "$1" <<'PY'
@@ -202,6 +252,8 @@ case "$cmd" in
         py_set "$2" "attempts=$((old+1))" ;;
     add)
         [ $# -eq 3 ] || usage; flock 9; py_add "$2" "$3" ;;
+    insert-after)
+        [ $# -eq 4 ] || usage; flock 9; py_insert_after "$2" "$3" "$4" ;;
     append-detail)
         [ $# -eq 2 ] || usage; flock 9; append_detail "$2" ;;
     with-lock)

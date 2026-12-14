@@ -70,6 +70,8 @@ Rules for the agent working this file:
 | NG03 | Add passive and opt-in active LAN discovery | pending | 0 |  |
 | NG04 | Add Network graph tab layout drawing settings and details | pending | 0 |  |
 | NG05 | Finish network graph notifications tests and documentation | pending | 0 |  |
+| ME01 | Optimize memory use after all feature work | pending | 0 |  |
+| SL01 | Rerun final SonarLint-equivalent static-analysis gate | pending | 0 |  |
 | QL06 | Final continuation quality gate and release handover | pending | 0 |  |
 
 ## Task details
@@ -649,9 +651,58 @@ Required behavior:
 
 Verification: focused notification/event/cooldown tests, complete NG-18 matrix, workspace tests, static gate, release build and GUI smoke. Commit body must include exact tests, resource numbers, limitations and remaining manual platform-validation needs.
 
+### ME01
+
+Perform the final memory-optimization pass after every functional requirement row through NG05 is complete. This is a measurement-led optimization task, not permission to weaken correctness, privacy, security, enforcement, diagnostics, or platform honesty. Measure first, optimize second, then measure the same workload again.
+
+Scope:
+
+- Establish a release-build baseline before editing: GUI idle RSS/peak/CPU with the window visible and hidden/minimized, icon-heavy connection/app rows, the Scorecard tab, and the Network graph tab where implemented; daemon RSS under a representative configuration if practical; GUI/daemon binary sizes and offline icon-pack size.
+- Audit memory ownership and growth in the icon pipeline/pack, catalog and display-name caches, connection/app row models, DNS filter runtime and query-log attribution, firewall/nftables inventories and counters, TLS proxy/flow state, forwarding LAN-device state, scorecard baseline/model state, network-device database state, graph layout/drawing state, notifications, events, and persistence caches.
+- Every cache, queue, history, index, layout cache, model snapshot, and notification backlog must have an explicit size/count/time bound plus eviction or retention behavior. Remove clear-all behavior where incremental LRU eviction is required.
+- The offline icon pack must stay lazy-decoded through the bounded ICON-05 cache; never retain the whole decoded pack merely because it exists. Negative icon entries must expire. The Network graph must not do scan/layout/redraw work while hidden when active discovery is off, and inactive scan state must not grow without bound.
+- Remove avoidable large clones, duplicate indexes, excessive preallocation, repeated image/string copies, unbounded event/backlog retention, Arc reference cycles, leaked threads/tasks, and stale per-flow/per-device state. Do not use unsafe code, do not make security-sensitive logic obscure, and do not micro-optimize at the expense of correctness.
+- Keep SQLite persistence bounded by the configured retention. Safe compaction/vacuum may be considered only when it does not corrupt concurrent daemon/app access; otherwise document why it is not done.
+- Preserve the 4 GiB automation/build memory cap. That cap is a build-environment constraint, not a target for application memory use.
+
+Verification:
+
+- Focused tests for cache/index bounds, LRU eviction, negative-entry expiry, graph/device retention, scorecard/model bounds, and any fixed Arc-cycle/thread/task leak.
+- Sequential `cargo fmt --check`, `.devin/run-capped.sh cargo check --workspace`, focused tests, then `.devin/run-capped.sh cargo test --workspace --no-fail-fast`.
+- `.devin/check-leaks.sh`; expand it only if the added coverage remains sequential and inside the memory cap.
+- `.devin/check-cpu.sh` and, where practical, a longer steady-state RSS-growth measurement. Record before/after average CPU, peak RSS, first/second-half RSS, and growth.
+- `.devin/run-capped.sh cargo build --release`; record GUI/daemon binary sizes and compressed icon-pack size.
+- Release GUI smoke test, including hidden/minimized behavior and the icon/graph-heavy views affected by the optimization.
+
+The commit body must include a measurement table with baseline and optimized numbers, exactly what was changed, what was intentionally not changed, test counts, leak/static-check results, binary/pack sizes, platform limitations, and remaining memory-use caveats. Do not claim an optimization without before/after evidence.
+
+### SL01
+
+Repeat the final SonarLint-equivalent static-analysis gate after ME01 and before QL06. This is a dedicated warning-fixing task, not merely a report generation task. SonarLint has no standalone local Rust CLI here, so the enforced equivalent remains clippy with warnings denied through `.devin/check-static.sh`.
+
+Scope:
+
+- Run `.devin/check-static.sh` first and investigate every warning/failure across the complete workspace, including code introduced by the scorecard, icon, catalog, network-graph, platform-parity, performance, and memory-optimization rows.
+- Fix root causes idiomatically: dead code, needless clones/allocations, oversized error/result types, overly complex functions or arguments, incorrect trait/std API use, fragile pattern matching, redundant synchronization, and correctness lints. Do not silence warnings just to make the gate pass.
+- Blanket or crate-level suppressions are forbidden. A narrowly scoped `allow` is acceptable only when clippy is demonstrably wrong or the pattern is intentionally required; it must carry a precise inline justification and be documented in the commit.
+- Re-check platform-specific code honestly. Run relevant Windows cross-target checks for `snm-fw` and other affected crates where the installed toolchain supports them. Distinguish pre-existing platform-configuration warnings from warnings introduced by this work.
+- If static-analysis coverage is genuinely missing for an important Rust pattern, improve the existing local gate or add focused tests/lints without adding a network service or heavyweight dependency.
+
+Verification:
+
+1. `cargo fmt --check`
+2. `.devin/run-capped.sh cargo check --workspace`
+3. Focused regression tests for every behavior-affecting fix
+4. `.devin/run-capped.sh cargo test --workspace --no-fail-fast` when code behavior changed
+5. `.devin/check-static.sh`, ending with zero denied warnings
+6. Relevant Windows cross-target check(s)
+7. `.devin/run-capped.sh cargo build --release` when executable behavior changed
+
+The commit body must list the warning categories found, the fixes applied, exact final gate output/status, test counts, any narrowly justified suppressions, platform limitations, and confirmation that `.devin/STATIC.md` records the final PASS.
+
 ### QL06
 
-Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, SC01-SC06, and IC01-NG05. This repeats and extends the original QL05 final gate for the TestMon continuation.
+Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, SC01-SC06, IC01-NG05, ME01, and SL01. This repeats and extends the original QL05 final gate for the TestMon continuation. ME01 memory optimization and the SL01 SonarLint-equivalent static-analysis pass are mandatory prerequisite rows, not optional subsets of this final gate.
 
 Before starting, inspect the queue. Do not mark this row done while any requirement row remains `pending` or `in_progress`. `blocked-manual` is acceptable only for WM02 because real Windows/macOS hardware is unavailable; its notes must contain exact evidence that the manual kit was committed.
 
