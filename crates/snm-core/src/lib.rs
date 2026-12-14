@@ -580,6 +580,14 @@ pub struct FirewallDaemonStatus {
     pub forwarding_detected: bool,
     #[serde(default)]
     pub forwarding: FirewallForwardingConfig,
+    /// Linux kernel forwarding counters and bounded recent top-talker data.
+    /// Empty/unavailable on other backends and before the first counter read.
+    #[serde(default)]
+    pub forwarding_traffic: FirewallForwardingTrafficStatus,
+    /// Read-only inventory of external forwarding/NAT/offload objects. These
+    /// are never modified or managed by SpaceNetMon.
+    #[serde(default)]
+    pub external_firewall: ExternalFirewallReport,
     #[serde(default)]
     pub threat_firewall_enabled: bool,
     #[serde(default)]
@@ -1211,6 +1219,115 @@ pub struct FirewallForwardingConfig {
     pub policy: ForwardingPolicy,
     #[serde(default)]
     pub zones: Vec<ForwardingZone>,
+}
+
+/// Kernel-reported packet/byte counters for one configured forwarding zone.
+/// On Linux these are live nftables counters for the currently applied
+/// ruleset, not cumulative historical totals across firewall reapplications.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardingZoneTrafficCounter {
+    pub zone_id: String,
+    #[serde(default)]
+    pub ingress_packets: u64,
+    #[serde(default)]
+    pub ingress_bytes: u64,
+    #[serde(default)]
+    pub egress_packets: u64,
+    #[serde(default)]
+    pub egress_bytes: u64,
+}
+
+/// Kernel-accounted recent traffic for one forwarded source address. Linux
+/// stores these in bounded dynamic nftables sets; entries expire after the
+/// idle timeout reported by `FirewallForwardingTrafficStatus`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardedDeviceTrafficCounter {
+    pub address: String,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub packets: u64,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub expires_seconds: u64,
+}
+
+/// Read-only forwarding traffic accounting status. The daemon refreshes this
+/// on a bounded kernel-counter cadence; no packets are copied to userspace for
+/// accounting. Counter reads are never more frequent than five seconds apart,
+/// including refreshes requested after a ruleset application resets kernel
+/// counters.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallForwardingTrafficStatus {
+    #[serde(default)]
+    pub available: bool,
+    /// True after an atomic ruleset replacement reset the kernel accounting
+    /// objects but before the rate-limited post-apply sample has been read.
+    /// Consumers must not treat stale pre-replacement values as current.
+    #[serde(default)]
+    pub sample_pending: bool,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub scanned_unix_ms: u64,
+    #[serde(default)]
+    pub zone_counters: Vec<ForwardingZoneTrafficCounter>,
+    #[serde(default)]
+    pub top_talkers: Vec<ForwardedDeviceTrafficCounter>,
+    #[serde(default)]
+    pub tracked_devices: usize,
+    #[serde(default)]
+    pub top_talker_limit: usize,
+    #[serde(default)]
+    pub top_talker_idle_timeout_seconds: u32,
+    #[serde(default)]
+    pub top_talker_set_limit_per_family: usize,
+    /// True when either kernel dynamic set is at its configured capacity. In
+    /// that state additional devices may be absent from the recent-talker
+    /// inventory; existing entries remain bounded and expire normally.
+    #[serde(default)]
+    pub top_talker_set_full: bool,
+}
+
+/// One read-only external firewall object relevant to forwarding or NAT.
+/// These objects are discovered for display only and are never managed by
+/// SpaceNetMon.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalFirewallObject {
+    pub implementation: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub object: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// A Linux nftables flowtable definition plus the forward chains observed to
+/// reference it. Offloaded flows may bypass later netfilter/NFQUEUE paths.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NftFlowtableOffload {
+    pub family: String,
+    pub table: String,
+    pub name: String,
+    #[serde(default)]
+    pub devices: Vec<String>,
+    #[serde(default)]
+    pub forward_chains: Vec<String>,
+}
+
+/// Bounded read-only inventory of non-SpaceNetMon forwarding/NAT constructs.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExternalFirewallReport {
+    #[serde(default)]
+    pub objects: Vec<ExternalFirewallObject>,
+    #[serde(default)]
+    pub flowtables: Vec<NftFlowtableOffload>,
+    /// The source ruleset display is capped before analysis. When true, the
+    /// inventory is best-effort and may miss objects after the cap.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 impl FirewallForwardingConfig {

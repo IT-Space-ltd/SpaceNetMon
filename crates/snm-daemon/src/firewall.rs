@@ -370,6 +370,19 @@ trait FirewallExecutor: Send {
     fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
         Ok(std::collections::HashMap::new())
     }
+    /// Linux forwarding zone/top-talker kernel counters. The fake executor
+    /// used by unit tests deliberately gets an explicit unavailable result
+    /// rather than probing the host nftables ruleset.
+    #[cfg(target_os = "linux")]
+    fn forwarding_traffic(
+        &self,
+        _forwarding: &FirewallForwardingConfig,
+    ) -> Result<snm_core::FirewallForwardingTrafficStatus, String> {
+        Ok(snm_core::FirewallForwardingTrafficStatus {
+            detail: "forwarding traffic counters are not implemented by this executor".into(),
+            ..Default::default()
+        })
+    }
 }
 
 #[derive(Default)]
@@ -453,6 +466,14 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     #[cfg(target_os = "linux")]
     fn kernel_rule_counters(&self) -> Result<std::collections::HashMap<String, u64>, String> {
         snm_fw::linux::read_nftables_rule_counters(snm_fw::LINUX_NFT_TABLE)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn forwarding_traffic(
+        &self,
+        forwarding: &FirewallForwardingConfig,
+    ) -> Result<snm_core::FirewallForwardingTrafficStatus, String> {
+        snm_fw::linux::read_nftables_forwarding_traffic(snm_fw::LINUX_NFT_TABLE, forwarding)
     }
 
     #[cfg(target_os = "macos")]
@@ -753,6 +774,16 @@ pub struct FirewallManager {
     local_dns_ready: bool,
     other_ruleset: String,
     other_ruleset_scanned_at: Option<Instant>,
+    external_firewall: snm_core::ExternalFirewallReport,
+    forwarding_traffic: snm_core::FirewallForwardingTrafficStatus,
+    #[cfg(target_os = "linux")]
+    forwarding_traffic_scanned_at: Option<Instant>,
+    /// A ruleset application resets the kernel accounting objects. While this
+    /// is set, ticks use the shorter post-apply floor (still at least five
+    /// seconds between reads in production) instead of waiting for the normal
+    /// ten-second periodic scan.
+    #[cfg(target_os = "linux")]
+    forwarding_traffic_refresh_requested: bool,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -992,6 +1023,12 @@ impl FirewallManager {
             local_dns_ready: false,
             other_ruleset: String::new(),
             other_ruleset_scanned_at: None,
+            external_firewall: snm_core::ExternalFirewallReport::default(),
+            forwarding_traffic: snm_core::FirewallForwardingTrafficStatus::default(),
+            #[cfg(target_os = "linux")]
+            forwarding_traffic_scanned_at: None,
+            #[cfg(target_os = "linux")]
+            forwarding_traffic_refresh_requested: false,
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -1020,6 +1057,10 @@ impl FirewallManager {
             #[cfg(target_os = "linux")]
             lifetime_process_scanned_at: None,
         };
+        #[cfg(not(target_os = "linux"))]
+        {
+            manager.forwarding_traffic.detail = "forwarding traffic counters and forwarded-device top talkers are not implemented on this backend; Linux reads kernel nftables counters without copying packets to userspace".into();
+        }
         if builtin_rules_changed && let Err(e) = manager.persist() {
             eprintln!("spacenetmond: could not persist built-in firewall rules: {e}");
         }
@@ -1498,6 +1539,89 @@ impl FirewallManager {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn mark_forwarding_traffic_reset_by_apply(&mut self) {
+        let expected = self.active && self.config.enabled && self.config.forwarding.enabled;
+        if !expected {
+            return;
+        }
+        self.forwarding_traffic_refresh_requested = true;
+        self.forwarding_traffic = snm_core::FirewallForwardingTrafficStatus {
+            sample_pending: true,
+            detail: "the atomically reapplied nftables ruleset reset forwarding counters and recent-talker dynamic sets; a fresh kernel sample is pending so counter reads stay at least five seconds apart".into(),
+            top_talker_limit: snm_fw::linux::FORWARDING_TOP_TALKER_LIMIT,
+            top_talker_idle_timeout_seconds:
+                snm_fw::linux::FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS,
+            top_talker_set_limit_per_family:
+                snm_fw::linux::FORWARDING_TALKER_SET_LIMIT_PER_FAMILY,
+            ..Default::default()
+        };
+    }
+
+    #[cfg(target_os = "linux")]
+    fn harvest_forwarding_traffic(&mut self, post_apply_refresh: bool) {
+        #[cfg(not(test))]
+        const FORWARDING_TRAFFIC_SCAN_INTERVAL: Duration = Duration::from_secs(10);
+        #[cfg(not(test))]
+        const FORWARDING_TRAFFIC_POST_APPLY_MIN_INTERVAL: Duration = Duration::from_secs(5);
+        #[cfg(test)]
+        const FORWARDING_TRAFFIC_SCAN_INTERVAL: Duration = Duration::from_millis(500);
+        #[cfg(test)]
+        const FORWARDING_TRAFFIC_POST_APPLY_MIN_INTERVAL: Duration = Duration::from_millis(150);
+
+        let expected = self.active && self.config.enabled && self.config.forwarding.enabled;
+        if !expected {
+            let had_state = self.forwarding_traffic.available
+                || self.forwarding_traffic.sample_pending
+                || !self.forwarding_traffic.detail.is_empty()
+                || !self.forwarding_traffic.zone_counters.is_empty()
+                || !self.forwarding_traffic.top_talkers.is_empty();
+            // Keep the last-read timestamp while inactive: disabling and
+            // re-enabling accounting must not become a way to bypass the
+            // five-second minimum interval between kernel counter reads.
+            self.forwarding_traffic_refresh_requested = false;
+            if had_state {
+                self.forwarding_traffic = snm_core::FirewallForwardingTrafficStatus {
+                    detail: "forwarding traffic accounting is not active because Linux forwarding enforcement/accounting is disabled or inactive".into(),
+                    ..Default::default()
+                };
+            }
+            return;
+        }
+        let interval = if post_apply_refresh {
+            FORWARDING_TRAFFIC_POST_APPLY_MIN_INTERVAL
+        } else {
+            FORWARDING_TRAFFIC_SCAN_INTERVAL
+        };
+        if self
+            .forwarding_traffic_scanned_at
+            .is_some_and(|at| at.elapsed() < interval)
+        {
+            return;
+        }
+        self.forwarding_traffic_scanned_at = Some(Instant::now());
+        if post_apply_refresh {
+            self.forwarding_traffic_refresh_requested = false;
+        }
+        let now = state::now_unix_ms();
+        match self.executor.forwarding_traffic(&self.config.forwarding) {
+            Ok(mut traffic) => {
+                traffic.scanned_unix_ms = now;
+                traffic.sample_pending = false;
+                self.forwarding_traffic = traffic;
+            }
+            Err(e) => {
+                self.forwarding_traffic = snm_core::FirewallForwardingTrafficStatus {
+                    detail: format!(
+                        "Linux forwarding traffic counters are currently unavailable: {e}"
+                    ),
+                    scanned_unix_ms: now,
+                    ..Default::default()
+                };
+            }
+        }
+    }
+
     fn apply_current(&mut self) -> Result<(), String> {
         Self::validate(&self.config)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1525,6 +1649,11 @@ impl FirewallManager {
                     }
                 }
                 self.active = true;
+                #[cfg(target_os = "linux")]
+                {
+                    self.mark_forwarding_traffic_reset_by_apply();
+                    self.harvest_forwarding_traffic(true);
+                }
                 self.last_error.clear();
                 Ok(())
             }
@@ -2177,15 +2306,23 @@ impl FirewallManager {
                 Ok(text) => text,
                 Err(e) => format!("# other nftables tables could not be read: {e}"),
             };
+            self.external_firewall =
+                snm_fw::linux::analyze_unowned_nftables_ruleset(&self.other_ruleset);
         }
         #[cfg(not(target_os = "linux"))]
         {
             self.other_ruleset.clear();
+            self.external_firewall = snm_core::ExternalFirewallReport::default();
         }
     }
 
     pub fn tick(&mut self) {
         self.refresh_other_ruleset();
+        #[cfg(target_os = "linux")]
+        {
+            let post_apply_refresh = self.forwarding_traffic_refresh_requested;
+            self.harvest_forwarding_traffic(post_apply_refresh);
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.harvest_kernel_counters(false);
         self.collect_blocked_events();
@@ -2582,6 +2719,8 @@ impl FirewallManager {
             pending_seconds_remaining: remaining,
             forwarding_detected: forwarding_detected(),
             forwarding: self.config.forwarding.clone(),
+            forwarding_traffic: self.forwarding_traffic.clone(),
+            external_firewall: self.external_firewall.clone(),
             threat_firewall_enabled: self.config.threat_firewall.enabled,
             threat_firewall_active: self.active
                 && cfg!(any(
@@ -2622,6 +2761,48 @@ impl FirewallManager {
             warnings: {
                 let mut warnings = firewall_coexistence_warnings();
                 warnings.extend(firewall_rule_warnings(&self.config.rules));
+                #[cfg(target_os = "linux")]
+                {
+                    for flowtable in self
+                        .external_firewall
+                        .flowtables
+                        .iter()
+                        .filter(|flowtable| !flowtable.forward_chains.is_empty())
+                    {
+                        let devices = if flowtable.devices.is_empty() {
+                            "devices not shown".to_string()
+                        } else {
+                            format!("devices {}", flowtable.devices.join(", "))
+                        };
+                        warnings.push(format!(
+                            "nftables flowtable {} {} {} ({devices}) is used by {}; hardware/software-offloaded forwarded flows may bypass SpaceNetMon userspace/NFQUEUE observability and enforcement after their initial packets. Detection is read-only and SpaceNetMon does not disable or modify the offload configuration",
+                            flowtable.family,
+                            flowtable.table,
+                            flowtable.name,
+                            flowtable.forward_chains.join(", ")
+                        ));
+                    }
+                    if self.external_firewall.truncated {
+                        warnings.push(
+                            "the external nftables inventory was truncated at its bounded display cap; additional forwarding, NAT, or flowtable objects may exist beyond the analyzed prefix"
+                                .into(),
+                        );
+                    }
+                    if self.config.forwarding.enabled && self.active {
+                        if self.forwarding_traffic.available {
+                            if self.forwarding_traffic.top_talker_set_full {
+                                warnings.push(format!(
+                                    "a forwarded-device top-talker dynamic set is at its bounded capacity of {} entries per address family; additional devices may be absent until idle entries expire",
+                                    self.forwarding_traffic.top_talker_set_limit_per_family
+                                ));
+                            }
+                        } else if !self.forwarding_traffic.sample_pending
+                            && !self.forwarding_traffic.detail.is_empty()
+                        {
+                            warnings.push(self.forwarding_traffic.detail.clone());
+                        }
+                    }
+                }
                 #[cfg(target_os = "linux")]
                 if prompt_overflow_count > 0 {
                     warnings.push(format!(
@@ -2820,6 +3001,19 @@ mod tests {
             self.calls.lock().unwrap().push("clear".into());
             Ok(())
         }
+
+        #[cfg(target_os = "linux")]
+        fn forwarding_traffic(
+            &self,
+            _forwarding: &FirewallForwardingConfig,
+        ) -> Result<snm_core::FirewallForwardingTrafficStatus, String> {
+            self.calls.lock().unwrap().push("forwarding-traffic".into());
+            Ok(snm_core::FirewallForwardingTrafficStatus {
+                available: true,
+                detail: "fake forwarding counters".into(),
+                ..Default::default()
+            })
+        }
     }
 
     #[test]
@@ -2905,6 +3099,120 @@ mod tests {
         );
         config.prompt_timeout_seconds = 300;
         FirewallManager::validate(&config).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn forwarding_counter_reads_keep_the_post_apply_rate_floor() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-forwarding-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::clone(&calls),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+            }),
+            false,
+        );
+        let read_count = || {
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|call| call.as_str() == "forwarding-traffic")
+                .count()
+        };
+
+        manager.active = true;
+        manager.config.enabled = true;
+        manager.config.forwarding.enabled = true;
+        manager.harvest_forwarding_traffic(false);
+        assert_eq!(read_count(), 1);
+        assert!(manager.forwarding_traffic.available);
+        manager.harvest_forwarding_traffic(false);
+        assert_eq!(
+            read_count(),
+            1,
+            "ordinary ticks must wait for the periodic forwarding-counter interval"
+        );
+
+        manager.mark_forwarding_traffic_reset_by_apply();
+        assert!(manager.forwarding_traffic.sample_pending);
+        assert!(!manager.forwarding_traffic.available);
+        assert!(manager.forwarding_traffic.detail.contains("reset"));
+        manager.harvest_forwarding_traffic(true);
+        assert_eq!(
+            read_count(),
+            1,
+            "a ruleset application must not cause counter reads closer than the post-apply floor"
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while read_count() == 1 {
+            assert!(
+                Instant::now() < deadline,
+                "post-apply forwarding counter sample was not refreshed"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+            manager.harvest_forwarding_traffic(true);
+        }
+        assert_eq!(read_count(), 2);
+        assert!(manager.forwarding_traffic.available);
+        assert!(!manager.forwarding_traffic.sample_pending);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn forward_referenced_flowtables_surface_readonly_offload_warnings() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-flowtable-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+            }),
+            false,
+        );
+        manager.external_firewall = snm_core::ExternalFirewallReport {
+            flowtables: vec![snm_core::NftFlowtableOffload {
+                family: "inet".into(),
+                table: "offload".into(),
+                name: "fastpath".into(),
+                devices: vec!["eth0".into(), "eth1".into()],
+                forward_chains: vec!["inet offload chain forward".into()],
+            }],
+            truncated: true,
+            ..Default::default()
+        };
+        let status = manager.status();
+        assert!(
+            status.warnings.iter().any(|warning| {
+                warning.contains("nftables flowtable inet offload fastpath")
+                    && warning.contains("devices eth0, eth1")
+                    && warning.contains("may bypass")
+                    && warning.contains("read-only")
+            }),
+            "missing flowtable offload warning: {:?}",
+            status.warnings
+        );
+        assert!(
+            status
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("external nftables inventory was truncated")),
+            "missing truncation warning: {:?}",
+            status.warnings
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

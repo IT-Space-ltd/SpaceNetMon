@@ -17,8 +17,8 @@ fn firewall_status(result: IpcResult) -> Result<FirewallDaemonStatus, String> {
     }
 }
 
-pub fn status() -> Result<FirewallDaemonStatus, String> {
-    firewall_status(request(IpcCommand::FirewallStatus)?)
+pub fn status() -> Result<Box<FirewallDaemonStatus>, String> {
+    firewall_status(request(IpcCommand::FirewallStatus)?).map(Box::new)
 }
 
 pub fn set_enabled(enabled: bool) -> Result<FirewallDaemonStatus, String> {
@@ -136,8 +136,8 @@ fn tls_status_result(result: IpcResult) -> Result<TlsInspectionStatus, String> {
     }
 }
 
-pub fn tls_status() -> Result<TlsInspectionStatus, String> {
-    tls_status_result(request(IpcCommand::TlsInspectionStatus)?)
+pub fn tls_status() -> Result<Box<TlsInspectionStatus>, String> {
+    tls_status_result(request(IpcCommand::TlsInspectionStatus)?).map(Box::new)
 }
 
 pub fn set_tls_config(config: TlsInspectionConfig) -> Result<TlsInspectionStatus, String> {

@@ -2652,7 +2652,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::thread::spawn(move || {
                 let result = firewall_client::set_enabled(!enabled);
                 let _ = tx.send(FirewallUiMessage::Status(match result {
-                    Ok(status) => Ok(status),
+                    Ok(status) => Ok(Box::new(status)),
                     Err(_) => firewall_client::status(),
                 }));
             });
@@ -2674,7 +2674,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::thread::spawn(move || {
                 let result = firewall_client::set_mode(next);
                 let _ = tx.send(FirewallUiMessage::Status(match result {
-                    Ok(status) => Ok(status),
+                    Ok(status) => Ok(Box::new(status)),
                     Err(_) => firewall_client::status(),
                 }));
             });
@@ -2696,7 +2696,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::thread::spawn(move || {
                 let result = firewall_client::set_input_policy(next);
                 let _ = tx.send(FirewallUiMessage::Status(match result {
-                    Ok(status) => Ok(status),
+                    Ok(status) => Ok(Box::new(status)),
                     Err(_) => firewall_client::status(),
                 }));
             });
@@ -2787,7 +2787,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "Firewall enforcement {}",
                         if enabled { "enabled" } else { "disabled" }
                     )));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -8541,7 +8541,7 @@ fn spawn_firewall_rule_creation(
                 last_hit_unix_ms: 0,
             });
             let status = firewall_client::replace_rules(status.rules)?;
-            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
             Ok(format!(
                 "Firewall {} rule created for {}",
                 if allow { "allow" } else { "block" },

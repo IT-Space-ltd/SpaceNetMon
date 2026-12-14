@@ -1,6 +1,7 @@
 use crate::firewall_client;
 use crate::ui::{
-    AppWindow, FirewallBlockedRow, FirewallForwardingZoneRow, FirewallListenRow,
+    AppWindow, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow,
+    FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow,
     FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
 use serde::{Deserialize, Serialize};
@@ -23,8 +24,8 @@ pub struct FirewallListenSocket {
 
 pub enum FirewallUiMessage {
     AskModeEnabled,
-    Status(Result<snm_core::FirewallDaemonStatus, String>),
-    TlsStatus(Result<snm_core::TlsInspectionStatus, String>),
+    Status(Result<Box<snm_core::FirewallDaemonStatus>, String>),
+    TlsStatus(Result<Box<snm_core::TlsInspectionStatus>, String>),
     ThreatSyncError(String),
     DnsBypassSyncError(String),
     ListenSockets(Vec<FirewallListenSocket>),
@@ -267,7 +268,7 @@ pub fn start_threat_sync_worker(
                             last_error.clear();
                             let _ = tx.send(FirewallUiMessage::ThreatSyncError(String::new()));
                         }
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(error) => {
                         if error != last_error {
@@ -360,7 +361,7 @@ pub fn start_dns_bypass_sync_worker(
                             last_error.clear();
                             let _ = tx.send(FirewallUiMessage::DnsBypassSyncError(String::new()));
                         }
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(error) => {
                         if error != last_error {
@@ -1264,7 +1265,7 @@ fn replace_firewall_rules_async(
             if clear_form {
                 let _ = tx.send(FirewallUiMessage::RuleSaved);
             }
-            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
         }
         Err(e) => {
             let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -1285,7 +1286,7 @@ fn firewall_group_action_async<F>(
     std::thread::spawn(move || match action() {
         Ok(status) => {
             let _ = tx.send(FirewallUiMessage::Notice(success));
-            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
         }
         Err(e) => {
             let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -1472,6 +1473,32 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
             );
         }
         text.push_str("\n\n# Other host nftables rules (read-only; SpaceNetMon never modifies them).\n# A drop in any of these tables remains final even when SpaceNetMon allows traffic.\n");
+        if !status.external_firewall.objects.is_empty() {
+            text.push_str("# Detected external forwarding/NAT inventory:\n");
+            for object in &status.external_firewall.objects {
+                text.push_str(&format!(
+                    "#   {} · {} · {} · {}\n",
+                    object.implementation, object.kind, object.object, object.detail
+                ));
+            }
+        }
+        for flowtable in status
+            .external_firewall
+            .flowtables
+            .iter()
+            .filter(|flowtable| !flowtable.forward_chains.is_empty())
+        {
+            text.push_str(&format!(
+                "# WARNING: flowtable {} {} {} is referenced by {}; offloaded forwarded flows may bypass userspace/NFQUEUE observability or enforcement. Detected read-only; not disabled.\n",
+                flowtable.family,
+                flowtable.table,
+                flowtable.name,
+                flowtable.forward_chains.join(", ")
+            ));
+        }
+        if status.external_firewall.truncated {
+            text.push_str("# WARNING: the bounded external-ruleset analysis was truncated; additional forwarding, NAT, or flowtable objects may exist.\n");
+        }
         if status.other_ruleset.is_empty() {
             text.push_str("# not read yet\n");
         } else {
@@ -1652,7 +1679,7 @@ fn send_forwarding_config_async(
                 if zone_saved {
                     let _ = tx.send(FirewallUiMessage::ForwardingZoneSaved);
                 }
-                let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
             }
             Err(e) => {
                 let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -1662,6 +1689,56 @@ fn send_forwarding_config_async(
             }
         },
     );
+}
+
+fn forwarding_bytes_text(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0_usize;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else if value >= 100.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn forwarding_counter_text(packets: u64, bytes: u64) -> String {
+    format!("{packets} pkt · {}", forwarding_bytes_text(bytes))
+}
+
+fn forwarding_traffic_detail_text(status: &snm_core::FirewallDaemonStatus) -> String {
+    let traffic = &status.forwarding_traffic;
+    let mut detail = traffic.detail.clone();
+    if traffic.available {
+        if !detail.is_empty() && !detail.ends_with(['.', '!']) {
+            detail.push('.');
+        }
+        if !detail.is_empty() {
+            detail.push(' ');
+        }
+        detail.push_str(&format!(
+            "Tracking {} forwarded-device address(es); showing at most {} by byte volume.",
+            traffic.tracked_devices, traffic.top_talker_limit
+        ));
+        if traffic.top_talker_set_full {
+            detail.push_str(
+                " A dynamic set is full, so additional devices may be absent until idle entries expire.",
+            );
+        }
+        if traffic.scanned_unix_ms > 0 {
+            detail.push_str(&format!(
+                " Last kernel read at {} UTC.",
+                short_unix_time(traffic.scanned_unix_ms)
+            ));
+        }
+    }
+    detail
 }
 
 pub fn apply_status(
@@ -1694,6 +1771,72 @@ pub fn apply_status(
             })
             .collect::<Vec<_>>(),
     )));
+    app.set_firewall_forwarding_zone_counter_rows(ModelRc::new(VecModel::from(
+        status
+            .forwarding
+            .zones
+            .iter()
+            .map(|zone| {
+                let counters = if !zone.enabled {
+                    "not rendered while the zone is disabled".to_string()
+                } else if status.forwarding_traffic.sample_pending {
+                    "post-apply kernel counter sample pending".to_string()
+                } else if !status.forwarding_traffic.available {
+                    "no current kernel counter sample".to_string()
+                } else if let Some(counter) = status
+                    .forwarding_traffic
+                    .zone_counters
+                    .iter()
+                    .find(|counter| counter.zone_id == zone.id)
+                {
+                    format!(
+                        "in {} · out {}",
+                        forwarding_counter_text(counter.ingress_packets, counter.ingress_bytes),
+                        forwarding_counter_text(counter.egress_packets, counter.egress_bytes)
+                    )
+                } else {
+                    "not present in the current kernel chain".to_string()
+                };
+                FirewallForwardingZoneCounterRow {
+                    id: zone.id.clone().into(),
+                    name: zone.name.clone().into(),
+                    interfaces: zone.interfaces.join(", ").into(),
+                    counters: counters.into(),
+                }
+            })
+            .collect::<Vec<_>>(),
+    )));
+    app.set_firewall_forwarded_device_rows(ModelRc::new(VecModel::from(
+        status
+            .forwarding_traffic
+            .top_talkers
+            .iter()
+            .map(|talker| FirewallForwardedDeviceRow {
+                address: talker.address.clone().into(),
+                family: talker.family.clone().into(),
+                traffic: forwarding_counter_text(talker.packets, talker.bytes).into(),
+                expiry: if talker.expires_seconds >= 60 {
+                    format!("expires in {} min", talker.expires_seconds / 60).into()
+                } else {
+                    format!("expires in {} s", talker.expires_seconds).into()
+                },
+            })
+            .collect::<Vec<_>>(),
+    )));
+    app.set_firewall_external_firewall_rows(ModelRc::new(VecModel::from(
+        status
+            .external_firewall
+            .objects
+            .iter()
+            .map(|object| FirewallExternalFirewallRow {
+                implementation: object.implementation.clone().into(),
+                kind: object.kind.clone().into(),
+                object: object.object.clone().into(),
+                detail: object.detail.clone().into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
+    app.set_firewall_forwarding_traffic_detail(forwarding_traffic_detail_text(status).into());
     app.set_firewall_prompt_timeout_index(match status.prompt_timeout_seconds {
         0..=15 => 0,
         16..=30 => 1,
@@ -2248,7 +2391,7 @@ fn send_tls_config(
             let _ = tx.send(FirewallUiMessage::Notice(
                 "TLS inspection configuration updated".into(),
             ));
-            let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(status)));
+            let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(Box::new(status))));
         }
         Err(e) => {
             let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2293,7 +2436,7 @@ fn request_firewall_mode_update(
             let _ = tx.send(FirewallUiMessage::Notice(
                 "Firewall outbound mode updated; confirm safe apply if prompted".into(),
             ));
-            let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
         }
         Err(e) => {
             let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2354,7 +2497,7 @@ pub fn allow_inbound_listener_key(key: &str, tx: crossbeam_channel::Sender<Firew
                 let _ = tx.send(FirewallUiMessage::Notice(format!(
                     "Allowed inbound {port}/{protocol} from LAN ({service_id})"
                 )));
-                let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
             }
             Err(e) => {
                 let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2448,7 +2591,7 @@ pub fn wire(
                         "Firewall enforcement {}",
                         if enabled { "enabled" } else { "disabled" }
                     )));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2475,7 +2618,7 @@ pub fn wire(
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
                             "Firewall daemon-down behavior set to {mode}"
                         )));
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(e) => {
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2505,7 +2648,7 @@ pub fn wire(
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
                             "Firewall prompt timeout set to {seconds} seconds"
                         )));
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(e) => {
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2580,7 +2723,7 @@ pub fn wire(
                     let _ = tx.send(FirewallUiMessage::Notice(
                         "Inbound firewall policy updated; confirm safe apply if prompted".into(),
                     ));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2637,7 +2780,7 @@ pub fn wire(
                             service_name,
                             if enabled { "enabled" } else { "disabled" }
                         )));
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(e) => {
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2659,7 +2802,7 @@ pub fn wire(
                     let _ = tx.send(FirewallUiMessage::Notice(
                         "Firewall safe-apply change reverted".into(),
                     ));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2722,7 +2865,7 @@ pub fn wire(
                             "Custom inbound service added".into(),
                         ));
                         let _ = tx.send(FirewallUiMessage::CustomServiceAdded);
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(e) => {
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -2760,7 +2903,7 @@ pub fn wire(
                         let _ = tx.send(FirewallUiMessage::Notice(
                             "Custom inbound service removed".into(),
                         ));
-                        let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                     }
                     Err(e) => {
                         let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -3689,7 +3832,7 @@ pub fn wire(
                     let _ = tx.send(FirewallUiMessage::Notice(
                         "Firewall safe-apply configuration confirmed".into(),
                     ));
-                    let _ = tx.send(FirewallUiMessage::Status(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -3765,7 +3908,7 @@ pub fn wire(
                     let _ = tx.send(FirewallUiMessage::Notice(
                         "TLS inspection CA rotated; previously trusted devices must install the new CA".into(),
                     ));
-                    let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(status)));
+                    let _ = tx.send(FirewallUiMessage::TlsStatus(Ok(Box::new(status))));
                 }
                 Err(e) => {
                     let _ = tx.send(FirewallUiMessage::Notice(format!(
@@ -3888,6 +4031,57 @@ mod tests {
             2
         );
         assert!(parse_optional_firewall_port_ranges("9000-8000").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rendered_ruleset_includes_external_inventory_and_flowtable_warning() {
+        let status = snm_core::FirewallDaemonStatus {
+            input_policy: "allow_all".into(),
+            mode: "silent_allow".into(),
+            external_firewall: snm_core::ExternalFirewallReport {
+                objects: vec![snm_core::ExternalFirewallObject {
+                    implementation: "libvirt".into(),
+                    kind: "forwarding chain".into(),
+                    object: "inet libvirt chain LIBVIRT_FWD".into(),
+                    detail: "forward hook; iifname \"virbr0\" counter accept".into(),
+                }],
+                flowtables: vec![snm_core::NftFlowtableOffload {
+                    family: "inet".into(),
+                    table: "offload".into(),
+                    name: "fastpath".into(),
+                    devices: vec!["eth0".into()],
+                    forward_chains: vec!["inet offload chain forward".into()],
+                }],
+                truncated: false,
+            },
+            ..Default::default()
+        };
+        let text = rendered_ruleset_text(&status);
+        assert!(text.contains("Detected external forwarding/NAT inventory"));
+        assert!(text.contains("libvirt · forwarding chain"));
+        assert!(text.contains("virbr0"));
+        assert!(text.contains("WARNING: flowtable inet offload fastpath"));
+        assert!(text.contains("Detected read-only; not disabled"));
+    }
+
+    #[test]
+    fn forwarding_traffic_detail_reports_tracking_and_scan_time() {
+        let status = snm_core::FirewallDaemonStatus {
+            forwarding_traffic: snm_core::FirewallForwardingTrafficStatus {
+                available: true,
+                detail: "kernel counters".into(),
+                scanned_unix_ms: 1_700_000_000_000,
+                tracked_devices: 3,
+                top_talker_limit: 16,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let detail = forwarding_traffic_detail_text(&status);
+        assert!(detail.contains("Tracking 3 forwarded-device address(es)"));
+        assert!(detail.contains("showing at most 16"));
+        assert!(detail.contains("Last kernel read at"));
     }
 
     #[test]

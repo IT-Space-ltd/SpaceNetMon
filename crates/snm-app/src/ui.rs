@@ -1,7 +1,7 @@
 slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallBlockedRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { AppButton, AppComboBox } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
@@ -1210,6 +1210,10 @@ slint::slint! {
         in-out property <bool> firewall_forwarding_enabled: false;
         in-out property <int> firewall_forwarding_policy_index: 0;
         in-out property <[FirewallForwardingZoneRow]> firewall_forwarding_zone_rows: [];
+        in-out property <[FirewallForwardingZoneCounterRow]> firewall_forwarding_zone_counter_rows: [];
+        in-out property <[FirewallForwardedDeviceRow]> firewall_forwarded_device_rows: [];
+        in-out property <[FirewallExternalFirewallRow]> firewall_external_firewall_rows: [];
+        in-out property <string> firewall_forwarding_traffic_detail: "";
         in-out property <string> firewall_forwarding_zone_edit_id: "";
         in-out property <string> firewall_forwarding_zone_name: "";
         in-out property <string> firewall_forwarding_zone_interfaces: "";
@@ -3227,6 +3231,10 @@ slint::slint! {
                         forwarding_enabled: root.firewall_forwarding_enabled;
                         forwarding_policy_index <=> root.firewall_forwarding_policy_index;
                         forwarding_zone_rows: root.firewall_forwarding_zone_rows;
+                        forwarding_zone_counter_rows: root.firewall_forwarding_zone_counter_rows;
+                        forwarded_device_rows: root.firewall_forwarded_device_rows;
+                        external_firewall_rows: root.firewall_external_firewall_rows;
+                        forwarding_traffic_detail: root.firewall_forwarding_traffic_detail;
                         forwarding_zone_edit_id <=> root.firewall_forwarding_zone_edit_id;
                         forwarding_zone_name <=> root.firewall_forwarding_zone_name;
                         forwarding_zone_interfaces <=> root.firewall_forwarding_zone_interfaces;

@@ -2,8 +2,11 @@ use crate::{FirewallBackend, FirewallStatus, LINUX_NFT_TABLE};
 #[cfg(test)]
 use snm_core::RulePriority;
 use snm_core::{
-    FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
-    InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, ThreatFirewallConfig,
+    ExternalFirewallObject, ExternalFirewallReport, FirewallForwardingConfig,
+    FirewallForwardingTrafficStatus, FirewallInputPolicy, FirewallMode, FirewallRule,
+    ForwardedDeviceTrafficCounter, ForwardingPolicy, ForwardingZoneTrafficCounter, InboundService,
+    InboundSource, NftFlowtableOffload, RuleAction, RuleDirection, RuleLifetime,
+    ThreatFirewallConfig,
 };
 use std::fmt::Write as _;
 use std::net::IpAddr;
@@ -131,14 +134,32 @@ fn protocol_clause(rule: &FirewallRule) -> Result<String, String> {
 pub const FIREWALL_RULE_LOG_MARK_BASE: u32 = 0x534e_0000;
 pub const FIREWALL_RULE_LOG_MARK_LIMIT: usize = 0x1_0000;
 pub const FIREWALL_RULE_COUNTER_COMMENT_PREFIX: &str = "snm-rule-v1-";
+pub const FORWARDING_ZONE_COUNTER_COMMENT_PREFIX: &str = "snm-fwdzone-v1-";
+pub const FORWARDING_TALKER_SET_IPV4: &str = "snm_forward_talkers_ipv4";
+pub const FORWARDING_TALKER_SET_IPV6: &str = "snm_forward_talkers_ipv6";
+pub const FORWARDING_TALKER_SET_LIMIT_PER_FAMILY: usize = 1024;
+pub const FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS: u32 = 15 * 60;
+pub const FORWARDING_TOP_TALKER_LIMIT: usize = 16;
 
-pub fn firewall_rule_counter_tag(rule_id: &str) -> String {
+fn stable_fnv16(text: &str) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in rule_id.as_bytes() {
+    for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+pub fn firewall_rule_counter_tag(rule_id: &str) -> String {
+    stable_fnv16(rule_id)
+}
+
+pub fn forwarding_zone_counter_comment(zone_id: &str, ingress: bool) -> String {
+    let direction = if ingress { "in" } else { "out" };
+    format!(
+        "{FORWARDING_ZONE_COUNTER_COMMENT_PREFIX}{direction}-{}",
+        stable_fnv16(&format!("{direction}\0{zone_id}"))
+    )
 }
 
 fn validate_hostname_rule(host: &str) -> Result<(String, bool), String> {
@@ -1105,19 +1126,76 @@ fn append_forwarding_chain(
         return Ok(());
     }
     forwarding.validate()?;
+    if forwarding.enabled {
+        // Bounded kernel-side aggregation for forwarded-device visibility.
+        // Updating the dynamic set in the packet path creates/refreshes one
+        // counter per device address seen on configured zone interfaces;
+        // entries expire after fifteen idle minutes and each family is
+        // capped, so memory does not grow with the number of devices seen
+        // over time. Userspace only reads the resulting counters on a slow
+        // interval.
+        let _ = writeln!(
+            out,
+            "  set {FORWARDING_TALKER_SET_IPV4} {{
+    type ipv4_addr
+    size {FORWARDING_TALKER_SET_LIMIT_PER_FAMILY}
+    flags dynamic,timeout
+    timeout {FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS}s
+    counter
+  }}
+  set {FORWARDING_TALKER_SET_IPV6} {{
+    type ipv6_addr
+    size {FORWARDING_TALKER_SET_LIMIT_PER_FAMILY}
+    flags dynamic,timeout
+    timeout {FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS}s
+    counter
+  }}"
+        );
+    }
     out.push_str(
         "  chain forward {
     type filter hook forward priority filter - 1; policy accept;
-    ct state established,related accept
 ",
     );
     if forwarding.enabled {
+        // Accounting intentionally precedes the established/related accept:
+        // counters describe forwarded traffic volume, not only new-flow setup
+        // packets. All work stays in the kernel nftables path. Device entries
+        // are keyed on the configured zone-interface side of the flow: source
+        // for packets entering from the zone and destination for replies
+        // leaving toward it. Without that direction split, Internet replies
+        // would pollute the bounded top-talker sets with remote endpoints.
         for zone in forwarding.zones.iter().filter(|zone| zone.enabled) {
             let interfaces = forwarding_interface_match(zone)?;
-            let _ = writeln!(out, "    iifname {interfaces} counter");
-            let _ = writeln!(out, "    oifname {interfaces} counter");
+            let ingress_comment = forwarding_zone_counter_comment(&zone.id, true);
+            let egress_comment = forwarding_zone_counter_comment(&zone.id, false);
+            let _ = writeln!(
+                out,
+                "    iifname {interfaces} ip saddr != 0.0.0.0 update @{FORWARDING_TALKER_SET_IPV4} {{ ip saddr counter }}"
+            );
+            let _ = writeln!(
+                out,
+                "    oifname {interfaces} ip daddr != 0.0.0.0 update @{FORWARDING_TALKER_SET_IPV4} {{ ip daddr counter }}"
+            );
+            let _ = writeln!(
+                out,
+                "    iifname {interfaces} ip6 saddr != :: update @{FORWARDING_TALKER_SET_IPV6} {{ ip6 saddr counter }}"
+            );
+            let _ = writeln!(
+                out,
+                "    oifname {interfaces} ip6 daddr != :: update @{FORWARDING_TALKER_SET_IPV6} {{ ip6 daddr counter }}"
+            );
+            let _ = writeln!(
+                out,
+                "    iifname {interfaces} counter comment \"{ingress_comment}\""
+            );
+            let _ = writeln!(
+                out,
+                "    oifname {interfaces} counter comment \"{egress_comment}\""
+            );
         }
     }
+    out.push_str("    ct state established,related accept\n");
     if !threat_forward_chain.is_empty() {
         let _ = writeln!(out, "    counter jump {THREAT_FORWARD_CHAIN}");
     }
@@ -1370,6 +1448,174 @@ fn parse_nftables_rule_counters(
     Ok(counters)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct NftCounterSample {
+    packets: u64,
+    bytes: u64,
+}
+
+fn parse_nft_json(input: &str, description: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(input)
+        .map_err(|e| format!("could not parse nftables JSON {description}: {e}"))
+}
+
+fn nft_rule_counter_sample(rule: &serde_json::Value) -> NftCounterSample {
+    rule.get("expr")
+        .and_then(|expr| expr.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|expr| expr.get("counter"))
+        .fold(NftCounterSample::default(), |mut total, counter| {
+            total.packets = total
+                .packets
+                .saturating_add(nft_json_u64(counter.get("packets")).unwrap_or(0));
+            total.bytes = total
+                .bytes
+                .saturating_add(nft_json_u64(counter.get("bytes")).unwrap_or(0));
+            total
+        })
+}
+
+fn parse_nftables_forwarding_zone_counters(
+    input: &str,
+    forwarding: &FirewallForwardingConfig,
+) -> Result<Vec<ForwardingZoneTrafficCounter>, String> {
+    let value = parse_nft_json(input, "forward-chain counter output")?;
+    let Some(entries) = value.get("nftables").and_then(|entries| entries.as_array()) else {
+        return Err("nftables JSON forward-chain output did not contain a nftables array".into());
+    };
+    let zones = forwarding
+        .zones
+        .iter()
+        .filter(|zone| zone.enabled)
+        .collect::<Vec<_>>();
+    let mut results = zones
+        .iter()
+        .map(|zone| ForwardingZoneTrafficCounter {
+            zone_id: zone.id.clone(),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>();
+    for entry in entries {
+        let Some(rule) = entry.get("rule") else {
+            continue;
+        };
+        if rule.get("chain").and_then(|chain| chain.as_str()) != Some("forward") {
+            continue;
+        }
+        let Some(comment) = rule.get("comment").and_then(|comment| comment.as_str()) else {
+            continue;
+        };
+        if !comment.starts_with(FORWARDING_ZONE_COUNTER_COMMENT_PREFIX) {
+            continue;
+        }
+        let sample = nft_rule_counter_sample(rule);
+        for (index, zone) in zones.iter().enumerate() {
+            if comment == forwarding_zone_counter_comment(&zone.id, true) {
+                results[index].ingress_packets = results[index]
+                    .ingress_packets
+                    .saturating_add(sample.packets);
+                results[index].ingress_bytes =
+                    results[index].ingress_bytes.saturating_add(sample.bytes);
+            } else if comment == forwarding_zone_counter_comment(&zone.id, false) {
+                results[index].egress_packets =
+                    results[index].egress_packets.saturating_add(sample.packets);
+                results[index].egress_bytes =
+                    results[index].egress_bytes.saturating_add(sample.bytes);
+            }
+        }
+    }
+    Ok(results)
+}
+
+fn parse_nftables_talker_set(
+    input: &str,
+    family: &str,
+) -> Result<(Vec<ForwardedDeviceTrafficCounter>, usize, usize), String> {
+    let value = parse_nft_json(input, "forwarded-device counter set output")?;
+    let Some(entries) = value.get("nftables").and_then(|entries| entries.as_array()) else {
+        return Err("nftables JSON set output did not contain a nftables array".into());
+    };
+    let Some(set) = entries.iter().find_map(|entry| entry.get("set")) else {
+        return Err("nftables JSON set output did not contain a set object".into());
+    };
+    let size = nft_json_u64(set.get("size"))
+        .unwrap_or(FORWARDING_TALKER_SET_LIMIT_PER_FAMILY as u64) as usize;
+    let mut rows = Vec::new();
+    let mut element_count = 0_usize;
+    if let Some(elements) = set.get("elem").and_then(|elements| elements.as_array()) {
+        element_count = elements.len();
+        for wrapper in elements {
+            let element = wrapper.get("elem").unwrap_or(wrapper);
+            let Some(address) = element.get("val").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let counter = element.get("counter");
+            rows.push(ForwardedDeviceTrafficCounter {
+                address: address.to_string(),
+                family: family.into(),
+                packets: counter
+                    .and_then(|counter| nft_json_u64(counter.get("packets")))
+                    .unwrap_or(0),
+                bytes: counter
+                    .and_then(|counter| nft_json_u64(counter.get("bytes")))
+                    .unwrap_or(0),
+                expires_seconds: nft_json_u64(element.get("expires")).unwrap_or(0),
+            });
+        }
+    }
+    Ok((rows, size, element_count))
+}
+
+/// Read Linux forwarding accounting state without touching the packet path.
+/// This intentionally queries only the small forward chain and the two bounded
+/// dynamic talker sets, never the potentially large threat-intelligence sets.
+pub fn read_nftables_forwarding_traffic(
+    table: &str,
+    forwarding: &FirewallForwardingConfig,
+) -> Result<FirewallForwardingTrafficStatus, String> {
+    nft_identifier(table)?;
+    let chain_json = run_nft(&["--json", "list", "chain", "inet", table, "forward"])?;
+    let zone_counters = parse_nftables_forwarding_zone_counters(&chain_json, forwarding)?;
+    let mut talkers = Vec::new();
+    let mut tracked_devices = 0_usize;
+    let mut set_full = false;
+    for (set_name, family) in [
+        (FORWARDING_TALKER_SET_IPV4, "IPv4"),
+        (FORWARDING_TALKER_SET_IPV6, "IPv6"),
+    ] {
+        let set_json = run_nft(&["--json", "list", "set", "inet", table, set_name])?;
+        let (rows, size, element_count) = parse_nftables_talker_set(&set_json, family)?;
+        tracked_devices = tracked_devices.saturating_add(element_count);
+        set_full |= size > 0 && element_count >= size;
+        talkers.extend(rows);
+    }
+    talkers.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| b.packets.cmp(&a.packets))
+            .then_with(|| a.address.cmp(&b.address))
+    });
+    talkers.truncate(FORWARDING_TOP_TALKER_LIMIT);
+    Ok(FirewallForwardingTrafficStatus {
+        available: true,
+        sample_pending: false,
+        detail: format!(
+            "Linux nftables kernel counters: zone packet/byte values are sampled from the currently applied ruleset and reset when the owned table is atomically reapplied. They count forwarded packets when those packets enter the SpaceNetMon forward chain, before the chain's final accept/drop decision. Top talkers sum both directions for device addresses observed on configured forwarding-zone interfaces and are held in two bounded dynamic sets ({} per family, {}-minute idle timeout). Periodic kernel reads are ten seconds apart, post-apply refresh reads are never closer than five seconds, and no packets are copied to userspace for accounting",
+            FORWARDING_TALKER_SET_LIMIT_PER_FAMILY,
+            FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS / 60
+        ),
+        scanned_unix_ms: 0,
+        zone_counters,
+        top_talkers: talkers,
+        tracked_devices,
+        top_talker_limit: FORWARDING_TOP_TALKER_LIMIT,
+        top_talker_idle_timeout_seconds: FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS,
+        top_talker_set_limit_per_family: FORWARDING_TALKER_SET_LIMIT_PER_FAMILY,
+        top_talker_set_full: set_full,
+    })
+}
+
 pub fn read_nftables_rule_counters(
     table: &str,
 ) -> Result<std::collections::HashMap<String, u64>, String> {
@@ -1403,6 +1649,360 @@ fn run_nft(args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
+}
+
+fn nft_brace_delta(line: &str) -> i32 {
+    let mut delta = 0_i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for byte in line.bytes() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match byte {
+            b'\\' if in_string => escaped = true,
+            b'"' => in_string = !in_string,
+            b'{' if !in_string => delta += 1,
+            b'}' if !in_string => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+fn nft_header_name<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(keyword)?.trim_start();
+    let name = rest.split_whitespace().next()?;
+    Some(name.trim_matches('"'))
+}
+
+fn nft_hook_value(line: &str) -> Option<String> {
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    tokens
+        .windows(2)
+        .find(|pair| pair[0] == "hook")
+        .map(|pair| pair[1].trim_end_matches(';').to_string())
+}
+
+fn nft_devices_value(line: &str) -> Vec<String> {
+    let Some(rest) = line.strip_prefix("devices") else {
+        return Vec::new();
+    };
+    let rest = rest.trim_start().trim_start_matches('=').trim();
+    let inner = if let (Some(start), Some(end)) = (rest.find('{'), rest.rfind('}')) {
+        if end > start {
+            &rest[start + 1..end]
+        } else {
+            rest
+        }
+    } else {
+        rest
+    };
+    inner
+        .split(',')
+        .map(|device| {
+            device
+                .trim()
+                .trim_end_matches(';')
+                .trim_matches('"')
+                .to_string()
+        })
+        .filter(|device| !device.is_empty())
+        .collect()
+}
+
+fn nft_flow_add_references(line: &str) -> Vec<String> {
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    let mut references = Vec::new();
+    for window in tokens.windows(3) {
+        if window[0] == "flow" && window[1] == "add" && window[2].starts_with('@') {
+            let name = window[2][1..]
+                .trim_end_matches(|ch: char| {
+                    !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+                })
+                .to_string();
+            if !name.is_empty() && !references.contains(&name) {
+                references.push(name);
+            }
+        }
+    }
+    references
+}
+
+fn external_implementation(text: &str) -> Option<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    // Firewall-manager/Kubernetes object names are stronger ownership evidence
+    // than interface names in rule payloads. In particular a firewalld or ufw
+    // forward chain may legitimately mention a libvirt/LXD bridge without
+    // becoming a libvirt/LXD-owned chain.
+    if lower.contains("firewalld") {
+        Some("firewalld")
+    } else if lower.contains("ufw") {
+        Some("ufw")
+    } else if lower.contains("kube") || lower.contains("cni-") || lower.contains("flannel") {
+        Some("Kubernetes/container CNI")
+    } else if lower.contains("docker") || lower.contains("docker0") {
+        Some("Docker")
+    } else if lower.contains("libvirt") || lower.contains("virbr") {
+        Some("libvirt")
+    } else if lower.contains("lxd") || lower.contains("lxdbr") {
+        Some("LXD")
+    } else if lower.contains("podman") || lower.contains("netavark") {
+        Some("Podman")
+    } else {
+        None
+    }
+}
+
+fn bounded_evidence_line(line: &str) -> String {
+    const CAP: usize = 180;
+    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= CAP {
+        collapsed
+    } else {
+        let mut text = collapsed.chars().take(CAP - 1).collect::<String>();
+        text.push('…');
+        text
+    }
+}
+
+fn external_chain_kind(table: &str, name: &str, hook: &str, evidence: &[String]) -> &'static str {
+    let object_text = format!("{table} {name} {}", evidence.join(" ")).to_ascii_lowercase();
+    if hook == "forward" || name.eq_ignore_ascii_case("forward") {
+        "forwarding chain"
+    } else if object_text.contains("nat")
+        || matches!(hook, "postrouting" | "prerouting")
+        || object_text.contains("masquerade")
+        || object_text.contains("snat")
+        || object_text.contains("dnat")
+    {
+        "NAT chain"
+    } else {
+        "related forwarding/filter chain"
+    }
+}
+
+#[derive(Default)]
+struct ParsedNftObject {
+    kind: String,
+    name: String,
+    hook: String,
+    devices: Vec<String>,
+    evidence: Vec<String>,
+    flow_refs: Vec<String>,
+}
+
+struct ParsedNftChain {
+    family: String,
+    table: String,
+    name: String,
+    hook: String,
+    evidence: Vec<String>,
+    flow_refs: Vec<String>,
+}
+
+/// Analyze the read-only unowned nftables ruleset display for forwarding/NAT
+/// coexistence and flowtable offload. This is deliberately a bounded textual
+/// inventory parser: it never runs privileged modification commands and it is
+/// tolerant of partial output produced by the display cap.
+pub fn analyze_unowned_nftables_ruleset(input: &str) -> ExternalFirewallReport {
+    const MAX_OBJECTS: usize = 64;
+    let mut report = ExternalFirewallReport {
+        truncated: input.contains("truncated by SpaceNetMon"),
+        ..Default::default()
+    };
+    let mut chains = Vec::<ParsedNftChain>::new();
+    let mut flowtables = Vec::<NftFlowtableOffload>::new();
+    let mut current_table: Option<(String, String)> = None;
+    let mut current_object: Option<ParsedNftObject> = None;
+    let mut depth = 0_i32;
+
+    for raw_line in input.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let depth_before = depth;
+        if depth_before == 0 && line.starts_with("table ") {
+            let mut parts = line.split_whitespace();
+            let _table_keyword = parts.next();
+            if let (Some(family), Some(name)) = (parts.next(), parts.next()) {
+                current_table = Some((family.to_string(), name.trim_matches('{').to_string()));
+            }
+        } else if depth_before == 1 && current_table.is_some() && current_object.is_none() {
+            if let Some(name) = nft_header_name(line, "chain") {
+                current_object = Some(ParsedNftObject {
+                    kind: "chain".into(),
+                    name: name.into(),
+                    ..Default::default()
+                });
+            } else if let Some(name) = nft_header_name(line, "flowtable") {
+                current_object = Some(ParsedNftObject {
+                    kind: "flowtable".into(),
+                    name: name.into(),
+                    ..Default::default()
+                });
+            }
+        }
+
+        if let Some(object) = current_object.as_mut()
+            && depth_before >= 2
+            && line != "}"
+        {
+            if object.evidence.len() < 8 {
+                object.evidence.push(bounded_evidence_line(line));
+            }
+            if object.hook.is_empty()
+                && let Some(hook) = nft_hook_value(line)
+            {
+                object.hook = hook;
+            }
+            if object.kind == "flowtable" && object.devices.is_empty() {
+                object.devices = nft_devices_value(line);
+            }
+            if object.kind == "chain" {
+                for reference in nft_flow_add_references(line) {
+                    if !object.flow_refs.contains(&reference) {
+                        object.flow_refs.push(reference);
+                    }
+                }
+            }
+        }
+
+        depth += nft_brace_delta(line);
+        if depth <= 1
+            && let Some(object) = current_object.take()
+            && let Some((family, table)) = &current_table
+        {
+            if object.kind == "chain" {
+                chains.push(ParsedNftChain {
+                    family: family.clone(),
+                    table: table.clone(),
+                    name: object.name,
+                    hook: object.hook,
+                    evidence: object.evidence,
+                    flow_refs: object.flow_refs,
+                });
+            } else if object.kind == "flowtable" {
+                flowtables.push(NftFlowtableOffload {
+                    family: family.clone(),
+                    table: table.clone(),
+                    name: object.name,
+                    devices: object.devices,
+                    forward_chains: Vec::new(),
+                });
+            }
+        }
+        if depth <= 0 {
+            current_table = None;
+        }
+    }
+
+    for chain in &chains {
+        if chain.hook != "forward" && !chain.name.eq_ignore_ascii_case("forward") {
+            continue;
+        }
+        for flow_name in &chain.flow_refs {
+            let index = flowtables.iter().position(|flowtable| {
+                flowtable.family == chain.family
+                    && flowtable.table == chain.table
+                    && &flowtable.name == flow_name
+            });
+            let chain_name = format!("{} {} chain {}", chain.family, chain.table, chain.name);
+            if let Some(index) = index {
+                if !flowtables[index].forward_chains.contains(&chain_name) {
+                    flowtables[index].forward_chains.push(chain_name);
+                }
+            } else {
+                flowtables.push(NftFlowtableOffload {
+                    family: chain.family.clone(),
+                    table: chain.table.clone(),
+                    name: flow_name.clone(),
+                    devices: Vec::new(),
+                    forward_chains: vec![chain_name],
+                });
+            }
+        }
+    }
+
+    for chain in &chains {
+        let evidence_text = chain.evidence.join(" ");
+        let identity = format!(
+            "{} {} {} {}",
+            chain.family, chain.table, chain.name, evidence_text
+        );
+        let Some(implementation) = external_implementation(&identity) else {
+            continue;
+        };
+        let object = format!("{} {} chain {}", chain.family, chain.table, chain.name);
+        let kind = external_chain_kind(&chain.table, &chain.name, &chain.hook, &chain.evidence);
+        // Prefer rule evidence that exposes the virtual interfaces and NAT
+        // behavior. The first line of a base chain is normally only its type
+        // declaration, which would hide docker0/virbr0/lxdbr0/podman* from
+        // the inventory row even though those names were what made the chain
+        // detectable.
+        let relevant_evidence = chain
+            .evidence
+            .iter()
+            .filter(|line| {
+                line.contains("iifname")
+                    || line.contains("oifname")
+                    || line.contains("masquerade")
+                    || line.contains("snat")
+                    || line.contains("dnat")
+            })
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        let detail = match (chain.hook.is_empty(), relevant_evidence.is_empty()) {
+            (false, false) => format!("{} hook; {relevant_evidence}", chain.hook),
+            (false, true) => format!("{} hook", chain.hook),
+            (true, false) => relevant_evidence,
+            (true, true) => "external chain referenced by the host ruleset".into(),
+        };
+        report.objects.push(ExternalFirewallObject {
+            implementation: implementation.into(),
+            kind: kind.into(),
+            object,
+            detail: bounded_evidence_line(&detail),
+        });
+    }
+
+    const MAX_FLOWTABLES: usize = 32;
+    if flowtables.len() > MAX_FLOWTABLES {
+        report.truncated = true;
+        flowtables.truncate(MAX_FLOWTABLES);
+    }
+
+    for flowtable in &flowtables {
+        let devices = if flowtable.devices.is_empty() {
+            "devices not shown".to_string()
+        } else {
+            format!("devices {}", flowtable.devices.join(", "))
+        };
+        let use_text = if flowtable.forward_chains.is_empty() {
+            "; no forward-chain reference observed in the analyzed ruleset".to_string()
+        } else {
+            format!("; referenced by {}", flowtable.forward_chains.join(", "))
+        };
+        report.objects.push(ExternalFirewallObject {
+            implementation: "external nftables".into(),
+            kind: "flowtable offload".into(),
+            object: format!(
+                "{} {} flowtable {}",
+                flowtable.family, flowtable.table, flowtable.name
+            ),
+            detail: bounded_evidence_line(&format!("{devices}{use_text}")),
+        });
+    }
+    report.flowtables = flowtables;
+    if report.objects.len() > MAX_OBJECTS {
+        report.truncated = true;
+        report.objects.truncate(MAX_OBJECTS);
+    }
+    report
 }
 
 fn strip_owned_table_from_ruleset(input: &str, table: &str) -> String {
@@ -2129,6 +2729,365 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn forwarding_accounting_renders_bounded_dynamic_sets_and_named_zone_counters() {
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["eth0".into()],
+                note: String::new(),
+            }],
+        };
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            forwarding: Some(&forwarding),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(script.contains(&format!(
+            "set {FORWARDING_TALKER_SET_IPV4} {{\n    type ipv4_addr\n    size {FORWARDING_TALKER_SET_LIMIT_PER_FAMILY}\n    flags dynamic,timeout\n    timeout {FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS}s\n    counter"
+        )));
+        assert!(script.contains(&format!(
+            "set {FORWARDING_TALKER_SET_IPV6} {{\n    type ipv6_addr"
+        )));
+        assert!(script.contains(&format!(
+            "iifname \"eth0\" ip saddr != 0.0.0.0 update @{FORWARDING_TALKER_SET_IPV4} {{ ip saddr counter }}"
+        )));
+        assert!(script.contains(&format!(
+            "oifname \"eth0\" ip daddr != 0.0.0.0 update @{FORWARDING_TALKER_SET_IPV4} {{ ip daddr counter }}"
+        )));
+        assert!(script.contains(&format!(
+            "iifname \"eth0\" ip6 saddr != :: update @{FORWARDING_TALKER_SET_IPV6} {{ ip6 saddr counter }}"
+        )));
+        assert!(script.contains(&format!(
+            "oifname \"eth0\" ip6 daddr != :: update @{FORWARDING_TALKER_SET_IPV6} {{ ip6 daddr counter }}"
+        )));
+        let ingress_comment = forwarding_zone_counter_comment("lan", true);
+        let egress_comment = forwarding_zone_counter_comment("lan", false);
+        assert!(script.contains(&format!(
+            "iifname \"eth0\" counter comment \"{ingress_comment}\""
+        )));
+        assert!(script.contains(&format!(
+            "oifname \"eth0\" counter comment \"{egress_comment}\""
+        )));
+        let forward_start = script.find("  chain forward {").unwrap();
+        let forward_script = &script[forward_start..];
+        let talker_pos = forward_script
+            .find(&format!("update @{FORWARDING_TALKER_SET_IPV4}"))
+            .unwrap();
+        let zone_pos = forward_script.find(&ingress_comment).unwrap();
+        let established_pos = forward_script
+            .find("ct state established,related accept")
+            .unwrap();
+        assert!(
+            talker_pos < zone_pos && zone_pos < established_pos,
+            "accounting must run before the forward chain established/related accept so volume counters include established flows:\n{script}"
+        );
+    }
+
+    #[test]
+    fn forwarding_counter_parsers_read_zone_packets_bytes_and_talker_elements() {
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["eth0".into()],
+                note: String::new(),
+            }],
+        };
+        let ingress = forwarding_zone_counter_comment("lan", true);
+        let egress = forwarding_zone_counter_comment("lan", false);
+        let chain_json = format!(
+            r#"{{"nftables":[{{"rule":{{"family":"inet","table":"spacenetmon","chain":"forward","handle":1,"comment":"{ingress}","expr":[{{"counter":{{"packets":11,"bytes":1100}}}}]}}}},{{"rule":{{"family":"inet","table":"spacenetmon","chain":"forward","handle":2,"comment":"{egress}","expr":[{{"counter":{{"packets":13,"bytes":1300}}}}]}}}}]}}"#
+        );
+        let zones = parse_nftables_forwarding_zone_counters(&chain_json, &forwarding).unwrap();
+        assert_eq!(zones.len(), 1);
+        assert_eq!(zones[0].zone_id, "lan");
+        assert_eq!(zones[0].ingress_packets, 11);
+        assert_eq!(zones[0].ingress_bytes, 1100);
+        assert_eq!(zones[0].egress_packets, 13);
+        assert_eq!(zones[0].egress_bytes, 1300);
+
+        let set_json = r#"{"nftables":[{"set":{"family":"inet","name":"snm_forward_talkers_ipv4","table":"spacenetmon","type":"ipv4_addr","handle":2,"size":1024,"flags":["timeout","dynamic"],"timeout":900,"elem":[{"elem":{"val":"192.0.2.10","expires":879,"counter":{"packets":7,"bytes":700}}},{"elem":{"val":"192.0.2.11","expires":880,"counter":{"packets":3,"bytes":1200}}}],"stmt":[{"counter":null}]}}]}"#;
+        let (rows, size, count) = parse_nftables_talker_set(set_json, "IPv4").unwrap();
+        assert_eq!(size, 1024);
+        assert_eq!(count, 2);
+        assert_eq!(rows[0].address, "192.0.2.10");
+        assert_eq!(rows[0].family, "IPv4");
+        assert_eq!(rows[0].packets, 7);
+        assert_eq!(rows[0].bytes, 700);
+        assert_eq!(rows[0].expires_seconds, 879);
+        assert_eq!(rows[1].bytes, 1200);
+    }
+
+    #[test]
+    fn external_nftables_inventory_detects_virtualization_rules_and_forward_flowtable() {
+        let input = r#"table inet offload {
+	flowtable fastpath {
+		hook ingress priority filter
+		devices = { eth0, eth1 }
+		counter
+	}
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		ct state established,related flow add @fastpath accept
+	}
+}
+table inet docker {
+	chain DOCKER-USER {
+		type filter hook forward priority filter - 1; policy accept;
+		iifname "docker0" counter accept
+	}
+}
+table ip nat {
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 172.17.0.0/16 oifname != "docker0" masquerade
+	}
+	chain DOCKER {
+		iifname "docker0" counter return
+	}
+	chain KUBE-POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.244.0.0/16 masquerade
+	}
+}
+table inet libvirt {
+	chain LIBVIRT_FWD {
+		type filter hook forward priority filter; policy accept;
+		iifname "virbr0" counter accept
+	}
+}
+table inet lxd {
+	chain lxd-forward {
+		type filter hook forward priority filter; policy accept;
+		iifname "lxdbr0" counter accept
+	}
+}
+table inet netavark {
+	chain NETAVARK_FORWARD {
+		type filter hook forward priority filter; policy accept;
+		iifname "podman0" counter accept
+	}
+	chain NETAVARK_POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.88.0.0/16 masquerade
+	}
+}
+table inet firewalld {
+	chain filter_FORWARD {
+		type filter hook forward priority filter + 10; policy accept;
+		iifname "virbr1" counter accept
+	}
+}
+table ip filter {
+	chain ufw-user-forward {
+		iifname "lxdbr1" counter accept
+	}
+}
+"#;
+        let report = analyze_unowned_nftables_ruleset(input);
+        for implementation in [
+            "Docker",
+            "libvirt",
+            "LXD",
+            "Podman",
+            "Kubernetes/container CNI",
+            "firewalld",
+            "ufw",
+        ] {
+            assert!(
+                report
+                    .objects
+                    .iter()
+                    .any(|object| object.implementation == implementation),
+                "missing {implementation} inventory object: {report:?}"
+            );
+        }
+        assert!(
+            report
+                .objects
+                .iter()
+                .any(|object| object.implementation == "Docker" && object.kind == "NAT chain")
+        );
+        for (implementation, interface) in [
+            ("Docker", "docker0"),
+            ("libvirt", "virbr0"),
+            ("LXD", "lxdbr0"),
+            ("Podman", "podman0"),
+        ] {
+            assert!(
+                report.objects.iter().any(|object| {
+                    object.implementation == implementation && object.detail.contains(interface)
+                }),
+                "missing virtual-interface evidence {interface} for {implementation}: {report:?}"
+            );
+        }
+        assert_eq!(report.flowtables.len(), 1);
+        let flowtable = &report.flowtables[0];
+        assert_eq!(flowtable.name, "fastpath");
+        assert_eq!(flowtable.devices, vec!["eth0", "eth1"]);
+        assert_eq!(
+            flowtable.forward_chains,
+            vec!["inet offload chain forward".to_string()]
+        );
+        assert!(
+            report
+                .objects
+                .iter()
+                .any(|object| object.kind == "flowtable offload")
+        );
+    }
+
+    #[test]
+    fn forwarding_accounting_objects_are_accepted_in_live_namespace() {
+        let probe = std::process::Command::new("unshare")
+            .args(["-Urn", "true"])
+            .status();
+        if !probe.is_ok_and(|status| status.success()) {
+            eprintln!(
+                "skipping forwarding accounting namespace test: user/network namespaces unavailable"
+            );
+            return;
+        }
+        if std::process::Command::new("ping").output().is_err() {
+            eprintln!("skipping forwarding accounting namespace test: ping is unavailable");
+            return;
+        }
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["veth-rcli".into()],
+                note: String::new(),
+            }],
+        };
+        let rendered = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            input_policy: FirewallInputPolicy::AllowAll,
+            prompt_fail_open: true,
+            forwarding: Some(&forwarding),
+            ..Default::default()
+        })
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let rendered_path = dir.path().join("forwarding.nft");
+        std::fs::write(&rendered_path, rendered).unwrap();
+        // Build a tiny client/router/server topology inside the disposable
+        // network namespace and send real IPv4+IPv6 ping traffic through the
+        // router. Besides proving the rendered objects are accepted, this
+        // proves the packet path itself populates the dynamic per-device sets
+        // and the named per-zone counters used by the daemon.
+        let script = format!(
+            r#"set -eu
+ip link set lo up
+unshare -n sleep 20 & C=$!
+unshare -n sleep 20 & S=$!
+trap 'kill "$C" "$S" 2>/dev/null || true' EXIT
+parent_ns=$(readlink /proc/self/ns/net)
+i=0
+while [ "$i" -lt 100 ]; do
+    client_ns=$(readlink "/proc/$C/ns/net" 2>/dev/null || echo missing)
+    server_ns=$(readlink "/proc/$S/ns/net" 2>/dev/null || echo missing)
+    if [ "$client_ns" != "$parent_ns" ] && [ "$server_ns" != "$parent_ns" ]; then
+        break
+    fi
+    sleep 0.02
+    i=$((i + 1))
+done
+ip link add veth-rcli type veth peer name veth-cli
+ip link add veth-rsrv type veth peer name veth-srv
+ip link set veth-cli netns "$C"
+ip link set veth-srv netns "$S"
+ip addr add 192.0.2.1/24 dev veth-rcli
+ip addr add 203.0.113.1/24 dev veth-rsrv
+ip -6 addr add 2001:db8:1::1/64 dev veth-rcli nodad
+ip -6 addr add 2001:db8:2::1/64 dev veth-rsrv nodad
+ip link set veth-rcli up
+ip link set veth-rsrv up
+echo 1 >/proc/sys/net/ipv4/ip_forward
+echo 1 >/proc/sys/net/ipv6/conf/all/forwarding
+nsenter -t "$C" -n ip link set lo up
+nsenter -t "$C" -n ip addr add 192.0.2.10/24 dev veth-cli
+nsenter -t "$C" -n ip -6 addr add 2001:db8:1::10/64 dev veth-cli nodad
+nsenter -t "$C" -n ip link set veth-cli up
+nsenter -t "$C" -n ip route add default via 192.0.2.1
+nsenter -t "$C" -n ip -6 route add default via 2001:db8:1::1
+nsenter -t "$S" -n ip link set lo up
+nsenter -t "$S" -n ip addr add 203.0.113.20/24 dev veth-srv
+nsenter -t "$S" -n ip -6 addr add 2001:db8:2::20/64 dev veth-srv nodad
+nsenter -t "$S" -n ip link set veth-srv up
+nsenter -t "$S" -n ip route add default via 203.0.113.1
+nsenter -t "$S" -n ip -6 route add default via 2001:db8:2::1
+nft -f "$1"
+sleep 0.1
+nsenter -t "$C" -n ping -c 2 -W 1 203.0.113.20 >/dev/null
+nsenter -t "$C" -n ping -6 -c 2 -W 1 2001:db8:2::20 >/dev/null
+printf '%s\n' CHAIN
+nft --json list chain inet {LINUX_NFT_TABLE} forward
+printf '%s\n' SET4
+nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV4}
+printf '%s\n' SET6
+nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
+"#
+        );
+        let output = std::process::Command::new("unshare")
+            .args(["-Urn", "sh", "-c", &script, "sh"])
+            .arg(&rendered_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "namespace forwarding accounting command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut parts = stdout.split("SET4\n");
+        let chain_part = parts.next().unwrap_or_default().replace("CHAIN\n", "");
+        let rest = parts.next().expect("SET4 marker");
+        let mut parts = rest.split("SET6\n");
+        let set4_json = parts.next().unwrap_or_default();
+        let set6_json = parts.next().unwrap_or_default();
+        let zones = parse_nftables_forwarding_zone_counters(&chain_part, &forwarding).unwrap();
+        assert_eq!(zones.len(), 1, "zone counter not parsed from {stdout}");
+        assert!(
+            zones[0].ingress_packets > 0 && zones[0].ingress_bytes > 0,
+            "forwarded client packets did not increment the ingress zone counter: {stdout}"
+        );
+        assert!(
+            zones[0].egress_packets > 0 && zones[0].egress_bytes > 0,
+            "forwarded replies did not increment the egress zone counter: {stdout}"
+        );
+        let (v4, size4, count4) = parse_nftables_talker_set(set4_json, "IPv4").unwrap();
+        let (v6, _, count6) = parse_nftables_talker_set(set6_json, "IPv6").unwrap();
+        assert_eq!(size4, FORWARDING_TALKER_SET_LIMIT_PER_FAMILY);
+        assert_eq!(
+            count4, 1,
+            "IPv4 forwarding did not populate the dynamic set"
+        );
+        assert_eq!(
+            count6, 1,
+            "IPv6 forwarding did not populate the dynamic set"
+        );
+        assert_eq!(v4[0].address, "192.0.2.10");
+        assert!(v4[0].packets > 0 && v4[0].bytes > 0);
+        assert!(v4[0].expires_seconds > 0);
+        assert_eq!(v6[0].address, "2001:db8:1::10");
+        assert!(v6[0].packets > 0 && v6[0].bytes > 0);
     }
 
     #[test]

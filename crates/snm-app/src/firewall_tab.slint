@@ -55,6 +55,27 @@ export struct FirewallForwardingZoneRow {
     enabled: bool,
 }
 
+export struct FirewallForwardingZoneCounterRow {
+    id: string,
+    name: string,
+    interfaces: string,
+    counters: string,
+}
+
+export struct FirewallForwardedDeviceRow {
+    address: string,
+    family: string,
+    traffic: string,
+    expiry: string,
+}
+
+export struct FirewallExternalFirewallRow {
+    implementation: string,
+    kind: string,
+    object: string,
+    detail: string,
+}
+
 export struct FirewallBlockedRow {
     id: string,
     time: string,
@@ -143,6 +164,10 @@ export component FirewallTab inherits Rectangle {
     in-out property <bool> forwarding_enabled: false;
     in-out property <int> forwarding_policy_index: 0;
     in-out property <[FirewallForwardingZoneRow]> forwarding_zone_rows: [];
+    in-out property <[FirewallForwardingZoneCounterRow]> forwarding_zone_counter_rows: [];
+    in-out property <[FirewallForwardedDeviceRow]> forwarded_device_rows: [];
+    in-out property <[FirewallExternalFirewallRow]> external_firewall_rows: [];
+    in-out property <string> forwarding_traffic_detail: "";
     in-out property <string> forwarding_zone_edit_id: "";
     in-out property <string> forwarding_zone_name: "";
     in-out property <string> forwarding_zone_interfaces: "";
@@ -825,7 +850,7 @@ export component FirewallTab inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             Text {
-                                text: "Linux renders these zones in the project-owned nftables forward chain. NAT, Docker/libvirt rules and flow-offload interactions are shown as external context in System ruleset and are not edited.";
+                                text: "Linux renders these zones in the project-owned nftables forward chain. NAT, Docker/libvirt/LXD/Podman rules and flow-offload interactions are shown as read-only inventory below and as external context in System ruleset; they are not edited.";
                                 color: ItSpaceTheme.foreground.transparentize(0.42);
                                 font-size: 10px;
                                 wrap: word-wrap;
@@ -881,6 +906,90 @@ export component FirewallTab inherits Rectangle {
                             Text { horizontal-stretch: 1; text: row.note; color: ItSpaceTheme.foreground.transparentize(0.4); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
                             FirewallActionButton { width: 54px; text: "Edit"; clicked => { root.edit_forwarding_zone(row.id); } }
                             FirewallActionButton { width: 64px; text: "Delete"; clicked => { root.remove_forwarding_zone(row.id); } }
+                        }
+                    }
+                    Text { text: "Kernel traffic counters"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text {
+                        text: root.forwarding_traffic_detail.is-empty ? "Forwarding counters are available only on Linux while forwarding enforcement is enabled and active. Kernel objects are read periodically ten seconds apart, post-apply refreshes are never closer than five seconds, and no packets are copied to userspace for accounting." : root.forwarding_traffic_detail;
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                    if root.forwarding_zone_counter_rows.length == 0: Rectangle {
+                        height: 40px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No live per-zone counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; }
+                    }
+                    for row in root.forwarding_zone_counter_rows: Rectangle {
+                        height: 42px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 8px;
+                            Text { width: 128px; text: row.name; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                            Text { width: 166px; text: row.interfaces; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            Text { horizontal-stretch: 1; text: row.counters; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                    Text { text: "Recent top talkers by forwarded source"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text {
+                        text: "Traffic totals sum both directions for the zone-interface device address and count packets when they enter the forward chain, before the final accept/drop decision. Source addresses are network-layer identifiers only, not spoof-proof identity. Empty output can mean no forwarded traffic was seen, the feature is inactive, or the kernel counter read failed; the detail text above says which.";
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                    if root.forwarded_device_rows.length == 0: Rectangle {
+                        height: 40px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device counters are currently available."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; }
+                    }
+                    for row in root.forwarded_device_rows: Rectangle {
+                        height: 38px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 8px;
+                            Text { width: 178px; text: row.address; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 650; vertical-alignment: center; overflow: elide; }
+                            Text { width: 42px; text: row.family; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: row.traffic; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            Text { width: 134px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                    Text { text: "External forwarding/NAT inventory (read-only)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    Text {
+                        text: "Docker, libvirt, LXD, Podman, related container/firewall chains, and nftables flowtables detected outside the SpaceNetMon-owned table. Detection is a bounded heuristic over the host nftables text, so it can be incomplete; truncation is warned about explicitly. Entries are inventory only: SpaceNetMon never manages or rewrites them, and a drop in an external chain remains final. Flow offload warnings also appear in the daemon status.";
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                    if root.external_firewall_rows.length == 0: Rectangle {
+                        height: 40px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No relevant external forwarding, NAT, or flowtable objects detected."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; }
+                    }
+                    for row in root.external_firewall_rows: Rectangle {
+                        height: 52px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 8px;
+                            Text { width: 128px; text: row.implementation; color: ItSpaceTheme.warning-text; font-size: 10px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                            Text { width: 142px; text: row.kind; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: row.object; color: ItSpaceTheme.foreground; font-size: 10px; overflow: elide; }
+                                Text { text: row.detail; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; overflow: elide; }
+                            }
                         }
                     }
                 }
