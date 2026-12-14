@@ -194,6 +194,7 @@ fn daemon_serves_versioned_typed_ipc_and_rejects_wrong_version() {
     assert_eq!(code, "protocol_mismatch");
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
     let daemon = TestDaemon::start();
@@ -269,6 +270,56 @@ fn tls_inspection_ca_lifecycle_is_explicit_and_audited() {
             .iter()
             .any(|entry| entry.contains("tls_inspection_ca_delete"))
     );
+}
+
+#[cfg(not(feature = "tls-inspection"))]
+#[test]
+fn tls_feature_off_status_is_explicit_and_enablement_is_rejected() {
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+
+    let status = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("TLS status request");
+    let IpcResult::TlsInspectionStatus(status) = status else {
+        panic!("unexpected TLS status response: {status:?}");
+    };
+    assert!(!status.implementation_available);
+    assert!(!status.enabled);
+    assert!(!status.proxy_running);
+    assert!(status.last_error.contains("not compiled"));
+
+    let enabled = snm_core::TlsInspectionConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig { config: enabled },
+    )
+    .expect("TLS enablement response");
+    let IpcResult::Error { code, message } = result else {
+        panic!("feature-off TLS enablement must be an explicit error: {result:?}");
+    };
+    assert_eq!(code, "tls_inspection_failed");
+    assert!(message.contains("not compiled"));
+
+    let disabled = snm_core::TlsInspectionConfig::default();
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig { config: disabled },
+    )
+    .expect("disabled TLS config response");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("disabled TLS config must remain storable for recovery: {result:?}");
+    };
+    assert!(!status.implementation_available);
+
+    let export = snm_ipc::request_with_namespace(namespace, IpcCommand::ExportTlsInspectionCa)
+        .expect("TLS export response");
+    assert!(matches!(export, IpcResult::Error { .. }));
+    let rotate = snm_ipc::request_with_namespace(namespace, IpcCommand::RotateTlsInspectionCa)
+        .expect("TLS rotate response");
+    assert!(matches!(rotate, IpcResult::Error { .. }));
 }
 
 #[test]
@@ -638,6 +689,7 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
 }
 
 #[cfg(target_os = "linux")]
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_quic_block_installs_without_tcp_transparent_redirect() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -705,6 +757,7 @@ fn netns_quic_block_installs_without_tcp_transparent_redirect() {
     assert!(!output.status.success(), "TLS nft table was not removed");
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_transparent_application_block_uses_local_process_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -828,6 +881,7 @@ fn netns_transparent_application_block_uses_local_process_attribution() {
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -927,6 +981,7 @@ fn netns_transparent_non_tls_traffic_passes_through_original_destination() {
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1039,6 +1094,7 @@ fn netns_transparent_ipv6_non_tls_traffic_passes_through_original_destination() 
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1171,6 +1227,7 @@ fn netns_transparent_ipv6_application_block_uses_local_process_attribution() {
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1269,6 +1326,7 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -1645,6 +1703,7 @@ fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
 }
 
+#[cfg(feature = "tls-inspection")]
 #[test]
 fn netns_forwarded_device_interface_and_mac_pins_are_enforced() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
@@ -3506,7 +3565,7 @@ fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
 /// ClientHello with the given SNI, using the public RFC 9001 initial keys.
 /// This is the same construction as the daemon's unit tests and exercises
 /// the real userspace classifier end to end.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 fn craft_quic_initial(sni: &str) -> Vec<u8> {
     let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256
         .tls13()
@@ -3582,7 +3641,7 @@ fn craft_quic_initial(sni: &str) -> Vec<u8> {
     packet
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 fn write_quic_varint(out: &mut Vec<u8>, value: u64) {
     match value {
         0..=63 => out.push(value as u8),
@@ -3592,7 +3651,7 @@ fn write_quic_varint(out: &mut Vec<u8>, value: u64) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 #[test]
 fn netns_scoped_quic_classification_allows_out_of_scope_and_blocks_scoped_sni() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {

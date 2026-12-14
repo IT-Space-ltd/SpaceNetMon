@@ -2847,6 +2847,8 @@ fn tunnel(client: TcpStream, server: TcpStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config as ProptestConfig, TestRng, TestRunner};
     use rustls::pki_types::pem::PemObject;
 
     fn client_hello_records(name: &str, split_at: Option<usize>) -> Vec<u8> {
@@ -2890,6 +2892,171 @@ mod tests {
         out
     }
 
+    static SSL_CERT_FILE_LOCK: Mutex<()> = Mutex::new(());
+    static SSL_CERT_FILE_UNIQUE: AtomicU64 = AtomicU64::new(0);
+
+    /// Serialized temporary platform-root override. rustls-platform-verifier
+    /// honors `SSL_CERT_FILE` on Linux; because environment variables are
+    /// process-global, every certificate-validation test in this module must
+    /// hold this lock until both client and server handshakes are finished.
+    struct SslCertFileGuard {
+        path: std::path::PathBuf,
+        old: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for SslCertFileGuard {
+        fn drop(&mut self) {
+            if let Some(old) = &self.old {
+                unsafe {
+                    std::env::set_var("SSL_CERT_FILE", old);
+                }
+            } else {
+                unsafe {
+                    std::env::remove_var("SSL_CERT_FILE");
+                }
+            }
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    fn install_test_platform_root(ca_pem: &str) -> SslCertFileGuard {
+        let lock = SSL_CERT_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let unique = SSL_CERT_FILE_UNIQUE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "snm-test-roots-{}-{}-{unique}.pem",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        std::fs::write(&path, ca_pem).unwrap();
+        let old = std::env::var_os("SSL_CERT_FILE");
+        unsafe {
+            std::env::set_var("SSL_CERT_FILE", &path);
+        }
+        SslCertFileGuard {
+            path,
+            old,
+            _lock: lock,
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum UpstreamLeafKind {
+        Valid,
+        WrongHost,
+        Expired,
+    }
+
+    /// Build a leaf signed by a fresh test CA. Wrong-host and expired leaves
+    /// are otherwise structurally valid certificates, so the platform verifier
+    /// itself — not malformed input — is what must reject them.
+    fn upstream_leaf_material(host: &str, kind: UpstreamLeafKind) -> (String, String, String) {
+        let (issuer, ca_pem) = crate::tls::test_ca_issuer();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let certificate_host = match kind {
+            UpstreamLeafKind::WrongHost => "wrong-host.example",
+            UpstreamLeafKind::Valid | UpstreamLeafKind::Expired => host,
+        };
+        let mut params = rcgen::CertificateParams::new(vec![certificate_host.to_string()]).unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        match kind {
+            UpstreamLeafKind::Expired => {
+                params.not_before = now - time::Duration::days(3);
+                params.not_after = now - time::Duration::days(1);
+            }
+            UpstreamLeafKind::Valid | UpstreamLeafKind::WrongHost => {
+                params.not_before = now - time::Duration::minutes(5);
+                params.not_after = now + time::Duration::hours(2);
+            }
+        }
+        let cert = params.signed_by(&leaf_key, &issuer).unwrap();
+        (ca_pem, cert.pem(), leaf_key.serialize_pem())
+    }
+
+    fn tls_server_config(cert_pem: &str, key_pem: &str) -> Arc<ServerConfig> {
+        let certs = rustls::pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+            .map(|cert| cert.unwrap())
+            .collect::<Vec<_>>();
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        Arc::new(
+            ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .unwrap(),
+        )
+    }
+
+    fn tls12_server_config(cert_pem: &str, key_pem: &str) -> Arc<ServerConfig> {
+        let certs = rustls::pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes())
+            .map(|cert| cert.unwrap())
+            .collect::<Vec<_>>();
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        Arc::new(
+            ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS12])
+                .with_no_client_auth()
+                .with_single_cert(certs, key)
+                .unwrap(),
+        )
+    }
+
+    fn spawn_tls12_upstream(
+        cert_pem: String,
+        key_pem: String,
+    ) -> (SocketAddr, thread::JoinHandle<bool>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let config = tls12_server_config(&cert_pem, &key_pem);
+            let (stream, _) = listener.accept().unwrap();
+            complete_test_server_handshake(config, stream)
+        });
+        (addr, server)
+    }
+
+    fn complete_test_server_handshake(config: Arc<ServerConfig>, stream: TcpStream) -> bool {
+        let conn = ServerConnection::new(config).unwrap();
+        let mut tls = StreamOwned::new(conn, stream);
+        for _ in 0..256 {
+            if !tls.conn.is_handshaking() {
+                return true;
+            }
+            if tls.conn.complete_io(&mut tls.sock).is_err() {
+                return false;
+            }
+        }
+        !tls.conn.is_handshaking()
+    }
+
+    fn spawn_tls_upstream(
+        cert_pem: String,
+        key_pem: String,
+    ) -> (SocketAddr, thread::JoinHandle<bool>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let config = tls_server_config(&cert_pem, &key_pem);
+            let (stream, _) = listener.accept().unwrap();
+            complete_test_server_handshake(config, stream)
+        });
+        (addr, server)
+    }
+
+    fn deterministic_runner(cases: u32) -> TestRunner {
+        // Keep failures easy to replay and avoid unbounded shrinking work in
+        // the 4 GiB/sequential verification environment. The generated corpus
+        // itself remains deterministic because the RNG seed is fixed.
+        let config = ProptestConfig {
+            cases,
+            max_shrink_iters: 0,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        };
+        let algorithm = config.rng_algorithm;
+        TestRunner::new_with_rng(config, TestRng::deterministic_rng(algorithm))
+    }
+
     #[test]
     fn tls_client_hello_sni_is_extracted_without_consuming_stream_bytes() {
         let hello = client_hello_records("WWW.Example.com.", None);
@@ -2910,6 +3077,118 @@ mod tests {
             parse_tls_client_hello_sni(&hello),
             (true, Some("example.com".into()))
         );
+    }
+
+    #[test]
+    fn parsers_treat_invalid_utf8_as_malformed_input_without_panicking() {
+        let mut hello = client_hello_records("example.com", None);
+        let start = hello
+            .windows(b"example.com".len())
+            .position(|window| window == b"example.com")
+            .unwrap();
+        hello[start..start + b"example.com".len()].fill(0xff);
+        assert_eq!(parse_tls_client_hello_sni(&hello), (true, None));
+
+        // Multiple maximum-sized records exercise the 64 KiB handshake cap;
+        // the parser must stop instead of accumulating unbounded input.
+        let mut oversized = Vec::new();
+        for record_index in 0..5 {
+            oversized.extend_from_slice(&[0x16, 0x03, 0x01, 0x48, 0x00]);
+            if record_index == 0 {
+                oversized.extend_from_slice(&[0x01, 0x01, 0x00, 0x00]);
+                oversized.extend_from_slice(&vec![0u8; 18_432 - 4]);
+            } else {
+                oversized.extend_from_slice(&vec![0u8; 18_432]);
+            }
+        }
+        assert_eq!(parse_tls_client_hello_sni(&oversized), (true, None));
+
+        let (mut inspector, stats) = inspector(FilterRuntime::default());
+        assert!(
+            !inspector
+                .filter(b"GET / HTTP/1.1\r\nHost: \xff\xfe\r\n\r\n")
+                .close
+        );
+        assert_eq!(stats.http_requests_total.load(Ordering::Relaxed), 0);
+        assert!(
+            parse_h2_request_headers(
+                &[
+                    (b":method".to_vec(), b"GET".to_vec()),
+                    (b":authority".to_vec(), vec![0xff, 0xfe]),
+                    (b":path".to_vec(), b"/".to_vec()),
+                ],
+                false,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn tls_client_hello_parser_handles_every_nonempty_fragmentation_boundary() {
+        // The helper splits the handshake across two TLS records. Exhaustive
+        // deterministic coverage of the interior boundary complement the
+        // byte-oriented malformed-input property below.
+        let unsplit = client_hello_records("boundary.example", None);
+        let handshake_len = usize::from(u16::from_be_bytes([unsplit[3], unsplit[4]]));
+        for split in 1..handshake_len {
+            let fragmented = client_hello_records("boundary.example", Some(split));
+            assert_eq!(
+                parse_tls_client_hello_sni(&fragmented),
+                (true, Some("boundary.example".into())),
+                "ClientHello fragmented at byte {split} was not reassembled"
+            );
+        }
+    }
+
+    #[test]
+    fn proptest_tls_client_hello_parser_bounded_malformed_inputs() {
+        let valid = client_hello_records("property.example", None);
+        let valid_len = valid.len();
+        let mut runner = deterministic_runner(96);
+        runner
+            .run(
+                &(
+                    prop::collection::vec(any::<u8>(), 0..8192),
+                    0usize..=valid_len,
+                    prop::collection::vec(any::<u8>(), 0..64),
+                    prop::collection::vec((0usize..valid_len, any::<u8>()), 0..8),
+                ),
+                |(random_input, truncation, trailing, mutations)| {
+                    // Arbitrary bytes cover malformed record/handshake lengths
+                    // and invalid UTF-8 in SNI-like positions without assuming
+                    // any distribution of valid inputs.
+                    let first = parse_tls_client_hello_sni(&random_input);
+                    let second = parse_tls_client_hello_sni(&random_input);
+                    prop_assert_eq!(first, second);
+
+                    // Truncation of a valid fragmented record stream must be
+                    // reported as incomplete rather than panic or invent SNI.
+                    let mut truncated = valid[..truncation].to_vec();
+                    let truncated_result = parse_tls_client_hello_sni(&truncated);
+                    if truncation < valid_len {
+                        prop_assert_eq!(truncated_result, (false, None));
+                    }
+
+                    // Extra bytes exercise oversize/trailing-input behavior;
+                    // the parser may stop once a complete ClientHello was
+                    // already available, which is intentional streaming behavior.
+                    truncated.extend_from_slice(&trailing);
+                    let _ = parse_tls_client_hello_sni(&truncated);
+
+                    // Mutations keep the valid record/handshake shape but
+                    // corrupt lengths, UUID/UTF-8 bytes, extension layout, or
+                    // content at deterministic positions.
+                    let mut mutated = valid.clone();
+                    for (position, byte) in mutations {
+                        mutated[position] = byte;
+                    }
+                    let first = parse_tls_client_hello_sni(&mutated);
+                    let second = parse_tls_client_hello_sni(&mutated);
+                    prop_assert_eq!(first, second);
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 
     #[test]
@@ -2988,54 +3267,81 @@ mod tests {
 
     #[test]
     fn upstream_tls_handshake_and_platform_validation_complete() {
-        let (_issuer, ca_pem, leaf_cert_pem, leaf_key_pem) = crate::tls::test_leaf_issuer();
-        let cert_file = std::env::temp_dir().join(format!(
-            "snm-test-roots-{}-{}.pem",
-            std::process::id(),
-            now_unix_ms()
-        ));
-        std::fs::write(&cert_file, ca_pem).unwrap();
-        let old_cert_file = std::env::var_os("SSL_CERT_FILE");
-        unsafe {
-            std::env::set_var("SSL_CERT_FILE", &cert_file);
-        }
+        let (ca_pem, leaf_cert_pem, leaf_key_pem) =
+            upstream_leaf_material("www.example.com", UpstreamLeafKind::Valid);
+        let _platform_roots = install_test_platform_root(&ca_pem);
+        let (addr, server) = spawn_tls_upstream(leaf_cert_pem, leaf_key_pem);
+        let result = connect_upstream_tls("www.example.com", addr.port(), None, Some(addr));
+        result.unwrap_or_else(|e| panic!("upstream validation failed: {e}"));
+        assert!(
+            server.join().unwrap(),
+            "test upstream server did not complete the TLS handshake"
+        );
+    }
 
+    fn assert_upstream_certificate_validation_rejected(host: &str, kind: UpstreamLeafKind) {
+        let (ca_pem, leaf_cert_pem, leaf_key_pem) = upstream_leaf_material(host, kind);
+        let _platform_roots = install_test_platform_root(&ca_pem);
+        let (addr, server) = spawn_tls_upstream(leaf_cert_pem, leaf_key_pem);
+        let error = connect_upstream_tls(host, addr.port(), None, Some(addr))
+            .expect_err("invalid upstream certificate must not validate");
+        assert!(
+            error.contains("upstream TLS validation failed"),
+            "unexpected validation error: {error}"
+        );
+        assert!(
+            !server.join().unwrap(),
+            "server must not complete a handshake rejected by certificate validation"
+        );
+    }
+
+    #[test]
+    fn upstream_platform_validation_rejects_wrong_hostname_certificate() {
+        assert_upstream_certificate_validation_rejected("example.com", UpstreamLeafKind::WrongHost);
+    }
+
+    #[test]
+    fn upstream_platform_validation_rejects_expired_certificate() {
+        assert_upstream_certificate_validation_rejected("example.com", UpstreamLeafKind::Expired);
+    }
+
+    #[test]
+    fn tls12_upstream_valid_certificate_still_validates() {
+        // Positive control for the downgrade test below: TLS 1.2 itself is
+        // still an allowed modern rustls floor, so a correct certificate must
+        // validate while a wrong-host certificate must not.
+        let (ca_pem, leaf_cert_pem, leaf_key_pem) =
+            upstream_leaf_material("example.com", UpstreamLeafKind::Valid);
+        let _platform_roots = install_test_platform_root(&ca_pem);
+        let (addr, server) = spawn_tls12_upstream(leaf_cert_pem, leaf_key_pem);
+        connect_upstream_tls("example.com", addr.port(), None, Some(addr))
+            .unwrap_or_else(|e| panic!("valid TLS1.2 upstream validation failed: {e}"));
+        assert!(server.join().unwrap());
+    }
+
+    #[test]
+    fn tls12_downgrade_does_not_bypass_hostname_validation() {
+        // rustls does not implement TLS 1.0/1.1 at all, so TLS 1.2 is the
+        // lowest protocol version an upstream can negotiate. Force that
+        // downgrade from the TLS 1.3-capable default and prove certificate
+        // validation still fails closed at the upstream boundary.
+        let (ca_pem, leaf_cert_pem, leaf_key_pem) =
+            upstream_leaf_material("example.com", UpstreamLeafKind::WrongHost);
+        let _platform_roots = install_test_platform_root(&ca_pem);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let certs = rustls::pki_types::CertificateDer::pem_slice_iter(leaf_cert_pem.as_bytes())
-                .map(|cert| cert.unwrap())
-                .collect::<Vec<_>>();
-            let key =
-                rustls::pki_types::PrivateKeyDer::from_pem_slice(leaf_key_pem.as_bytes()).unwrap();
-            let config = ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .unwrap();
+            let config = tls12_server_config(&leaf_cert_pem, &leaf_key_pem);
             let (stream, _) = listener.accept().unwrap();
-            let conn = ServerConnection::new(Arc::new(config)).unwrap();
-            let mut tls = StreamOwned::new(conn, stream);
-            for _ in 0..256 {
-                if !tls.conn.is_handshaking() {
-                    break;
-                }
-                tls.conn.complete_io(&mut tls.sock).unwrap();
-            }
-            assert!(!tls.conn.is_handshaking());
+            complete_test_server_handshake(config, stream)
         });
-        let result = connect_upstream_tls("www.example.com", addr.port(), None, Some(addr));
-        if let Some(old) = old_cert_file {
-            unsafe {
-                std::env::set_var("SSL_CERT_FILE", old);
-            }
-        } else {
-            unsafe {
-                std::env::remove_var("SSL_CERT_FILE");
-            }
-        }
-        let _ = std::fs::remove_file(cert_file);
-        result.unwrap_or_else(|e| panic!("upstream validation failed: {e}"));
-        server.join().unwrap();
+        let error = connect_upstream_tls("example.com", addr.port(), None, Some(addr))
+            .expect_err("TLS1.2 wrong-host certificate must not validate");
+        assert!(
+            error.contains("upstream TLS validation failed"),
+            "unexpected validation error: {error}"
+        );
+        assert!(!server.join().unwrap());
     }
 
     #[test]
@@ -3383,6 +3689,179 @@ mod tests {
         }
     }
 
+    #[test]
+    fn proptest_http1_parser_fragmented_invalid_and_oversize_inputs() {
+        let mut runner = deterministic_runner(64);
+        runner
+            .run(
+                &(
+                    prop::collection::vec(any::<u8>(), 0..8192),
+                    prop::collection::vec(1usize..257, 1..64),
+                ),
+                |(bytes, chunk_sizes)| {
+                    let (mut inspector, _) = inspector(FilterRuntime::default());
+                    let mut pos = 0usize;
+                    for size in chunk_sizes {
+                        if pos >= bytes.len() {
+                            break;
+                        }
+                        let end = (pos + size).min(bytes.len());
+                        if inspector.filter(&bytes[pos..end]).close {
+                            pos = end;
+                            break;
+                        }
+                        pos = end;
+                    }
+                    if pos < bytes.len() {
+                        let _ = inspector.filter(&bytes[pos..]);
+                    }
+                    if let HttpStreamInspector::Http1(h1) = &inspector {
+                        prop_assert!(h1.head.len() <= Http1StreamInspector::MAX_HEAD);
+                        prop_assert!(h1.line.len() <= Http1StreamInspector::MAX_LINE);
+                    } else {
+                        return Err(TestCaseError::fail("expected HTTP/1 inspector"));
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn proptest_http1_parser_structured_requests_and_body_boundaries() {
+        let mut runner = deterministic_runner(64);
+        runner
+            .run(
+                &(
+                    "[A-Z][A-Z0-9]{0,10}",
+                    "[a-z0-9][a-z0-9.-]{0,30}",
+                    0usize..129,
+                    prop::collection::vec(any::<u8>(), 0..256),
+                    prop::collection::vec(1usize..97, 1..48),
+                ),
+                |(method, host, content_length, noise, chunk_sizes)| {
+                    let head = format!(
+                        "{method} /resource HTTP/1.1\r\nHost: {host}\r\nContent-Length: {content_length}\r\n\r\n"
+                    );
+                    let mut bytes = head.into_bytes();
+                    bytes.extend_from_slice(&noise);
+                    let (mut inspector, _) = inspector(FilterRuntime::default());
+                    let mut pos = 0usize;
+                    for size in chunk_sizes {
+                        if pos >= bytes.len() {
+                            break;
+                        }
+                        let end = (pos + size).min(bytes.len());
+                        let _ = inspector.filter(&bytes[pos..end]);
+                        pos = end;
+                    }
+                    if pos < bytes.len() {
+                        let _ = inspector.filter(&bytes[pos..]);
+                    }
+                    let HttpStreamInspector::Http1(h1) = &inspector else {
+                        return Err(TestCaseError::fail("expected HTTP/1 inspector"));
+                    };
+                    prop_assert!(h1.head.len() <= Http1StreamInspector::MAX_HEAD);
+                    prop_assert!(h1.line.len() <= Http1StreamInspector::MAX_LINE);
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn proptest_http2_frames_hpack_malformed_fragmented_and_reordered_inputs() {
+        let frame_strategy = (
+            any::<u8>(),
+            any::<u8>(),
+            any::<u32>(),
+            prop::collection::vec(any::<u8>(), 0..4096),
+        );
+        let mut runner = deterministic_runner(48);
+        runner
+            .run(
+                &(
+                    prop::collection::vec(frame_strategy, 1..7),
+                    prop::collection::vec(1usize..509, 1..48),
+                    0usize..=100usize,
+                ),
+                |(frames, chunk_sizes, keep_percent)| {
+                    let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+                    for (kind, flags, stream_id, payload) in &frames {
+                        bytes.extend_from_slice(&h2_frame(*kind, *flags, *stream_id, payload));
+                    }
+                    // Random truncation makes frame-length fields disagree
+                    // with available bytes; full inputs cover complete but
+                    // semantically malformed frames and out-of-order/mismatched
+                    // CONTINUATION sequences.
+                    let keep = bytes.len() * keep_percent / 100;
+                    bytes.truncate(keep);
+
+                    let (mut inspector, _) = h2_inspector(FilterRuntime::default());
+                    let mut pos = 0usize;
+                    for size in chunk_sizes {
+                        if pos >= bytes.len() {
+                            break;
+                        }
+                        let end = (pos + size).min(bytes.len());
+                        if inspector.filter(&bytes[pos..end]).close {
+                            pos = end;
+                            break;
+                        }
+                        pos = end;
+                    }
+                    if pos < bytes.len() {
+                        let _ = inspector.filter(&bytes[pos..]);
+                    }
+
+                    let HttpStreamInspector::Http2(h2) = &inspector else {
+                        return Err(TestCaseError::fail("expected HTTP/2 inspector"));
+                    };
+                    prop_assert!(h2.header_bytes.len() < 9);
+                    prop_assert!(
+                        h2.blocked_streams.len() <= Http2StreamInspector::MAX_BLOCKED_STREAMS
+                    );
+                    if let Some(frame) = &h2.frame {
+                        prop_assert!(frame.payload.len() <= Http2StreamInspector::MAX_HEADER_BLOCK);
+                    }
+                    if let Some(block) = &h2.block {
+                        prop_assert!(
+                            block.fragment.len() <= Http2StreamInspector::MAX_HEADER_BLOCK
+                        );
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn oversized_http1_head_and_http2_header_block_are_bounded() {
+        let (mut h1, _) = inspector(FilterRuntime::default());
+        let outcome = h1.filter(&vec![b'a'; Http1StreamInspector::MAX_HEAD + 1024]);
+        assert!(!outcome.close);
+        let HttpStreamInspector::Http1(h1_state) = &h1 else {
+            panic!("expected HTTP/1 inspector")
+        };
+        assert!(h1_state.head.len() <= Http1StreamInspector::MAX_HEAD);
+
+        let (mut h2, _) = h2_inspector(FilterRuntime::default());
+        let mut bytes = Http2StreamInspector::PREFACE.to_vec();
+        bytes.extend_from_slice(&h2_frame(
+            0x1,
+            0x4,
+            1,
+            &vec![0xff; Http2StreamInspector::MAX_HEADER_BLOCK + 1],
+        ));
+        for chunk in bytes.chunks(1024) {
+            let _ = h2.filter(chunk);
+        }
+        let HttpStreamInspector::Http2(h2_state) = &h2 else {
+            panic!("expected HTTP/2 inspector")
+        };
+        assert!(h2_state.protocol_done);
+    }
+
     fn blocking_h2_runtime() -> FilterRuntime {
         use snm_core::filter::{CompiledDomainIndex, FilterRuleOrigin, parse_filter_list};
         let parsed = parse_filter_list("||ads.example^\n", 7, FilterRuleOrigin::Subscription);
@@ -3696,6 +4175,152 @@ mod tests {
         drop(client);
         handler.join().unwrap();
         assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
+    }
+
+    fn spawn_certificate_validation_upstream(
+        cert_pem: String,
+        key_pem: String,
+        expect_pass_through_probe: Option<usize>,
+    ) -> (SocketAddr, thread::JoinHandle<bool>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let config = tls_server_config(&cert_pem, &key_pem);
+            let (stream, _) = listener.accept().unwrap();
+            let validation_connection_finished = complete_test_server_handshake(config, stream);
+            let Some(probe_len) = expect_pass_through_probe else {
+                return validation_connection_finished;
+            };
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut probe = vec![0u8; probe_len];
+            if stream.read_exact(&mut probe).is_ok() {
+                // This marker is deliberately not TLS: if the client sees it,
+                // the bytes necessarily traveled on the direct pass-through
+                // connection rather than an intercepted upstream TLS session.
+                let _ = stream.write_all(b"direct-pass-through");
+            }
+            validation_connection_finished
+        });
+        (addr, server)
+    }
+
+    fn assert_fail_closed_stream_ends(client: &mut TcpStream) {
+        let mut sink = [0u8; 16];
+        match client.read(&mut sink) {
+            Ok(0) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            result => panic!("fail-closed flow must end, not pass through: {result:?}"),
+        }
+    }
+
+    fn transparent_certificate_validation_case(kind: UpstreamLeafKind, fail_closed: bool) {
+        let host = "example.com";
+        let (ca_pem, leaf_cert_pem, leaf_key_pem) = upstream_leaf_material(host, kind);
+        let _platform_roots = install_test_platform_root(&ca_pem);
+        let hello = client_hello_records(host, None);
+        let (upstream_addr, server) = spawn_certificate_validation_upstream(
+            leaf_cert_pem,
+            leaf_key_pem,
+            (!fail_closed).then_some(hello.len()),
+        );
+
+        let pair = TcpListener::bind("127.0.0.1:0").unwrap();
+        let pair_addr = pair.local_addr().unwrap();
+        let mut client = TcpStream::connect(pair_addr).unwrap();
+        let (proxy_side, _) = pair.accept().unwrap();
+        let mut config = TlsInspectionConfig {
+            fail_closed,
+            ..TlsInspectionConfig::default()
+        };
+        config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: host.into(),
+            ports: vec![snm_core::PortRange::single(upstream_addr.port())],
+            note: String::new(),
+            ..Default::default()
+        });
+        let stats = Arc::new(TlsProxyStats::default());
+        let handler_stats = Arc::clone(&stats);
+        let (issuer, _, _, _) = crate::tls::test_leaf_issuer();
+        let handler = thread::spawn(move || {
+            handle_transparent_client(
+                proxy_side,
+                upstream_addr,
+                config,
+                handler_stats,
+                Some(issuer),
+                FilterRuntime::default(),
+            )
+        });
+
+        client.write_all(&hello).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        if fail_closed {
+            assert_fail_closed_stream_ends(&mut client);
+        } else {
+            let mut marker = *b"direct-pass-through";
+            client
+                .read_exact(&mut marker)
+                .expect("fail-open flow must pass bytes through directly");
+            assert_eq!(&marker, b"direct-pass-through");
+        }
+        drop(client);
+        handler.join().unwrap();
+        server.join().unwrap();
+        let flows = stats.recent_flow_entries();
+        let flow = flows
+            .iter()
+            .find(|flow| flow.remote == upstream_addr.to_string())
+            .expect("a flow decision must be recorded for the remote");
+        if fail_closed {
+            assert_eq!(stats.blocked_total.load(Ordering::Relaxed), 1);
+            assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 0);
+            assert_eq!(flow.state, "blocked");
+            assert!(
+                flow.detail
+                    .contains("certificate validation failed (fail closed)"),
+                "{}",
+                flow.detail
+            );
+        } else {
+            assert_eq!(stats.blocked_total.load(Ordering::Relaxed), 0);
+            assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 1);
+            assert_eq!(flow.state, "passed-through");
+            assert!(
+                flow.detail
+                    .contains("certificate validation failed (fail open)"),
+                "{}",
+                flow.detail
+            );
+        }
+    }
+
+    #[test]
+    fn transparent_wrong_hostname_certificate_fail_open_passes_through() {
+        transparent_certificate_validation_case(UpstreamLeafKind::WrongHost, false);
+    }
+
+    #[test]
+    fn transparent_wrong_hostname_certificate_fail_closed_blocks() {
+        transparent_certificate_validation_case(UpstreamLeafKind::WrongHost, true);
+    }
+
+    #[test]
+    fn transparent_expired_certificate_fail_open_passes_through() {
+        transparent_certificate_validation_case(UpstreamLeafKind::Expired, false);
+    }
+
+    #[test]
+    fn transparent_expired_certificate_fail_closed_blocks() {
+        transparent_certificate_validation_case(UpstreamLeafKind::Expired, true);
     }
 
     #[test]
@@ -4300,9 +4925,7 @@ mod tests {
         client
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        let mut sink = [0u8; 16];
-        let read = client.read(&mut sink).unwrap_or(0);
-        assert_eq!(read, 0, "fail-closed flow must end, not pass through");
+        assert_fail_closed_stream_ends(&mut client);
         handler.join().unwrap();
         server.join().unwrap();
         assert_eq!(accepted.load(Ordering::Relaxed), 1);

@@ -1249,6 +1249,7 @@ slint::slint! {
         in-out property <string> firewall_custom_cidr: "";
         in-out property <string> firewall_custom_interface: "";
         in-out property <bool> firewall_custom_anyone_confirmed: false;
+        in-out property <bool> tls_available: true;
         in-out property <bool> tls_enabled: false;
         in-out property <bool> tls_consent: false;
         in-out property <bool> tls_fail_closed: false;
@@ -3265,6 +3266,7 @@ slint::slint! {
                         custom_cidr <=> root.firewall_custom_cidr;
                         custom_interface <=> root.firewall_custom_interface;
                         custom_anyone_confirmed <=> root.firewall_custom_anyone_confirmed;
+                        tls_available: root.tls_available;
                         tls_enabled <=> root.tls_enabled;
                         tls_consent <=> root.tls_consent;
                         tls_fail_closed <=> root.tls_fail_closed;

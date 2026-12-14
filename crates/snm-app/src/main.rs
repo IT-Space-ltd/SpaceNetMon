@@ -11673,6 +11673,9 @@ fn connection_tls_text(conn: &Connection, status: Option<&TlsInspectionStatus>) 
     let Some(status) = status else {
         return "Unknown — TLS inspection status is unavailable".into();
     };
+    if !status.implementation_available {
+        return "Unavailable — the connected daemon was built without TLS inspection".into();
+    }
     if !status.enabled {
         return "Not inspected — TLS inspection is off".into();
     }
@@ -13373,6 +13376,7 @@ mod tests {
 
     fn running_tls_status(config: snm_core::TlsInspectionConfig) -> TlsInspectionStatus {
         TlsInspectionStatus {
+            implementation_available: true,
             enabled: config.enabled,
             proxy_running: true,
             config,
@@ -13436,6 +13440,14 @@ mod tests {
         assert_eq!(
             connection_tls_text(&conn, Some(&TlsInspectionStatus::default())),
             "Not inspected — TLS inspection is off"
+        );
+        let unavailable = TlsInspectionStatus {
+            implementation_available: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            connection_tls_text(&conn, Some(&unavailable)),
+            "Unavailable — the connected daemon was built without TLS inspection"
         );
         let mut stopped = running_tls_status(snm_core::TlsInspectionConfig {
             enabled: true,

@@ -2453,10 +2453,15 @@ pub struct TlsFlowDecision {
     pub time_unix_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TlsInspectionStatus {
     #[serde(default)]
     pub config: TlsInspectionConfig,
+    /// Whether this daemon binary contains the TLS inspection/proxy
+    /// implementation. Missing in older IPC peers means the historical
+    /// always-compiled behavior, so deserialization defaults to true.
+    #[serde(default = "default_true")]
+    pub implementation_available: bool,
     pub enabled: bool,
     pub proxy_running: bool,
     pub proxy_endpoint: String,
@@ -2503,12 +2508,71 @@ pub struct TlsInspectionStatus {
     pub last_error: String,
 }
 
+impl Default for TlsInspectionStatus {
+    fn default() -> Self {
+        Self {
+            config: TlsInspectionConfig::default(),
+            // Match IPC backward compatibility: peers old enough not to send
+            // the field predate the compile-time feature and always contained
+            // the implementation.
+            implementation_available: true,
+            enabled: false,
+            proxy_running: false,
+            proxy_endpoint: String::new(),
+            transparent_active: false,
+            forwarded_active: false,
+            ca_present: false,
+            ca_subject: String::new(),
+            ca_created_unix_ms: 0,
+            ca_expires_unix_ms: 0,
+            ca_days_remaining: 0,
+            active_inspected_connections: 0,
+            inspected_total: 0,
+            passed_through_total: 0,
+            blocked_total: 0,
+            never_intercept_total: 0,
+            http_requests_total: 0,
+            http_blocked_total: 0,
+            quic_packets_queued: 0,
+            quic_flows_allowed: 0,
+            quic_flows_blocked: 0,
+            quic_packets_dropped: 0,
+            recent_http: Vec::new(),
+            recent_flows: Vec::new(),
+            last_error: String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         FirewallForwardingConfig, ForwardingPolicy, ForwardingZone, TlsInspectionConfig,
         TlsInspectionScopeEntry, tls_never_intercept_matches,
     };
+
+    #[test]
+    fn tls_status_missing_implementation_field_defaults_to_legacy_available() {
+        let json = serde_json::json!({
+            "enabled": false,
+            "proxy_running": false,
+            "proxy_endpoint": "",
+            "ca_present": false,
+            "ca_subject": "",
+            "ca_created_unix_ms": 0,
+            "ca_expires_unix_ms": 0,
+            "ca_days_remaining": 0,
+            "active_inspected_connections": 0,
+            "inspected_total": 0,
+            "passed_through_total": 0,
+            "blocked_total": 0,
+            "never_intercept_total": 0,
+            "last_error": ""
+        });
+        let status: crate::TlsInspectionStatus = serde_json::from_value(json).unwrap();
+        assert!(status.implementation_available);
+        assert!(crate::TlsInspectionStatus::default().implementation_available);
+    }
 
     fn zone(id: &str, interfaces: &[&str], enabled: bool) -> ForwardingZone {
         ForwardingZone {

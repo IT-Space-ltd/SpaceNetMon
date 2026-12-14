@@ -445,6 +445,8 @@ fn now_unix_ms() -> u64 {
 /// answer snapshot. See [`FilterRuntime::set_answer_observer`].
 pub type AnswerObserver = Arc<dyn Fn() + Send + Sync>;
 
+type SocketPidCache = Arc<Mutex<HashMap<(SocketAddr, bool), (Instant, Option<u32>)>>>;
+
 #[derive(Clone)]
 pub struct FilterRuntime {
     index: Arc<RwLock<Arc<CompiledDomainIndex>>>,
@@ -464,7 +466,7 @@ pub struct FilterRuntime {
     /// `(client address, is_udp)` → `(captured at, pid)` for loopback client
     /// attribution. The `/proc/net` + `/proc/*/fd` resolution is bounded but
     /// not free, so results (including misses) are cached briefly.
-    socket_pid_cache: Arc<Mutex<HashMap<(SocketAddr, bool), (Instant, Option<u32>)>>>,
+    socket_pid_cache: SocketPidCache,
 }
 
 impl Default for FilterRuntime {

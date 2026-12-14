@@ -1,9 +1,10 @@
 #[cfg(target_os = "linux")]
 use crate::state::state_dir;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 use snm_core::PortRange;
+#[cfg(feature = "tls-inspection")]
 use snm_core::TlsInspectionConfig;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 use std::fmt::Write as _;
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -12,13 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_os = "linux")]
 pub const TLS_REDIRECT_TABLE: &str = "spacenetmon_tls";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub const TLS_UPSTREAM_MARK: u32 = 0x534e_544c;
 #[cfg(target_os = "linux")]
 static REDIRECT_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// How the QUIC/HTTP3 part of the TLS table should be enforced.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuicRule {
     /// No QUIC rules at all.
@@ -34,19 +35,19 @@ pub enum QuicRule {
     Classify { queue_num: u16, fail_open: bool },
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 impl QuicRule {
     fn wants_rules(self) -> bool {
         !matches!(self, QuicRule::Disabled)
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub fn redirect_active() -> bool {
     REDIRECT_ACTIVE.load(Ordering::SeqCst)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRange>, String> {
     let mut ranges = Vec::<PortRange>::new();
     for entry in &config.scope {
@@ -85,7 +86,7 @@ fn port_ranges_for_redirect(config: &TlsInspectionConfig) -> Result<Vec<PortRang
 /// Forwarded-device sources grouped by their optional identity pins. Entries
 /// sharing the same `if=`/`mac=` qualifiers collapse into one nftables source
 /// set; unqualified entries keep the previous source-address-only matching.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 #[derive(Clone, Debug, Default)]
 pub struct ForwardedSourceGroup {
     pub interface: Option<String>,
@@ -94,7 +95,7 @@ pub struct ForwardedSourceGroup {
     pub ipv6: Vec<String>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 impl ForwardedSourceGroup {
     /// nftables match prefix for the group's identity pins (`meta iifname`
     /// and/or `ether saddr`), including a trailing space, or empty when the
@@ -114,7 +115,7 @@ impl ForwardedSourceGroup {
 /// Forwarded sources grouped by their `(interface, MAC)` pin pair so each
 /// group renders one nftables source set; values are the `(IPv4, IPv6)`
 /// network expressions sharing that pin.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 type ForwardedSourceGroups = std::collections::BTreeMap<
     (Option<String>, Option<String>),
     (
@@ -123,7 +124,7 @@ type ForwardedSourceGroups = std::collections::BTreeMap<
     ),
 >;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 fn forwarded_source_groups(
     config: &TlsInspectionConfig,
 ) -> Result<Vec<ForwardedSourceGroup>, String> {
@@ -156,7 +157,7 @@ fn forwarded_source_groups(
         .collect())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub fn render_linux_redirect_script(
     table: &str,
     proxy_port: u16,
@@ -422,7 +423,7 @@ pub fn redirect_script_present() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub fn install_redirect(
     config: &TlsInspectionConfig,
     proxy_port: u16,
@@ -457,7 +458,7 @@ pub fn install_redirect(
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(not(target_os = "linux"), feature = "tls-inspection"))]
 pub fn install_redirect(
     _config: &TlsInspectionConfig,
     _proxy_port: u16,
@@ -485,7 +486,7 @@ pub fn clear_redirect() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tls-inspection"))]
 mod tests {
     use super::*;
 

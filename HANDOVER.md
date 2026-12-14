@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `1806687` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `2353474` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -49,9 +49,18 @@ cargo test -p snm-daemon --no-fail-fast
 cargo check -p snm-fw --target x86_64-pc-windows-gnu
 ```
 
-Windows test executable linking currently failed because `x86_64-w64-mingw32-gcc` was missing, although the Windows-target `cargo check -p snm-fw` passed.
+Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. A fresh full `snm-daemon` Windows cross-check currently cannot compile the transitive `ring` build script because `x86_64-w64-mingw32-gcc`/MinGW headers are unavailable in this Linux container; do not claim fresh daemon Windows compile evidence until that toolchain exists.
 
 ## Recently completed work
+
+### TLS parser hardening and compile-time feature gate (TL02)
+
+- TLS-19: `tls_proxy.rs` now carries deterministic proptest regression coverage for the HTTP/1.1 stream parser, HTTP/2 frame/header-block/HPACK-adjacent filtering logic, and TLS ClientHello record parser. The bounded deterministic corpora cover arbitrary/mutated bytes, truncation, malformed lengths, invalid UTF-8, oversize heads/header blocks/handshakes, fragmented input, chunk/body boundaries, continuation mismatches, and repeated determinism/no-panic checks; deterministic tests additionally exhaust every nonempty two-record ClientHello fragmentation boundary.
+- Wrong-hostname and expired upstream certificates are generated as otherwise valid leaves signed by a test CA and rejected by the real platform-verifier path. Transparent-flow tests prove both documented policies: fail-open uses the direct pass-through connection (proved by a plaintext marker that could not have traversed an intercepted TLS session) and fail-closed ends the flow without upstream data (EOF or TCP reset; a read timeout or forwarded bytes fail the test). A forced TLS 1.2 downgrade positive/negative pair proves certificate/hostname validation is still enforced at rustls's lowest supported upstream protocol version; TLS 1.0/1.1 are not implemented by rustls.
+- P-08: `snm-daemon` now has a default-enabled `tls-inspection` Cargo feature. `--no-default-features` omits `tls.rs`'s real CA/proxy implementation, `tls_proxy.rs`, the scoped QUIC classifier, and the optional `rcgen`/`rustls-platform-verifier`/`hpack-patched` dependencies while keeping `tls_redirect.rs` cleanup/recovery compiled. The replacement `tls_disabled.rs` preserves stored disabled configuration, rejects enablement/export/rotation explicitly, reports `implementation_available=false`, and removes stale redirection artifacts when recoverable.
+- `TlsInspectionStatus.implementation_available` is serialized over IPC with missing-field default `true` for backward compatibility with pre-feature-gate daemons. The Firewall/TLS panel disables its controls and explains the unavailable build when false; connection detail rows report the daemon-build limitation rather than a misleading off/not-inspected state.
+- Verification for the completed row: `cargo fmt --check`, `cargo check --workspace`, 63/63 focused `tls_proxy` tests, feature-off `cargo check -p snm-daemon --no-default-features` plus 2/2 focused feature-off tests, 2/2 app connection-TLS tests, workspace tests 357 passed/0 failed/5 ignored with one test thread, `.devin/check-static.sh` PASS, `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu`, and `cargo build --release` all passed; the release GUI was restarted as PID 2353474. A fresh full daemon Windows cross-check remains environmentally unavailable because the MinGW C toolchain/headers are absent.
+- Small clippy/static-gate maintenance changes are included: a type alias for the DNS socket PID cache, a collapsible-if cleanup in firewall DNS-bypass refresh, and a DNS-coalescing test timing adjustment. QUIC/HTTP3 scope behavior and Linux TLS application/forwarded-device semantics were not changed.
 
 ### TLS inspection visibility and legal boundary (TL01)
 
@@ -336,7 +345,8 @@ Remaining warnings are individually justified transitive-only "unmaintained" adv
 - `crates/snm-app/src/controls.slint` — shared opaque application button/combo-box controls.
 - `crates/snm-app/src/firewall_ui.rs` — firewall/TLS UI state and rendered ruleset previews.
 - `crates/snm-core/src/lib.rs` — shared firewall/TLS types, validation, precedence.
-- `crates/snm-daemon/src/tls.rs` — CA lifecycle, TLS manager, leaf issuance policy.
+- `crates/snm-daemon/src/tls.rs` — CA lifecycle, TLS manager, leaf issuance policy when the default `tls-inspection` feature is compiled.
+- `crates/snm-daemon/src/tls_disabled.rs` — feature-off TLS manager: no CA/proxy enforcement, explicit unavailable status/errors, stale-redirection recovery.
 - `crates/snm-daemon/src/tls_proxy.rs` — CONNECT proxy, transparent interception, MITM, HTTP/1 and HTTP/2 metadata inspection.
 - `crates/snm-daemon/src/tls_redirect.rs` — Linux nftables transparent redirection/QUIC control.
 - `crates/snm-daemon/src/quic.rs` — Linux scoped QUIC/HTTP3 NFQUEUE classifier: Initial decrypt via rustls initial keys, CRYPTO reassembly, SNI-scoped verdicts.

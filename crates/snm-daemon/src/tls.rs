@@ -222,6 +222,7 @@ impl TlsInspectionManager {
             .unwrap_or((false, String::new(), 0, 0, 0));
         TlsInspectionStatus {
             config: self.config.clone(),
+            implementation_available: true,
             enabled: self.config.enabled,
             proxy_running: self.proxy.is_some(),
             proxy_endpoint: self
@@ -1042,6 +1043,16 @@ fn ca_params(excluded_names: &[String]) -> CertificateParams {
 fn issuer_from_stored(ca: &StoredTlsCa) -> Result<Issuer<'static, KeyPair>, rcgen::Error> {
     let key = KeyPair::from_pem(&ca.key_pem)?;
     Ok(Issuer::new(ca_params(&[]), key))
+}
+
+/// Fresh test CA plus a signer for upstream-validation tests in sibling
+/// modules. This helper is test-only; production leaf issuance keeps its own
+/// stricter scope checks.
+#[cfg(test)]
+pub(crate) fn test_ca_issuer() -> (Issuer<'static, KeyPair>, String) {
+    let ca = generate_ca(&[]).expect("generate upstream-validation test CA");
+    let issuer = issuer_from_stored(&ca).expect("load upstream-validation test CA");
+    (issuer, ca.cert_pem)
 }
 
 #[cfg(test)]

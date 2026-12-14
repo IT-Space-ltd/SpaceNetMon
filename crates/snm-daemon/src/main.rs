@@ -4,15 +4,23 @@ mod firewall;
 mod firewall_prompt;
 #[cfg(target_os = "linux")]
 mod inet_destroy;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 mod quic;
 mod server;
 mod service;
 mod state;
 #[cfg(target_os = "linux")]
 mod threat_hits;
+#[cfg(feature = "tls-inspection")]
 mod tls;
+#[cfg(not(feature = "tls-inspection"))]
+#[path = "tls_disabled.rs"]
+mod tls;
+#[cfg(feature = "tls-inspection")]
 mod tls_proxy;
+// Kept in feature-off builds as recovery/cleanup code: a feature-disabled
+// daemon must still be able to remove redirection artifacts left behind by a
+// feature-enabled binary. The disabled TLS manager never installs rules.
 mod tls_redirect;
 #[cfg(windows)]
 mod win_service;

@@ -1879,12 +1879,13 @@ impl FirewallManager {
             return;
         }
         self.local_dns_ready = ready;
-        if self.active && self.config.dns_bypass.enabled {
-            if let Err(e) = self.apply_current() {
-                eprintln!(
-                    "spacenetmond: could not refresh DNS-bypass rules on resolver-state change: {e}"
-                );
-            }
+        if self.active
+            && self.config.dns_bypass.enabled
+            && let Err(e) = self.apply_current()
+        {
+            eprintln!(
+                "spacenetmond: could not refresh DNS-bypass rules on resolver-state change: {e}"
+            );
         }
     }
 
@@ -3496,6 +3497,8 @@ mod tests {
                 std::net::IpAddr::from([192, 0, 2, 78]),
             ],
         );
+        manager.dns_apply_not_before_unix_ms =
+            state::now_unix_ms().saturating_add(DNS_CORRELATION_APPLY_MIN_INTERVAL_MS);
         manager.update_dns_answers(2, Some(wider.clone()));
         assert_eq!(calls.lock().unwrap().len(), baseline + 1);
         assert_eq!(manager.dns_answers, wider);

@@ -2139,6 +2139,7 @@ fn tls_ca_status_text(present: bool, days_remaining: i64) -> String {
 }
 
 pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus) {
+    app.set_tls_available(status.implementation_available);
     if let Ok(mut cached) = LAST_TLS_STATUS.lock() {
         *cached = Some(status.clone());
     }
@@ -2161,7 +2162,10 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
             *cached = Some(status.config.clone());
         }
     }
-    let state = if status.enabled && status.proxy_running {
+    let state = if !status.implementation_available {
+        "TLS inspection unavailable in this daemon build (tls-inspection feature disabled)"
+            .to_string()
+    } else if status.enabled && status.proxy_running {
         format!(
             "Inspection enabled · proxy {}{}",
             status.proxy_endpoint,
@@ -2182,7 +2186,7 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
     };
     let ca = tls_ca_status_text(status.ca_present, status.ca_days_remaining);
     app.set_tls_status_text(format!("{state} · {ca}").into());
-    app.set_tls_stats_text(
+    let stats_text = if status.implementation_available {
         format!(
             "{} inspected · {} passed through · {} blocked · {} never-intercepted · {} active · {} HTTP request(s) · {} HTTP blocked · {} QUIC queued · {} QUIC flows allowed · {} QUIC flows blocked · {} QUIC packets dropped",
             status.inspected_total,
@@ -2197,8 +2201,11 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
             status.quic_flows_blocked,
             status.quic_packets_dropped,
         )
-        .into(),
-    );
+    } else {
+        "No TLS proxy, local CA, or QUIC classifier is compiled into the connected daemon"
+            .to_string()
+    };
+    app.set_tls_stats_text(stats_text.into());
     let recent = status
         .recent_http
         .iter()
@@ -3699,6 +3706,12 @@ pub fn wire(
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
+            if !app.get_tls_available() {
+                app.set_tls_error_text(
+                    "TLS inspection is not compiled into the connected daemon build".into(),
+                );
+                return;
+            }
             let base = last_tls_config();
             let enabling = app.get_tls_enabled() && !base.enabled;
             if enabling && !app.get_tls_consent() {

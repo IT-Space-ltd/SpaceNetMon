@@ -152,7 +152,7 @@ Implemented through the daemon:
 - Encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstream forwarding with failover, plaintext-fallback controls, exceptions, and captive-portal handling
 - Firewall rules engine: allow/block/reject/prompt actions, outbound/inbound directions, port ranges, host/CIDR/LAN destinations, user and interface scope, rule groups with a protected Essentials group, essential-DNS-upstream exceptions, forwarding zones/policies, and safe-apply confirmation with automatic rollback
 - Opt-in threat enforcement synchronized from enabled indicators: numeric IP/CIDR/IP:port sets and canonical domain lists validated, bounded, and persisted by the daemon
-- TLS inspection with a locally generated CA, an explicit CONNECT proxy, HTTP/1 and HTTP/2 metadata extraction, per-domain inspect/pass-through/block scope entries, never-intercept constraints, and upstream certificate validation through the platform verifier
+- TLS inspection with a locally generated CA, an explicit CONNECT proxy, HTTP/1 and HTTP/2 metadata extraction, per-domain inspect/pass-through/block scope entries, never-intercept constraints, and upstream certificate validation through the platform verifier. The implementation is compiled by default through the daemon's `tls-inspection` Cargo feature, including release builds; `cargo build -p snm-daemon --no-default-features` produces a smaller daemon without the CA/proxy/QUIC classifier that reports TLS as unavailable, rejects enablement, disables the UI controls, and retains cleanup for artifacts left by a feature-enabled build
 
 Enforced on Linux today:
 
