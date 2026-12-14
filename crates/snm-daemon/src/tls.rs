@@ -336,10 +336,18 @@ impl TlsInspectionManager {
                     }
                     #[cfg(not(target_os = "linux"))]
                     {
-                        unenforced.push(
-                            "forwarded-device TLS inspection entries are stored but not enforced on this platform"
-                                .to_string(),
-                        );
+                        let platform = if cfg!(target_os = "windows") {
+                            snm_core::TlsForwardedDevicePlatform::Windows
+                        } else if cfg!(target_os = "macos") {
+                            snm_core::TlsForwardedDevicePlatform::Macos
+                        } else {
+                            snm_core::TlsForwardedDevicePlatform::Other
+                        };
+                        if let Some(reason) =
+                            snm_core::tls_forwarded_device_unenforced_reason(platform)
+                        {
+                            unenforced.push(reason.to_string());
+                        }
                     }
                 }
                 if !unenforced.is_empty() {
@@ -1177,6 +1185,10 @@ mod tests {
             assert!(diagnostic.contains(
                 "forwarded-device TLS inspection entries require transparent redirection and are inactive"
             ));
+        } else if cfg!(target_os = "windows") {
+            assert!(diagnostic.contains("kernel-mode WFP callout driver"));
+        } else if cfg!(target_os = "macos") {
+            assert!(diagnostic.contains("private kernel interface"));
         } else {
             assert!(diagnostic.contains(
                 "forwarded-device TLS inspection entries are stored but not enforced on this platform"

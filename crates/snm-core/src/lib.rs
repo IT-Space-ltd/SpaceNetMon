@@ -2535,6 +2535,38 @@ pub fn parse_tls_forwarded_device(value: &str) -> Result<ipnet::IpNet, String> {
     Ok(parse_tls_forwarded_device_entry(value)?.network)
 }
 
+/// Platform boundary for routed/forwarded transparent TLS enforcement. This
+/// is a static capability assessment used for honest status text; it is not a
+/// claim that the Linux implementation was validated on the current host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TlsForwardedDevicePlatform {
+    Linux,
+    Windows,
+    Macos,
+    Other,
+}
+
+/// Why configured forwarded-device TLS entries cannot be enforced on a
+/// platform, or `None` on Linux where the nftables implementation exists.
+/// Keep these reasons aligned with the documented platform assessment: they
+/// are deliberately architectural boundaries, not transient runtime errors.
+pub fn tls_forwarded_device_unenforced_reason(
+    platform: TlsForwardedDevicePlatform,
+) -> Option<&'static str> {
+    match platform {
+        TlsForwardedDevicePlatform::Linux => None,
+        TlsForwardedDevicePlatform::Windows => Some(
+            "forwarded-device TLS inspection entries are stored but not enforced on Windows: transparent redirection of routed traffic requires a kernel-mode WFP callout driver to modify and reinject forwarding-path packets; user-mode WFP filters cannot do this and SpaceNetMon does not install a kernel driver",
+        ),
+        TlsForwardedDevicePlatform::Macos => Some(
+            "forwarded-device TLS inspection entries are stored but not enforced on macOS: pf can express only the source/interface subset (not `mac=` link-layer pins), and a translated socket does not expose its original destination through a public bounded API — the pf NAT lookup ioctl is a private kernel interface, while scraping `pfctl` state for every accepted connection is not a safe low-resource enforcement data path",
+        ),
+        TlsForwardedDevicePlatform::Other => Some(
+            "forwarded-device TLS inspection entries are stored but not enforced on this platform",
+        ),
+    }
+}
+
 pub fn default_tls_proxy_port() -> u16 {
     18080
 }
@@ -3242,6 +3274,36 @@ mod tests {
         assert!(config.validate().is_ok());
         config.forwarded_devices.push("192.0.2.10".into());
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn forwarded_tls_platform_boundaries_are_explicit_and_host_independent() {
+        assert_eq!(
+            crate::tls_forwarded_device_unenforced_reason(crate::TlsForwardedDevicePlatform::Linux),
+            None
+        );
+        let windows = crate::tls_forwarded_device_unenforced_reason(
+            crate::TlsForwardedDevicePlatform::Windows,
+        )
+        .expect("Windows must explain the boundary");
+        assert!(windows.contains("stored but not enforced"));
+        assert!(windows.contains("kernel-mode WFP callout driver"));
+        assert!(windows.contains("user-mode WFP filters cannot"));
+        assert!(windows.contains("does not install a kernel driver"));
+
+        let macos =
+            crate::tls_forwarded_device_unenforced_reason(crate::TlsForwardedDevicePlatform::Macos)
+                .expect("macOS must explain the boundary");
+        assert!(macos.contains("stored but not enforced"));
+        assert!(macos.contains("not `mac=` link-layer pins"));
+        assert!(macos.contains("private kernel interface"));
+        assert!(macos.contains("scraping `pfctl` state"));
+        assert!(macos.contains("not a safe low-resource enforcement data path"));
+
+        let other =
+            crate::tls_forwarded_device_unenforced_reason(crate::TlsForwardedDevicePlatform::Other)
+                .expect("other platforms need an explicit stored-unenforced reason");
+        assert!(other.contains("stored but not enforced"));
     }
 
     #[test]
