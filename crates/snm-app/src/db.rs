@@ -123,6 +123,15 @@ impl Db {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_in_memory() -> rusqlite::Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("database mutex poisoned")
     }

@@ -354,6 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn indicator_parser_deduplicates_canonical_rows() {
+        let parsed =
+            parse_indicators("Example.COM\nexample.com\n*.example.com\n192.0.2.8\n192.0.2.8\n");
+        assert_eq!(
+            parsed,
+            vec![
+                ("domain".to_string(), "example.com".to_string()),
+                ("ip".to_string(), "192.0.2.8".to_string()),
+            ]
+        );
+    }
+
+    #[test]
     fn matches_domain_ip_cidr_and_ipport() {
         let conn = Connection {
             key: "test".into(),

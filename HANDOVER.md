@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `2742157` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `2858083` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -52,6 +52,13 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. A fresh full `snm-daemon` Windows cross-check currently cannot compile the transitive `ring` build script because `x86_64-w64-mingw32-gcc`/MinGW headers are unavailable in this Linux container; do not claim fresh daemon Windows compile evidence until that toolchain exists.
 
 ## Recently completed work
+
+### Notification/inbound coexistence audit coverage (AV01)
+
+- Notification settings now share one documented default map and validation helper across startup, runtime checks, hide-names, and sound delivery. Focused tests cover every category default/toggle value, per-event grouping keys, five-minute per-key cooldown and bounded key cache, URL redaction (including wrapped/uppercase links), and generic hidden-name bodies. Settings/help text now states the five-minute repeat grouping behavior and the full category scope.
+- IN-01..IN-08 coverage is explicit: input-policy forms, all seven LAN-scoped default-off service presets including KDE Connect and ping, custom-service validation with LAN default/Anyone confirmation, listener quick-allow preset/custom behavior, daemon-owned 30-second safe apply, remote-session cutoff warnings, and IPv4+IPv6 renderer pairing. Most behavior already existed; AV01 extracted small seams and added regression tests rather than redesigning it.
+- NF-03/NF-04 evidence is pinned to the existing read-only external nftables inventory parser plus the rendered warning that drops in other tables remain final. FW-12 group import parsing is centralized and validates the versioned `spacenetmon-firewall-group` v1 envelope, nonempty bounded rule count, and group-name length before preview; imported rules still start disabled in a uniquely bounded non-overwriting group with hit metadata reset.
+- P-02/P-03 regression evidence is limited to parser behavior: canonical threat-indicator rows deduplicate through the HashSet path, while the adblock filter parser already accepts `||domain^` network entries and underscore-containing names. Deeper engine/performance work remains PF01.
 
 ### Encrypted-DNS manual path test and status (DNS02)
 

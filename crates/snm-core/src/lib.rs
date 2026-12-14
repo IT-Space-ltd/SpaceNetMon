@@ -2872,9 +2872,50 @@ impl Default for TlsInspectionStatus {
 #[cfg(test)]
 mod tests {
     use super::{
-        FirewallForwardingConfig, ForwardingPolicy, ForwardingZone, TlsInspectionConfig,
-        TlsInspectionScopeEntry, tls_never_intercept_matches,
+        FirewallForwardingConfig, FirewallInputPolicy, ForwardingPolicy, ForwardingZone,
+        InboundSource, TlsInspectionConfig, TlsInspectionScopeEntry, inbound_service_presets,
+        tls_never_intercept_matches,
     };
+
+    #[test]
+    fn input_policy_supports_exactly_the_three_documented_forms() {
+        assert_eq!(
+            FirewallInputPolicy::parse("allow_all").unwrap(),
+            FirewallInputPolicy::AllowAll
+        );
+        assert_eq!(
+            FirewallInputPolicy::parse("drop").unwrap(),
+            FirewallInputPolicy::Drop
+        );
+        assert_eq!(
+            FirewallInputPolicy::parse("reject").unwrap(),
+            FirewallInputPolicy::Reject
+        );
+        assert!(FirewallInputPolicy::parse("block_most").is_err());
+    }
+
+    #[test]
+    fn inbound_presets_are_disabled_lan_scoped_and_cover_the_documented_services() {
+        let services = inbound_service_presets();
+        assert_eq!(services.len(), 7);
+        assert!(services.iter().all(|service| !service.enabled));
+        assert!(
+            services
+                .iter()
+                .all(|service| matches!(&service.source, InboundSource::Lan))
+        );
+        let by_id = |id: &str| services.iter().find(|service| service.id == id).unwrap();
+        assert_eq!(by_id("ssh").ports[0].start, 22);
+        assert_eq!(by_id("http").ports[0].start, 80);
+        assert_eq!(by_id("https").ports[0].start, 443);
+        assert_eq!(by_id("mdns").ports[0].start, 5353);
+        assert_eq!(by_id("smb").ports[0].start, 445);
+        let kde = by_id("kde-connect");
+        assert_eq!(kde.protocol, "tcp_udp");
+        assert_eq!(kde.ports[0].start, 1714);
+        assert_eq!(kde.ports[0].end, 1764);
+        assert_eq!(by_id("ping").protocol, "icmp");
+    }
 
     #[test]
     fn tls_status_missing_implementation_field_defaults_to_legacy_available() {

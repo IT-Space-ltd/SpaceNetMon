@@ -3546,7 +3546,7 @@ slint::slint! {
                                                             spacing: 3px;
                                                             Text { text: "Desktop notifications"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                             Text {
-                                                                text: "Choose which event categories may raise desktop notifications. Alerts are always written to Events.";
+                                                                text: "Choose which event categories may raise desktop notifications. Alerts are always written to Events. Repeat notifications are grouped by event and silenced for five minutes.";
                                                                 color: ItSpaceTheme.foreground.transparentize(0.3);
                                                                 font-size: 13px;
                                                                 wrap: word-wrap;

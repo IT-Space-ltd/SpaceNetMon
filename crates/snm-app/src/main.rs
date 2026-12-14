@@ -2285,9 +2285,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_helper_processes_text(db.get_setting("helper_processes", "").into());
     app.set_flow_collector_enabled(db.get_setting("flow_collector_enabled", "0") == "1");
     app.set_flow_collector_port(db.get_setting("flow_collector_port", "2055").into());
-    app.set_notify_favorites(db.get_setting("notify_favorites", "1") != "0");
-    app.set_notify_malware(db.get_setting("notify_malware", "1") != "0");
-    app.set_notify_blacklist(db.get_setting("notify_blacklist", "1") != "0");
+    app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
+    app.set_notify_malware(notification_pref_enabled(&db, "notify_malware"));
+    app.set_notify_blacklist(notification_pref_enabled(&db, "notify_blacklist"));
     app.set_threat_firewall_enabled(db.get_setting("threat_firewall_enabled", "0") == "1");
     app.set_threat_firewall_status(
         if db.get_setting("threat_firewall_enabled", "0") == "1" {
@@ -2309,21 +2309,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         .into(),
     );
-    app.set_notify_adblock(db.get_setting("notify_adblock", "1") != "0");
-    app.set_notify_firewall(db.get_setting("notify_firewall", "1") != "0");
-    app.set_notify_dns(db.get_setting("notify_dns", "1") != "0");
-    app.set_notify_protection(db.get_setting("notify_protection", "1") != "0");
-    app.set_notify_ads_summary(db.get_setting("notify_ads_summary", "0") == "1");
-    app.set_notify_connection_timeouts(db.get_setting("notify_connection_timeouts", "1") != "0");
-    app.set_notify_program_changed(db.get_setting("notify_program_changed", "1") != "0");
-    app.set_notify_firewall_rollback(db.get_setting("notify_firewall_rollback", "1") != "0");
-    app.set_notify_forwarded_device(db.get_setting("notify_forwarded_device", "0") == "1");
-    app.set_notify_connection_waiting(db.get_setting("notify_connection_waiting", "1") != "0");
-    app.set_notify_inbound_blocked(db.get_setting("notify_inbound_blocked", "0") != "0");
-    app.set_notify_list_update_failed(db.get_setting("notify_list_update_failed", "1") != "0");
-    app.set_notify_adblock_pause(db.get_setting("notify_adblock_pause", "1") != "0");
-    app.set_notify_hide_names(db.get_setting("notify_hide_names", "0") == "1");
-    app.set_sound_alerts(db.get_setting("sound_alerts", "0") == "1");
+    app.set_notify_adblock(notification_pref_enabled(&db, "notify_adblock"));
+    app.set_notify_firewall(notification_pref_enabled(&db, "notify_firewall"));
+    app.set_notify_dns(notification_pref_enabled(&db, "notify_dns"));
+    app.set_notify_protection(notification_pref_enabled(&db, "notify_protection"));
+    app.set_notify_ads_summary(notification_pref_enabled(&db, "notify_ads_summary"));
+    app.set_notify_connection_timeouts(notification_pref_enabled(
+        &db,
+        "notify_connection_timeouts",
+    ));
+    app.set_notify_program_changed(notification_pref_enabled(&db, "notify_program_changed"));
+    app.set_notify_firewall_rollback(notification_pref_enabled(&db, "notify_firewall_rollback"));
+    app.set_notify_forwarded_device(notification_pref_enabled(&db, "notify_forwarded_device"));
+    app.set_notify_connection_waiting(notification_pref_enabled(&db, "notify_connection_waiting"));
+    app.set_notify_inbound_blocked(notification_pref_enabled(&db, "notify_inbound_blocked"));
+    app.set_notify_list_update_failed(notification_pref_enabled(&db, "notify_list_update_failed"));
+    app.set_notify_adblock_pause(notification_pref_enabled(&db, "notify_adblock_pause"));
+    app.set_notify_hide_names(notification_pref_enabled(&db, "notify_hide_names"));
+    app.set_sound_alerts(notification_pref_enabled(&db, "sound_alerts"));
     app.set_capture_enabled(capture_enabled);
     app.set_tray_backend_visible(cfg!(target_os = "linux"));
     app.set_tray_backend_index(match db.get_setting("tray_backend", "auto").as_str() {
@@ -5853,7 +5856,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 device.family
                             );
                             db.log_event("firewall", &message);
-                            if db.get_setting("notify_forwarded_device", "0") == "1" {
+                            if notification_pref_enabled(&db, "notify_forwarded_device") {
                                 notify_private(
                                     &db,
                                     &notifier,
@@ -5873,7 +5876,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 status.prompt_overflow_count
                             );
                             db.log_event("firewall", &message);
-                            if db.get_setting("notify_firewall", "1") != "0" {
+                            if notification_pref_enabled(&db, "notify_firewall") {
                                 notify_private(
                                     &db,
                                     &notifier,
@@ -5889,7 +5892,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         {
                             let message = "Firewall change was not confirmed and was undone".to_string();
                             db.log_event("firewall", &message);
-                            if db.get_setting("notify_firewall_rollback", "1") != "0" {
+                            if notification_pref_enabled(&db, "notify_firewall_rollback") {
                                 notify_private(
                                     &db,
                                     &notifier,
@@ -5904,7 +5907,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if protection_states_initialized
                             && last_firewall_enabled
                             && !status.enabled
-                            && db.get_setting("notify_protection", "1") != "0"
+                            && notification_pref_enabled(&db, "notify_protection")
                             && notify_private(
                                 &db,
                                 &notifier,
@@ -5929,7 +5932,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     continue;
                                 }
                                 if event.direction == "inbound" {
-                                    if db.get_setting("notify_inbound_blocked", "0") == "0" {
+                                    if !notification_pref_enabled(&db, "notify_inbound_blocked") {
                                         continue;
                                     }
                                     let port = event.destination_port.unwrap_or(0);
@@ -5950,7 +5953,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     if notify_private(
                                         &db,
                                         &notifier,
-                                        &format!("inbound-blocked:{port}"),
+                                        &inbound_blocked_notification_key(port),
                                         "Space Net Monitor inbound connection blocked",
                                         &message,
                                         "An inbound connection was blocked",
@@ -5960,7 +5963,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     continue;
                                 }
                                 if !event.reason.contains("no firewall prompt answer")
-                                    || db.get_setting("notify_connection_timeouts", "1") == "0"
+                                    || !notification_pref_enabled(&db, "notify_connection_timeouts")
                                 {
                                     continue;
                                 }
@@ -5988,7 +5991,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 if notify_private(
                                     &db,
                                     &notifier,
-                                    &format!("firewall-timeout:{}", event.process_name),
+                                    &firewall_timeout_notification_key(&event.process_name),
                                     "Space Net Monitor connection auto-decided",
                                     &message,
                                     "A connection was blocked because its prompt timed out",
@@ -6053,7 +6056,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         for prompt in &prompts {
                             if prompt.detail.contains("Program changed")
                                 && notified_program_changed.insert(prompt.id.clone())
-                                && db.get_setting("notify_program_changed", "1") != "0"
+                                && notification_pref_enabled(&db, "notify_program_changed")
                             {
                                 let app_label = {
                                     let state = state.borrow();
@@ -6072,7 +6075,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 notify_private(
                                     &db,
                                     &notifier,
-                                    &format!("program-changed:{}", prompt.process_name),
+                                    &program_changed_notification_key(&prompt.process_name),
                                     "Space Net Monitor program changed",
                                     &message,
                                     "A program changed. Review its firewall decision",
@@ -6131,7 +6134,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 suppression.reason(),
                                 app_label
                             );
-                            if db.get_setting("notify_connection_waiting", "1") != "0"
+                            if notification_pref_enabled(&db, "notify_connection_waiting")
                                 && notify_private(
                                     &db,
                                     &notifier,
@@ -6374,7 +6377,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     )
                                 };
                                 db.log_event("firewall", &message);
-                                if db.get_setting("notify_protection", "1") != "0" {
+                                if notification_pref_enabled(&db, "notify_protection") {
                                     notify_private(
                                         &db,
                                         &notifier,
@@ -6397,7 +6400,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             firewall_daemon_outage_notified = true;
                             let message = format!("Firewall daemon unavailable: {e}");
                             db.log_event("firewall", &message);
-                            if db.get_setting("notify_protection", "1") != "0" {
+                            if notification_pref_enabled(&db, "notify_protection") {
                                 notify_private(
                                     &db,
                                     &notifier,
@@ -6438,7 +6441,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             || lower.contains("program changed")
                             || lower.contains("blocked once")
                             || lower.contains("prompt closed");
-                        if firewall_event && db.get_setting("notify_firewall", "1") != "0" {
+                        if firewall_event && notification_pref_enabled(&db, "notify_firewall") {
                             notify_private(
                                 &db,
                                 &notifier,
@@ -6500,7 +6503,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 encrypted_dns_outage_notified = true;
                                 let message = format!("Encrypted DNS unreachable: {dns_error}");
                                 db.log_event("adblock", &message);
-                                if db.get_setting("notify_dns", "1") != "0" {
+                                if notification_pref_enabled(&db, "notify_dns") {
                                     notify_private(
                                         &db,
                                         &notifier,
@@ -6532,7 +6535,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 );
                                 if seen_adblock_queries.contains(&query_key)
                                     || query.result != "blocked"
-                                    || db.get_setting("notify_malware", "1") == "0"
+                                    || !notification_pref_enabled(&db, "notify_malware")
                                 {
                                     continue;
                                 }
@@ -6590,7 +6593,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 if notify_private(
                                     &db,
                                     &notifier,
-                                    &format!("adblock-harmful-domain:{}", query.name),
+                                    &harmful_domain_notification_key(&query.name),
                                     "Space Net Monitor malware or phishing block",
                                     &message,
                                     "A malware or phishing domain was blocked",
@@ -6602,7 +6605,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             adblock_queries_initialized = true;
                         }
                         seen_adblock_queries = current_queries;
-                        if db.get_setting("notify_ads_summary", "0") == "1" {
+                        if notification_pref_enabled(&db, "notify_ads_summary") {
                             let now_local = time::OffsetDateTime::now_local()
                                 .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
                             let today = now_local.date().to_string();
@@ -6629,7 +6632,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if protection_states_initialized
                             && last_adblock_enabled
                             && !status.enabled
-                            && db.get_setting("notify_protection", "1") != "0"
+                            && notification_pref_enabled(&db, "notify_protection")
                             && notify_private(
                                 &db,
                                 &notifier,
@@ -6652,7 +6655,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             adblock_daemon_outage_notified = true;
                             let message = format!("Adblock daemon unavailable: {e}");
                             db.log_event("adblock", &message);
-                            if db.get_setting("notify_protection", "1") != "0" {
+                            if notification_pref_enabled(&db, "notify_protection") {
                                 notify_private(
                                     &db,
                                     &notifier,
@@ -6696,11 +6699,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                             "{name} could not update. Previous version in use. {error}"
                         );
                         db.log_event("adblock", &message);
-                        if db.get_setting("notify_list_update_failed", "1") != "0" {
+                        if notification_pref_enabled(&db, "notify_list_update_failed") {
                             notify_private(
                                 &db,
                                 &notifier,
-                                &format!("adblock-list-update-failed:{name}"),
+                                &adblock_list_update_failed_key(&name),
                                 "Space Net Monitor list update failed",
                                 &message,
                                 "An adblock list could not update; the previous version remains in use",
@@ -6723,19 +6726,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let update_failed = lower.contains("could not update adblock list");
                         let (enabled, title, private) = if pause_resume {
                             (
-                                db.get_setting("notify_adblock_pause", "1") != "0",
+                                notification_pref_enabled(&db, "notify_adblock_pause"),
                                 "Space Net Monitor adblock state",
                                 "Adblock pause state changed",
                             )
                         } else if update_failed {
                             (
-                                db.get_setting("notify_list_update_failed", "1") != "0",
+                                notification_pref_enabled(&db, "notify_list_update_failed"),
                                 "Space Net Monitor list update failed",
                                 "An adblock list could not update; the previous version remains in use",
                             )
                         } else {
                             (
-                                db.get_setting("notify_adblock", "1") != "0"
+                                notification_pref_enabled(&db, "notify_adblock")
                                     && (lower.contains("could not update") || lower.contains("update failed")),
                                 "Space Net Monitor adblock",
                                 "An adblock protection event occurred",
@@ -6788,7 +6791,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 detect_events(&mut state, &rows, &db, &notifier);
                 for anomaly in crate::capture::drain_anomalies(&state.capture_state) {
                     db.log_event("anomaly", &anomaly);
-                    if db.get_setting("notify_malware", "1") != "0" {
+                    if notification_pref_enabled(&db, "notify_malware") {
                         let key = format!("anomaly:{anomaly}");
                         let _ = notify_private(
                             &db,
@@ -6890,10 +6893,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn notification_pref_default(key: &str) -> Option<bool> {
+    match key {
+        "notify_favorites"
+        | "notify_malware"
+        | "notify_blacklist"
+        | "notify_adblock"
+        | "notify_firewall"
+        | "notify_dns"
+        | "notify_protection"
+        | "notify_connection_timeouts"
+        | "notify_program_changed"
+        | "notify_firewall_rollback"
+        | "notify_connection_waiting"
+        | "notify_list_update_failed"
+        | "notify_adblock_pause" => Some(true),
+        "notify_ads_summary"
+        | "notify_forwarded_device"
+        | "notify_inbound_blocked"
+        | "notify_hide_names"
+        | "sound_alerts" => Some(false),
+        _ => None,
+    }
+}
+
+fn notification_pref_enabled(db: &Db, key: &str) -> bool {
+    let Some(default) = notification_pref_default(key) else {
+        return false;
+    };
+    let value = db.get_setting(key, if default { "1" } else { "0" });
+    if default { value != "0" } else { value == "1" }
+}
+
 fn strip_notification_urls(text: &str) -> String {
     text.split_whitespace()
         .map(|word| {
-            if word.starts_with("http://") || word.starts_with("https://") {
+            let lower = word.to_ascii_lowercase();
+            if lower.contains("http://") || lower.contains("https://") {
                 "[link]"
             } else {
                 word
@@ -6901,6 +6937,34 @@ fn strip_notification_urls(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn notification_body(db: &Db, message: &str, hidden_message: &str) -> String {
+    if notification_pref_enabled(db, "notify_hide_names") {
+        strip_notification_urls(hidden_message)
+    } else {
+        strip_notification_urls(message)
+    }
+}
+
+fn harmful_domain_notification_key(domain: &str) -> String {
+    format!("adblock-harmful-domain:{domain}")
+}
+
+fn adblock_list_update_failed_key(name: &str) -> String {
+    format!("adblock-list-update-failed:{name}")
+}
+
+fn program_changed_notification_key(process: &str) -> String {
+    format!("program-changed:{process}")
+}
+
+fn firewall_timeout_notification_key(process: &str) -> String {
+    format!("firewall-timeout:{process}")
+}
+
+fn inbound_blocked_notification_key(port: u16) -> String {
+    format!("inbound-blocked:{port}")
 }
 
 fn notify_private(
@@ -6911,13 +6975,9 @@ fn notify_private(
     message: &str,
     hidden_message: &str,
 ) -> bool {
-    let body = if db.get_setting("notify_hide_names", "0") == "1" {
-        strip_notification_urls(hidden_message)
-    } else {
-        strip_notification_urls(message)
-    };
+    let body = notification_body(db, message, hidden_message);
     let shown = notifier.notify(key, title, &body);
-    if shown && db.get_setting("sound_alerts", "0") == "1" {
+    if shown && notification_pref_enabled(db, "sound_alerts") {
         play_alert_sound();
     }
     shown
@@ -8200,9 +8260,9 @@ fn detect_events(
                 hits.join("; ")
             );
             db.log_event("alert", &text);
-            let notify = (favorite_hit && db.get_setting("notify_favorites", "1") != "0")
-                || (malware_hit && db.get_setting("notify_malware", "1") != "0")
-                || (blacklist_hit && db.get_setting("notify_blacklist", "1") != "0");
+            let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
+                || (malware_hit && notification_pref_enabled(db, "notify_malware"))
+                || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
             let hidden_text = if malware_hit {
                 "A malware-related network destination was detected"
             } else if blacklist_hit {
@@ -10742,7 +10802,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("General"),
                 detail_row(
                     "Alerts",
-                    "Choose which favorite, malware-service, and blacklist events create local notifications. Sound alerts can be tested without sending data anywhere.",
+                    "Choose which security, adblock, firewall and protection event categories create local notifications. Repeated notifications are grouped by event and silenced for five minutes; alert text never includes full URLs, and Hide names replaces application, host and endpoint details with generic text. Sound alerts can be tested without sending data anywhere.",
                 ),
                 detail_row(
                     "Attribution",
@@ -13703,9 +13763,96 @@ mod tests {
             "list failed [link] retry"
         );
         assert_eq!(
-            strip_notification_urls("plain host example.com remains"),
-            "plain host example.com remains"
+            strip_notification_urls(
+                "wrapped (HTTPS://example.com/private/path) and plain host example.com"
+            ),
+            "wrapped [link] and plain host example.com"
         );
+    }
+
+    #[test]
+    fn notification_category_defaults_match_the_documented_switches() {
+        let db = Db::open_in_memory().unwrap();
+        for key in [
+            "notify_favorites",
+            "notify_malware",
+            "notify_blacklist",
+            "notify_adblock",
+            "notify_firewall",
+            "notify_connection_waiting",
+            "notify_connection_timeouts",
+            "notify_firewall_rollback",
+            "notify_program_changed",
+            "notify_dns",
+            "notify_protection",
+            "notify_list_update_failed",
+            "notify_adblock_pause",
+        ] {
+            assert!(
+                notification_pref_enabled(&db, key),
+                "{key} should default on"
+            );
+            db.set_setting(key, "0");
+            assert!(!notification_pref_enabled(&db, key));
+        }
+        for key in [
+            "notify_ads_summary",
+            "notify_forwarded_device",
+            "notify_inbound_blocked",
+            "notify_hide_names",
+            "sound_alerts",
+        ] {
+            assert!(
+                !notification_pref_enabled(&db, key),
+                "{key} should default off"
+            );
+            db.set_setting(key, "1");
+            assert!(notification_pref_enabled(&db, key));
+        }
+        assert!(!notification_pref_enabled(&db, "notify_unknown_future_key"));
+    }
+
+    #[test]
+    fn hidden_notification_body_is_generic_and_still_redacts_urls() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(
+            notification_body(
+                &db,
+                "Blocked malware domain evil.example requested by browser",
+                "A malware or phishing domain was blocked",
+            ),
+            "Blocked malware domain evil.example requested by browser"
+        );
+        db.set_setting("notify_hide_names", "1");
+        assert_eq!(
+            notification_body(
+                &db,
+                "Blocked malware domain evil.example requested by browser",
+                "A malware or phishing domain was blocked: https://evil.example/path",
+            ),
+            "A malware or phishing domain was blocked: [link]"
+        );
+    }
+
+    #[test]
+    fn notification_keys_encode_the_documented_grouping() {
+        assert_eq!(
+            harmful_domain_notification_key("evil.example"),
+            "adblock-harmful-domain:evil.example"
+        );
+        assert_eq!(
+            adblock_list_update_failed_key("phishing feed"),
+            "adblock-list-update-failed:phishing feed"
+        );
+        assert_eq!(
+            program_changed_notification_key("browser"),
+            "program-changed:browser"
+        );
+        assert_eq!(
+            firewall_timeout_notification_key("browser"),
+            "firewall-timeout:browser"
+        );
+        assert_eq!(inbound_blocked_notification_key(22), "inbound-blocked:22");
     }
 
     #[test]

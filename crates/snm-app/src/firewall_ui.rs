@@ -89,6 +89,20 @@ impl FirewallGroupImport {
     }
 }
 
+fn parse_firewall_group_import(text: &str) -> Result<FirewallGroupImport, String> {
+    let import = serde_json::from_str::<FirewallGroupImport>(text).map_err(|e| e.to_string())?;
+    if import.format != "spacenetmon-firewall-group" || import.version != 1 {
+        return Err("unsupported firewall group export format or version".into());
+    }
+    if import.rules.is_empty() || import.rules.len() > 1000 {
+        return Err("empty or too-large firewall group export".into());
+    }
+    if import.group.name.trim().len() > 96 {
+        return Err("firewall rule group names must be at most 96 characters".into());
+    }
+    Ok(import)
+}
+
 pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     std::thread::spawn(move || {
         let mut socket_tick = 4_u32;
@@ -672,6 +686,10 @@ fn parse_firewall_port_ranges(text: &str) -> Result<Vec<snm_core::PortRange>, St
     Ok(ranges)
 }
 
+fn anyone_exposure_needs_confirmation(source_index: i32, confirmed: bool) -> bool {
+    source_index == 1 && !confirmed
+}
+
 fn custom_firewall_service(
     name: &str,
     ports_text: &str,
@@ -768,18 +786,32 @@ fn remote_session_ports_detected() -> Vec<u16> {
     Vec::new()
 }
 
+fn firewall_ssh_cutoff_risk_for_detected_ports(
+    firewall_enabled: bool,
+    input_policy: &str,
+    services: &[snm_core::InboundService],
+    detected_ports: &[u16],
+) -> bool {
+    matches!(input_policy, "drop" | "reject")
+        && firewall_enabled
+        && detected_ports.iter().any(|port| {
+            !services
+                .iter()
+                .any(|service| inbound_service_covers_port(service, *port))
+        })
+}
+
 fn firewall_ssh_cutoff_risk(
     status: &snm_core::FirewallDaemonStatus,
     input_policy: &str,
     services: &[snm_core::InboundService],
 ) -> bool {
-    matches!(input_policy, "drop" | "reject")
-        && status.enabled
-        && remote_session_ports_detected().into_iter().any(|port| {
-            !services
-                .iter()
-                .any(|service| inbound_service_covers_port(service, port))
-        })
+    firewall_ssh_cutoff_risk_for_detected_ports(
+        status.enabled,
+        input_policy,
+        services,
+        &remote_session_ports_detected(),
+    )
 }
 
 fn parse_optional_firewall_port_ranges(text: &str) -> Result<Vec<snm_core::PortRange>, String> {
@@ -1303,6 +1335,22 @@ fn firewall_group_action_async<F>(
     });
 }
 
+fn prepare_imported_rules(
+    mut rules: Vec<snm_core::FirewallRule>,
+    group_name: &str,
+    now_unix_ms: u64,
+) -> Vec<snm_core::FirewallRule> {
+    for (index, rule) in rules.iter_mut().enumerate() {
+        rule.id = format!("import-{now_unix_ms:x}-{index}");
+        rule.enabled = false;
+        rule.group = group_name.to_string();
+        rule.created_unix_ms = now_unix_ms;
+        rule.hit_count = 0;
+        rule.last_hit_unix_ms = 0;
+    }
+    rules
+}
+
 fn unique_import_group_name(base: &str, existing: &[snm_core::FirewallRuleGroup]) -> String {
     let base = {
         let trimmed = base.trim();
@@ -1312,13 +1360,24 @@ fn unique_import_group_name(base: &str, existing: &[snm_core::FirewallRuleGroup]
             trimmed
         }
     };
-    let mut candidate = format!("{base} imported");
-    let mut index = 2_u32;
-    while candidate.len() > 96 || existing.iter().any(|group| group.name == candidate) {
-        candidate = format!("{base} imported {index}");
-        index += 1;
+    let mut index = 0_u32;
+    loop {
+        let suffix = if index == 0 {
+            " imported".to_string()
+        } else {
+            format!(" imported {}", index + 1)
+        };
+        let base_len = 96usize.saturating_sub(suffix.len());
+        let mut shortened = base.chars().take(base_len).collect::<String>();
+        while shortened.len() > base_len {
+            shortened.pop();
+        }
+        let candidate = format!("{shortened}{suffix}");
+        if !existing.iter().any(|group| group.name == candidate) {
+            return candidate;
+        }
+        index = index.saturating_add(1);
     }
-    candidate
 }
 
 fn enforceable_status_rules(
@@ -3327,6 +3386,40 @@ fn request_firewall_mode_update(
     });
 }
 
+fn enable_inbound_listener_service(
+    services: &mut Vec<snm_core::InboundService>,
+    protocol: &str,
+    port: u16,
+) -> String {
+    let existing = services.iter_mut().find(|service| {
+        !service.id.starts_with("custom-")
+            && service
+                .ports
+                .iter()
+                .any(|range| port >= range.start && port <= range.end)
+            && (service.protocol == protocol || service.protocol == "tcp_udp")
+    });
+    if let Some(service) = existing {
+        service.enabled = true;
+        return service.id.clone();
+    }
+    let id = format!("custom-listen-{protocol}-{port}");
+    if let Some(service) = services.iter_mut().find(|service| service.id == id) {
+        service.enabled = true;
+    } else {
+        services.push(snm_core::InboundService {
+            id: id.clone(),
+            name: format!("Listening service {port}/{protocol}"),
+            enabled: true,
+            ports: vec![snm_core::PortRange::single(port)],
+            protocol: protocol.to_string(),
+            source: snm_core::InboundSource::Lan,
+            interface: None,
+        });
+    }
+    id
+}
+
 pub fn allow_inbound_listener_key(key: &str, tx: crossbeam_channel::Sender<FirewallUiMessage>) {
     let Some((protocol, port_text)) = key.split_once(':') else {
         return;
@@ -3343,34 +3436,7 @@ pub fn allow_inbound_listener_key(key: &str, tx: crossbeam_channel::Sender<Firew
         return;
     };
     let mut services = cached.inbound_services.clone();
-    let existing = services.iter_mut().find(|service| {
-        !service.id.starts_with("custom-")
-            && service
-                .ports
-                .iter()
-                .any(|range| port >= range.start && port <= range.end)
-            && (service.protocol == protocol.as_str() || service.protocol == "tcp_udp")
-    });
-    let service_id = if let Some(service) = existing {
-        service.enabled = true;
-        service.id.clone()
-    } else {
-        let id = format!("custom-listen-{protocol}-{port}");
-        if let Some(service) = services.iter_mut().find(|service| service.id == id) {
-            service.enabled = true;
-        } else {
-            services.push(snm_core::InboundService {
-                id: id.clone(),
-                name: format!("{} {port}/{protocol}", "Listening service"),
-                enabled: true,
-                ports: vec![snm_core::PortRange::single(port)],
-                protocol: protocol.clone(),
-                source: snm_core::InboundSource::Lan,
-                interface: None,
-            });
-        }
-        id
-    };
+    let service_id = enable_inbound_listener_service(&mut services, &protocol, port);
     std::thread::spawn(
         move || match firewall_client::replace_inbound_services(services) {
             Ok(status) => {
@@ -3741,7 +3807,10 @@ pub fn wire(
         move || {
             let Some(app) = weak.upgrade() else { return };
             let source_index = app.get_firewall_custom_source_index();
-            if source_index == 1 && !app.get_firewall_custom_anyone_confirmed() {
+            if anyone_exposure_needs_confirmation(
+                source_index,
+                app.get_firewall_custom_anyone_confirmed(),
+            ) {
                 app.set_firewall_error_text(
                     "Opening a service to anyone requires the explicit anyone-exposure confirmation.".into(),
                 );
@@ -4654,16 +4723,9 @@ pub fn wire(
             };
             let result = std::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
-                .and_then(|text| {
-                    serde_json::from_str::<FirewallGroupImport>(&text).map_err(|e| e.to_string())
-                });
+                .and_then(|text| parse_firewall_group_import(&text));
             match result {
-                Ok(import)
-                    if import.format == "spacenetmon-firewall-group"
-                        && import.version == 1
-                        && !import.rules.is_empty()
-                        && import.rules.len() <= 1000 =>
-                {
+                Ok(import) => {
                     let preview = format!(
                         "Import {:?} with {} rule(s)? Rules start disabled in a new group.",
                         import.group.name,
@@ -4674,9 +4736,6 @@ pub fn wire(
                     }
                     app.set_firewall_group_import_preview(preview.into());
                 }
-                Ok(_) => app.set_firewall_error_text(
-                    "Unsupported, empty, or too-large firewall group export".into(),
-                ),
                 Err(e) => app.set_firewall_error_text(
                     format!("Could not read firewall group export: {e}").into(),
                 ),
@@ -4719,15 +4778,7 @@ pub fn wire(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|duration| duration.as_millis() as u64)
                     .unwrap_or_default();
-                let mut imported = import.rules.clone();
-                for (index, rule) in imported.iter_mut().enumerate() {
-                    rule.id = format!("import-{now:x}-{index}");
-                    rule.enabled = false;
-                    rule.group = group_name.clone();
-                    rule.created_unix_ms = now;
-                    rule.hit_count = 0;
-                    rule.last_hit_unix_ms = 0;
-                }
+                let imported = prepare_imported_rules(import.rules.clone(), &group_name, now);
                 let count = imported.len();
                 status.rules.extend(imported);
                 firewall_client::replace_rules(status.rules)?;
@@ -4903,6 +4954,151 @@ mod tests {
             snm_core::InboundSource::Cidr { .. }
         ));
         assert!(service.id.starts_with("custom-"));
+        let lan_default = custom_firewall_service("LAN service", "8080", 0, 0, "", "").unwrap();
+        assert!(matches!(lan_default.source, snm_core::InboundSource::Lan));
+        let anyone = custom_firewall_service("Public service", "8080", 0, 1, "", "").unwrap();
+        assert!(matches!(anyone.source, snm_core::InboundSource::Anyone));
+        assert!(anyone_exposure_needs_confirmation(1, false));
+        assert!(!anyone_exposure_needs_confirmation(1, true));
+        assert!(!anyone_exposure_needs_confirmation(0, false));
+    }
+
+    #[test]
+    fn listener_allow_enables_presets_or_creates_lan_scoped_custom_service() {
+        let mut services = snm_core::inbound_service_presets();
+        assert_eq!(
+            enable_inbound_listener_service(&mut services, "tcp", 22),
+            "ssh"
+        );
+        let ssh = services.iter().find(|service| service.id == "ssh").unwrap();
+        assert!(ssh.enabled);
+        assert_eq!(
+            enable_inbound_listener_service(&mut services, "udp", 5354),
+            "custom-listen-udp-5354"
+        );
+        let custom = services
+            .iter()
+            .find(|service| service.id == "custom-listen-udp-5354")
+            .unwrap();
+        assert!(custom.enabled);
+        assert!(matches!(&custom.source, snm_core::InboundSource::Lan));
+        assert_eq!(custom.ports, vec![snm_core::PortRange::single(5354)]);
+    }
+
+    #[test]
+    fn remote_session_cutoff_risk_requires_restrictive_policy_active_session_and_missing_service() {
+        let mut services = snm_core::inbound_service_presets();
+        assert!(firewall_ssh_cutoff_risk_for_detected_ports(
+            true,
+            "drop",
+            &services,
+            &[22]
+        ));
+        services
+            .iter_mut()
+            .find(|service| service.id == "ssh")
+            .unwrap()
+            .enabled = true;
+        assert!(!firewall_ssh_cutoff_risk_for_detected_ports(
+            true,
+            "drop",
+            &services,
+            &[22]
+        ));
+        assert!(!firewall_ssh_cutoff_risk_for_detected_ports(
+            true,
+            "allow_all",
+            &services,
+            &[22]
+        ));
+        assert!(!firewall_ssh_cutoff_risk_for_detected_ports(
+            false,
+            "drop",
+            &services,
+            &[22]
+        ));
+        assert!(!firewall_ssh_cutoff_risk_for_detected_ports(
+            true,
+            "drop",
+            &services,
+            &[]
+        ));
+    }
+
+    fn import_group_fixture() -> FirewallGroupImport {
+        FirewallGroupImport::new(
+            snm_core::FirewallRuleGroup {
+                name: "Lab rules".into(),
+                enabled: true,
+                built_in: false,
+                protected: false,
+                note: String::new(),
+            },
+            vec![snm_core::FirewallRule {
+                id: "rule".into(),
+                enabled: true,
+                action: snm_core::RuleAction::Block,
+                direction: snm_core::RuleDirection::Outbound,
+                group: "Lab rules".into(),
+                ..Default::default()
+            }],
+        )
+    }
+
+    #[test]
+    fn firewall_group_export_is_versioned_and_import_rejects_malformed_input() {
+        let export = import_group_fixture();
+        let encoded = serde_json::to_string_pretty(&export).unwrap();
+        let decoded = parse_firewall_group_import(&encoded).unwrap();
+        assert_eq!(decoded.format, "spacenetmon-firewall-group");
+        assert_eq!(decoded.version, 1);
+        assert_eq!(decoded.rules.len(), 1);
+        assert!(parse_firewall_group_import("not json").is_err());
+        assert!(parse_firewall_group_import("{\"format\":\"other\",\"version\":1}").is_err());
+        let mut wrong_version = serde_json::to_value(&export).unwrap();
+        wrong_version["version"] = serde_json::json!(2);
+        assert!(parse_firewall_group_import(&wrong_version.to_string()).is_err());
+        let mut empty = serde_json::to_value(&export).unwrap();
+        empty["rules"] = serde_json::json!([]);
+        assert!(parse_firewall_group_import(&empty.to_string()).is_err());
+    }
+
+    #[test]
+    fn imported_rules_start_disabled_in_the_new_group_without_hit_metadata() {
+        let mut import = import_group_fixture();
+        import.rules[0].hit_count = 99;
+        import.rules[0].last_hit_unix_ms = 12345;
+        let prepared = prepare_imported_rules(import.rules, "Lab rules imported", 777);
+        assert_eq!(prepared.len(), 1);
+        assert!(!prepared[0].enabled);
+        assert_eq!(prepared[0].group, "Lab rules imported");
+        assert_eq!(prepared[0].hit_count, 0);
+        assert_eq!(prepared[0].last_hit_unix_ms, 0);
+        assert_ne!(prepared[0].id, "rule");
+        assert_eq!(prepared[0].created_unix_ms, 777);
+    }
+
+    #[test]
+    fn import_group_names_never_overwrite_same_name_and_stay_bounded() {
+        let group = |name: &str| snm_core::FirewallRuleGroup {
+            name: name.into(),
+            enabled: true,
+            built_in: false,
+            protected: false,
+            note: String::new(),
+        };
+        let existing = vec![group("Lab rules imported"), group("Lab rules imported 2")];
+        assert_eq!(
+            unique_import_group_name("Lab rules", &existing),
+            "Lab rules imported 3"
+        );
+        assert_eq!(
+            unique_import_group_name("Lab rules", &[]),
+            "Lab rules imported"
+        );
+        let long = unique_import_group_name(&"é".repeat(120), &[]);
+        assert!(long.len() <= 96, "{} bytes", long.len());
+        assert!(long.ends_with(" imported"));
     }
     #[test]
     fn threat_snapshot_extraction_canonicalizes_numeric_entries_and_counts_domains() {
@@ -4999,6 +5195,7 @@ mod tests {
         };
         let text = rendered_ruleset_text(&status);
         assert!(text.contains("Detected external forwarding/NAT inventory"));
+        assert!(text.contains("A drop in any of these tables remains final"));
         assert!(text.contains("libvirt · forwarding chain"));
         assert!(text.contains("virbr0"));
         assert!(text.contains("WARNING: flowtable inet offload fastpath"));
