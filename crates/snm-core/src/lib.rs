@@ -2209,9 +2209,10 @@ pub enum TlsQuicMode {
 }
 
 /// Locally attributed process identity used for TLS application-scope
-/// matching. The platform attribution layer (Linux procfs/netstat correlation)
-/// builds this once per accepted connection; all paths are canonical. Hash
-/// fields are populated only when a configured scope entry requires them.
+/// matching. Platform attribution builds this once per accepted connection:
+/// Linux procfs/socket-table correlation, or the explicit-proxy-only
+/// Windows/macOS socket/process helpers. All paths are canonical. Hash fields
+/// are populated only when a configured scope entry requires them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TlsApplicationIdentity {
     /// Canonical executable path (`/proc/<pid>/exe` on Linux). For interpreted

@@ -284,6 +284,21 @@ impl TlsInspectionManager {
                         unenforced.push(format!(
                             "{application_scopes} application-scoped TLS entries use Linux local-process executable/script attribution; unidentified or forwarded-device processes do not match them"
                         ));
+                    } else if cfg!(any(target_os = "windows", target_os = "macos")) {
+                        unenforced.push(format!(
+                            "{application_scopes} application-scoped TLS entries use permission-dependent local socket-table executable attribution only for explicit CONNECT proxy flows on this platform; interpreted-script narrowing is best-effort and fails closed when argv/cwd is unavailable; transparent, forwarded-device, and unidentified processes do not match"
+                        ));
+                        if self.config.scope.iter().any(|entry| {
+                            entry.enabled
+                                && entry.kind == snm_core::TlsInspectionScopeKind::Application
+                                && (entry.application_sha256.is_some()
+                                    || entry.application_script_sha256.is_some())
+                        }) {
+                            unenforced.push(
+                                "on this platform TLS executable/script hash pins read the current on-disk file at connection time and cannot bind the running inode like Linux /proc/<pid>/exe attribution"
+                                    .to_string(),
+                            );
+                        }
                     } else {
                         unenforced.push(format!(
                             "{application_scopes} application-scoped TLS entries are stored but not enforced on this platform"
@@ -913,19 +928,21 @@ fn issue_leaf_material(
     Ok((cert, leaf_key))
 }
 
-#[cfg(target_os = "linux")]
 fn normalize_application_scope_paths(config: &mut TlsInspectionConfig) {
     for entry in &mut config.scope {
         if entry.kind != snm_core::TlsInspectionScopeKind::Application {
             continue;
         }
-        if let Ok(path) = fs::canonicalize(&entry.value) {
-            entry.value = path.to_string_lossy().into_owned();
+        if let Some(path) =
+            snm_fw::tls_process::canonical_identity_path(std::path::Path::new(&entry.value))
+        {
+            entry.value = path;
         }
         if let Some(script) = entry.application_script.as_deref()
-            && let Ok(path) = fs::canonicalize(script)
+            && let Some(path) =
+                snm_fw::tls_process::canonical_identity_path(std::path::Path::new(script))
         {
-            entry.application_script = Some(path.to_string_lossy().into_owned());
+            entry.application_script = Some(path);
         }
         entry.application_sha256 = entry
             .application_sha256
@@ -937,9 +954,6 @@ fn normalize_application_scope_paths(config: &mut TlsInspectionConfig) {
             .map(str::to_ascii_lowercase);
     }
 }
-
-#[cfg(not(target_os = "linux"))]
-fn normalize_application_scope_paths(_config: &mut TlsInspectionConfig) {}
 
 fn ca_path() -> PathBuf {
     state_dir().join("tls-inspection-ca.json")
@@ -1150,6 +1164,10 @@ mod tests {
         let diagnostic = manager.status().last_error;
         if cfg!(target_os = "linux") {
             assert!(diagnostic.contains("Linux local-process executable/script attribution"));
+        } else if cfg!(any(target_os = "windows", target_os = "macos")) {
+            assert!(diagnostic.contains(
+                "local socket-table executable attribution only for explicit CONNECT proxy flows"
+            ));
         } else {
             assert!(diagnostic.contains(
                 "application-scoped TLS entries are stored but not enforced on this platform"

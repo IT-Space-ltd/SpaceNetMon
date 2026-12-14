@@ -376,7 +376,6 @@ fn proxy_loop(
 /// Script resolution and content hashing only run when at least one enabled
 /// application entry asks for them, so path-only configurations keep the
 /// existing cheap attribution.
-#[cfg(target_os = "linux")]
 pub(crate) fn application_identity_requirements(config: &TlsInspectionConfig) -> (bool, bool) {
     let mut script = false;
     let mut hashes = false;
@@ -390,36 +389,60 @@ pub(crate) fn application_identity_requirements(config: &TlsInspectionConfig) ->
 }
 
 #[cfg(target_os = "linux")]
+fn socket_table_tcp_flow_pid(process_local: SocketAddr, remote: SocketAddr) -> Option<u32> {
+    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
+    // Iterate manually rather than using collect() on get_sockets_info: one
+    // transient socket-table row must not discard otherwise usable evidence.
+    let sockets = netstat2::iterate_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP,
+    )
+    .ok()?
+    .filter_map(Result::ok)
+    .collect::<Vec<_>>();
+    snm_fw::tls_process::select_tcp_flow_pid(
+        sockets
+            .iter()
+            .filter_map(|socket| match &socket.protocol_socket_info {
+                ProtocolSocketInfo::Tcp(tcp) => Some((
+                    SocketAddr::new(tcp.local_addr, tcp.local_port),
+                    SocketAddr::new(tcp.remote_addr, tcp.remote_port),
+                    socket.associated_pids.as_slice(),
+                )),
+                ProtocolSocketInfo::Udp(_) => None,
+            }),
+        process_local,
+        remote,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn linux_command_interpreter_script(pid: u32, executable_path: &str) -> Option<String> {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let args = bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>();
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("/"));
+    snm_fw::tls_process::interpreter_script_from_args(&args, executable_path, Some(&cwd))
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn process_identity_for_tcp_flow(
     process_local: SocketAddr,
     remote: SocketAddr,
     collect_script: bool,
     collect_hashes: bool,
 ) -> Option<snm_core::TlsApplicationIdentity> {
-    use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
-    let sockets = netstat2::get_sockets_info(
-        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
-        ProtocolFlags::TCP,
-    )
-    .ok()?;
-    let socket = sockets
-        .iter()
-        .find(|socket| match &socket.protocol_socket_info {
-            ProtocolSocketInfo::Tcp(tcp) => {
-                tcp.local_addr == process_local.ip()
-                    && tcp.local_port == process_local.port()
-                    && tcp.remote_addr == remote.ip()
-                    && tcp.remote_port == remote.port()
-            }
-            ProtocolSocketInfo::Udp(_) => false,
-        })?;
-    let pid = socket.associated_pids.first().copied()?;
+    let pid = socket_table_tcp_flow_pid(process_local, remote)?;
     let executable_path = std::fs::read_link(format!("/proc/{pid}/exe"))
         .ok()
         .map(|path| path.to_string_lossy().into_owned())
         .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())?;
     let script_path = collect_script
-        .then(|| crate::firewall_prompt::command_interpreter_script(pid, &executable_path))
+        .then(|| linux_command_interpreter_script(pid, &executable_path))
         .flatten();
     // Hash through the procfs executable link rather than the canonical path:
     // like per-application firewall rules, this pins the inode actually
@@ -442,12 +465,22 @@ pub(crate) fn process_identity_for_tcp_flow(
     })
 }
 
-#[cfg(not(target_os = "linux"))]
-fn application_identity_requirements(_config: &TlsInspectionConfig) -> (bool, bool) {
-    (false, false)
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub(crate) fn process_identity_for_tcp_flow(
+    process_local: SocketAddr,
+    remote: SocketAddr,
+    collect_script: bool,
+    collect_hashes: bool,
+) -> Option<snm_core::TlsApplicationIdentity> {
+    snm_fw::tls_process::tls_process_identity_for_tcp_flow(
+        process_local,
+        remote,
+        collect_script,
+        collect_hashes,
+    )
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 fn process_identity_for_tcp_flow(
     _process_local: SocketAddr,
     _remote: SocketAddr,
@@ -457,10 +490,20 @@ fn process_identity_for_tcp_flow(
     None
 }
 
+fn has_enabled_application_scope(config: &TlsInspectionConfig) -> bool {
+    config
+        .scope
+        .iter()
+        .any(|entry| entry.enabled && entry.kind == snm_core::TlsInspectionScopeKind::Application)
+}
+
 fn explicit_proxy_process_identity(
     client: &TcpStream,
     config: &TlsInspectionConfig,
 ) -> Option<snm_core::TlsApplicationIdentity> {
+    if !has_enabled_application_scope(config) {
+        return None;
+    }
     let process_local = client.peer_addr().ok()?;
     let proxy_endpoint = client.local_addr().ok()?;
     let (script, hashes) = application_identity_requirements(config);
@@ -472,6 +515,9 @@ fn transparent_proxy_process_identity(
     original: SocketAddr,
     config: &TlsInspectionConfig,
 ) -> Option<snm_core::TlsApplicationIdentity> {
+    if !has_enabled_application_scope(config) {
+        return None;
+    }
     let process_local = client.peer_addr().ok()?;
     let (script, hashes) = application_identity_requirements(config);
     process_identity_for_tcp_flow(process_local, original, script, hashes)
@@ -4545,6 +4591,107 @@ mod tests {
     }
 
     #[test]
+    fn tcp_flow_pid_selection_requires_the_exact_four_tuple() {
+        let local = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 41000));
+        let remote = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 8443));
+        let wrong_remote = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 8444));
+        let owners = [42_u32];
+        let rows = [
+            (local, wrong_remote, owners.as_slice()),
+            (local, remote, owners.as_slice()),
+        ];
+        assert_eq!(
+            snm_fw::tls_process::select_tcp_flow_pid(rows, local, remote),
+            Some(42)
+        );
+        let empty: &[u32] = &[];
+        assert_eq!(
+            snm_fw::tls_process::select_tcp_flow_pid(
+                [(local, remote, empty), (local, remote, owners.as_slice())],
+                local,
+                remote
+            ),
+            Some(42)
+        );
+        assert_eq!(
+            snm_fw::tls_process::select_tcp_flow_pid([(local, remote, empty)], local, remote),
+            None
+        );
+        assert_eq!(
+            snm_fw::tls_process::select_tcp_flow_pid(
+                [(local, remote, owners.as_slice())],
+                local,
+                wrong_remote
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn windows_verbatim_identity_paths_normalize_without_changing_unc_targets() {
+        assert_eq!(
+            snm_fw::tls_process::normalize_platform_identity_path(r"\\?\C:\Apps\tool.exe".into()),
+            r"C:\Apps\tool.exe"
+        );
+        assert_eq!(
+            snm_fw::tls_process::normalize_platform_identity_path(
+                r"\\?\UNC\server\share\tool.exe".into()
+            ),
+            r"\\server\share\tool.exe"
+        );
+        assert_eq!(
+            snm_fw::tls_process::normalize_platform_identity_path(r"C:\Apps\tool.exe".into()),
+            r"C:\Apps\tool.exe"
+        );
+    }
+
+    #[test]
+    fn interpreter_script_args_require_exact_pinnable_script_identity() {
+        let dir = std::env::temp_dir().join(format!("snm-tls-script-parse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("client.py");
+        std::fs::write(&script, "print('x')\n").unwrap();
+        let expected = snm_fw::tls_process::canonical_identity_path(&script).unwrap();
+        let executable = if cfg!(windows) {
+            r"C:\Python312\python.exe"
+        } else {
+            "/usr/bin/python3"
+        };
+        let absolute = script.to_string_lossy().into_owned();
+        let args = vec![executable.to_string(), absolute.clone()];
+        assert_eq!(
+            snm_fw::tls_process::interpreter_script_from_args(&args, executable, None),
+            Some(expected.clone())
+        );
+        let relative = vec![executable.to_string(), "client.py".into()];
+        assert_eq!(
+            snm_fw::tls_process::interpreter_script_from_args(&relative, executable, Some(&dir)),
+            Some(expected)
+        );
+        assert_eq!(
+            snm_fw::tls_process::interpreter_script_from_args(&relative, executable, None),
+            None
+        );
+        for inline in ["-m", "-c", "-e", "--eval"] {
+            let args = vec![executable.to_string(), inline.into(), "mod".into()];
+            assert_eq!(
+                snm_fw::tls_process::interpreter_script_from_args(&args, executable, Some(&dir)),
+                None
+            );
+        }
+        let native = if cfg!(windows) {
+            r"C:\Apps\tool.exe"
+        } else {
+            "/usr/bin/tool"
+        };
+        assert_eq!(
+            snm_fw::tls_process::interpreter_script_from_args(&args, native, Some(&dir)),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn application_scope_decision_requires_exact_attributed_process() {
         let config = application_scope_config("/usr/bin/example");
         assert_eq!(
@@ -4645,7 +4792,17 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_attribution_is_requested_only_for_enabled_application_scopes() {
+        assert!(!has_enabled_application_scope(
+            &TlsInspectionConfig::default()
+        ));
+        let mut config = application_scope_config("/a");
+        assert!(has_enabled_application_scope(&config));
+        config.scope[0].enabled = false;
+        assert!(!has_enabled_application_scope(&config));
+    }
+
     #[test]
     fn application_identity_requirements_follow_scope_fields() {
         let (script, hashes) = application_identity_requirements(&application_scope_config("/a"));
@@ -4674,7 +4831,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let config = TlsInspectionConfig::default();
+        let config = application_scope_config(&expected);
         let identity = explicit_proxy_process_identity(&accepted, &config).unwrap();
         assert_eq!(identity.executable_path, expected);
         assert_eq!(identity.script_path, None);
@@ -4682,6 +4839,25 @@ mod tests {
         drop(accepted);
         drop(client);
     }
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[test]
+    fn explicit_proxy_socket_attribution_identifies_current_process_cross_platform() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let expected =
+            snm_fw::tls_process::canonical_identity_path(&std::env::current_exe().unwrap())
+                .unwrap();
+        let config = application_scope_config(&expected);
+        let identity = explicit_proxy_process_identity(&accepted, &config).unwrap();
+        assert_eq!(identity.executable_path, expected);
+        assert_eq!(identity.script_path, None);
+        assert_eq!(identity.executable_sha256, None);
+        drop(accepted);
+        drop(client);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn transparent_socket_attribution_uses_original_destination_tuple() {
@@ -4698,7 +4874,7 @@ mod tests {
         let identity = transparent_proxy_process_identity(
             &accepted,
             original,
-            &TlsInspectionConfig::default(),
+            &application_scope_config(&expected),
         )
         .unwrap();
         assert_eq!(identity.executable_path, expected);
