@@ -541,7 +541,9 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     };
     let ack = snm_ipc::request_with_namespace(
         namespace,
-        IpcCommand::SetEncryptedDnsConfig { config: encrypted },
+        IpcCommand::SetEncryptedDnsConfig {
+            config: encrypted.clone(),
+        },
     )
     .expect("set encrypted dns config");
     assert!(matches!(ack, IpcResult::Ack), "{ack:?}");
@@ -563,9 +565,37 @@ fn daemon_compiles_lists_and_tests_domain_precedence_over_ipc() {
     assert_eq!(status.encrypted_dns.exceptions.len(), 2);
     assert!(status.encrypted_dns.allow_plain_fallback);
     assert!(status.encrypted_dns.captive_portal_until_unix_ms > 0);
-    let disabled_test = snm_ipc::request_with_namespace(namespace, IpcCommand::TestEncryptedDns)
-        .expect("encrypted dns test response");
-    assert!(matches!(disabled_test, IpcResult::Error { .. }));
+    let captive_test = snm_ipc::request_with_namespace(namespace, IpcCommand::TestEncryptedDns)
+        .expect("captive encrypted dns test response");
+    let IpcResult::EncryptedDnsTest { message } = captive_test else {
+        panic!("captive-portal test should return an explicit result: {captive_test:?}");
+    };
+    assert!(
+        message.contains("test not run") && message.contains("captive-portal mode"),
+        "unexpected captive-portal test message: {message}"
+    );
+    let captive_cleared = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetEncryptedDnsCaptivePortal { active: false },
+    )
+    .expect("clear captive portal state");
+    assert!(matches!(captive_cleared, IpcResult::Ack));
+    let mut no_fallback = encrypted;
+    no_fallback.allow_plain_fallback = false;
+    let fallback_disabled = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetEncryptedDnsConfig {
+            config: no_fallback,
+        },
+    )
+    .expect("disable plaintext fallback");
+    assert!(matches!(fallback_disabled, IpcResult::Ack));
+    let unreachable_test = snm_ipc::request_with_namespace(namespace, IpcCommand::TestEncryptedDns)
+        .expect("unreachable encrypted dns test response");
+    assert!(
+        matches!(unreachable_test, IpcResult::Error { .. }),
+        "unreachable test resolver must fail honestly when fallback is disabled: {unreachable_test:?}"
+    );
 
     let firewall_status = snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
         .expect("firewall status");

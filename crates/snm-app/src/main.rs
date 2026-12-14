@@ -617,6 +617,7 @@ const SUGGESTED_ADBLOCK_FEEDS: &[SuggestedAdblockFeed] = &[
 enum AdblockUiMessage {
     Status(Result<Box<snm_core::AdblockStatus>, String>),
     Test(Result<snm_core::DomainTestResult, String>),
+    EncryptedTest(String),
     PersonalImported(bool, String),
     Notice(String),
     ListUpdateSummary(String),
@@ -1355,49 +1356,107 @@ fn current_encrypted_dns_config() -> EncryptedDnsConfig {
         .unwrap_or_default()
 }
 
+fn encrypted_dns_protocol_display(protocol: EncryptedDnsProtocol) -> &'static str {
+    match protocol {
+        EncryptedDnsProtocol::Tls => "DoT",
+        EncryptedDnsProtocol::Https => "DoH",
+    }
+}
+
+fn encrypted_dns_configured_summary(config: &EncryptedDnsConfig) -> String {
+    let Some(primary) = config.servers.first() else {
+        return format!(
+            "no encrypted resolver · {}",
+            encrypted_dns_protocol_display(config.protocol)
+        );
+    };
+    let label = if primary.name.trim().is_empty() {
+        primary.server_name.as_str()
+    } else {
+        primary.name.as_str()
+    };
+    let backups = match config.servers.len().saturating_sub(1) {
+        0 => String::new(),
+        1 => " · +1 backup".to_string(),
+        count => format!(" · +{count} backups"),
+    };
+    format!(
+        "{label} · {}{backups}",
+        encrypted_dns_protocol_display(config.protocol)
+    )
+}
+
+fn count_text(count: u64, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+fn encrypted_dns_test_result_message(result: &Result<String, String>) -> String {
+    match result {
+        Ok(message) if message.starts_with("Encrypted DNS test") => message.clone(),
+        Ok(message) => format!("Encrypted DNS test succeeded: {message}"),
+        Err(error) => format!("Encrypted DNS test failed: {error}"),
+    }
+}
+
 fn encrypted_dns_status_text(status: &snm_core::AdblockStatus) -> String {
     let config = &status.encrypted_dns;
     if !config.enabled {
         return "Encrypted DNS off".into();
     }
+    let configured = encrypted_dns_configured_summary(config);
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
     if config.captive_portal_until_unix_ms > now_ms {
-        return "Captive-portal mode: using plaintext network DNS temporarily".into();
+        let remaining_seconds = (config.captive_portal_until_unix_ms - now_ms) / 1000;
+        return format!(
+            "Captive-portal mode: plaintext network DNS for another {}m{:02}s · configured {} bypassed",
+            remaining_seconds / 60,
+            remaining_seconds % 60,
+            configured
+        );
     }
     let runtime = &status.encrypted_dns_status;
-    if !runtime.last_error.is_empty() {
-        return format!("Encrypted DNS error: {}", runtime.last_error);
+    if !runtime.active {
+        return format!("{configured} configured · resolver not running");
     }
-    if !runtime.last_server.is_empty() {
-        let fallback = if runtime.plain_fallback_total > 0 {
-            format!(" · {} plaintext fallback", runtime.plain_fallback_total)
-        } else {
-            String::new()
-        };
-        return format!(
-            "{} · {} · {} ms · {} failures{}",
+
+    let mut parts = vec![format!("configured {configured}")];
+    if runtime.last_server.is_empty() {
+        parts.push("no successful encrypted query yet".into());
+    } else {
+        parts.push(format!(
+            "last {} · {} · {} ms",
             runtime.last_server,
             if runtime.last_protocol == "https" {
                 "DoH"
             } else {
                 "DoT"
             },
-            runtime.last_latency_ms,
-            runtime.encrypted_failures_total,
-            fallback
-        );
+            runtime.last_latency_ms
+        ));
     }
-    format!(
-        "Encrypted DNS enabled · {} · no query yet",
-        if config.protocol == EncryptedDnsProtocol::Https {
-            "DoH"
-        } else {
-            "DoT"
-        }
-    )
+    parts.push(count_text(
+        runtime.encrypted_failures_total,
+        "failure",
+        "failures",
+    ));
+    if runtime.plain_fallback_total > 0 {
+        parts.push(count_text(
+            runtime.plain_fallback_total,
+            "plaintext fallback",
+            "plaintext fallbacks",
+        ));
+    }
+    if !runtime.last_error.is_empty() {
+        parts.push(format!("error: {}", runtime.last_error));
+    }
+    parts.join(" · ")
 }
 
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
@@ -5557,12 +5616,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_adblock_encrypted_test({
         let tx = adblock_tx.clone();
         move || {
+            let _ = tx.send(AdblockUiMessage::EncryptedTest(
+                "Encrypted DNS test running…".into(),
+            ));
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let message = match adblock_client::test_encrypted_dns() {
-                    Ok(result) => format!("Encrypted DNS test succeeded: {result}"),
-                    Err(e) => format!("Encrypted DNS test failed: {e}"),
-                };
+                let outcome = adblock_client::test_encrypted_dns();
+                let message = encrypted_dns_test_result_message(&outcome);
+                let _ = tx.send(AdblockUiMessage::EncryptedTest(message.clone()));
                 let _ = tx.send(AdblockUiMessage::Notice(message));
                 let _ = tx.send(AdblockUiMessage::Status(
                     adblock_client::status().map(Box::new),
@@ -6619,6 +6680,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     AdblockUiMessage::Test(Err(e)) => {
                         app.set_adblock_test_result(format!("test failed: {e}").into());
+                    }
+                    AdblockUiMessage::EncryptedTest(message) => {
+                        app.set_adblock_encrypted_test_result_text(message.into());
                     }
                     AdblockUiMessage::PersonalImported(allow, content) => {
                         if allow {
@@ -10769,6 +10833,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "There is no silent plaintext fallback. Plain fallback is a separate explicit setting; local/corporate exceptions can use the network resolver without counting as fallback.",
                 ),
                 detail_row(
+                    "Manual test",
+                    "Test sends a bounded example.com probe through the daemon's configured resolver path. The persistent result line reports success, failure, latency, explicit plaintext fallback, or an honest skip during captive-portal mode or for a configured exception.",
+                ),
+                detail_row(
                     "Captive portal",
                     "The captive-portal action temporarily uses network DNS for five minutes so a sign-in page can load, then encrypted operation resumes.",
                 ),
@@ -10798,7 +10866,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Encrypted DNS",
-                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists, plus the opt-in Linux DNS-bypass protection that refuses remote DNS on ports 53/853 and bounded well-known public DoH endpoints while the daemon resolver owns system DNS. DNS-over-QUIC is not implemented yet.",
+                    "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists. The test result remains visible below the status instead of disappearing as a transient notification. The panel also contains the opt-in Linux DNS-bypass protection that refuses remote DNS on ports 53/853 and bounded well-known public DoH endpoints while the daemon resolver owns system DNS. DNS-over-QUIC is not implemented yet.",
                 ),
                 detail_row(
                     "Forwarding",
@@ -13200,6 +13268,34 @@ mod tests {
         }
     }
 
+    fn encrypted_status_for_test(
+        config: EncryptedDnsConfig,
+        runtime: snm_core::EncryptedDnsRuntimeStatus,
+    ) -> snm_core::AdblockStatus {
+        snm_core::AdblockStatus {
+            enabled: true,
+            resolver_running: true,
+            paused_until_unix_ms: 0,
+            listen_port: 53,
+            bound_addresses: vec!["127.0.0.1:53".into()],
+            upstreams: vec!["192.0.2.53:53".into()],
+            blocked_answer: "zero".into(),
+            query_log_mode: "full".into(),
+            encrypted_dns: config,
+            encrypted_dns_status: runtime,
+            lan_dns: Default::default(),
+            domain_rule_count: 0,
+            network_rule_count: 0,
+            unsupported_lines: 0,
+            lists: Vec::new(),
+            stats: Default::default(),
+            recent_queries: Vec::new(),
+            personal_allow_content: String::new(),
+            personal_block_content: String::new(),
+            last_error: None,
+        }
+    }
+
     #[test]
     fn search_tokens_are_specific_and_composable() {
         let conn = test_connection();
@@ -13238,6 +13334,109 @@ mod tests {
         anchor.y = 24.0;
         anchor.screen = Some((0.0, 48.0, 1920.0, 1032.0));
         assert_eq!(tray_popover_position(anchor, 1.0), (1484, 54));
+    }
+
+    #[test]
+    fn encrypted_dns_test_result_message_preserves_explicit_daemon_outcomes() {
+        let skipped = Ok(
+            "Encrypted DNS test not run: captive-portal mode is using plaintext network DNS"
+                .to_string(),
+        );
+        assert_eq!(
+            encrypted_dns_test_result_message(&skipped),
+            skipped.as_ref().unwrap().as_str()
+        );
+
+        let fallback = Ok(
+            "Encrypted DNS test used explicit plaintext fallback: plaintext fallback answered in 12 ms"
+                .to_string(),
+        );
+        assert_eq!(
+            encrypted_dns_test_result_message(&fallback),
+            fallback.as_ref().unwrap().as_str()
+        );
+
+        let legacy_success = Ok("Cloudflare primary via tls in 31 ms".to_string());
+        assert_eq!(
+            encrypted_dns_test_result_message(&legacy_success),
+            "Encrypted DNS test succeeded: Cloudflare primary via tls in 31 ms"
+        );
+
+        let failed = Err("encrypted DNS test timed out after 1800 ms".to_string());
+        assert_eq!(
+            encrypted_dns_test_result_message(&failed),
+            "Encrypted DNS test failed: encrypted DNS test timed out after 1800 ms"
+        );
+    }
+
+    #[test]
+    fn encrypted_dns_status_text_includes_server_protocol_latency_and_failure_state() {
+        let config = EncryptedDnsConfig {
+            enabled: true,
+            protocol: EncryptedDnsProtocol::Https,
+            ..Default::default()
+        };
+        let runtime = snm_core::EncryptedDnsRuntimeStatus {
+            active: true,
+            last_server: "Cloudflare primary".into(),
+            last_protocol: "https".into(),
+            last_latency_ms: 42,
+            encrypted_failures_total: 2,
+            plain_fallback_total: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            encrypted_dns_status_text(&encrypted_status_for_test(config, runtime)),
+            "configured Cloudflare primary · DoH · +1 backup · last Cloudflare primary · DoH · 42 ms · 2 failures · 1 plaintext fallback"
+        );
+    }
+
+    #[test]
+    fn encrypted_dns_status_text_reports_inactive_and_error_states_explicitly() {
+        let config = EncryptedDnsConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let inactive = encrypted_dns_status_text(&encrypted_status_for_test(
+            config.clone(),
+            snm_core::EncryptedDnsRuntimeStatus::default(),
+        ));
+        assert_eq!(
+            inactive,
+            "Cloudflare primary · DoT · +1 backup configured · resolver not running"
+        );
+
+        let runtime = snm_core::EncryptedDnsRuntimeStatus {
+            active: true,
+            encrypted_failures_total: 1,
+            last_error: "connect timeout".into(),
+            ..Default::default()
+        };
+        let errored = encrypted_dns_status_text(&encrypted_status_for_test(config, runtime));
+        assert!(errored.contains("no successful encrypted query yet"));
+        assert!(errored.contains("1 failure"));
+        assert!(errored.contains("error: connect timeout"));
+    }
+
+    #[test]
+    fn encrypted_dns_status_text_keeps_captive_portal_state_explicit() {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let config = EncryptedDnsConfig {
+            enabled: true,
+            captive_portal_until_unix_ms: now_ms + 61_000,
+            ..Default::default()
+        };
+        let text = encrypted_dns_status_text(&encrypted_status_for_test(
+            config,
+            snm_core::EncryptedDnsRuntimeStatus::default(),
+        ));
+        assert!(text.contains("Captive-portal mode"));
+        assert!(text.contains("plaintext network DNS"));
+        assert!(text.contains("Cloudflare primary · DoT"));
+        assert!(text.contains("bypassed"));
     }
 
     #[test]

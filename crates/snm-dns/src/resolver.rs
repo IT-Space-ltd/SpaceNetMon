@@ -1540,13 +1540,45 @@ fn record_response_answers(
     runtime.record_dns_answers(&observations);
 }
 
-fn forward_packet(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlaintextDnsReason {
+    EncryptedDisabled,
+    CaptivePortal,
+    Exception,
+    EncryptedFallback,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ConfiguredDnsPath {
+    Encrypted {
+        server_label: String,
+        server_name: String,
+        protocol: snm_core::EncryptedDnsProtocol,
+    },
+    Plaintext {
+        reason: PlaintextDnsReason,
+        encrypted_error: Option<String>,
+    },
+}
+
+struct ConfiguredUpstreamResponse {
+    packet: Vec<u8>,
+    path: ConfiguredDnsPath,
+    latency_ms: u64,
+}
+
+/// Forward one DNS wire packet through the same upstream-selection policy used
+/// by live loopback and LAN resolver queries. Keeping this as one helper is
+/// important: the manual encrypted-DNS test must not invent a second policy
+/// that ignores captive-portal mode, plaintext exceptions, explicit fallback,
+/// or the daemon's DNS-bypass upstream packet mark.
+fn forward_configured_upstream(
     packet: &[u8],
-    request: &Message,
+    normalized_name: &str,
     runtime: &FilterRuntime,
     config: &DnsResolverConfig,
-    normalized_name: &str,
-) -> Option<ForwardedPacket> {
+) -> Result<ConfiguredUpstreamResponse, String> {
+    let started = Instant::now();
     let encrypted = &config.encrypted_dns;
     let captive_portal_active = encrypted.captive_portal_until_unix_ms > now_unix_ms();
     let encrypted_active = encrypted.enabled && !captive_portal_active;
@@ -1556,8 +1588,11 @@ fn forward_packet(
     } else {
         &config.network_upstreams
     };
+    let plaintext_timeout = Duration::from_millis(config.upstream_timeout_ms as u64);
     let upstream_mark = runtime.dns_bypass_upstream_mark();
-    let upstream_result = if encrypted_active && !exception {
+    let latency_ms = || started.elapsed().as_millis() as u64;
+
+    if encrypted_active && !exception {
         match forward_encrypted_upstream(packet, encrypted, upstream_mark) {
             Ok(response) => {
                 runtime.record_encrypted_success(
@@ -1566,34 +1601,79 @@ fn forward_packet(
                     response.protocol,
                     response.latency_ms,
                 );
-                Ok(response.packet)
+                return Ok(ConfiguredUpstreamResponse {
+                    packet: response.packet,
+                    path: ConfiguredDnsPath::Encrypted {
+                        server_label: response.server_label,
+                        server_name: response.server_name,
+                        protocol: response.protocol,
+                    },
+                    latency_ms: latency_ms(),
+                });
             }
             Err(encrypted_error) => {
                 runtime.record_encrypted_failure(&encrypted_error);
                 if encrypted.allow_plain_fallback {
+                    // This counter is an attempt counter, not a success counter:
+                    // users need to know that the encrypted path was abandoned
+                    // even when the plaintext upstream also fails afterwards.
                     runtime.record_plain_fallback();
-                    forward_udp_upstream(
+                    return match forward_udp_upstream(
                         packet,
                         plaintext_upstreams,
-                        Duration::from_millis(config.upstream_timeout_ms as u64),
+                        plaintext_timeout,
                         upstream_mark,
-                    )
-                    .map_err(|plain_error| {
-                        format!("{encrypted_error}; plaintext fallback also failed: {plain_error}")
-                    })
-                } else {
-                    Err(encrypted_error)
+                    ) {
+                        Ok(packet) => Ok(ConfiguredUpstreamResponse {
+                            packet,
+                            path: ConfiguredDnsPath::Plaintext {
+                                reason: PlaintextDnsReason::EncryptedFallback,
+                                encrypted_error: Some(encrypted_error),
+                            },
+                            latency_ms: latency_ms(),
+                        }),
+                        Err(plain_error) => Err(format!(
+                            "{encrypted_error}; plaintext fallback also failed: {plain_error}"
+                        )),
+                    };
                 }
+                return Err(encrypted_error);
             }
         }
+    }
+
+    let reason = if captive_portal_active {
+        PlaintextDnsReason::CaptivePortal
+    } else if exception {
+        PlaintextDnsReason::Exception
     } else {
-        forward_udp_upstream(
-            packet,
-            plaintext_upstreams,
-            Duration::from_millis(config.upstream_timeout_ms as u64),
-            upstream_mark,
-        )
+        PlaintextDnsReason::EncryptedDisabled
     };
+    forward_udp_upstream(
+        packet,
+        plaintext_upstreams,
+        plaintext_timeout,
+        upstream_mark,
+    )
+    .map(|packet| ConfiguredUpstreamResponse {
+        packet,
+        path: ConfiguredDnsPath::Plaintext {
+            reason,
+            encrypted_error: None,
+        },
+        latency_ms: latency_ms(),
+    })
+}
+
+fn forward_packet(
+    packet: &[u8],
+    request: &Message,
+    runtime: &FilterRuntime,
+    config: &DnsResolverConfig,
+    normalized_name: &str,
+) -> Option<ForwardedPacket> {
+    let upstream_result = forward_configured_upstream(packet, normalized_name, runtime, config)
+        .map(|response| response.packet);
 
     match upstream_result {
         Ok(response_packet) => {
@@ -1627,12 +1707,101 @@ fn forward_packet(
     }
 }
 
+fn encrypted_dns_test_packet() -> Result<Vec<u8>, String> {
+    let mut request = Message::new(0x5eed, MessageType::Query, hickory_proto::op::OpCode::Query);
+    request.metadata.recursion_desired = true;
+    request.add_query(hickory_proto::op::Query::query(
+        hickory_proto::rr::Name::from_ascii("example.com.").map_err(|e| e.to_string())?,
+        RecordType::A,
+    ));
+    request.to_vec().map_err(|e| e.to_string())
+}
+
+fn encrypted_dns_protocol_label(protocol: snm_core::EncryptedDnsProtocol) -> &'static str {
+    match protocol {
+        snm_core::EncryptedDnsProtocol::Tls => "DoT",
+        snm_core::EncryptedDnsProtocol::Https => "DoH",
+    }
+}
+
+/// Manually test the daemon's configured DNS upstream path without changing
+/// system DNS, resolver configuration, or the selected upstream. The probe is
+/// intentionally evaluated through the same captive-portal/exception/encrypted
+/// failover/plaintext-fallback selection as live resolver traffic, and uses the
+/// runtime's Linux DNS-bypass upstream mark for plaintext, DoT and DoH sockets.
+/// It is a bounded network probe because encrypted failover uses the configured
+/// per-resolver timeout for at most two entries and plaintext fallback uses the
+/// resolver's fixed per-upstream timeout. DNS-over-QUIC is not implemented and
+/// is never claimed here.
+pub fn test_encrypted_dns_path(
+    config: &DnsResolverConfig,
+    runtime: &FilterRuntime,
+) -> Result<String, String> {
+    let encrypted = &config.encrypted_dns;
+    if !encrypted.enabled {
+        return Err("encrypted DNS is disabled".into());
+    }
+    let now = now_unix_ms();
+    if encrypted.captive_portal_until_unix_ms > now {
+        let remaining_seconds = (encrypted.captive_portal_until_unix_ms - now) / 1000;
+        return Ok(format!(
+            "Encrypted DNS test not run: captive-portal mode is using plaintext network DNS for another {}m{:02}s; no resolver was contacted or changed",
+            remaining_seconds / 60,
+            remaining_seconds % 60
+        ));
+    }
+    if encrypted_exception_matches("example.com", &encrypted.exceptions) {
+        return Ok(
+            "Encrypted DNS test not run: example.com is a configured plaintext exception; no encrypted resolver was contacted or changed"
+                .into(),
+        );
+    }
+
+    let packet = encrypted_dns_test_packet()?;
+    let response = forward_configured_upstream(&packet, "example.com", runtime, config)?;
+    let message = Message::from_vec(&response.packet)
+        .map_err(|e| format!("configured DNS path returned an invalid test response: {e}"))?;
+    if message.metadata.id != 0x5eed || message.answers.is_empty() {
+        return Err("configured DNS path returned a mismatched or empty test response".into());
+    }
+
+    match response.path {
+        ConfiguredDnsPath::Encrypted {
+            server_label,
+            server_name,
+            protocol,
+        } => {
+            let server = if server_label.is_empty() {
+                server_name
+            } else {
+                server_label
+            };
+            Ok(format!(
+                "Encrypted DNS test passed: {server} answered via {} in {} ms; resolver configuration unchanged",
+                encrypted_dns_protocol_label(protocol),
+                response.latency_ms
+            ))
+        }
+        ConfiguredDnsPath::Plaintext {
+            reason: PlaintextDnsReason::EncryptedFallback,
+            encrypted_error: Some(encrypted_error),
+        } => Ok(format!(
+            "Encrypted DNS test used explicit plaintext fallback: encrypted resolution failed ({encrypted_error}); plaintext fallback answered in {} ms; resolver configuration unchanged",
+            response.latency_ms
+        )),
+        _ => Err("manual encrypted-DNS test did not use the configured encrypted path".into()),
+    }
+}
+
 /// Apply the DNS-bypass upstream packet mark (SO_MARK) to an already-created
 /// socket before it sends traffic. The nftables output chain accepts marked
 /// packets ahead of the port-53/853 rejects; a mark failure must fail the
 /// query rather than let an unmarked socket race past enforcement.
 #[cfg(target_os = "linux")]
-fn apply_upstream_mark<Fd: std::os::fd::AsRawFd>(socket: &Fd, mark: u32) -> std::io::Result<()> {
+pub(crate) fn apply_upstream_mark<Fd: std::os::fd::AsRawFd>(
+    socket: &Fd,
+    mark: u32,
+) -> std::io::Result<()> {
     if mark == 0 {
         return Ok(());
     }
@@ -1654,7 +1823,7 @@ fn apply_upstream_mark<Fd: std::os::fd::AsRawFd>(socket: &Fd, mark: u32) -> std:
 }
 
 #[cfg(not(target_os = "linux"))]
-fn apply_upstream_mark<Fd>(_socket: &Fd, _mark: u32) -> std::io::Result<()> {
+pub(crate) fn apply_upstream_mark<Fd>(_socket: &Fd, _mark: u32) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -2439,7 +2608,7 @@ mod tests {
         let address = socket.local_addr().unwrap();
         let handle = thread::spawn(move || {
             socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
+                .set_read_timeout(Some(Duration::from_secs(1)))
                 .unwrap();
             let mut buf = [0u8; 2048];
             let Ok((len, peer)) = socket.recv_from(&mut buf) else {
@@ -2454,6 +2623,13 @@ mod tests {
                 .set_recursion_available(true);
             for query in request.queries() {
                 response.add_query(query.clone());
+            }
+            if let Some(query) = request.queries().first() {
+                response.add_answer(Record::from_rdata(
+                    query.name().clone(),
+                    30,
+                    RData::A(A::new(93, 184, 216, 34)),
+                ));
             }
             socket.send_to(&response.to_vec().unwrap(), peer).unwrap();
             true
@@ -2563,6 +2739,87 @@ mod tests {
         assert_eq!(response.response_code(), ResponseCode::NoError);
         assert!(plain_handle.join().unwrap());
         assert_eq!(runtime.encrypted_status().plain_fallback_total, 0);
+    }
+
+    #[test]
+    fn manual_encrypted_test_uses_explicit_plaintext_fallback_and_reports_it() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let config = encrypted_test_config(plain_addr, true);
+        let runtime = FilterRuntime::default();
+        let message = test_encrypted_dns_path(&config, &runtime).unwrap();
+        assert!(
+            message.contains("explicit plaintext fallback"),
+            "unexpected test message: {message}"
+        );
+        assert!(message.contains("resolver configuration unchanged"));
+        assert!(plain_handle.join().unwrap());
+        let status = runtime.encrypted_status();
+        assert_eq!(status.encrypted_failures_total, 1);
+        assert_eq!(status.plain_fallback_total, 1);
+        assert!(!status.last_error.is_empty());
+    }
+
+    #[test]
+    fn manual_encrypted_test_does_not_fall_back_unless_explicitly_enabled() {
+        let (plain_addr, plain_handle) = spawn_plain_upstream();
+        let config = encrypted_test_config(plain_addr, false);
+        let runtime = FilterRuntime::default();
+        let error = test_encrypted_dns_path(&config, &runtime).unwrap_err();
+        assert!(
+            error.contains("unreachable test resolver"),
+            "unexpected error: {error}"
+        );
+        assert!(!plain_handle.join().unwrap());
+        let status = runtime.encrypted_status();
+        assert_eq!(status.encrypted_failures_total, 1);
+        assert_eq!(status.plain_fallback_total, 0);
+    }
+
+    #[test]
+    fn manual_encrypted_test_captive_portal_skips_the_network_probe() {
+        let probe = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let probe_addr = probe.local_addr().unwrap();
+        let mut config = encrypted_test_config(probe_addr, true);
+        config.encrypted_dns.captive_portal_until_unix_ms = now_unix_ms() + 60_000;
+        let runtime = FilterRuntime::default();
+        let message = test_encrypted_dns_path(&config, &runtime).unwrap();
+        assert!(
+            message.contains("test not run") && message.contains("captive-portal mode"),
+            "unexpected captive-portal message: {message}"
+        );
+        probe
+            .set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let error = probe.recv_from(&mut buf).unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
+        assert_eq!(runtime.encrypted_status().encrypted_failures_total, 0);
+    }
+
+    #[test]
+    fn manual_encrypted_test_exception_skips_the_network_probe() {
+        let probe = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let probe_addr = probe.local_addr().unwrap();
+        let mut config = encrypted_test_config(probe_addr, true);
+        config.encrypted_dns.exceptions = vec!["example.com".into()];
+        let runtime = FilterRuntime::default();
+        let message = test_encrypted_dns_path(&config, &runtime).unwrap();
+        assert!(
+            message.contains("test not run") && message.contains("plaintext exception"),
+            "unexpected exception message: {message}"
+        );
+        probe
+            .set_read_timeout(Some(Duration::from_millis(150)))
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let error = probe.recv_from(&mut buf).unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ));
     }
 
     /// Linux loopback query attribution: a bound client socket's inode maps

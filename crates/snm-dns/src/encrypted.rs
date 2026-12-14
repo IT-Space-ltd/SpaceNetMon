@@ -1,6 +1,8 @@
 use futures_util::StreamExt;
 use hickory_net::h2::HttpsClientStream;
-use hickory_net::runtime::TokioRuntimeProvider;
+use hickory_net::runtime::{
+    DnsTcpStream, RuntimeProvider, TokioHandle, TokioRuntimeProvider, TokioTime,
+};
 use hickory_net::xfer::DnsRequestSender;
 use hickory_proto::op::DnsRequest;
 use rustls::client::ClientConnection;
@@ -8,10 +10,15 @@ use rustls::{ClientConfig, RootCertStore, StreamOwned};
 use rustls_pki_types::ServerName;
 use snm_core::{EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer};
 use std::cell::OnceCell;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::future::Future;
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead as _, AsyncWrite as _, ReadBuf};
+use tokio::net::{TcpSocket, TcpStream as TokioTcpStream};
 
 pub struct EncryptedUpstreamResponse {
     pub packet: Vec<u8>,
@@ -43,6 +50,114 @@ fn dot_config() -> Arc<ClientConfig> {
 fn doh_config() -> Arc<ClientConfig> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     Arc::clone(CONFIG.get_or_init(|| tls_config(b"h2")))
+}
+
+/// Tokio TCP stream adapted to hickory's runtime traits. A local implementation
+/// is used instead of hickory's convenience adapter so the socket can receive
+/// the resolver's DNS-bypass packet mark before the TCP connect starts.
+struct MarkedTokioTcpStream(TokioTcpStream);
+
+impl futures_util::io::AsyncRead for MarkedTokioTcpStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let mut read_buf = ReadBuf::new(buf);
+        let polled = Pin::new(&mut self.0).poll_read(cx, &mut read_buf);
+        polled.map_ok(|_| read_buf.filled().len())
+    }
+}
+
+impl futures_util::io::AsyncWrite for MarkedTokioTcpStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+impl DnsTcpStream for MarkedTokioTcpStream {
+    type Time = TokioTime;
+}
+
+/// Tokio provider used only for DoH connections. It preserves hickory's normal
+/// runtime behavior while adding the one SpaceNetMon-specific socket option the
+/// generic provider cannot express: the DNS-bypass upstream SO_MARK. Without
+/// this, a custom DoH server on port 853 would be cut off by the bypass rejects
+/// even though the same mark already protects DoT and plaintext upstreams.
+#[derive(Clone)]
+struct MarkedTokioRuntimeProvider {
+    inner: TokioRuntimeProvider,
+    upstream_mark: u32,
+}
+
+impl MarkedTokioRuntimeProvider {
+    fn new(upstream_mark: u32) -> Self {
+        Self {
+            inner: TokioRuntimeProvider::new(),
+            upstream_mark,
+        }
+    }
+}
+
+impl RuntimeProvider for MarkedTokioRuntimeProvider {
+    type Handle = TokioHandle;
+    type Timer = TokioTime;
+    type Udp = tokio::net::UdpSocket;
+    type Tcp = MarkedTokioTcpStream;
+
+    fn create_handle(&self) -> Self::Handle {
+        self.inner.create_handle()
+    }
+
+    fn connect_tcp(
+        &self,
+        server_addr: SocketAddr,
+        bind_addr: Option<SocketAddr>,
+        wait_for: Option<Duration>,
+    ) -> Pin<Box<dyn Send + Future<Output = Result<Self::Tcp, io::Error>>>> {
+        let upstream_mark = self.upstream_mark;
+        Box::pin(async move {
+            let socket = match server_addr {
+                SocketAddr::V4(_) => TcpSocket::new_v4(),
+                SocketAddr::V6(_) => TcpSocket::new_v6(),
+            }?;
+            if let Some(bind_addr) = bind_addr {
+                socket.bind(bind_addr)?;
+            }
+            socket.set_nodelay(true)?;
+            crate::resolver::apply_upstream_mark(&socket, upstream_mark)?;
+            let connect = socket.connect(server_addr);
+            let wait_for = wait_for.unwrap_or(Duration::from_secs(5));
+            match tokio::time::timeout(wait_for, connect).await {
+                Ok(Ok(socket)) => Ok(MarkedTokioTcpStream(socket)),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "TCP connect timed out",
+                )),
+            }
+        })
+    }
+
+    fn bind_udp(
+        &self,
+        local_addr: SocketAddr,
+        server_addr: SocketAddr,
+    ) -> Pin<Box<dyn Send + Future<Output = Result<Self::Udp, io::Error>>>> {
+        self.inner.bind_udp(local_addr, server_addr)
+    }
 }
 
 fn connect_tls(
@@ -112,6 +227,7 @@ fn forward_doh(
     packet: &[u8],
     server: &EncryptedDnsServer,
     timeout: Duration,
+    upstream_mark: u32,
 ) -> Result<Vec<u8>, String> {
     if !valid_doh_path(&server.path) {
         return Err(format!("{} has an invalid DoH path", server.name));
@@ -134,7 +250,10 @@ fn forward_doh(
                 .expect("DoH tokio runtime")
         });
         runtime.block_on(async {
-            let builder = HttpsClientStream::builder(doh_config(), TokioRuntimeProvider::new());
+            let builder = HttpsClientStream::builder(
+                doh_config(),
+                MarkedTokioRuntimeProvider::new(upstream_mark),
+            );
             let connect = builder.build(
                 server.address,
                 server.server_name.clone().into(),
@@ -175,9 +294,10 @@ pub fn encrypted_exception_matches(name: &str, exceptions: &[String]) -> bool {
 }
 
 /// `upstream_mark` is the Linux packet mark the resolver applies to upstream
-/// sockets while DNS-bypass enforcement is active (0 = unmarked). DoT TCP
-/// connections to port 853 need it before the SYN; DoH upstreams stay
-/// permitted through the essential-upstream accept on their own address/port.
+/// sockets while DNS-bypass enforcement is active (0 = unmarked). It is
+/// installed before the TCP SYN for both DoT and DoH; the port-853 bypass
+/// rejects would otherwise cut off encrypted upstreams, including custom DoH
+/// servers explicitly configured on that port.
 pub fn forward_encrypted_upstream(
     packet: &[u8],
     config: &EncryptedDnsConfig,
@@ -192,7 +312,7 @@ pub fn forward_encrypted_upstream(
         let started = Instant::now();
         let result = match config.protocol {
             EncryptedDnsProtocol::Tls => forward_dot(packet, server, timeout, upstream_mark),
-            EncryptedDnsProtocol::Https => forward_doh(packet, server, timeout),
+            EncryptedDnsProtocol::Https => forward_doh(packet, server, timeout, upstream_mark),
         };
         match result {
             Ok(packet) => {
@@ -208,38 +328,6 @@ pub fn forward_encrypted_upstream(
         }
     }
     Err(errors.join("; "))
-}
-
-/// `upstream_mark` must carry the resolver's DNS-bypass mark so a manual test
-/// can still reach a port-853 DoT upstream while the bypass rejects are
-/// installed (port-443 DoH upstreams are already covered by essential accepts).
-pub fn test_encrypted_dns(
-    config: &EncryptedDnsConfig,
-    upstream_mark: u32,
-) -> Result<String, String> {
-    let mut request = hickory_proto::op::Message::new(
-        0x5eed,
-        hickory_proto::op::MessageType::Query,
-        hickory_proto::op::OpCode::Query,
-    );
-    request.metadata.recursion_desired = true;
-    request.add_query(hickory_proto::op::Query::query(
-        hickory_proto::rr::Name::from_ascii("example.com.").map_err(|e| e.to_string())?,
-        hickory_proto::rr::RecordType::A,
-    ));
-    let packet = request.to_vec().map_err(|e| e.to_string())?;
-    let response = forward_encrypted_upstream(&packet, config, upstream_mark)?;
-    let message = hickory_proto::op::Message::from_vec(&response.packet)
-        .map_err(|e| format!("encrypted resolver returned an invalid DNS response: {e}"))?;
-    if message.metadata.id != 0x5eed || message.answers.is_empty() {
-        return Err("encrypted resolver returned a mismatched or empty test response".into());
-    }
-    Ok(format!(
-        "{} via {} in {} ms",
-        response.server_label,
-        response.protocol.as_str(),
-        response.latency_ms
-    ))
 }
 
 #[cfg(test)]
@@ -268,6 +356,69 @@ mod tests {
             hickory_proto::rr::RecordType::A,
         ));
         request.to_vec().unwrap()
+    }
+
+    fn unresponsive_tcp_server() -> SocketAddr {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                std::thread::sleep(Duration::from_secs(2));
+                drop(stream);
+            }
+        });
+        address
+    }
+
+    fn unresponsive_config(
+        address: SocketAddr,
+        protocol: EncryptedDnsProtocol,
+    ) -> EncryptedDnsConfig {
+        EncryptedDnsConfig {
+            enabled: true,
+            protocol,
+            servers: vec![EncryptedDnsServer {
+                name: "unresponsive test resolver".into(),
+                server_name: "dns.test".into(),
+                address,
+                path: "/dns-query".into(),
+            }],
+            failover_timeout_ms: 250,
+            ..EncryptedDnsConfig::default()
+        }
+    }
+
+    #[test]
+    fn dot_server_that_never_responds_fails_within_bounded_timeout() {
+        let config = unresponsive_config(unresponsive_tcp_server(), EncryptedDnsProtocol::Tls);
+        let started = Instant::now();
+        let error = match forward_encrypted_upstream(&example_query(), &config, 0) {
+            Err(error) => error,
+            Ok(_) => panic!("unresponsive encrypted resolver unexpectedly answered"),
+        };
+        assert!(!error.is_empty());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "unresponsive DoT server was not bounded: {error}"
+        );
+    }
+
+    #[test]
+    fn doh_server_that_never_responds_times_out_boundedly() {
+        let config = unresponsive_config(unresponsive_tcp_server(), EncryptedDnsProtocol::Https);
+        let started = Instant::now();
+        let error = match forward_encrypted_upstream(&example_query(), &config, 0) {
+            Err(error) => error,
+            Ok(_) => panic!("unresponsive encrypted resolver unexpectedly answered"),
+        };
+        assert!(
+            error.contains("timed out"),
+            "unexpected unresponsive DoH error: {error}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "unresponsive DoH server was not bounded: {error}"
+        );
     }
 
     #[test]

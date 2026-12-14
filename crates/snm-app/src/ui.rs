@@ -1195,6 +1195,7 @@ slint::slint! {
         in-out property <string> adblock_encrypted_timeout_text: "1800";
         in-out property <bool> adblock_encrypted_fallback: false;
         in-out property <string> adblock_encrypted_status_text: "Encrypted DNS off";
+        in-out property <string> adblock_encrypted_test_result_text: "Manual encrypted-DNS test not run yet.";
         in-out property <string> firewall_status_text: "Daemon not connected";
         in-out property <string> firewall_backend_text: "unknown";
         in-out property <int> firewall_section: 0;
@@ -3322,6 +3323,7 @@ slint::slint! {
                         encrypted_timeout_text <=> root.adblock_encrypted_timeout_text;
                         encrypted_fallback <=> root.adblock_encrypted_fallback;
                         encrypted_status_text: root.adblock_encrypted_status_text;
+                        encrypted_test_result_text: root.adblock_encrypted_test_result_text;
                         dns_bypass_enabled <=> root.dns_bypass_enabled;
                         dns_bypass_block_doh <=> root.dns_bypass_block_doh;
                         dns_bypass_exceptions_text <=> root.dns_bypass_exceptions_text;
@@ -4258,6 +4260,13 @@ slint::slint! {
                                                         text: root.adblock_encrypted_status_text;
                                                         color: root.adblock_encrypted_status_text == "Encrypted DNS off" ? ItSpaceTheme.foreground.transparentize(0.38) : ItSpaceTheme.accent;
                                                         font-size: 11.5px;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        height: 16px;
+                                                        text: root.adblock_encrypted_test_result_text;
+                                                        color: ItSpaceTheme.info;
+                                                        font-size: 11px;
                                                         overflow: elide;
                                                     }
                                                     HorizontalLayout {

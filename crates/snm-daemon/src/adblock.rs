@@ -518,10 +518,7 @@ impl AdblockManager {
         if !self.resolver_config.encrypted_dns.enabled {
             return Err("encrypted DNS is disabled".into());
         }
-        snm_dns::encrypted::test_encrypted_dns(
-            &self.resolver_config.encrypted_dns,
-            self.runtime.dns_bypass_upstream_mark(),
-        )
+        snm_dns::resolver::test_encrypted_dns_path(&self.resolver_config, &self.runtime)
     }
 
     pub fn set_resolver_options(

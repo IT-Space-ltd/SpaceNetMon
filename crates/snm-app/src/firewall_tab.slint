@@ -235,6 +235,7 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> encrypted_timeout_text: "1800";
     in-out property <bool> encrypted_fallback: false;
     in-out property <string> encrypted_status_text: "Encrypted DNS off";
+    in-out property <string> encrypted_test_result_text: "Manual encrypted-DNS test not run yet.";
     in-out property <bool> dns_bypass_enabled: false;
     in-out property <bool> dns_bypass_block_doh: true;
     in-out property <string> dns_bypass_exceptions_text: "";
@@ -719,13 +720,14 @@ export component FirewallTab inherits Rectangle {
                     alignment: start;
                     Text { text: "Encrypted DNS"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                     Rectangle {
-                        height: 92px;
+                        height: 110px;
                         border-radius: 7px;
                         background: ItSpaceTheme.surface;
                         VerticalLayout {
                             padding: 10px;
                             spacing: 7px;
                             Text { text: root.encrypted_status_text; color: ItSpaceTheme.info; font-size: 12px; font-weight: 700; overflow: elide; }
+                            Text { text: root.encrypted_test_result_text; color: ItSpaceTheme.accent; font-size: 10.5px; overflow: elide; }
                             Text { text: "The chosen upstream resolver can see DNS lookups. Certificate verification is required; plaintext fallback happens only when explicitly enabled below."; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 10.5px; wrap: word-wrap; }
                             HorizontalLayout {
                                 height: 28px;

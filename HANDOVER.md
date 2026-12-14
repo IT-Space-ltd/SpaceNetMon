@@ -53,6 +53,13 @@ Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu
 
 ## Recently completed work
 
+### Encrypted-DNS manual path test and status (DNS02)
+
+- The encrypted-DNS Test action now exercises the daemon resolver's configured upstream-selection path instead of a separate partial probe: captive-portal mode and plaintext exceptions produce explicit no-network skip results, encrypted failover remains limited to the configured resolver list, plaintext is used only when the explicit fallback setting is enabled, and the probe never edits resolver/system-DNS configuration. Results record the same runtime latency/failure/fallback state as live encrypted queries.
+- DNS-over-HTTPS upstream TCP sockets now receive the same Linux DNS-bypass SO_MARK as DoT/plaintext upstreams before connect, so custom DoH resolvers on port 853 are not cut off by the opt-in bypass rejects. This is Linux enforcement plumbing only; no Windows/macOS runtime claim was added.
+- The Firewall → Encrypted DNS panel and Settings → Adblock encrypted-DNS controls share a clearer status line naming the configured resolver/protocol/backups plus last successful server/protocol/latency, failure count, plaintext fallback count, inactive-resolver and captive-portal state. The latest manual test result remains visible below the status instead of existing only as a transient notification. DNS-over-QUIC remains explicitly unimplemented.
+- Focused coverage includes UI status/result formatting, bounded unresponsive DoT/DoH timeout tests, plaintext-fallback/no-fallback behavior, exception/captive-portal no-probe skips, and daemon IPC evidence. Public-Cloudflare roundtrips remain ignored network-dependent tests rather than assumed CI coverage.
+
 ### Firewall decision explanations and Ask-mode recent-offer review (FW07)
 
 - FW-02: `FirewallBlockedConnection` now carries a stable machine-readable decision taxonomy (`decision_kind`/`decision_subject`) plus decision-time rule action/group metadata. Linux ordinary Block rules and non-application Ask rules receive stable nftables packet marks so kernel queue events can attribute exact rule hits instead of guessing from later configuration; per-application rules keep the existing userspace executable/script attribution path. Mode defaults, input-policy Drop, Ask timeout/overflow fallbacks, interactive deny decisions, threat indicators, and test events are recorded distinctly. Legacy or incomplete evidence remains explicitly unknown/unavailable.
