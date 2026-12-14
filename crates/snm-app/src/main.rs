@@ -2787,11 +2787,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             hide_tray_menu(&menu);
             let current =
                 firewall_ui::last_firewall_status().map_or("ask".to_string(), |status| status.mode);
-            let next = match current.as_str() {
-                "ask" => "silent_allow",
-                "silent_allow" => "silent_deny",
-                _ => "ask",
-            };
+            let next = tray::next_firewall_mode_for_capabilities(
+                current.as_str(),
+                tray::tray_firewall_capabilities(),
+            );
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let result = firewall_client::set_mode(next);
@@ -2809,11 +2808,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             hide_tray_menu(&menu);
             let current = firewall_ui::last_firewall_status()
                 .map_or("allow".to_string(), |status| status.input_policy);
-            let next = match current.as_str() {
-                "allow" => "drop",
-                "drop" => "reject",
-                _ => "allow",
-            };
+            let next = tray::next_input_policy_for_capabilities(
+                current.as_str(),
+                tray::tray_firewall_capabilities(),
+            );
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let result = firewall_client::set_input_policy(next);

@@ -63,6 +63,204 @@ pub enum TrayCommand {
     Quit,
 }
 
+#[cfg(any(test, not(target_os = "linux")))]
+const PROTECTION_MENU_ID: &str = "spacenetmon-protection-state";
+#[cfg(any(test, not(target_os = "linux")))]
+const OPEN_QUICK_MENU_ID: &str = "spacenetmon-open-quick";
+#[cfg(any(test, not(target_os = "linux")))]
+const OPEN_MAIN_MENU_ID: &str = "spacenetmon-open-main";
+#[cfg(any(test, not(target_os = "linux")))]
+const TOGGLE_ADBLOCK_MENU_ID: &str = "spacenetmon-toggle-adblock";
+#[cfg(any(test, not(target_os = "linux")))]
+const PAUSE_ADBLOCK_MENU_ID: &str = "spacenetmon-pause-adblock";
+#[cfg(any(test, not(target_os = "linux")))]
+const UPDATE_LISTS_MENU_ID: &str = "spacenetmon-update-lists";
+#[cfg(any(test, not(target_os = "linux")))]
+const TOGGLE_FIREWALL_MENU_ID: &str = "spacenetmon-toggle-firewall";
+#[cfg(any(test, not(target_os = "linux")))]
+const FIREWALL_MODE_MENU_ID: &str = "spacenetmon-firewall-mode";
+#[cfg(any(test, not(target_os = "linux")))]
+const INPUT_POLICY_MENU_ID: &str = "spacenetmon-input-policy";
+#[cfg(any(test, not(target_os = "linux")))]
+const REVIEW_PENDING_MENU_ID: &str = "spacenetmon-review-pending";
+#[cfg(any(test, not(target_os = "linux")))]
+const TOGGLE_ENCRYPTED_DNS_MENU_ID: &str = "spacenetmon-toggle-encrypted-dns";
+#[cfg(any(test, not(target_os = "linux")))]
+const OPEN_ADBLOCK_MENU_ID: &str = "spacenetmon-open-adblock";
+#[cfg(any(test, not(target_os = "linux")))]
+const OPEN_FIREWALL_MENU_ID: &str = "spacenetmon-open-firewall";
+#[cfg(any(test, not(target_os = "linux")))]
+const QUIT_MENU_ID: &str = "spacenetmon-quit";
+#[cfg(any(test, not(target_os = "linux")))]
+const QUIT_STOP_MENU_ID: &str = "spacenetmon-quit-stop-protection";
+
+#[cfg(any(test, not(target_os = "linux")))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NativeTrayMenuElement {
+    Item {
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+    },
+    Separator,
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+const NATIVE_TRAY_MENU_ELEMENTS: &[NativeTrayMenuElement] = &[
+    NativeTrayMenuElement::Item {
+        id: PROTECTION_MENU_ID,
+        label: "Space Net Monitor",
+        enabled: false,
+    },
+    NativeTrayMenuElement::Item {
+        id: OPEN_QUICK_MENU_ID,
+        label: "Open quick activity",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: OPEN_MAIN_MENU_ID,
+        label: "Open Space Net Monitor",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Separator,
+    NativeTrayMenuElement::Item {
+        id: TOGGLE_ADBLOCK_MENU_ID,
+        label: "Adblock on/off",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: PAUSE_ADBLOCK_MENU_ID,
+        label: "Pause/resume Adblock",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: UPDATE_LISTS_MENU_ID,
+        label: "Update lists now",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Separator,
+    NativeTrayMenuElement::Item {
+        id: TOGGLE_FIREWALL_MENU_ID,
+        label: "Firewall on/off",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: FIREWALL_MODE_MENU_ID,
+        label: "Firewall mode",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: INPUT_POLICY_MENU_ID,
+        label: "Inbound policy",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: REVIEW_PENDING_MENU_ID,
+        label: "Pending connections",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Separator,
+    NativeTrayMenuElement::Item {
+        id: TOGGLE_ENCRYPTED_DNS_MENU_ID,
+        label: "Encrypted DNS on/off",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: OPEN_ADBLOCK_MENU_ID,
+        label: "Open Adblock tab",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: OPEN_FIREWALL_MENU_ID,
+        label: "Open Firewall tab",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Separator,
+    NativeTrayMenuElement::Item {
+        id: QUIT_MENU_ID,
+        label: "Quit (protection keeps running)",
+        enabled: true,
+    },
+    NativeTrayMenuElement::Item {
+        id: QUIT_STOP_MENU_ID,
+        label: "Quit and stop protection",
+        enabled: true,
+    },
+];
+
+#[cfg(any(test, not(target_os = "linux")))]
+fn native_tray_menu_command(id: &str) -> Option<TrayCommand> {
+    match id {
+        OPEN_QUICK_MENU_ID => Some(TrayCommand::TogglePanel {
+            activation_token: None,
+            position: None,
+        }),
+        OPEN_MAIN_MENU_ID => Some(TrayCommand::OpenMain),
+        TOGGLE_ADBLOCK_MENU_ID => Some(TrayCommand::ToggleAdblock),
+        PAUSE_ADBLOCK_MENU_ID => Some(TrayCommand::PauseAdblock),
+        UPDATE_LISTS_MENU_ID => Some(TrayCommand::UpdateLists),
+        TOGGLE_FIREWALL_MENU_ID => Some(TrayCommand::ToggleFirewall),
+        FIREWALL_MODE_MENU_ID => Some(TrayCommand::CycleFirewallMode),
+        INPUT_POLICY_MENU_ID => Some(TrayCommand::CycleInputPolicy),
+        REVIEW_PENDING_MENU_ID => Some(TrayCommand::ReviewPending),
+        TOGGLE_ENCRYPTED_DNS_MENU_ID => Some(TrayCommand::ToggleEncryptedDns),
+        OPEN_ADBLOCK_MENU_ID => Some(TrayCommand::OpenAdblockTab),
+        OPEN_FIREWALL_MENU_ID => Some(TrayCommand::OpenFirewallTab),
+        QUIT_MENU_ID => Some(TrayCommand::Quit),
+        QUIT_STOP_MENU_ID => Some(TrayCommand::QuitStopProtection),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TrayFirewallCapabilities {
+    ask_mode: bool,
+    input_reject: bool,
+}
+
+pub(crate) fn tray_firewall_capabilities() -> TrayFirewallCapabilities {
+    TrayFirewallCapabilities {
+        ask_mode: cfg!(target_os = "linux"),
+        input_reject: cfg!(target_os = "linux") || cfg!(target_os = "macos"),
+    }
+}
+
+pub(crate) fn next_firewall_mode_for_capabilities(
+    current: &str,
+    capabilities: TrayFirewallCapabilities,
+) -> &'static str {
+    if capabilities.ask_mode {
+        match current {
+            "ask" => "silent_allow",
+            "silent_allow" => "silent_deny",
+            _ => "ask",
+        }
+    } else {
+        match current {
+            "silent_allow" => "silent_deny",
+            _ => "silent_allow",
+        }
+    }
+}
+
+pub(crate) fn next_input_policy_for_capabilities(
+    current: &str,
+    capabilities: TrayFirewallCapabilities,
+) -> &'static str {
+    if capabilities.input_reject {
+        match current {
+            "allow" | "allow_all" => "drop",
+            "drop" => "reject",
+            _ => "allow_all",
+        }
+    } else {
+        match current {
+            "allow" | "allow_all" => "drop",
+            _ => "allow_all",
+        }
+    }
+}
+
 /// Magnifier badge in the top-left corner marking that TLS inspection is
 /// enabled and the proxy is running. It is intentionally a neutral
 /// inspection glyph: the badge says the feature is on, not that every
@@ -569,9 +767,13 @@ pub fn new_tray(
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use super::{
-        DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayCommand, TrayMenuTextState,
-        add_attention_overlay, add_protection_overlay, add_tls_overlay, fmt_rate,
-        make_tray_icon_rgba, tray_protection_state, tray_tls_active,
+        DefaultHasher, FIREWALL_MODE_MENU_ID, Hash, Hasher, History, INPUT_POLICY_MENU_ID,
+        NATIVE_TRAY_MENU_ELEMENTS, NativeTrayMenuElement, PAUSE_ADBLOCK_MENU_ID,
+        PROTECTION_MENU_ID, REVIEW_PENDING_MENU_ID, Sender, TOGGLE_ADBLOCK_MENU_ID,
+        TOGGLE_ENCRYPTED_DNS_MENU_ID, TOGGLE_FIREWALL_MENU_ID, TrayAnchor, TrayCommand,
+        TrayMenuTextState, add_attention_overlay, add_protection_overlay, add_tls_overlay,
+        fmt_rate, make_tray_icon_rgba, native_tray_menu_command, tray_protection_state,
+        tray_tls_active,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -579,22 +781,6 @@ mod platform {
     use std::time::Duration;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
-    const PROTECTION_MENU_ID: &str = "spacenetmon-protection-state";
-    const OPEN_QUICK_MENU_ID: &str = "spacenetmon-open-quick";
-    const OPEN_MAIN_MENU_ID: &str = "spacenetmon-open-main";
-    const TOGGLE_ADBLOCK_MENU_ID: &str = "spacenetmon-toggle-adblock";
-    const PAUSE_ADBLOCK_MENU_ID: &str = "spacenetmon-pause-adblock";
-    const UPDATE_LISTS_MENU_ID: &str = "spacenetmon-update-lists";
-    const TOGGLE_FIREWALL_MENU_ID: &str = "spacenetmon-toggle-firewall";
-    const FIREWALL_MODE_MENU_ID: &str = "spacenetmon-firewall-mode";
-    const INPUT_POLICY_MENU_ID: &str = "spacenetmon-input-policy";
-    const REVIEW_PENDING_MENU_ID: &str = "spacenetmon-review-pending";
-    const TOGGLE_ENCRYPTED_DNS_MENU_ID: &str = "spacenetmon-toggle-encrypted-dns";
-    const OPEN_ADBLOCK_MENU_ID: &str = "spacenetmon-open-adblock";
-    const OPEN_FIREWALL_MENU_ID: &str = "spacenetmon-open-firewall";
-    const QUIT_MENU_ID: &str = "spacenetmon-quit";
-    const QUIT_STOP_MENU_ID: &str = "spacenetmon-quit-stop-protection";
 
     struct NativeMenuItems {
         protection: MenuItem,
@@ -859,42 +1045,48 @@ mod platform {
 
     fn build_native_menu() -> (Menu, NativeMenuItems) {
         let menu = Menu::new();
-        let protection = append_menu_item(&menu, PROTECTION_MENU_ID, "Space Net Monitor", false);
-        append_menu_item(&menu, OPEN_QUICK_MENU_ID, "Open quick activity", true);
-        append_menu_item(&menu, OPEN_MAIN_MENU_ID, "Open Space Net Monitor", true);
-        append_menu_separator(&menu);
-        let adblock = append_menu_item(&menu, TOGGLE_ADBLOCK_MENU_ID, "Adblock on/off", true);
-        let pause_adblock =
-            append_menu_item(&menu, PAUSE_ADBLOCK_MENU_ID, "Pause/resume Adblock", true);
-        append_menu_item(&menu, UPDATE_LISTS_MENU_ID, "Update lists now", true);
-        append_menu_separator(&menu);
-        let firewall = append_menu_item(&menu, TOGGLE_FIREWALL_MENU_ID, "Firewall on/off", true);
-        let firewall_mode = append_menu_item(&menu, FIREWALL_MODE_MENU_ID, "Firewall mode", true);
-        let input_policy = append_menu_item(&menu, INPUT_POLICY_MENU_ID, "Inbound policy", true);
-        let pending = append_menu_item(&menu, REVIEW_PENDING_MENU_ID, "Pending connections", true);
-        append_menu_separator(&menu);
-        let encrypted_dns = append_menu_item(
-            &menu,
-            TOGGLE_ENCRYPTED_DNS_MENU_ID,
-            "Encrypted DNS on/off",
-            true,
-        );
-        append_menu_item(&menu, OPEN_ADBLOCK_MENU_ID, "Open Adblock tab", true);
-        append_menu_item(&menu, OPEN_FIREWALL_MENU_ID, "Open Firewall tab", true);
-        append_menu_separator(&menu);
-        append_menu_item(&menu, QUIT_MENU_ID, "Quit (protection keeps running)", true);
-        append_menu_item(&menu, QUIT_STOP_MENU_ID, "Quit and stop protection", true);
+        let mut protection = None;
+        let mut adblock = None;
+        let mut pause_adblock = None;
+        let mut firewall = None;
+        let mut firewall_mode = None;
+        let mut input_policy = None;
+        let mut pending = None;
+        let mut encrypted_dns = None;
+        for element in NATIVE_TRAY_MENU_ELEMENTS {
+            match *element {
+                NativeTrayMenuElement::Separator => append_menu_separator(&menu),
+                NativeTrayMenuElement::Item { id, label, enabled } => {
+                    let item = append_menu_item(&menu, id, label, enabled);
+                    match id {
+                        PROTECTION_MENU_ID => protection = Some(item),
+                        TOGGLE_ADBLOCK_MENU_ID => adblock = Some(item),
+                        PAUSE_ADBLOCK_MENU_ID => pause_adblock = Some(item),
+                        TOGGLE_FIREWALL_MENU_ID => firewall = Some(item),
+                        FIREWALL_MODE_MENU_ID => firewall_mode = Some(item),
+                        INPUT_POLICY_MENU_ID => input_policy = Some(item),
+                        REVIEW_PENDING_MENU_ID => pending = Some(item),
+                        TOGGLE_ENCRYPTED_DNS_MENU_ID => encrypted_dns = Some(item),
+                        _ => {}
+                    }
+                }
+            }
+        }
         (
             menu,
             NativeMenuItems {
-                protection,
-                adblock,
-                pause_adblock,
-                firewall,
-                firewall_mode,
-                input_policy,
-                pending,
-                encrypted_dns,
+                protection: protection.expect("native tray menu specification missing protection"),
+                adblock: adblock.expect("native tray menu specification missing adblock"),
+                pause_adblock: pause_adblock
+                    .expect("native tray menu specification missing pause adblock"),
+                firewall: firewall.expect("native tray menu specification missing firewall"),
+                firewall_mode: firewall_mode
+                    .expect("native tray menu specification missing firewall mode"),
+                input_policy: input_policy
+                    .expect("native tray menu specification missing input policy"),
+                pending: pending.expect("native tray menu specification missing pending"),
+                encrypted_dns: encrypted_dns
+                    .expect("native tray menu specification missing encrypted DNS"),
             },
         )
     }
@@ -932,27 +1124,9 @@ mod platform {
         MenuEvent::set_event_handler(Some(Arc::new({
             let command_tx = command_tx.clone();
             move |event: MenuEvent| {
-                let command = match event.id.0.as_str() {
-                    OPEN_QUICK_MENU_ID => TrayCommand::TogglePanel {
-                        activation_token: None,
-                        position: None,
-                    },
-                    OPEN_MAIN_MENU_ID => TrayCommand::OpenMain,
-                    TOGGLE_ADBLOCK_MENU_ID => TrayCommand::ToggleAdblock,
-                    PAUSE_ADBLOCK_MENU_ID => TrayCommand::PauseAdblock,
-                    UPDATE_LISTS_MENU_ID => TrayCommand::UpdateLists,
-                    TOGGLE_FIREWALL_MENU_ID => TrayCommand::ToggleFirewall,
-                    FIREWALL_MODE_MENU_ID => TrayCommand::CycleFirewallMode,
-                    INPUT_POLICY_MENU_ID => TrayCommand::CycleInputPolicy,
-                    REVIEW_PENDING_MENU_ID => TrayCommand::ReviewPending,
-                    TOGGLE_ENCRYPTED_DNS_MENU_ID => TrayCommand::ToggleEncryptedDns,
-                    OPEN_ADBLOCK_MENU_ID => TrayCommand::OpenAdblockTab,
-                    OPEN_FIREWALL_MENU_ID => TrayCommand::OpenFirewallTab,
-                    QUIT_MENU_ID => TrayCommand::Quit,
-                    QUIT_STOP_MENU_ID => TrayCommand::QuitStopProtection,
-                    _ => return,
-                };
-                let _ = command_tx.send(command);
+                if let Some(command) = native_tray_menu_command(event.id.0.as_str()) {
+                    let _ = command_tx.send(command);
+                }
             }
         })));
     }
@@ -961,8 +1135,167 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::{
-        TrayProtectionState, add_attention_overlay, add_protection_overlay, add_tls_overlay,
+        FIREWALL_MODE_MENU_ID, INPUT_POLICY_MENU_ID, NATIVE_TRAY_MENU_ELEMENTS,
+        NativeTrayMenuElement, OPEN_ADBLOCK_MENU_ID, OPEN_FIREWALL_MENU_ID, OPEN_MAIN_MENU_ID,
+        OPEN_QUICK_MENU_ID, PAUSE_ADBLOCK_MENU_ID, PROTECTION_MENU_ID, QUIT_MENU_ID,
+        QUIT_STOP_MENU_ID, REVIEW_PENDING_MENU_ID, TOGGLE_ADBLOCK_MENU_ID,
+        TOGGLE_ENCRYPTED_DNS_MENU_ID, TOGGLE_FIREWALL_MENU_ID, TrayCommand,
+        TrayFirewallCapabilities, TrayProtectionState, UPDATE_LISTS_MENU_ID, add_attention_overlay,
+        add_protection_overlay, add_tls_overlay, native_tray_menu_command,
+        next_firewall_mode_for_capabilities, next_input_policy_for_capabilities,
     };
+
+    #[test]
+    fn native_menu_structure_contains_full_parity_set() {
+        let items: Vec<(&str, &str, bool)> = NATIVE_TRAY_MENU_ELEMENTS
+            .iter()
+            .filter_map(|element| match element {
+                NativeTrayMenuElement::Item { id, label, enabled } => Some((*id, *label, *enabled)),
+                NativeTrayMenuElement::Separator => None,
+            })
+            .collect();
+        assert_eq!(
+            items,
+            vec![
+                (PROTECTION_MENU_ID, "Space Net Monitor", false),
+                (OPEN_QUICK_MENU_ID, "Open quick activity", true),
+                (OPEN_MAIN_MENU_ID, "Open Space Net Monitor", true),
+                (TOGGLE_ADBLOCK_MENU_ID, "Adblock on/off", true),
+                (PAUSE_ADBLOCK_MENU_ID, "Pause/resume Adblock", true),
+                (UPDATE_LISTS_MENU_ID, "Update lists now", true),
+                (TOGGLE_FIREWALL_MENU_ID, "Firewall on/off", true),
+                (FIREWALL_MODE_MENU_ID, "Firewall mode", true),
+                (INPUT_POLICY_MENU_ID, "Inbound policy", true),
+                (REVIEW_PENDING_MENU_ID, "Pending connections", true),
+                (TOGGLE_ENCRYPTED_DNS_MENU_ID, "Encrypted DNS on/off", true),
+                (OPEN_ADBLOCK_MENU_ID, "Open Adblock tab", true),
+                (OPEN_FIREWALL_MENU_ID, "Open Firewall tab", true),
+                (QUIT_MENU_ID, "Quit (protection keeps running)", true),
+                (QUIT_STOP_MENU_ID, "Quit and stop protection", true),
+            ]
+        );
+        assert_eq!(
+            NATIVE_TRAY_MENU_ELEMENTS
+                .iter()
+                .filter(|element| matches!(element, NativeTrayMenuElement::Separator))
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn native_menu_ids_map_to_shared_tray_commands() {
+        let expected = [
+            (
+                OPEN_QUICK_MENU_ID,
+                TrayCommand::TogglePanel {
+                    activation_token: None,
+                    position: None,
+                },
+            ),
+            (OPEN_MAIN_MENU_ID, TrayCommand::OpenMain),
+            (TOGGLE_ADBLOCK_MENU_ID, TrayCommand::ToggleAdblock),
+            (PAUSE_ADBLOCK_MENU_ID, TrayCommand::PauseAdblock),
+            (UPDATE_LISTS_MENU_ID, TrayCommand::UpdateLists),
+            (TOGGLE_FIREWALL_MENU_ID, TrayCommand::ToggleFirewall),
+            (FIREWALL_MODE_MENU_ID, TrayCommand::CycleFirewallMode),
+            (INPUT_POLICY_MENU_ID, TrayCommand::CycleInputPolicy),
+            (REVIEW_PENDING_MENU_ID, TrayCommand::ReviewPending),
+            (
+                TOGGLE_ENCRYPTED_DNS_MENU_ID,
+                TrayCommand::ToggleEncryptedDns,
+            ),
+            (OPEN_ADBLOCK_MENU_ID, TrayCommand::OpenAdblockTab),
+            (OPEN_FIREWALL_MENU_ID, TrayCommand::OpenFirewallTab),
+            (QUIT_MENU_ID, TrayCommand::Quit),
+            (QUIT_STOP_MENU_ID, TrayCommand::QuitStopProtection),
+        ];
+        for (id, command) in expected {
+            assert_eq!(native_tray_menu_command(id), Some(command), "id {id}");
+        }
+        assert!(native_tray_menu_command(PROTECTION_MENU_ID).is_none());
+        assert!(native_tray_menu_command("unknown").is_none());
+    }
+
+    #[test]
+    fn tray_firewall_mode_cycle_matches_backend_capabilities() {
+        let linux = TrayFirewallCapabilities {
+            ask_mode: true,
+            input_reject: true,
+        };
+        assert_eq!(
+            next_firewall_mode_for_capabilities("ask", linux),
+            "silent_allow"
+        );
+        assert_eq!(
+            next_firewall_mode_for_capabilities("silent_allow", linux),
+            "silent_deny"
+        );
+        assert_eq!(
+            next_firewall_mode_for_capabilities("silent_deny", linux),
+            "ask"
+        );
+        for capabilities in [
+            TrayFirewallCapabilities {
+                ask_mode: false,
+                input_reject: false,
+            },
+            TrayFirewallCapabilities {
+                ask_mode: false,
+                input_reject: true,
+            },
+        ] {
+            assert_eq!(
+                next_firewall_mode_for_capabilities("silent_allow", capabilities),
+                "silent_deny"
+            );
+            assert_eq!(
+                next_firewall_mode_for_capabilities("silent_deny", capabilities),
+                "silent_allow"
+            );
+            assert_eq!(
+                next_firewall_mode_for_capabilities("ask", capabilities),
+                "silent_allow"
+            );
+        }
+    }
+
+    #[test]
+    fn tray_input_policy_cycle_matches_backend_capabilities() {
+        let reject_capable = TrayFirewallCapabilities {
+            ask_mode: true,
+            input_reject: true,
+        };
+        assert_eq!(
+            next_input_policy_for_capabilities("allow_all", reject_capable),
+            "drop"
+        );
+        assert_eq!(
+            next_input_policy_for_capabilities("drop", reject_capable),
+            "reject"
+        );
+        assert_eq!(
+            next_input_policy_for_capabilities("reject", reject_capable),
+            "allow_all"
+        );
+
+        let reject_incapable = TrayFirewallCapabilities {
+            ask_mode: false,
+            input_reject: false,
+        };
+        assert_eq!(
+            next_input_policy_for_capabilities("allow_all", reject_incapable),
+            "drop"
+        );
+        assert_eq!(
+            next_input_policy_for_capabilities("drop", reject_incapable),
+            "allow_all"
+        );
+        assert_eq!(
+            next_input_policy_for_capabilities("reject", reject_incapable),
+            "allow_all"
+        );
+    }
 
     #[test]
     fn attention_overlay_marks_top_right() {

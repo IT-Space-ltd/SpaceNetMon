@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `3324730` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `3368571` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -49,9 +49,16 @@ cargo test -p snm-daemon --no-fail-fast
 cargo check -p snm-fw --target x86_64-pc-windows-gnu
 ```
 
-Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. A fresh full `snm-daemon` Windows cross-check currently cannot compile the transitive `ring` build script because `x86_64-w64-mingw32-gcc`/MinGW headers are unavailable in this Linux container; do not claim fresh daemon Windows compile evidence until that toolchain exists.
+Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. The system still has no installed generic `x86_64-w64-mingw32-gcc`; WM01 type-checked `snm-app` with a temporary user-local Ubuntu MinGW package extraction at `/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix` (do not assume that ephemeral path persists). No Windows/macOS runtime validation is implied.
 
 ## Recently completed work
+
+### Windows/macOS native tray-menu parity verification (WM01)
+
+- The audit conclusion was confirmed: commit `1a72550 feat(tray): extend native Windows and macOS menus` had already implemented the full native `tray-icon` menu. Current `crates/snm-app/src/tray.rs` still contains the protection-state header, quick activity/main-window entries, Adblock on/off/pause/update actions, Firewall on/off/mode/inbound-policy/pending actions, encrypted-DNS toggle, Adblock/Firewall tab shortcuts, and both quit variants. Dynamic labels continue to come from the shared `TrayMenuTextState` generated in `main.rs`, and native menu events resolve into the same `TrayCommand` forwarder/Slint callbacks used by Linux rather than a separate behavior path.
+- The remaining evidence gap is closed by a host-independent static native-menu specification (`NATIVE_TRAY_MENU_ELEMENTS`) used to construct the Windows/macOS menu. Linux-run unit tests now assert the complete item set/order/separators/disabled protection header and every actionable menu ID's exact shared `TrayCommand` mapping.
+- One genuine platform-honesty gap was fixed in the compact tray cycle actions: Linux still cycles `Ask -> Silent allow -> Silent deny`, while Windows/macOS cycle only the two silent modes because userspace WFP/pf cannot hold packets for prompting. The inbound-policy cycle still includes Reject on Linux/macOS but omits it on Windows because WFP cannot emit reset/unreachable responses at ALE layers. This is compile-time capability selection only; no Windows/macOS runtime behavior was validated.
+- Verification: `cargo fmt --check`; run-capped `cargo check --workspace`; focused `cargo test -p snm-app tray::tests --no-fail-fast` (7/7); run-capped `cargo test --workspace --no-fail-fast` (436 passed, 0 failed, 5 ignored); run-capped `cargo clippy -p snm-app --all-targets -- -D warnings`; run-capped `cargo check -p snm-fw --target x86_64-pc-windows-gnu`; `cargo check -p snm-app --target x86_64-pc-windows-gnu` with the temporary user-local MinGW toolchain and `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` (passed with the pre-existing Windows-target unused/dead-code warnings); run-capped `cargo build --release`; Linux release GUI restarted as PID 3368571 with the legacy XEmbed tray. macOS runtime and real Windows runtime remain unavailable.
 
 ### Measured memory-mapped adblock engine and event-driven GUI wakeups (PF01)
 
