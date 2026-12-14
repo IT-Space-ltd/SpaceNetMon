@@ -745,10 +745,15 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
             let snapshot = collector.snapshot(show_listen, &selected_interface);
             let _ = tx.send(snapshot);
         }
+        let configured_interval = control
+            .interval_ms
+            .load(std::sync::atomic::Ordering::Relaxed);
         let interval = Duration::from_millis(
-            control
-                .interval_ms
-                .load(std::sync::atomic::Ordering::Relaxed),
+            if control.hidden.load(std::sync::atomic::Ordering::Relaxed) {
+                configured_interval.max(10_000)
+            } else {
+                configured_interval
+            },
         );
         let spent = started.elapsed();
         if spent < interval {

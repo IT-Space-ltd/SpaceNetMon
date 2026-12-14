@@ -11,6 +11,7 @@ use snm_dns::resolver::{
     validate_resolver_config,
 };
 use std::io;
+use std::path::PathBuf;
 
 const PERSONAL_ALLOW_KEY: &str = "adblock_personal_allow";
 const PERSONAL_BLOCK_KEY: &str = "adblock_personal_block";
@@ -27,6 +28,8 @@ pub struct AdblockManager {
     network_rule_count: usize,
     unsupported_lines: u32,
     lan_interface_valid: Option<bool>,
+    mapped_current_path: Option<PathBuf>,
+    mapped_previous_path: Option<PathBuf>,
 }
 
 /// DNS endpoints which must remain reachable even in silent-deny/Ask mode.
@@ -77,6 +80,100 @@ pub(crate) fn configured_essential_dns_upstreams() -> Vec<snm_core::EssentialDns
     upstreams
 }
 
+struct CompiledPersistedRules {
+    index: CompiledDomainIndex,
+    lists: Vec<AdblockListInfo>,
+    network_rule_count: usize,
+    unsupported_lines: u32,
+    artifact_path: PathBuf,
+}
+
+fn compiled_index_dir() -> PathBuf {
+    state::state_dir().join("compiled-indexes")
+}
+
+fn hash_byte(hash: &mut u64, byte: u8) {
+    *hash ^= u64::from(byte);
+    *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+}
+
+fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+    hash_bytes_len(hash, bytes.len() as u64);
+    for byte in bytes {
+        hash_byte(hash, *byte);
+    }
+}
+
+fn hash_bytes_len(hash: &mut u64, len: u64) {
+    for byte in len.to_le_bytes() {
+        hash_byte(hash, byte);
+    }
+}
+
+/// Stable input fingerprint for cache invalidation. FNV-1a is deliberately
+/// used instead of `DefaultHasher`, whose output is not a cross-version storage
+/// format. This is not a security primitive: artifacts live in the daemon-owned
+/// state directory and are validated structurally before use.
+fn adblock_rules_fingerprint(rules: &[DomainFilterRule]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    hash_bytes(&mut hash, b"snm-adblock-input-v1");
+    for rule in rules {
+        hash_bytes(&mut hash, rule.name.as_bytes());
+        hash_byte(
+            &mut hash,
+            match rule.kind {
+                DomainPatternKind::ExactHost => 1,
+                DomainPatternKind::DomainSuffix => 2,
+            },
+        );
+        hash_byte(
+            &mut hash,
+            match rule.action {
+                FilterRuleAction::Allow => 1,
+                FilterRuleAction::Block => 2,
+            },
+        );
+        hash_byte(
+            &mut hash,
+            match rule.origin {
+                FilterRuleOrigin::Safety => 1,
+                FilterRuleOrigin::Personal => 2,
+                FilterRuleOrigin::Subscription => 3,
+                FilterRuleOrigin::ThreatIntel => 4,
+                FilterRuleOrigin::DnsBypass => 5,
+            },
+        );
+        for byte in rule.list_id.to_le_bytes() {
+            hash_byte(&mut hash, byte);
+        }
+        for byte in rule.line.to_le_bytes() {
+            hash_byte(&mut hash, byte);
+        }
+    }
+    hash
+}
+
+fn find_cached_mapped_index(
+    directory: &std::path::Path,
+    fingerprint: u64,
+) -> Option<(CompiledDomainIndex, PathBuf)> {
+    for entry in std::fs::read_dir(directory).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("snmfst") {
+            continue;
+        }
+        if CompiledDomainIndex::mapped_index_fingerprint(&path).ok() != Some(fingerprint) {
+            continue;
+        }
+        if let Ok(Some(index)) =
+            CompiledDomainIndex::open_mapped_with_fingerprint(&path, fingerprint)
+        {
+            return Some((index, path));
+        }
+    }
+    None
+}
+
 impl AdblockManager {
     fn resolver_needed(&self) -> bool {
         self.enabled
@@ -111,6 +208,8 @@ impl AdblockManager {
             network_rule_count: 0,
             unsupported_lines: 0,
             lan_interface_valid: None,
+            mapped_current_path: None,
+            mapped_previous_path: None,
         };
         manager.runtime.set_filtering_enabled(enabled);
         if let Err(e) = manager.reload_rules() {
@@ -189,9 +288,7 @@ impl AdblockManager {
         }
     }
 
-    fn compile_persisted_rules(
-        &self,
-    ) -> io::Result<(CompiledDomainIndex, Vec<AdblockListInfo>, usize, u32)> {
+    fn compile_persisted_rules(&self) -> io::Result<CompiledPersistedRules> {
         let mut all_rules = safety_rules();
         let mut list_infos = Vec::new();
         let mut network_rule_count = 0usize;
@@ -242,20 +339,79 @@ impl AdblockManager {
             }
         }
 
-        Ok((
-            CompiledDomainIndex::compile(&all_rules),
-            list_infos,
+        let fingerprint = adblock_rules_fingerprint(&all_rules);
+        let directory = compiled_index_dir();
+        std::fs::create_dir_all(&directory)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700));
+        }
+        let (index, artifact_path) = match find_cached_mapped_index(&directory, fingerprint) {
+            Some(cached) => cached,
+            None => CompiledDomainIndex::compile_mapped_with_fingerprint(
+                &all_rules,
+                &directory,
+                fingerprint,
+            )?,
+        };
+
+        Ok(CompiledPersistedRules {
+            index,
+            lists: list_infos,
             network_rule_count,
             unsupported_lines,
-        ))
+            artifact_path,
+        })
+    }
+
+    fn retain_mapped_artifacts(&mut self, current_path: PathBuf) {
+        let previous_current = self.mapped_current_path.replace(current_path.clone());
+        if let Some(old_current) = previous_current
+            && old_current != current_path
+        {
+            if let Some(old_previous) = self.mapped_previous_path.take() {
+                // A lookup holds an Arc only for microseconds, so the generation
+                // before last is dead in practice. If Windows still has it mapped,
+                // deletion simply fails and a later cleanup retries.
+                let _ = std::fs::remove_file(old_previous);
+            }
+            self.mapped_previous_path = Some(old_current);
+        }
+
+        if let Ok(entries) = std::fs::read_dir(compiled_index_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_temp = path
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|name| name.ends_with(".snmfst.tmp"));
+                if is_temp {
+                    // A temp file can only be a crash remnant here: successful
+                    // generations are renamed before publication and this cleanup
+                    // runs after the current generation already exists.
+                    let _ = std::fs::remove_file(path);
+                    continue;
+                }
+                if path.extension().and_then(|value| value.to_str()) != Some("snmfst") {
+                    continue;
+                }
+                if Some(&path) != self.mapped_current_path.as_ref()
+                    && Some(&path) != self.mapped_previous_path.as_ref()
+                {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
     }
 
     fn reload_rules(&mut self) -> io::Result<()> {
-        let (index, lists, network_count, unsupported) = self.compile_persisted_rules()?;
-        self.runtime.replace_index(index);
-        self.lists = lists;
-        self.network_rule_count = network_count;
-        self.unsupported_lines = unsupported;
+        let compiled = self.compile_persisted_rules()?;
+        self.runtime.replace_index(compiled.index);
+        self.retain_mapped_artifacts(compiled.artifact_path);
+        self.lists = compiled.lists;
+        self.network_rule_count = compiled.network_rule_count;
+        self.unsupported_lines = compiled.unsupported_lines;
         #[cfg(target_os = "linux")]
         unsafe {
             libc::malloc_trim(0);
@@ -950,4 +1106,58 @@ fn safety_rules() -> Vec<DomainFilterRule> {
         });
     }
     rules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapped_cache_key_is_stable_and_input_sensitive() {
+        let rule = |name: &str, line| DomainFilterRule {
+            name: name.into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::Subscription,
+            list_id: 1,
+            line,
+        };
+        let rules = vec![rule("example.com", 1), rule("under_score.example", 2)];
+        assert_eq!(
+            adblock_rules_fingerprint(&rules),
+            adblock_rules_fingerprint(&rules)
+        );
+        let mut changed = rules.clone();
+        changed[1].name = "other.example".into();
+        assert_ne!(
+            adblock_rules_fingerprint(&rules),
+            adblock_rules_fingerprint(&changed)
+        );
+    }
+
+    #[test]
+    fn mapped_cache_reuses_only_matching_fingerprinted_artifacts() {
+        let rules = vec![DomainFilterRule {
+            name: "example.com".into(),
+            kind: DomainPatternKind::DomainSuffix,
+            action: FilterRuleAction::Block,
+            origin: FilterRuleOrigin::Subscription,
+            list_id: 1,
+            line: 1,
+        }];
+        let fingerprint = adblock_rules_fingerprint(&rules);
+        let directory =
+            std::env::temp_dir().join(format!("snm-adblock-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let (_index, artifact) =
+            CompiledDomainIndex::compile_mapped_with_fingerprint(&rules, &directory, fingerprint)
+                .expect("compile cache artifact");
+        assert_eq!(
+            find_cached_mapped_index(&directory, fingerprint).map(|(_, path)| path),
+            Some(artifact)
+        );
+        assert!(find_cached_mapped_index(&directory, fingerprint ^ 1).is_none());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 }

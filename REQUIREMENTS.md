@@ -34,6 +34,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Rust + Slint desktop application shell
 - Live TCP/UDP socket-table collection through `netstat2`, process information through `sysinfo`
 - Refresh interval control, pause, listener visibility toggle, persistent filter/theme/window settings
+- Event-driven UI data wakeups rather than fixed fast polling; a ten-second housekeeping timer remains for coarse schedules/prompt expiry, and when all windows are hidden connection sampling backs off to at most once every ten seconds while full table/chart rendering is deferred until the window reopens
 - Connections, Apps, Favorites, Intelligence, Security, Events, and Settings screens
 - Custom generated MIT-licensed tab icons and cohesive custom toolbar controls
 - Collapsible hierarchical connection groups

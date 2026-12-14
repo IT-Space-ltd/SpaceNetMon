@@ -39,6 +39,8 @@ fn normalize_indicator_candidate(value: &str) -> String {
         .trim()
         .trim_end_matches('.')
         .trim_start_matches("*.")
+        .trim_start_matches("||")
+        .trim_end_matches('^')
         .to_string();
     if let Some(rest) = value
         .strip_prefix("http://")
@@ -80,7 +82,7 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
     }
     let valid_domain = lower
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         && lower.contains('.')
         && !lower.starts_with('.')
         && !lower.ends_with('.')
@@ -405,6 +407,63 @@ mod tests {
             assert_eq!(matcher.match_entry(&conn).is_some(), expected);
         }
     }
+    #[test]
+    fn parser_accepts_adblock_domain_and_underscore_forms() {
+        let parsed = parse_indicators(
+            "||ads.example^
+under_score.example
+",
+        );
+        assert_eq!(
+            parsed,
+            vec![
+                ("domain".to_string(), "ads.example".to_string()),
+                ("domain".to_string(), "under_score.example".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn compiled_matcher_preserves_original_row_priority_across_kinds() {
+        let conn = Connection {
+            key: "test".into(),
+            app: "app".into(),
+            exe: "app".into(),
+            pid: 1,
+            proto: "TCP".into(),
+            local_ip: "192.0.2.2".into(),
+            local_port: 10000,
+            remote_ip: "192.0.2.8".into(),
+            remote_port: 443,
+            remote_host: "sub.example.com".into(),
+            state: "ESTABLISHED".into(),
+            is_local: false,
+            service: "https".into(),
+            service_category: "web".into(),
+        };
+        let entry = |id: i64, kind: &str, value: &str| BlacklistEntry {
+            id,
+            kind: kind.into(),
+            value: value.into(),
+            source: "test".into(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        };
+        // Rows are streamed from the database in ascending id order; the first
+        // row in that original order must win when several kinds match.
+        let entries = vec![
+            entry(3, "domain", "example.com"),
+            entry(7, "ip", "192.0.2.8"),
+        ];
+        let matcher = BlacklistMatcher::compile(&entries);
+        let hit = matcher
+            .match_entry(&conn)
+            .expect("domain and IP both match");
+        assert_eq!(hit.id, 3);
+        assert_eq!(hit.kind, "domain");
+    }
+
     #[test]
     fn compiled_matcher_uses_domain_suffixes_and_exact_network_rows() {
         let conn = Connection {

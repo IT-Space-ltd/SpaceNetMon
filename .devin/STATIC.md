@@ -1,6 +1,6 @@
 # Static analysis gate
 
-Date: 2026-12-14T18:58:42Z
+Date: 2026-12-14T21:49:41Z
 
 SonarLint note: there is no standalone local SonarLint CLI for Rust. This gate uses Rust clippy with warnings denied as the local static-analysis enforcement point.
 
@@ -9,8 +9,6 @@ SonarLint note: there is no standalone local SonarLint CLI for Rust. This gate u
 - result: PASS
 
 ```text
-    Checking snm-fw v0.1.0 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-fw)
-    Checking snm-daemon v0.1.0 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-daemon)
     Checking snm-app v0.1.0 (/home/szefi/Documents/Github/SpaceNetMon/crates/snm-app)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 32.76s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 26.11s
 ```

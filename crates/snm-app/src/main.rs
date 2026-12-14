@@ -1175,6 +1175,7 @@ fn sync_tray_menu_state(menu: &TrayMenu) {
 fn open_main_window_at_tab(app: &AppWindow, tab: i32) {
     app.set_current_tab(tab);
     let _ = app.show();
+    app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
 }
 
 fn apply_tray_panel_protection(panel: &TrayPanel, state: &mut AppState) {
@@ -1928,6 +1929,7 @@ pub struct ControlState {
     pub interval_ms: AtomicU64,
     pub capture_enabled: AtomicBool,
     pub interface: Mutex<String>,
+    pub hidden: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -2175,6 +2177,31 @@ impl AppState {
     }
 }
 
+/// Move one worker message into the UI drain channel and wake the Slint event
+/// loop. This keeps channel delivery event-driven; the slow housekeeping timer
+/// is not responsible for noticing fresh worker results.
+fn start_ui_event_forwarder<T>(
+    source: crossbeam_channel::Receiver<T>,
+    events: crossbeam_channel::Sender<T>,
+    app: slint::Weak<AppWindow>,
+) where
+    T: Send + 'static,
+{
+    std::thread::spawn(move || {
+        while let Ok(message) = source.recv() {
+            if events.send(message).is_err() {
+                break;
+            }
+            let app = app.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = app.upgrade() {
+                    app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
+                }
+            });
+        }
+    });
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().collect::<Vec<_>>();
     if args.len() == 4 && args[1] == "--capture-helper" {
@@ -2227,20 +2254,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         interval_ms: AtomicU64::new(interval_ms),
         capture_enabled: AtomicBool::new(capture_enabled),
         interface: Mutex::new(selected_interface.clone()),
+        hidden: AtomicBool::new(false),
     });
     let capture_state = crate::capture::new_shared_state();
     crate::capture::start_capture_worker(Arc::clone(&control), Arc::clone(&capture_state));
     let flow_state = crate::flow::new_shared_state();
     crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
-    let (snapshot_tx, snapshot_rx) = unbounded::<Snapshot>();
-    let (security_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
-    let (adblock_tx, adblock_rx) = unbounded::<AdblockUiMessage>();
+    let (snapshot_tx, snapshot_source_rx) = unbounded::<Snapshot>();
+    let (snapshot_event_tx, snapshot_rx) = unbounded::<Snapshot>();
+    let (security_tx, security_source_rx) = unbounded::<(String, Result<String, String>)>();
+    let (security_event_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
+    let (adblock_tx, adblock_source_rx) = unbounded::<AdblockUiMessage>();
+    let (adblock_event_tx, adblock_rx) = unbounded::<AdblockUiMessage>();
     start_adblock_status_worker(adblock_tx.clone());
-    let (firewall_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
+    let (firewall_tx, firewall_source_rx) = unbounded::<FirewallUiMessage>();
+    let (firewall_event_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
     firewall_ui::start_status_worker(firewall_tx.clone());
     firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
     firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
-    let (geo_tx, geo_rx) = unbounded::<Result<String, String>>();
+    let (geo_tx, geo_source_rx) = unbounded::<Result<String, String>>();
+    let (geo_event_tx, geo_rx) = unbounded::<Result<String, String>>();
     std::thread::spawn({
         let db = Arc::clone(&db);
         let control = Arc::clone(&control);
@@ -2262,6 +2295,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let app = AppWindow::new()?;
+    start_ui_event_forwarder(snapshot_source_rx, snapshot_event_tx, app.as_weak());
+    start_ui_event_forwarder(security_source_rx, security_event_tx, app.as_weak());
+    start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
+    start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
+    start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     // Match the window to the installed spacenetmon.desktop entry so Linux
     // docks/taskbars show the application icon instead of a generic fallback.
     // This cannot be done earlier in main: the Slint context does not exist
@@ -2617,6 +2655,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             hide_tray_menu(&menu);
             if let Some(app) = weak.upgrade() {
                 let _ = app.show();
+                app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
         }
     });
@@ -2836,6 +2875,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             if let Some(app) = weak.upgrade() {
                 let _ = app.show();
+                app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
             hide_tray_panel(&panel);
         }
@@ -2895,9 +2935,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_hide_to_tray({
         let weak = app.as_weak();
+        let control = Arc::clone(&control);
         move || {
             if let Some(app) = weak.upgrade() {
                 let _ = app.hide();
+                control.hidden.store(true, Ordering::Relaxed);
             }
         }
     });
@@ -5699,29 +5741,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut last_firewall_enabled = false;
     let mut last_adblock_enabled = false;
     let mut schedule_checked_at: Option<std::time::Instant> = None;
-    let timer = Timer::default();
-    timer.start(TimerMode::Repeated, Duration::from_millis(150), {
+    let process_ui_events = {
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
         let notifier = Rc::clone(&notifier);
         let weak = app.as_weak();
         let tray = Rc::clone(&tray);
         let panel = Rc::clone(&tray_panel);
+        let control = Arc::clone(&control);
         let firewall_prompt_weak = firewall_prompt_window.as_weak();
         let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
-        let attention_reviewed_firewall_prompts =
-            Rc::clone(&attention_reviewed_firewall_prompts);
+        let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
         move || {
             let Some(app) = weak.upgrade() else { return };
+            let window_visible = app.window().is_visible() || panel.window().is_visible();
+            control.hidden.store(!window_visible, Ordering::Relaxed);
             // Update schedules work on hour/day granularity and persist their
             // own timestamps, so polling their settings every 150 ms only
             // repeats identical SQLite queries on the UI thread. Ten seconds
             // is far below the coarsest meaningful granularity while still
             // starting a due update promptly.
-            if schedule_checked_at
-                .is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
-            {
+            if schedule_checked_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
                 schedule_checked_at = Some(std::time::Instant::now());
                 maybe_schedule_blacklist_updates(&db, &security_tx);
                 maybe_schedule_adblock_updates(&db, &adblock_tx);
@@ -5803,7 +5844,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if dns_bypass_sync_error.is_empty() {
                                 firewall_ui::dns_bypass_status_text(&status)
                             } else {
-                                format!("DNS-bypass synchronization failed: {dns_bypass_sync_error}")
+                                format!(
+                                    "DNS-bypass synchronization failed: {dns_bypass_sync_error}"
+                                )
                             }
                             .into(),
                         );
@@ -5812,12 +5855,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         // canonical row index and batch the usage updates so
                         // feed-size traffic cannot amplify database writes.
                         if !status.threat_indicator_hits.is_empty() {
-                            let indicator_rows =
-                                state.borrow_mut().blacklist_data(&db).3;
+                            let indicator_rows = state.borrow_mut().blacklist_data(&db).3;
                             let mut uses = Vec::new();
                             for hit in &status.threat_indicator_hits {
-                                if let Some(ids) = indicator_rows
-                                    .get(&(hit.kind.clone(), hit.value.clone()))
+                                if let Some(ids) =
+                                    indicator_rows.get(&(hit.kind.clone(), hit.value.clone()))
                                 {
                                     for id in ids {
                                         uses.push((
@@ -5838,11 +5880,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .iter()
                                     .find(|candidate| candidate.ip == device.address);
                                 match known {
-                                    Some(known) if !known.hostname.trim().is_empty() => format!(
-                                        "{} ({})",
-                                        known.hostname.trim(),
-                                        device.address
-                                    ),
+                                    Some(known) if !known.hostname.trim().is_empty() => {
+                                        format!("{} ({})", known.hostname.trim(), device.address)
+                                    }
                                     Some(known) if !known.mac.trim().is_empty() => format!(
                                         "{} (link MAC {})",
                                         device.address,
@@ -5890,7 +5930,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         if firewall_rollback_initialized
                             && status.rollback_count > last_firewall_rollback_count
                         {
-                            let message = "Firewall change was not confirmed and was undone".to_string();
+                            let message =
+                                "Firewall change was not confirmed and was undone".to_string();
                             db.log_event("firewall", &message);
                             if notification_pref_enabled(&db, "notify_firewall_rollback") {
                                 notify_private(
@@ -5936,7 +5977,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         continue;
                                     }
                                     let port = event.destination_port.unwrap_or(0);
-                                    let threat_sources = firewall_ui::last_threat_indicator_sources();
+                                    let threat_sources =
+                                        firewall_ui::last_threat_indicator_sources();
                                     let message = format!(
                                         "Blocked inbound connection on port {port} from {} — decided by {}",
                                         if event.source.is_empty() {
@@ -6038,8 +6080,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     ));
                                 }
                                 if !catalog_parts.is_empty() {
-                                    socket.detail =
-                                        format!("{} · catalog: {}", socket.detail, catalog_parts.join(" · "));
+                                    socket.detail = format!(
+                                        "{} · catalog: {}",
+                                        socket.detail,
+                                        catalog_parts.join(" · ")
+                                    );
                                 }
                             }
                         }
@@ -6067,10 +6112,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         prompt.process_path.as_deref().unwrap_or_default(),
                                     )
                                 };
-                                let message = format!(
-                                    "{} changed. Review its firewall decision",
-                                    app_label
-                                );
+                                let message =
+                                    format!("{} changed. Review its firewall decision", app_label);
                                 db.log_event("firewall", &message);
                                 notify_private(
                                     &db,
@@ -6106,9 +6149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         let explicit_review = {
                             let reviewed = attention_reviewed_firewall_prompts.borrow();
-                            prompts
-                                .iter()
-                                .any(|prompt| reviewed.contains(&prompt.id))
+                            prompts.iter().any(|prompt| reviewed.contains(&prompt.id))
                         };
                         let suppression = attention::current();
                         let environment_suppressed = suppression.suppressed();
@@ -6324,9 +6365,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                         } else {
                             active_firewall_prompt.borrow_mut().take();
                             if let Some(window) = firewall_prompt_weak.upgrade()
-                                && window.window().is_visible() {
-                                    let _ = window.hide();
-                                }
+                                && window.window().is_visible()
+                            {
+                                let _ = window.hide();
+                            }
                         }
                     }
                     FirewallUiMessage::ThreatSyncError(error) => {
@@ -6539,17 +6581,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 {
                                     continue;
                                 }
-                                let list = query
-                                    .list_id
-                                    .and_then(|id| status.lists.iter().find(|list| list.list_id == id));
+                                let list = query.list_id.and_then(|id| {
+                                    status.lists.iter().find(|list| list.list_id == id)
+                                });
                                 let classification = list
                                     .map(|list| {
                                         format!("{} {}", list.name, list.category).to_lowercase()
                                     })
                                     .unwrap_or_default();
-                                let harmful = ["malware", "phishing", "scam", "c2", "security", "threat"]
-                                    .iter()
-                                    .any(|term| classification.contains(term));
+                                let harmful =
+                                    ["malware", "phishing", "scam", "c2", "security", "threat"]
+                                        .iter()
+                                        .any(|term| classification.contains(term));
                                 if !harmful {
                                     continue;
                                 }
@@ -6584,7 +6627,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         )
                                     })
                                     .unwrap_or_else(|| {
-                                        " by adblock protection (exact list unavailable)".to_string()
+                                        " by adblock protection (exact list unavailable)"
+                                            .to_string()
                                     });
                                 let message = format!(
                                     "Blocked {kind} domain {} requested by {}{}",
@@ -6695,9 +6739,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     AdblockUiMessage::ListUpdateFailed(name, error) => {
-                        let message = format!(
-                            "{name} could not update. Previous version in use. {error}"
-                        );
+                        let message =
+                            format!("{name} could not update. Previous version in use. {error}");
                         db.log_event("adblock", &message);
                         if notification_pref_enabled(&db, "notify_list_update_failed") {
                             notify_private(
@@ -6739,7 +6782,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         } else {
                             (
                                 notification_pref_enabled(&db, "notify_adblock")
-                                    && (lower.contains("could not update") || lower.contains("update failed")),
+                                    && (lower.contains("could not update")
+                                        || lower.contains("update failed")),
                                 "Space Net Monitor adblock",
                                 "An adblock protection event occurred",
                             )
@@ -6810,57 +6854,86 @@ fn main() -> Result<(), Box<dyn Error>> {
                 crate::mdns::merge_lan_devices(&mut state.lan_devices, &mdns_inventory);
                 push_history(&mut state.history, snapshot.rx_rate, snapshot.tx_rate);
                 persist_history_if_due(&mut state, &db);
-                app.set_bandwidth_text(
-                    format!(
-                        "▼ {}   ▲ {}",
-                        fmt_rate(snapshot.rx_rate),
-                        fmt_rate(snapshot.tx_rate)
-                    )
-                    .into(),
-                );
-                app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
-                app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
                 state.snapshot_counter = state.snapshot_counter.wrapping_add(1);
-                let signature = render_signature(&state);
-                let structural_change = signature != state.last_render_signature;
-                if structural_change
-                    || state.force_render
-                    || state.snapshot_counter.is_multiple_of(5)
-                {
-                    state.force_render = false;
-                    state.last_render_signature = signature;
-                    render(&app, &mut state, &db, &tray, &panel);
-                } else {
-                    // Light refresh: live chart and rate readouts update every
-                    // tick, but the expensive table/model rebuild only runs on
-                    // structural change or a 5-second cadence.
-                    let chart_range_index = db
-                        .get_setting("chart_range_index", "0")
-                        .parse::<i32>()
-                        .unwrap_or(0)
-                        .clamp(0, 3);
-                    let chart_history = if chart_range_index > 0 {
-                        longterm_chart_history(&db, chart_range_index)
-                    } else {
-                        chart_visible_history(&state)
-                    };
-                    let chart = render_chart(&chart_history, app.get_dark_theme());
-                    app.set_chart_image(chart.clone());
-                    panel.set_chart_image(chart);
-                    panel.set_bandwidth_text(app.get_bandwidth_text());
-                    panel.set_download_rate_text(
-                        app.get_download_text()
-                            .trim_start_matches('▼')
-                            .trim()
-                            .into(),
-                    );
-                    panel.set_upload_rate_text(
-                        app.get_upload_text().trim_start_matches('▲').trim().into(),
-                    );
+                if !window_visible {
+                    // Hidden-to-tray operation must not rebuild window models,
+                    // hash the rendered rows, or repaint invisible charts once
+                    // per collector tick. Keep the tiny tray icon/state fresh
+                    // and force one rebuild when the window becomes visible again.
+                    state.force_render = true;
                     refresh_tray_protection_state();
                     tray.update(&state.history);
+                } else {
+                    app.set_bandwidth_text(
+                        format!(
+                            "▼ {}   ▲ {}",
+                            fmt_rate(snapshot.rx_rate),
+                            fmt_rate(snapshot.tx_rate)
+                        )
+                        .into(),
+                    );
+                    app.set_download_text(format!("▼ {}", fmt_rate(snapshot.rx_rate)).into());
+                    app.set_upload_text(format!("▲ {}", fmt_rate(snapshot.tx_rate)).into());
+                    let signature = render_signature(&state);
+                    let structural_change = signature != state.last_render_signature;
+                    if structural_change
+                        || state.force_render
+                        || state.snapshot_counter.is_multiple_of(5)
+                    {
+                        state.force_render = false;
+                        state.last_render_signature = signature;
+                        render(&app, &mut state, &db, &tray, &panel);
+                    } else {
+                        // Light refresh: live chart and rate readouts update every
+                        // tick, but the expensive table/model rebuild only runs on
+                        // structural change or a 5-second cadence.
+                        let chart_range_index = db
+                            .get_setting("chart_range_index", "0")
+                            .parse::<i32>()
+                            .unwrap_or(0)
+                            .clamp(0, 3);
+                        let chart_history = if chart_range_index > 0 {
+                            longterm_chart_history(&db, chart_range_index)
+                        } else {
+                            chart_visible_history(&state)
+                        };
+                        let chart = render_chart(&chart_history, app.get_dark_theme());
+                        app.set_chart_image(chart.clone());
+                        panel.set_chart_image(chart);
+                        panel.set_bandwidth_text(app.get_bandwidth_text());
+                        panel.set_download_rate_text(
+                            app.get_download_text()
+                                .trim_start_matches('▼')
+                                .trim()
+                                .into(),
+                        );
+                        panel.set_upload_rate_text(
+                            app.get_upload_text().trim_start_matches('▲').trim().into(),
+                        );
+                        refresh_tray_protection_state();
+                        tray.update(&state.history);
+                    }
                 }
             }
+        }
+    };
+    let process_ui_events = Rc::new(RefCell::new(process_ui_events));
+    app.on_ui_wakeup({
+        let process_ui_events = Rc::clone(&process_ui_events);
+        move || {
+            (process_ui_events.borrow_mut())();
+        }
+    });
+    // Channel events invoke `ui_wakeup` directly. This ten-second timer is only
+    // housekeeping for hour/day-granularity update schedules and time-dependent
+    // prompt/notification state that have no operating-system event source. It
+    // replaces the former fixed 150 ms drain loop; visible rendering is driven
+    // by collector/status messages rather than this timer.
+    let timer = Timer::default();
+    timer.start(TimerMode::Repeated, Duration::from_secs(10), {
+        let process_ui_events = Rc::clone(&process_ui_events);
+        move || {
+            (process_ui_events.borrow_mut())();
         }
     });
 

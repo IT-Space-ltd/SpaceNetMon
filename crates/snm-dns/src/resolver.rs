@@ -3,7 +3,9 @@ use hickory_proto::op::{Message, MessageType, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA};
 use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
-use snm_core::filter::{CompiledDomainIndex, DomainDecision, DomainMatch, FilterRuleOrigin};
+use snm_core::filter::{
+    CompiledDomainIndex, DomainDecision, DomainMatchMeta, DomainVerdict, FilterRuleOrigin,
+};
 use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
@@ -252,7 +254,7 @@ impl DnsStatistics {
         name: &str,
         query_type: RecordType,
         result: &str,
-        matched: Option<DomainMatch>,
+        matched: Option<DomainMatchMeta>,
         client: &QueryClient,
     ) {
         let day = now_unix_ms() / 86_400_000;
@@ -285,7 +287,7 @@ impl DnsStatistics {
                 name: name.to_string(),
                 query_type: query_type.to_string(),
                 result: result.to_string(),
-                matched_pattern: matched.as_ref().map(|m| m.pattern.clone()),
+                matched_pattern: matched.as_ref().map(|m| m.pattern(name).to_string()),
                 list_id: matched.as_ref().map(|m| m.list_id),
                 client_addr: client.addr,
                 client_pid: client.pid,
@@ -591,20 +593,20 @@ impl FilterRuntime {
         self.dns_bypass_upstream_mark.load(Ordering::SeqCst)
     }
 
-    /// Combined domain decision for DNS and TLS-inspection enforcement.
-    /// Built-in safety and explicit personal adblock allows are user/system
-    /// exceptions. Subscription exceptions do not weaken high-confidence
-    /// threat-intelligence blocks. Threat blocks remain active independently
-    /// of the adblock filtering pause switch; ordinary adblock decisions still
-    /// honor that switch.
+    /// Combined allocation-free domain verdict for DNS and TLS-inspection
+    /// enforcement. Built-in safety and explicit personal adblock allows are
+    /// user/system exceptions. Subscription exceptions do not weaken
+    /// high-confidence threat-intelligence blocks. Threat blocks remain active
+    /// independently of the adblock filtering pause switch; ordinary adblock
+    /// decisions still honor that switch.
     ///
     /// DNS-bypass DoH-endpoint blocks sit strictly between the two exception
     /// tiers: only an explicit personal allow exempts a well-known public DoH
     /// bootstrap hostname (the built-in safety allows for configured upstream
     /// hostnames do not), while subscription content can never weaken the
     /// opt-in boundary.
-    pub fn protection_decision_normalized(&self, normalized_name: &str) -> DomainDecision {
-        self.protection_decision_normalized_with_adblock_active(
+    pub fn protection_verdict_normalized(&self, normalized_name: &str) -> DomainVerdict {
+        self.protection_verdict_normalized_with_adblock_active(
             normalized_name,
             self.filtering_active(),
         )
@@ -614,39 +616,56 @@ impl FilterRuntime {
     /// list contents even when live filtering is disabled. Threat rules need no
     /// special override because their index is empty whenever firewall threat
     /// enforcement is inactive.
+    pub fn protection_verdict_normalized_with_adblock_active(
+        &self,
+        normalized_name: &str,
+        adblock_active: bool,
+    ) -> DomainVerdict {
+        let index = self.index();
+        let adblock_verdict = index.verdict_normalized(normalized_name);
+        if let DomainVerdict::Allow(matched) = &adblock_verdict
+            && matches!(matched.origin, FilterRuleOrigin::Personal)
+        {
+            return adblock_verdict;
+        }
+        let doh_bypass_index = self.doh_bypass_index();
+        if let DomainVerdict::Block(matched) = doh_bypass_index.verdict_normalized(normalized_name)
+        {
+            let mut matched = matched;
+            matched.origin = FilterRuleOrigin::DnsBypass;
+            return DomainVerdict::Block(matched);
+        }
+        if let DomainVerdict::Allow(matched) = &adblock_verdict
+            && matches!(matched.origin, FilterRuleOrigin::Safety)
+        {
+            return adblock_verdict;
+        }
+        let threat_index = self.threat_index();
+        if let DomainVerdict::Block(matched) = threat_index.verdict_normalized(normalized_name) {
+            return DomainVerdict::Block(matched);
+        }
+        if adblock_active {
+            adblock_verdict
+        } else {
+            DomainVerdict::Forward
+        }
+    }
+
+    /// Owned explanatory form for diagnostics and low-rate callers. DNS query
+    /// handling uses the verdict form so hit classification does not allocate
+    /// merely to report the matching pattern.
+    pub fn protection_decision_normalized(&self, normalized_name: &str) -> DomainDecision {
+        self.protection_verdict_normalized(normalized_name)
+            .into_decision(normalized_name)
+    }
+
     pub fn protection_decision_normalized_with_adblock_active(
         &self,
         normalized_name: &str,
         adblock_active: bool,
     ) -> DomainDecision {
-        let index = self.index();
-        let adblock_decision = index.decide_normalized(normalized_name);
-        if let DomainDecision::Allow(matched) = &adblock_decision
-            && matches!(matched.origin, FilterRuleOrigin::Personal)
-        {
-            return adblock_decision;
-        }
-        let doh_bypass_index = self.doh_bypass_index();
-        if let DomainDecision::Block(matched) = doh_bypass_index.decide_normalized(normalized_name)
-        {
-            let mut matched = matched;
-            matched.origin = FilterRuleOrigin::DnsBypass;
-            return DomainDecision::Block(matched);
-        }
-        if let DomainDecision::Allow(matched) = &adblock_decision
-            && matches!(matched.origin, FilterRuleOrigin::Safety)
-        {
-            return adblock_decision;
-        }
-        let threat_index = self.threat_index();
-        if let DomainDecision::Block(matched) = threat_index.decide_normalized(normalized_name) {
-            return DomainDecision::Block(matched);
-        }
-        if adblock_active {
-            adblock_decision
-        } else {
-            DomainDecision::Forward
-        }
+        self.protection_verdict_normalized_with_adblock_active(normalized_name, adblock_active)
+            .into_decision(normalized_name)
     }
 
     pub fn pause_until(&self, unix_ms: u64) {
@@ -829,7 +848,7 @@ impl FilterRuntime {
         name: &str,
         query_type: RecordType,
         result: &str,
-        matched: Option<DomainMatch>,
+        matched: Option<DomainMatchMeta>,
         peer: Option<(SocketAddr, bool)>,
     ) {
         // Client identity is resolved only when this entry will actually be
@@ -1349,12 +1368,11 @@ fn process_query_packet_client(
         return forward_packet(packet, &request, runtime, config, name).map(|r| r.packet);
     }
 
-    let decision = runtime.protection_decision_normalized(name);
-    let blocked = matches!(decision, DomainDecision::Block(_));
-    let matched = match decision {
-        DomainDecision::Allow(m) => Some(m),
-        DomainDecision::Block(m) => Some(m),
-        DomainDecision::Forward => None,
+    let verdict = runtime.protection_verdict_normalized(name);
+    let blocked = matches!(verdict, DomainVerdict::Block(_));
+    let matched = match verdict {
+        DomainVerdict::Allow(meta) | DomainVerdict::Block(meta) => Some(meta),
+        DomainVerdict::Forward => None,
     };
 
     if blocked {
@@ -1950,9 +1968,9 @@ fn cname_filtered_response(
         if let Some(target) = target {
             let mut buf = [0u8; 254];
             if let Some(name) = normalized_name_into(target, &mut buf)
-                && let DomainDecision::Block(matched) = runtime.protection_decision_normalized(name)
+                && let DomainVerdict::Block(matched) = runtime.protection_verdict_normalized(name)
             {
-                cname_match = Some((matched.pattern.to_string(), matched.list_id));
+                cname_match = Some((matched.pattern(name).to_string(), matched.list_id));
                 break;
             }
         }

@@ -1108,6 +1108,9 @@ slint::slint! {
         in-out property <string> chart_totals_text: "";
         in-out property <string> chart_hover_text: "";
         in-out property <string> status_text: "Starting…";
+        // Event-forwarding threads increment this counter only to wake the UI;
+        // the counter value itself is not displayed or otherwise meaningful.
+        in-out property <int> ui_wakeup_counter: 0;
         in-out property <string> bandwidth_text: "▼ 0 B/s   ▲ 0 B/s";
         in-out property <string> download_text: "▼ 0 B/s";
         in-out property <string> upload_text: "▲ 0 B/s";
@@ -1545,6 +1548,11 @@ slint::slint! {
         callback interface_select_all();
         callback interface_select_none();
         callback tray_backend_selected(int);
+        callback ui_wakeup();
+
+        changed ui_wakeup_counter => {
+            root.ui_wakeup();
+        }
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
