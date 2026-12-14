@@ -46,7 +46,13 @@ Rules for the agent working this file:
 | TL01 | Make TLS inspection state visible and document legal boundary | done | 9 | TLS-15/16/18/20 implemented + TLS-08/09 verified: daemon records bounded (512) per-flow TlsFlowDecision history (remote ip:port / normalized host+port key, inspected/passed-through/blocked+detail) shipped via TlsInspectionStatus.recent_flows; connection sidebar TLS row replaced stale text with real state - recorded decisions win (remote then host+port match), else honest scope/platform statements (never-intercept, out-of-scope, in-scope-no-decision explicit-CONNECT vs transparent variants, block-scope-no-decision, listener/unconnected, UDP/QUIC-not-decrypted, status unavailable); tray gained teal magnifier badge top-left + "TLS inspection on (scoped)" tooltip/panel text on ksni + native tray-icon + legacy XEmbed (shared update_icon rgba path), set via tray::set_tray_tls_active from firewall_ui::tls_inspection_active; status cache cleared on daemon error so indicators never go stale; TLS-16 CA expiry: daemon status warning at <=30 days/expired, app logs once-per-day durable firewall event + notify_private notification (gated by notify_protection); TLS-18 real measurement test tls_proxy_idle_budget_100_connections (pure-proxy child process measured externally via /proc, parent hosts echo+100 idle CONNECT tunnels): ~22.9MB RSS delta, ~0.000 idle CPU fraction vs 30MB/0.5%-core budget, enabled by tunnel() moving both copy directions onto detached 256KiB-stack tls-tunnel threads so per-connection handler stacks free (was ~57MB); TLS-20 README legal note (own/administer only, inform affected users); TLS-08/09 evidence tests: transparent_never_intercept_passes_through_uninspected (verbatim hello tunnel), transparent_fail_closed_blocks_when_upstream_tls_validation_fails, connect_pass_through_records_remote_flow, flow_records_update_in_place_and_stay_bounded, 2 app connection_tls_text tests, tls_overlay test. Verified: cargo fmt --check, run-capped cargo check --workspace, cargo test -p snm-daemon tls_proxy (48 pass), cargo test -p snm-app connection_tls+tray, cargo test --workspace --no-fail-fast (all binaries 0 fail), cargo check -p snm-fw -p snm-core -p snm-daemon --target x86_64-pc-windows-gnu (pre-existing Linux-only dead-code warnings only), cargo build --release (7m52s under cap; prior attempt OOM-killed here), release GUI restart PID 1806687. Caveats: UDP/QUIC rows have no remote endpoint so deliberate non-recording stated; recent_flows is newest-512 bounded so old flows lose recorded state (scope text then applies); Windows/macOS unchanged stored-unenforced. |
 | TL02 | Harden TLS parsing/security tests and feature-gate inspection | done | 12 | TLS-19+P-08 done: deterministic fixed-seed proptest regression coverage (96 ClientHello, 64+64 HTTP/1, 48 HTTP/2 cases) for truncation, malformed lengths, invalid UTF-8, oversize input, fragmentation/reordering and no-panic determinism; exhaustive two-record ClientHello fragmentation; wrong-host/expired certificate and forced TLS1.2 tests prove upstream validation, with fail-open direct pass-through and fail-closed flow termination evidence. snm-daemon tls-inspection feature is default-on including release; no-default builds omit CA/proxy/QUIC implementation, keep redirect recovery, reject enablement/export/rotation, report implementation_available=false, and disable/explain UI controls. Verified cargo fmt --check, cargo check --workspace, 63/63 tls_proxy tests, feature-off cargo check plus 2/2 focused feature-off tests, 2/2 app connection-TLS tests, workspace tests 357 passed/0 failed/5 ignored, check-static PASS, release build, GUI restart PID 2353474. cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu passed; full daemon windows cross-check is unavailable in this Linux container because x86_64-w64-mingw32-gcc/mingw headers are absent (pre-existing environment limitation). Windows/macOS TLS enforcement remains stored-unenforced. |
 | FD01 | Finish forwarding flowtable warnings, virtual-interface visibility, and traffic counters | done | 3 | FWD-08/09/13+P-05/P-07 closed: Linux forward chain now renders named per-zone ingress/egress kernel counters plus bounded dynamic IPv4/IPv6 device sets (1024 entries/family, 15min idle expiry), keyed to zone-interface device addresses in both directions before the accept/drop decision; daemon reads only owned chain+sets normally every 10s and never closer than 5s even after apply, with sample_pending preventing stale post-reset data and no per-packet userspace accounting. UI shows exact counter provenance/reset cadence, per-zone traffic, top 16 talkers+expiry, tracked/full-set states. Unowned bounded nftables text is analyzed read-only for Docker/libvirt/LXD/Podman plus CNI/firewalld/ufw forwarding/NAT evidence; inventory stays clearly external/unmanaged, truncation warns, flowtable definitions are correlated with forward flow-add references and produce bypass warnings. Win/macOS remain honest unimplemented. Verified fmt/check-static PASS, run-capped workspace check, workspace tests 365 pass/0 fail/5 ignored incl live unshare client-router-server IPv4+IPv6 counter/dynamic-set test, snm-fw windows check, release build, GUI smoke PID 2458107. Caveats: heuristic bounded inventory can miss obfuscated rules; counters reset on atomic apply and count pre-decision packets; IP identity not spoof-proof. |
-| FD02 | Add optional LAN DNS service, unknown-device notification, and namespace coverage | pending | 0 |  |
+| FD02 | Add optional LAN DNS service, unknown-device notification, and namespace coverage | in_progress | 1 |  |
+| FW07 | Complete firewall decision explanations and Ask-mode recent-application offers | pending | 0 |  |
+| DNS02 | Verify and complete encrypted-DNS resolver test status | pending | 0 |  |
+| AV01 | Audit notification inbound-service coexistence and group-format coverage | pending | 0 |  |
+| PL01 | Assess Windows/macOS per-indicator threat-hit attribution parity | pending | 0 |  |
+| PL02 | Assess Windows/macOS TLS application-scope enforcement parity | pending | 0 |  |
+| PL03 | Assess Windows/macOS forwarded-device TLS enforcement parity | pending | 0 |  |
 | PF01 | Benchmark/tune adblock engine and remove fixed polling | pending | 0 |  |
 | WM01 | Verify Windows/macOS tray-menu parity already implemented | pending | 0 |  |
 | WM02 | Produce Windows/macOS manual runtime-validation kit | pending | 0 |  |
@@ -295,6 +301,88 @@ Required behavior:
 
 Verification: focused unit tests plus explicit `unshare`-based namespace integration tests; workspace tests; Windows/macOS behavior documented honestly. Commit body must state exact namespace topology tested and any pieces impossible in the sandbox.
 
+### FW07
+
+Implement or verify firewall decision-explanation requirements FW-02 and FW-25 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section C and reference sections 7.2, 7.4, 7.10 and 11.3. These rows were omitted from the supplied queue file and were added after user review.
+
+Required behavior:
+
+- Audit every user-visible decision explanation: connection prompt, connection details `Decided by`, Firewall blocked-row `Why?` expansion, Events entries, and any blocked-notification text. They must use the same decision taxonomy and, when evidence exists, name the exact rule, rule group, threat/adblock list, mode default, inbound policy, fallback decision, or protected-essential rule that decided the flow.
+- Missing or ambiguous enforcement evidence must be displayed explicitly as unavailable/unknown. Never guess a rule or list.
+- Implement FW-25: when the user enables Ask mode, offer a reviewable bounded set of recently seen applications/destinations for which allow rules can be created before or while Ask becomes effective. Nothing may be allowed automatically. Existing rules must be deduplicated, broad rules must require explicit scope confirmation, and cancellation must leave the prior enforcement state or the safe-apply state unmistakably clear.
+- Recently seen entries without reliable process identity must not create application-scoped rules; destination-scoped proposals must be labelled as such.
+- Preserve and regression-test FW-04 context-menu rule creation from Connections/Apps. Do not build a second conflicting action flow.
+
+Verification: focused unit/UI-state tests for decision text consistency, prompt/event/blocked-row coverage, recent-application offer generation, deduplication, cancellation/safe-apply behavior, and no automatic allows. Run the standard sequential fmt/check/workspace-test/static sequence; run Windows cross-checks if core/firewall types change and release build if executable behavior changes.
+
+### DNS02
+
+Verify and complete DNS-07 from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section C. A manual encrypted-DNS test action appears to exist (`adblock_encrypted_test` / Firewall `Test`), so this is verify-first rather than blind implementation.
+
+Required behavior:
+
+- Prove or implement a visible status surface containing current resolver/server, protocol, latency, failure state, and a Test button/result in the Firewall encrypted-DNS panel and any equivalent Settings surface.
+- The manual test must exercise the configured daemon/encrypted-DNS path honestly, preserve the daemon upstream bypass mark where applicable, respect plaintext-fallback and captive-portal settings, time out boundedly, and never silently switch resolvers.
+- Show latency and success/failure in understandable text. Do not claim DNS-over-QUIC support.
+- If existing implementation already satisfies the requirement, add focused regression tests/evidence and close the row without unnecessary redesign.
+
+Verification: focused unit tests for status/result formatting and timeout/error paths; integration evidence through the daemon IPC path where practical; standard sequential fmt/check/workspace-test/static sequence. Network-dependent tests must remain ignored/explicit rather than flaky.
+
+### AV01
+
+Audit and close the verification-only coverage gaps named in the `Not audited` part of `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md`. Search first; implement only genuine gaps. Do not redo features that already exist.
+
+Required coverage:
+
+- Notification section 9: one setting per category, correct defaults, grouping/cooldown behavior, no full URLs, optional hidden names, Events entries, and optional sound behavior. At minimum verify malware/phishing, ads summary, list-update failure, pause/resume, waiting prompt, timeout decision, inbound block, rollback, program-changed, encrypted-DNS outage, and protection-stopped categories.
+- IN-01 through IN-08: input policies, service presets including KDE Connect, custom services, listening-socket allow actions, LAN default/Anyone confirmation, daemon-owned safe apply, SSH/remote-session warnings, and IPv4/IPv6 pairing.
+- NF-03/NF-04 coexistence: read-only external table visibility and accurate warning that blocks in other tables remain final. Coordinate with FD01's forwarding inventory rather than duplicating it.
+- FW-12: versioned JSON rule-group import/export, preview, disabled-on-import behavior, malformed-input rejection, and no overwrite of same-name groups.
+- Confirm P-02/P-03 parser behavior only insofar as needed for regression evidence; deeper engine work belongs to PF01.
+
+Verification: add or identify focused tests for each requirement ID and record exact evidence in Notes/commit body. Implement missing pieces only when small and coherent; otherwise document the precise remaining gap instead of broadening this row indefinitely. Standard sequential fmt/check/workspace-test/static sequence required.
+
+### PL01
+
+Assess and implement Windows/macOS per-indicator threat-hit attribution parity where platform-feasible. This requirement was explicitly open in `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section F but had no supplied queue row. Linux NFQUEUE attribution already exists; do not regress it.
+
+Required behavior:
+
+- Windows: investigate the existing WFP deterministic filter-key/filter-owner substrate and whether classification/drop net events can be subscribed to and correlated to synchronized threat indicators using user-mode Rust APIs available to this project. If implementable, wire bounded attribution through daemon status so the app can update per-indicator use counts honestly. Include truncation/overflow and service-restart behavior.
+- macOS: investigate whether pf table/label/accounting state can attribute drops to individual synchronized indicators. If per-element attribution is not exposed by pf, document that as a hard platform boundary and keep status honest.
+- Do not claim runtime validation from this Linux host. Compile-checked implementation must be clearly separated from validated behavior, and WM02's manual kit must mention exact validation steps if meaningful.
+- If a platform cannot support the requirement without a kernel driver, entitlement, or unsupported private API, mark the row `blocked` only after committing precise evidence/documentation of that boundary.
+
+Verification: host-independent planner/correlation unit tests, Windows cross-target checks where implementation exists, no Linux regression, standard sequential fmt/check/workspace-test/static sequence. Commit body must state exactly what is implemented, compile-checked, unavailable, or impossible.
+
+### PL02
+
+Assess and implement Windows/macOS TLS application-scope enforcement parity where platform-feasible. This requirement was explicitly open in `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section F but had no supplied queue row.
+
+Required behavior:
+
+- Preserve Linux executable/script identity and hash-pinning semantics exactly.
+- Windows: investigate documented user-mode APIs for local TCP socket/process attribution or WFP application identity and implement compile-checked explicit-proxy/transparent-path matching only if it can be honest and bounded. Interpreted-script identity must not be weakened.
+- macOS: investigate whether the current pf/userspace architecture can attribute local processes. If it cannot without a Network Extension entitlement or kernel/private APIs, document that hard boundary and keep application scope stored-but-unenforced with explicit UI/status text.
+- Never silently fall back to destination-only enforcement when the user requested application scope.
+- Do not claim runtime validation without real Windows/macOS execution. Update the manual validation kit only with meaningful checks.
+
+Verification: focused identity/matching unit tests, compile checks for affected targets where possible, no Linux regression, standard sequential sequence. If fundamental platform capability is absent, commit precise evidence/documentation and mark `blocked` rather than faking support.
+
+### PL03
+
+Assess and implement Windows/macOS forwarded-device TLS enforcement parity where platform-feasible. This requirement was explicitly open in `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section F but had no supplied queue row.
+
+Required behavior:
+
+- Preserve Linux forwarded-device source/interface/MAC-pin semantics and the transparent-only listener security boundary.
+- Windows: determine from authoritative API documentation whether user-mode WFP can perform transparent TCP redirection for routed/forwarded traffic. If a kernel callout/driver is required, do not add one; document the hard boundary and keep configuration stored-but-unenforced.
+- macOS: evaluate whether the dedicated pf anchor can support routed/forwarded transparent redirection to the local proxy without weakening recovery or ownership boundaries. Implement compile-checked support only if the design is real and bounded.
+- Keep direct-CONNECT misuse rejected, never-intercept/pass-through behavior intact, and QUIC behavior explicitly platform-scoped.
+- Do not claim runtime validation without real hardware. If impossible or unsafe in the current architecture, commit evidence/documentation and mark `blocked` precisely.
+
+Verification: design/capability evidence in commit notes, unit or renderer tests for any implemented planner, Windows/macOS compile checks where possible, no Linux regression, standard sequential sequence.
+
 ### PF01
 
 Implement the performance task from `.devin/task-inputs/testmon/01-OPEN-REQUIREMENTS.md` section A and requirements 6.6, P-01, P-02 and P-04.
@@ -436,7 +524,7 @@ Verification: tray panel/menu behavior tested or compile-evidenced per platform;
 
 ### QL06
 
-Final continuation quality gate and release handover after LC01-WM02 and SC01-SC06. This repeats and extends the original QL05 final gate for the TestMon continuation.
+Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, and SC01-SC06. This repeats and extends the original QL05 final gate for the TestMon continuation.
 
 Before starting, inspect the queue. Do not mark this row done while any requirement row remains `pending` or `in_progress`. `blocked-manual` is acceptable only for WM02 because real Windows/macOS hardware is unavailable; its notes must contain exact evidence that the manual kit was committed.
 
