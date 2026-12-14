@@ -6,7 +6,7 @@ use crate::ui::{
 };
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -38,6 +38,11 @@ pub enum FirewallUiMessage {
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
+static LAST_THREAT_INDICATOR_SOURCES: std::sync::LazyLock<
+    Mutex<Option<Arc<ThreatIndicatorSourceMap>>>,
+> = std::sync::LazyLock::new(|| Mutex::new(None));
+static ASK_MODE_OFFER_CACHE: Mutex<Option<Vec<AskModeOffer>>> = Mutex::new(None);
+static ASK_MODE_OFFER_SELECTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static LAST_TLS_STATUS: Mutex<Option<snm_core::TlsInspectionStatus>> = Mutex::new(None);
 
 /// Snapshot of the most recent daemon TLS inspection status, if the daemon
@@ -1516,81 +1521,278 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
-fn blocked_rule_explanation(
-    status: &snm_core::FirewallDaemonStatus,
-    event: &snm_core::FirewallBlockedConnection,
+pub type ThreatIndicatorSourceMap = HashMap<(String, String), Vec<Arc<str>>>;
+
+/// Canonical user-facing wording for an exact firewall-rule decision. All
+/// surfaces use this helper so they cannot drift into different taxonomies.
+pub fn firewall_rule_decision_text(
+    action: snm_core::RuleAction,
+    rule_id: &str,
+    group: &str,
 ) -> String {
-    let inbound = event.direction == "inbound";
-    let ip = event.destination.parse::<std::net::IpAddr>().ok();
-    let mut rules = status
-        .rules
-        .iter()
-        .filter(|rule| {
-            rule.enabled
-                && matches!(
-                    rule.action,
-                    snm_core::RuleAction::Block | snm_core::RuleAction::Reject
-                )
-                && if inbound {
-                    matches!(
-                        rule.direction,
-                        snm_core::RuleDirection::Inbound | snm_core::RuleDirection::Both
-                    )
-                } else {
-                    matches!(
-                        rule.direction,
-                        snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
-                    )
-                }
-        })
-        .collect::<Vec<_>>();
-    if let Some(rule_id) = event.rule_id.as_deref() {
-        if let Some(rule) = status.rules.iter().find(|rule| rule.id == rule_id) {
-            return format!(
-                "Exactly decided by {:?} rule {:?} in group {:?} using the packet mark recorded in the kernel logging queue",
-                rule.action, rule.id, rule.group
-            );
-        }
-        return format!(
-            "Exactly decided by firewall rule {rule_id:?}; the rule is no longer present in the current configuration"
-        );
-    }
-    rules.sort_by_key(|rule| usize::from(rule.priority != snm_core::RulePriority::High));
-    if let Some(rule) = rules.into_iter().find(|rule| {
-        let host_matches = match (rule.remote_host.as_deref(), ip) {
-            (None, _) => true,
-            (Some(host), _) if host.eq_ignore_ascii_case("any") => true,
-            (Some(host), Some(ip)) => {
-                host == event.destination
-                    || host
-                        .parse::<ipnet::IpNet>()
-                        .is_ok_and(|network| network.contains(&ip))
-            }
-            (Some(host), None) => host == event.destination,
+    let action = match action {
+        snm_core::RuleAction::Allow => "allow",
+        snm_core::RuleAction::Block => "block",
+        snm_core::RuleAction::Reject => "reject",
+        snm_core::RuleAction::Prompt => "Ask",
+    };
+    format!("{action} rule \"{rule_id}\" in group \"{group}\"")
+}
+
+fn threat_indicator_decision_text(
+    subject: &str,
+    threat_sources: &ThreatIndicatorSourceMap,
+) -> String {
+    let mut parts = Vec::new();
+    for indicator in subject
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+    {
+        let Some((kind, value)) = indicator.split_once(':') else {
+            parts.push(format!(
+                "threat indicator {indicator:?} (malformed attribution; exact list unavailable)"
+            ));
+            continue;
         };
-        let port_matches = rule.remote_ports.is_empty()
-            || event.destination_port.is_some_and(|port| {
-                rule.remote_ports
-                    .iter()
-                    .any(|range| port >= range.start && port <= range.end)
+        let mut sources = threat_sources
+            .get(&(kind.to_string(), value.to_string()))
+            .cloned()
+            .unwrap_or_default();
+        sources.sort();
+        sources.dedup();
+        if sources.is_empty() {
+            parts.push(format!(
+                "threat indicator {kind}:{value} (synchronized feed row unavailable; exact list unknown)"
+            ));
+        } else {
+            let quoted = sources
+                .iter()
+                .map(|source| format!("\"{source}\""))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let ambiguity = if sources.len() > 1 {
+                " — duplicate synchronized indicators are indistinguishable in kernel set attribution"
+            } else {
+                ""
+            };
+            parts.push(format!(
+                "threat indicator {kind}:{value} from synchronized threat list(s) {quoted}{ambiguity}"
+            ));
+        }
+    }
+    if parts.is_empty() {
+        "a threat-indicator decision whose exact indicator evidence is unavailable".into()
+    } else {
+        parts.join("; ")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn live_process_path_matches(pid: u32, expected: &str) -> bool {
+    pid != 0
+        && std::fs::read_link(format!("/proc/{pid}/exe"))
+            .ok()
+            .map(|path| {
+                let path = path.to_string_lossy().into_owned();
+                path.strip_suffix(" (deleted)").unwrap_or(&path).to_string()
             })
-            || rule.remote_port == event.destination_port;
-        let protocol_matches = rule.protocol.as_deref().is_none_or(|protocol| {
-            protocol == "any" || protocol.eq_ignore_ascii_case(&event.protocol)
+            .is_some_and(|actual| actual == expected)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn live_process_path_matches(_pid: u32, _expected: &str) -> bool {
+    false
+}
+
+/// Find recorded blocked evidence for the exact live connection tuple. The
+/// local address/port and process evidence must agree when present; without
+/// that tuple evidence the connection explanation is intentionally unknown.
+pub fn exact_blocked_event_for_connection<'a>(
+    status: &'a snm_core::FirewallDaemonStatus,
+    conn: &crate::models::Connection,
+) -> Option<&'a snm_core::FirewallBlockedConnection> {
+    let mut matches = status
+        .blocked
+        .iter()
+        .filter(|event| {
+            event.direction == "outbound"
+                && conn.remote_port != 0
+                && event.destination == conn.remote_ip
+                && event.destination_port == Some(conn.remote_port)
+                && event.protocol.eq_ignore_ascii_case(&conn.proto)
+                && !event.source.is_empty()
+                && event.source == conn.local_ip
+                && event.source_port == Some(conn.local_port)
+        })
+        .filter(|event| {
+            let pid_matches = matches!((event.pid, conn.pid), (Some(event_pid), conn_pid) if conn_pid != 0 && event_pid == conn_pid);
+            let path_matches = event.process_path.as_deref().is_some_and(|path| {
+                (!conn.exe.is_empty() && path == conn.exe)
+                    || (pid_matches && live_process_path_matches(conn.pid, path))
+            });
+            match event.pid {
+                Some(_) => pid_matches && (event.process_path.is_none() || path_matches),
+                None => path_matches,
+            }
         });
-        host_matches && port_matches && protocol_matches
-    }) {
-        return format!(
-            "Most likely decided by {:?} rule {:?} in group {:?}",
-            rule.action, rule.id, rule.group
+    let event = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(event)
+}
+
+/// Exact fixed Essentials accept that can be proved from local socket facts.
+/// These rules are deliberately named as protected essentials rather than as
+/// user rules.
+pub fn protected_essential_decision(
+    status: &snm_core::FirewallDaemonStatus,
+    conn: &crate::models::Connection,
+) -> Option<String> {
+    let ip = conn.remote_ip.parse::<std::net::IpAddr>().ok();
+    if conn.state.eq_ignore_ascii_case("established") {
+        return Some(
+            "the protected Essentials established/related accept rule for current packets; the original new-connection evidence is unavailable".into(),
         );
     }
-    if inbound && status.input_policy == "drop" {
-        "No enabled inbound service or allow rule matched; the inbound input policy is Drop".into()
-    } else if !inbound && status.mode == "silent_deny" {
-        "No enabled allow rule matched; silent-deny outbound mode blocked the new connection".into()
+    if ip.is_some_and(|ip| ip.is_loopback()) || conn.remote_host == "localhost" {
+        return Some("the protected Essentials loopback accept rule".into());
+    }
+    if let Some(ip) = ip {
+        for upstream in &status.essential_dns_upstreams {
+            let protocol_matches = upstream.protocol == "tcp_udp"
+                || upstream.protocol.eq_ignore_ascii_case(&conn.proto);
+            let masked_by_dns_bypass =
+                status.dns_bypass_active && matches!(upstream.address.port(), 53 | 853);
+            if upstream.address.ip() == ip
+                && upstream.address.port() == conn.remote_port
+                && protocol_matches
+                && !masked_by_dns_bypass
+            {
+                return Some(format!(
+                    "the protected Essentials DNS-upstream accept for {}:{}",
+                    upstream.address.ip(),
+                    upstream.address.port()
+                ));
+            }
+        }
+    }
+    if matches!(conn.proto.to_ascii_lowercase().as_str(), "udp" | "udp6")
+        && matches!((conn.local_port, conn.remote_port), (68, 67) | (546, 547))
+    {
+        return Some("the protected Essentials DHCP accept rule".into());
+    }
+    None
+}
+
+/// Exact decision explanation for a recorded blocked event. Compatibility
+/// rows or missing daemon evidence are deliberately reported as unknown;
+/// configuration is never searched for a "likely" rule here.
+pub fn blocked_decision_explanation(
+    _status: &snm_core::FirewallDaemonStatus,
+    event: &snm_core::FirewallBlockedConnection,
+    threat_sources: &ThreatIndicatorSourceMap,
+) -> String {
+    let legacy_rule = event
+        .rule_id
+        .as_deref()
+        .filter(|rule_id| !rule_id.is_empty());
+    let kind = if event.decision_kind.is_empty() {
+        if legacy_rule.is_some() { "rule" } else { "" }
     } else {
-        event.decision_source.clone()
+        event.decision_kind.as_str()
+    };
+    match kind {
+        "rule" => {
+            let rule_id = if event.decision_subject.is_empty() {
+                legacy_rule.unwrap_or("")
+            } else {
+                event.decision_subject.as_str()
+            };
+            if rule_id.is_empty() {
+                return "unknown; the recorded rule identifier is unavailable".into();
+            }
+            let recorded_action = match event.decision_rule_action.as_str() {
+                "allow" => Some(snm_core::RuleAction::Allow),
+                "block" => Some(snm_core::RuleAction::Block),
+                "reject" => Some(snm_core::RuleAction::Reject),
+                "ask" => Some(snm_core::RuleAction::Prompt),
+                _ => None,
+            };
+            if let (Some(action), false) = (recorded_action, event.decision_rule_group.is_empty()) {
+                firewall_rule_decision_text(action, rule_id, &event.decision_rule_group)
+            } else if !event.decision_rule_action.is_empty()
+                || !event.decision_rule_group.is_empty()
+            {
+                format!(
+                    "firewall rule \"{rule_id}\" (decision-time action/group evidence is incomplete: action {:?}, group {:?})",
+                    if event.decision_rule_action.is_empty() {
+                        "unavailable"
+                    } else {
+                        event.decision_rule_action.as_str()
+                    },
+                    if event.decision_rule_group.is_empty() {
+                        "unavailable"
+                    } else {
+                        event.decision_rule_group.as_str()
+                    }
+                )
+            } else {
+                format!(
+                    "firewall rule \"{rule_id}\" (legacy/incomplete evidence; decision-time action and group are unavailable)"
+                )
+            }
+        }
+        "mode_default" => match event.decision_subject.as_str() {
+            "silent_deny" => "the silent-deny outbound mode default".into(),
+            "ask" => "the Ask-mode outbound default".into(),
+            "silent_allow" => "the silent-allow outbound mode default".into(),
+            "" => "an outbound mode default whose exact mode is unavailable".into(),
+            other => format!("the outbound mode default {other:?}"),
+        },
+        "input_policy" => match event.decision_subject.as_str() {
+            "drop" => "the inbound input policy Drop".into(),
+            "reject" => "the inbound input policy Reject".into(),
+            "allow_all" => "the inbound input policy Allow all".into(),
+            "" => "an inbound input policy whose exact value is unavailable".into(),
+            other => format!("the inbound input policy {other:?}"),
+        },
+        "threat_indicator" => {
+            threat_indicator_decision_text(&event.decision_subject, threat_sources)
+        }
+        "interactive_deny" => format!(
+            "an interactive deny decision ({})",
+            if event.decision_subject.is_empty() {
+                event.decision_source.as_str()
+            } else {
+                event.decision_subject.as_str()
+            }
+        ),
+        "ask_timeout_fallback" => {
+            if event.decision_subject.is_empty() {
+                "the Ask-mode timeout fallback (exact timeout unavailable; deny once)".into()
+            } else {
+                format!(
+                    "the Ask-mode timeout fallback after {} seconds (deny once; no permanent rule was created)",
+                    event.decision_subject
+                )
+            }
+        }
+        "ask_overflow_fallback" => {
+            "the Ask-mode queue-overflow fallback (deny once; no permanent rule was created)".into()
+        }
+        "test" => "a test decision record".into(),
+        _ => {
+            if event.decision_source.is_empty() {
+                "unknown; enforcement decision evidence is unavailable".into()
+            } else {
+                format!(
+                    "unknown or legacy decision evidence ({})",
+                    event.decision_source
+                )
+            }
+        }
     }
 }
 
@@ -1781,9 +1983,13 @@ pub fn apply_status(
     app: &AppWindow,
     status: &snm_core::FirewallDaemonStatus,
     catalog: &crate::catalog::Catalog,
+    threat_sources: &Arc<ThreatIndicatorSourceMap>,
 ) {
     if let Ok(mut cached) = LAST_FIREWALL_STATUS.lock() {
         *cached = Some(status.clone());
+    }
+    if let Ok(mut cached) = LAST_THREAT_INDICATOR_SOURCES.lock() {
+        *cached = Some(Arc::clone(threat_sources));
     }
     app.set_firewall_enabled(status.enabled);
     app.set_firewall_active(status.active);
@@ -1946,7 +2152,7 @@ pub fn apply_status(
                 .process_path
                 .as_deref()
                 .unwrap_or("unknown executable path");
-            let rule_explanation = blocked_rule_explanation(status, event);
+            let rule_explanation = blocked_decision_explanation(status, event, threat_sources);
             FirewallBlockedRow {
                 id: event.id.clone().into(),
                 time: short_unix_time(event.time_unix_ms).into(),
@@ -2135,6 +2341,14 @@ fn builtin_group_coverage_text(catalog: &crate::catalog::Catalog, group: &str) -
         }
     }
     parts.join(" · ")
+}
+
+pub fn last_threat_indicator_sources() -> Arc<ThreatIndicatorSourceMap> {
+    LAST_THREAT_INDICATOR_SOURCES
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+        .unwrap_or_default()
 }
 
 pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
@@ -2462,6 +2676,612 @@ fn send_tls_config(
     });
 }
 
+pub const ASK_MODE_OFFER_LIMIT: usize = 12;
+pub const ASK_MODE_OFFER_WINDOW_SECS: i64 = 24 * 60 * 60;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskProgramIdentity {
+    pub program: String,
+    pub program_sha256: Option<String>,
+    pub script: Option<String>,
+    pub script_sha256: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AskModeOffer {
+    pub key: String,
+    pub conn: crate::models::Connection,
+    pub last_seen: i64,
+    pub identity: Option<AskProgramIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct AskOfferCreationOutcome {
+    created: usize,
+    skipped_stale_identity: usize,
+}
+
+fn ask_offer_key(conn: &crate::models::Connection) -> String {
+    format!(
+        "{}|{}|{}",
+        conn.remote_ip,
+        conn.remote_port,
+        conn.proto.to_ascii_lowercase()
+    )
+}
+
+fn path_sha256(path: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    std::fs::read(path)
+        .ok()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+}
+
+#[cfg(target_os = "linux")]
+fn interpreter_script_argument(args: &[String]) -> Option<String> {
+    if args.len() < 2 {
+        return None;
+    }
+    for arg in args.iter().skip(1) {
+        if matches!(arg.as_str(), "-m" | "-c" | "-e" | "--eval") {
+            return None;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return Some(arg.clone());
+    }
+    None
+}
+
+/// Re-validate a historical connection against the *same still-running*
+/// process before using it as application identity. A stored path alone is
+/// display evidence, and a historic pid can be reused; either mismatch makes
+/// the offer destination-only instead of silently weakening application scope.
+#[cfg(target_os = "linux")]
+pub fn reliable_ask_offer_identity(conn: &crate::models::Connection) -> Option<AskProgramIdentity> {
+    if conn.pid == 0 || conn.exe.is_empty() || !conn.exe.starts_with('/') {
+        return None;
+    }
+    let exe = std::fs::read_link(format!("/proc/{}/exe", conn.pid))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.strip_suffix(" (deleted)").unwrap_or(&path).to_string())?;
+    let bytes = std::fs::read(format!("/proc/{}/cmdline", conn.pid)).ok()?;
+    let args = bytes
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>();
+    let runtime = std::path::Path::new(&exe)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase();
+    let script = (args.len() >= 2
+        && matches!(
+            runtime.as_str(),
+            "python"
+                | "python3"
+                | "pypy"
+                | "pypy3"
+                | "node"
+                | "nodejs"
+                | "ruby"
+                | "perl"
+                | "php"
+                | "lua"
+                | "deno"
+                | "bun"
+                | "pwsh"
+                | "powershell"
+        ))
+    .then(|| interpreter_script_argument(&args))
+    .flatten()
+    .map(|arg| {
+        let path = std::path::PathBuf::from(arg);
+        let absolute = if path.is_absolute() {
+            path
+        } else {
+            std::fs::read_link(format!("/proc/{}/cwd", conn.pid))
+                .unwrap_or_else(|_| std::path::PathBuf::from("/"))
+                .join(path)
+        };
+        std::fs::canonicalize(&absolute)
+            .unwrap_or(absolute)
+            .to_string_lossy()
+            .into_owned()
+    });
+    let matches_row = conn.exe == exe || script.as_deref() == Some(conn.exe.as_str());
+    if !matches_row {
+        return None;
+    }
+    Some(AskProgramIdentity {
+        program_sha256: path_sha256(&exe),
+        program: exe,
+        script_sha256: script.as_deref().and_then(path_sha256),
+        script,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn reliable_ask_offer_identity(
+    _conn: &crate::models::Connection,
+) -> Option<AskProgramIdentity> {
+    None
+}
+
+fn ask_rule_host_covers(rule_host: Option<&str>, ip: std::net::IpAddr) -> bool {
+    let Some(host) = rule_host.map(str::trim).filter(|host| !host.is_empty()) else {
+        return true;
+    };
+    if host.eq_ignore_ascii_case("any") {
+        return true;
+    }
+    if host == ip.to_string() {
+        return true;
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return ip.is_loopback();
+    }
+    if host.eq_ignore_ascii_case("lan") {
+        return match ip {
+            std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+            std::net::IpAddr::V6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        };
+    }
+    host.parse::<ipnet::IpNet>()
+        .is_ok_and(|network| network.contains(&ip))
+}
+
+fn enabled_allow_rule_covers_offer(
+    rule: &snm_core::FirewallRule,
+    offer: &AskModeOffer,
+    enabled_groups: &HashSet<String>,
+) -> bool {
+    if !rule.enabled
+        || !enabled_groups.contains(&rule.group)
+        || !matches!(rule.action, snm_core::RuleAction::Allow)
+        || !matches!(
+            rule.direction,
+            snm_core::RuleDirection::Outbound | snm_core::RuleDirection::Both
+        )
+    {
+        return false;
+    }
+    let Ok(ip) = offer.conn.remote_ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    if !ask_rule_host_covers(rule.remote_host.as_deref(), ip) {
+        return false;
+    }
+    let port_covered = rule.remote_ports.is_empty()
+        || rule.remote_ports.iter().any(|range| {
+            offer.conn.remote_port >= range.start && offer.conn.remote_port <= range.end
+        })
+        || rule.remote_port == Some(offer.conn.remote_port);
+    if !port_covered {
+        return false;
+    }
+    let protocol_covered = rule.protocol.as_deref().is_none_or(|protocol| {
+        protocol == "any" || protocol.eq_ignore_ascii_case(&offer.conn.proto)
+    });
+    if !protocol_covered {
+        return false;
+    }
+    match (rule.program.as_deref(), offer.identity.as_ref()) {
+        (None, _) => true,
+        (Some(program), Some(identity)) => {
+            let program_pin_matches = rule.program_sha256.as_deref().is_none_or(|required| {
+                identity
+                    .program_sha256
+                    .as_deref()
+                    .is_some_and(|actual| actual.eq_ignore_ascii_case(required))
+            });
+            let script_pin_matches = rule
+                .program_script_sha256
+                .as_deref()
+                .is_none_or(|required| {
+                    identity
+                        .script_sha256
+                        .as_deref()
+                        .is_some_and(|actual| actual.eq_ignore_ascii_case(required))
+                });
+            program == identity.program
+                && program_pin_matches
+                && script_pin_matches
+                && match (rule.program_script.as_deref(), identity.script.as_deref()) {
+                    (None, None) => true,
+                    (None, Some(_)) | (Some(_), None) => false,
+                    (Some(required), Some(actual)) => required == actual,
+                }
+        }
+        (Some(_), None) => false,
+    }
+}
+
+/// Build the bounded, reviewable Ask-mode pre-allow offer set. Rows are not
+/// selected by default. Existing enabled Allow rules that already cover the
+/// exact tuple are omitted, including broader existing scopes.
+pub fn build_ask_mode_offers(
+    mut activity: Vec<crate::models::StoredConnectionActivity>,
+    rules: &[snm_core::FirewallRule],
+    enabled_groups: &HashSet<String>,
+    limit: usize,
+) -> Vec<AskModeOffer> {
+    activity.sort_by_key(|item| item.last_seen);
+    activity.reverse();
+    let mut seen = HashSet::new();
+    let mut offers = Vec::new();
+    for item in activity {
+        let conn = item.conn;
+        if conn.remote_ip.is_empty()
+            || conn.remote_port == 0
+            || !matches!(conn.proto.to_ascii_lowercase().as_str(), "tcp" | "udp")
+            || conn.remote_ip.parse::<std::net::IpAddr>().is_err()
+        {
+            continue;
+        }
+        let key = ask_offer_key(&conn);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let identity = reliable_ask_offer_identity(&conn);
+        let offer = AskModeOffer {
+            key,
+            conn,
+            last_seen: item.last_seen,
+            identity,
+        };
+        if rules
+            .iter()
+            .any(|rule| enabled_allow_rule_covers_offer(rule, &offer, enabled_groups))
+        {
+            continue;
+        }
+        offers.push(offer);
+        if offers.len() >= limit {
+            break;
+        }
+    }
+    offers
+}
+
+fn ask_offer_rows(
+    offers: &[AskModeOffer],
+    selected: &HashSet<String>,
+) -> Vec<crate::ui::FirewallAskOfferRow> {
+    offers
+        .iter()
+        .map(|offer| {
+            let scope = if offer.identity.is_some() {
+                "application + exact destination/port"
+            } else {
+                "destination-only exact IP/port (no reliable process identity)"
+            };
+            crate::ui::FirewallAskOfferRow {
+                key: offer.key.clone().into(),
+                app: offer.conn.app.clone().into(),
+                endpoint: format!(
+                    "{}:{}/{}",
+                    offer.conn.remote_ip, offer.conn.remote_port, offer.conn.proto
+                )
+                .into(),
+                scope: scope.into(),
+                detail: format!(
+                    "last seen {} · narrow permanent Allow in User rules",
+                    firewall_last_hit_text((offer.last_seen.max(0) as u64) * 1000)
+                )
+                .into(),
+                selected: selected.contains(&offer.key),
+            }
+        })
+        .collect()
+}
+
+fn ask_offer_rule(
+    offer: &AskModeOffer,
+    existing_ids: &HashSet<String>,
+    now_unix_ms: u64,
+) -> snm_core::FirewallRule {
+    let mut id = format!("ask-offer-{now_unix_ms:x}");
+    while existing_ids.contains(&id) {
+        id.push('x');
+    }
+    snm_core::FirewallRule {
+        id,
+        enabled: true,
+        action: snm_core::RuleAction::Allow,
+        direction: snm_core::RuleDirection::Outbound,
+        program: offer
+            .identity
+            .as_ref()
+            .map(|identity| identity.program.clone()),
+        program_sha256: offer
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.program_sha256.clone()),
+        program_script: offer
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.script.clone()),
+        program_script_sha256: offer
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.script_sha256.clone()),
+        remote_host: Some(offer.conn.remote_ip.clone()),
+        remote_port: None,
+        remote_ports: vec![snm_core::PortRange::single(offer.conn.remote_port)],
+        protocol: Some(offer.conn.proto.to_ascii_lowercase()),
+        user: None,
+        interface: None,
+        lifetime: snm_core::RuleLifetime::Permanent,
+        priority: snm_core::RulePriority::Normal,
+        group: "User rules".into(),
+        note: format!(
+            "Created by the reviewed Ask-mode offer for {} to {}:{}; {}",
+            offer.conn.app,
+            offer.conn.remote_ip,
+            offer.conn.remote_port,
+            if offer.identity.is_some() {
+                "application-scoped to revalidated live process identity"
+            } else {
+                "destination-scoped because reliable process identity was unavailable"
+            }
+        ),
+        created_unix_ms: now_unix_ms,
+        hit_count: 0,
+        lifetime_hit_baseline: 0,
+        last_hit_unix_ms: 0,
+    }
+}
+
+fn create_selected_ask_offer_rules(
+    status: &mut snm_core::FirewallDaemonStatus,
+    offers: &[AskModeOffer],
+    selected_keys: &HashSet<String>,
+) -> AskOfferCreationOutcome {
+    let enabled_groups = status
+        .rule_groups
+        .iter()
+        .filter(|group| group.enabled)
+        .map(|group| group.name.clone())
+        .collect::<HashSet<_>>();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut outcome = AskOfferCreationOutcome::default();
+    for offer in offers
+        .iter()
+        .filter(|offer| selected_keys.contains(&offer.key))
+    {
+        let mut reviewed_offer = offer.clone();
+        if let Some(expected_identity) = offer.identity.as_ref() {
+            let current_identity = reliable_ask_offer_identity(&offer.conn);
+            if current_identity.as_ref() != Some(expected_identity) {
+                outcome.skipped_stale_identity += 1;
+                continue;
+            }
+            reviewed_offer.identity = current_identity;
+        } else {
+            reviewed_offer.identity = None;
+        }
+        if status
+            .rules
+            .iter()
+            .any(|rule| enabled_allow_rule_covers_offer(rule, &reviewed_offer, &enabled_groups))
+        {
+            continue;
+        }
+        let existing_ids = status
+            .rules
+            .iter()
+            .map(|rule| rule.id.clone())
+            .collect::<HashSet<_>>();
+        let rule = ask_offer_rule(&reviewed_offer, &existing_ids, now + outcome.created as u64);
+        status.rules.push(rule);
+        outcome.created += 1;
+    }
+    outcome
+}
+
+fn ask_offer_now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn current_ask_mode_offers(db: &crate::db::Db) -> Vec<AskModeOffer> {
+    let Some(status) = LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+    else {
+        return Vec::new();
+    };
+    let enabled_groups = status
+        .rule_groups
+        .iter()
+        .filter(|group| group.enabled)
+        .map(|group| group.name.clone())
+        .collect::<HashSet<_>>();
+    let cutoff = ask_offer_now_unix().saturating_sub(ASK_MODE_OFFER_WINDOW_SECS);
+    build_ask_mode_offers(
+        db.connection_activity_since(cutoff),
+        &status.rules,
+        &enabled_groups,
+        ASK_MODE_OFFER_LIMIT,
+    )
+}
+
+pub fn ask_mode_cancelled_status(previous_mode: &str) -> String {
+    format!(
+        "Ask mode was not enabled; no allow rules were created or sent to the daemon, no safe-apply change was started, and the last reported outbound mode '{previous_mode}' remains unchanged"
+    )
+}
+
+fn refresh_ask_offer_rows(app: &AppWindow) {
+    let offers = ASK_MODE_OFFER_CACHE
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+        .unwrap_or_default();
+    let selected = ASK_MODE_OFFER_SELECTED
+        .lock()
+        .ok()
+        .and_then(|selected| selected.clone())
+        .unwrap_or_default();
+    app.set_firewall_ask_offer_rows(ModelRc::new(VecModel::from(ask_offer_rows(
+        &offers, &selected,
+    ))));
+}
+
+fn open_ask_mode_wizard(app: &AppWindow, db: &crate::db::Db) {
+    if LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+        .is_none()
+    {
+        app.set_firewall_mode_index(cached_firewall_mode_index());
+        app.set_status_text(
+            "Ask mode was not enabled: daemon status is unavailable, so recent-connection offers cannot be deduplicated safely".into(),
+        );
+        return;
+    }
+    let offers = current_ask_mode_offers(db);
+    if let Ok(mut cached) = ASK_MODE_OFFER_CACHE.lock() {
+        *cached = Some(offers);
+    }
+    if let Ok(mut selected) = ASK_MODE_OFFER_SELECTED.lock() {
+        *selected = Some(HashSet::new());
+    }
+    app.set_firewall_mode_index(cached_firewall_mode_index());
+    refresh_ask_offer_rows(app);
+    app.set_firewall_ask_wizard_open(true);
+    app.set_status_text(
+        "Review optional recent-connection allow offers; nothing is allowed automatically".into(),
+    );
+}
+
+fn cached_firewall_mode_name() -> String {
+    LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.as_ref().map(|status| status.mode.clone()))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn user_rules_group_accepts_ask_offers(status: &snm_core::FirewallDaemonStatus) -> bool {
+    status
+        .rule_groups
+        .iter()
+        .find(|group| group.name == "User rules")
+        .is_none_or(|group| group.enabled)
+}
+
+fn enable_ask_mode_with_reviewed_offers(
+    selected_keys: HashSet<String>,
+    offers: Vec<AskModeOffer>,
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+) {
+    std::thread::spawn(move || {
+        let mut created = 0usize;
+        let mut skipped_stale_identity = 0usize;
+        if !selected_keys.is_empty() {
+            let mut status = match firewall_client::status() {
+                Ok(status) => *status,
+                Err(e) => {
+                    let _ = tx.send(FirewallUiMessage::Notice(format!(
+                        "Ask mode was not enabled: could not load current firewall rules before creating reviewed offers: {e}. The previous outbound mode remains unchanged."
+                    )));
+                    let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                    return;
+                }
+            };
+            if !user_rules_group_accepts_ask_offers(&status) {
+                let _ = tx.send(FirewallUiMessage::Notice(
+                    "Ask mode was not enabled: selected offers target the User rules group, but that group is disabled. Enable the group explicitly or cancel the offers; no rules were created, no mode change was requested, and no safe-apply change was started.".into(),
+                ));
+                let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                return;
+            }
+            let outcome = create_selected_ask_offer_rules(&mut status, &offers, &selected_keys);
+            created = outcome.created;
+            skipped_stale_identity = outcome.skipped_stale_identity;
+            if created != 0 {
+                match firewall_client::replace_rules(status.rules) {
+                    Ok(updated) => {
+                        let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(updated))));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(FirewallUiMessage::Notice(format!(
+                            "Ask mode was not enabled: reviewed allow rules could not be stored atomically: {e}. No offer rule was applied and the previous outbound mode remains unchanged."
+                        )));
+                        let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+                        return;
+                    }
+                }
+            }
+        }
+        match firewall_client::set_mode("ask") {
+            Ok(status) => {
+                let _ = tx.send(FirewallUiMessage::AskModeEnabled);
+                let stale_text = if skipped_stale_identity == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        "; {skipped_stale_identity} application-scoped offer(s) were skipped because live process identity no longer matched"
+                    )
+                };
+                let offer_text = if created == 0 {
+                    format!("no reviewed offer rules were selected or needed{stale_text}")
+                } else {
+                    format!(
+                        "{created} reviewed narrow allow rule(s) were created first{stale_text}"
+                    )
+                };
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Ask mode enabled; {offer_text}. Nothing was allowed automatically; confirm safe apply if prompted."
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
+            }
+            Err(e) => {
+                let rule_text = if created == 0 {
+                    "No offer rules were created.".into()
+                } else {
+                    format!("{created} reviewed allow rule(s) already exist.")
+                };
+                let current_status = firewall_client::status();
+                let state_text = match &current_status {
+                    Ok(status) => format!(
+                        "The daemon currently reports outbound mode '{}' with {}.",
+                        status.mode,
+                        if status.pending_confirmation {
+                            format!(
+                                "a pending safe-apply confirmation ({}s remaining)",
+                                status.pending_seconds_remaining
+                            )
+                        } else {
+                            "no pending safe-apply confirmation".into()
+                        }
+                    ),
+                    Err(status_error) => format!(
+                        "Current daemon state is unavailable, so the exact mode/safe-apply state cannot be confirmed: {status_error}."
+                    ),
+                };
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Could not enable Ask mode: {e}. {rule_text} {state_text}"
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(current_status));
+            }
+        }
+    });
+}
+
 pub const ASK_MODE_WIZARD_KEY: &str = "firewall_ask_mode_wizard_seen";
 
 fn firewall_mode_index(mode: &str) -> i32 {
@@ -2731,14 +3551,45 @@ pub fn wire(
                 2 => "ask",
                 _ => "silent_allow",
             };
-            if mode == "ask" && db.get_setting(ASK_MODE_WIZARD_KEY, "0") != "1" {
+            if mode == "ask" && cached_firewall_mode_name() != "ask" {
                 let Some(app) = weak.upgrade() else { return };
-                app.set_firewall_mode_index(cached_firewall_mode_index());
-                app.set_firewall_ask_wizard_open(true);
-                app.set_status_text("Review Ask mode before enabling it".into());
+                open_ask_mode_wizard(&app, &db);
                 return;
             }
             request_firewall_mode_update(tx.clone(), mode);
+        }
+    });
+
+    app.on_firewall_ask_offer_toggled({
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = ASK_MODE_OFFER_CACHE.lock().ok().and_then(|cached| {
+                cached
+                    .as_ref()
+                    .and_then(|offers| offers.get(index as usize).map(|offer| offer.key.clone()))
+            });
+            let Some(key) = key else { return };
+            if let Ok(mut selected) = ASK_MODE_OFFER_SELECTED.lock() {
+                let selected = selected.get_or_insert_with(HashSet::new);
+                if !selected.insert(key.clone()) {
+                    selected.remove(&key);
+                }
+            }
+            refresh_ask_offer_rows(&app);
+        }
+    });
+
+    app.on_firewall_ask_wizard_cancelled({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_firewall_ask_wizard_open(false);
+            app.set_firewall_mode_index(cached_firewall_mode_index());
+            if let Ok(mut selected) = ASK_MODE_OFFER_SELECTED.lock() {
+                *selected = Some(HashSet::new());
+            }
+            app.set_status_text(ask_mode_cancelled_status(&cached_firewall_mode_name()).into());
         }
     });
 
@@ -2749,7 +3600,17 @@ pub fn wire(
             if let Some(app) = weak.upgrade() {
                 app.set_firewall_ask_wizard_open(false);
             }
-            request_firewall_mode_update(tx.clone(), "ask");
+            let selected = ASK_MODE_OFFER_SELECTED
+                .lock()
+                .ok()
+                .and_then(|selected| selected.clone())
+                .unwrap_or_default();
+            let offers = ASK_MODE_OFFER_CACHE
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+                .unwrap_or_default();
+            enable_ask_mode_with_reviewed_offers(selected, offers, tx.clone());
         }
     });
 
@@ -4273,5 +5134,351 @@ mod tests {
             tls_application_scope_id("/usr/bin/python3", None),
             tls_application_scope_id("/usr/bin/python3", Some("/opt/tool/main.py"))
         );
+    }
+
+    fn fw07_test_rule(
+        id: &str,
+        action: snm_core::RuleAction,
+        group: &str,
+    ) -> snm_core::FirewallRule {
+        snm_core::FirewallRule {
+            id: id.into(),
+            enabled: true,
+            action,
+            direction: snm_core::RuleDirection::Outbound,
+            program: None,
+            program_sha256: None,
+            program_script: None,
+            program_script_sha256: None,
+            remote_host: Some("192.0.2.10".into()),
+            remote_port: None,
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            protocol: Some("tcp".into()),
+            user: None,
+            interface: None,
+            lifetime: snm_core::RuleLifetime::Permanent,
+            priority: snm_core::RulePriority::Normal,
+            group: group.into(),
+            note: String::new(),
+            created_unix_ms: 0,
+            hit_count: 0,
+            lifetime_hit_baseline: 0,
+            last_hit_unix_ms: 0,
+        }
+    }
+
+    fn fw07_blocked_event(
+        kind: &str,
+        subject: &str,
+        rule_id: Option<String>,
+    ) -> snm_core::FirewallBlockedConnection {
+        snm_core::FirewallBlockedConnection {
+            id: "event".into(),
+            time_unix_ms: 1,
+            process_name: "example".into(),
+            pid: Some(10),
+            process_path: Some("/usr/bin/example".into()),
+            source: "192.0.2.1".into(),
+            source_port: Some(40000),
+            destination: "192.0.2.10".into(),
+            destination_port: Some(443),
+            protocol: "tcp".into(),
+            direction: "outbound".into(),
+            rule_id,
+            reason: "blocked".into(),
+            decision_source: "test evidence".into(),
+            decision_kind: kind.into(),
+            decision_subject: subject.into(),
+            decision_rule_action: String::new(),
+            decision_rule_group: String::new(),
+            count: 1,
+        }
+    }
+
+    #[test]
+    fn fw02_blocked_decision_uses_exact_rule_group_mode_policy_fallback_and_unknown() {
+        let mut status = snm_core::FirewallDaemonStatus::default();
+        status.rules.push(fw07_test_rule(
+            "rule-a",
+            snm_core::RuleAction::Reject,
+            "User rules",
+        ));
+        let sources = ThreatIndicatorSourceMap::new();
+        let mut rule_event = fw07_blocked_event("rule", "rule-a", Some("rule-a".into()));
+        rule_event.decision_rule_action = "reject".into();
+        rule_event.decision_rule_group = "User rules".into();
+        assert_eq!(
+            blocked_decision_explanation(&status, &rule_event, &sources),
+            "reject rule \"rule-a\" in group \"User rules\""
+        );
+        let legacy_event = fw07_blocked_event("rule", "rule-a", Some("rule-a".into()));
+        assert!(
+            blocked_decision_explanation(&status, &legacy_event, &sources)
+                .contains("decision-time action and group are unavailable")
+        );
+        let mut historical_event = fw07_blocked_event("rule", "rule-a", Some("rule-a".into()));
+        historical_event.decision_rule_action = "reject".into();
+        historical_event.decision_rule_group = "Original group".into();
+        assert_eq!(
+            blocked_decision_explanation(&status, &historical_event, &sources),
+            "reject rule \"rule-a\" in group \"Original group\""
+        );
+
+        let mode_event = fw07_blocked_event("mode_default", "silent_deny", None);
+        assert_eq!(
+            blocked_decision_explanation(&status, &mode_event, &sources),
+            "the silent-deny outbound mode default"
+        );
+        let input_event = fw07_blocked_event("input_policy", "drop", None);
+        assert_eq!(
+            blocked_decision_explanation(&status, &input_event, &sources),
+            "the inbound input policy Drop"
+        );
+        let timeout_event = fw07_blocked_event("ask_timeout_fallback", "30", None);
+        assert!(
+            blocked_decision_explanation(&status, &timeout_event, &sources)
+                .contains("timeout fallback after 30 seconds")
+        );
+        let unknown_event = fw07_blocked_event("", "", None);
+        let unknown = blocked_decision_explanation(&status, &unknown_event, &sources);
+        assert!(unknown.contains("unknown or legacy"));
+        assert!(!unknown.contains("rule-a"));
+
+        status.blocked.push(rule_event.clone());
+        let conn = crate::models::Connection {
+            app: "example".into(),
+            exe: "/usr/bin/example".into(),
+            pid: 10,
+            proto: "TCP".into(),
+            local_ip: "192.0.2.1".into(),
+            local_port: 40000,
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+            ..Default::default()
+        };
+        assert!(exact_blocked_event_for_connection(&status, &conn).is_some());
+        let mut other_tuple = conn.clone();
+        other_tuple.local_port = 40001;
+        assert!(exact_blocked_event_for_connection(&status, &other_tuple).is_none());
+        let mut incomplete_event = status.blocked[0].clone();
+        incomplete_event.source.clear();
+        status.blocked[0] = incomplete_event;
+        assert!(exact_blocked_event_for_connection(&status, &conn).is_none());
+
+        status.blocked[0] = rule_event.clone();
+        let mut conflicting = rule_event.clone();
+        conflicting.id = "other".into();
+        conflicting.decision_kind = "mode_default".into();
+        conflicting.decision_subject = "silent_deny".into();
+        status.blocked.push(conflicting);
+        assert!(exact_blocked_event_for_connection(&status, &conn).is_none());
+    }
+
+    #[test]
+    fn fw02_protected_essentials_are_exact_or_withheld_when_bypass_makes_them_ambiguous() {
+        let mut status = snm_core::FirewallDaemonStatus::default();
+        status
+            .essential_dns_upstreams
+            .push(snm_core::EssentialDnsUpstream {
+                address: std::net::SocketAddr::from(([192, 0, 2, 53], 53)),
+                protocol: "udp".into(),
+            });
+        let mut conn = crate::models::Connection {
+            proto: "udp".into(),
+            local_port: 68,
+            remote_ip: "255.255.255.255".into(),
+            remote_port: 67,
+            ..Default::default()
+        };
+        assert_eq!(
+            protected_essential_decision(&status, &conn).as_deref(),
+            Some("the protected Essentials DHCP accept rule")
+        );
+        conn.remote_port = 68;
+        assert!(protected_essential_decision(&status, &conn).is_none());
+        conn.remote_port = 67;
+
+        conn.state = "Established".into();
+        assert!(
+            protected_essential_decision(&status, &conn)
+                .unwrap()
+                .contains("original new-connection evidence is unavailable")
+        );
+
+        conn.state = String::new();
+        conn.local_port = 40000;
+        conn.remote_ip = "192.0.2.53".into();
+        conn.remote_port = 53;
+        assert!(
+            protected_essential_decision(&status, &conn)
+                .unwrap()
+                .contains("DNS-upstream")
+        );
+        status.dns_bypass_active = true;
+        assert!(protected_essential_decision(&status, &conn).is_none());
+    }
+
+    #[test]
+    fn fw02_threat_decision_names_exact_synchronized_lists_or_unavailable() {
+        let status = snm_core::FirewallDaemonStatus::default();
+        let mut sources = ThreatIndicatorSourceMap::new();
+        sources.insert(
+            ("ip".into(), "192.0.2.10".into()),
+            vec!["https://example.test/threat.txt".into()],
+        );
+        let event = fw07_blocked_event("threat_indicator", "ip:192.0.2.10", None);
+        let text = blocked_decision_explanation(&status, &event, &sources);
+        assert!(text.contains("ip:192.0.2.10"));
+        assert!(text.contains("https://example.test/threat.txt"));
+        let missing = fw07_blocked_event("threat_indicator", "ip:198.51.100.7", None);
+        assert!(
+            blocked_decision_explanation(&status, &missing, &sources)
+                .contains("exact list unknown")
+        );
+    }
+
+    fn fw07_activity(key: &str, ip: &str, port: u16) -> crate::models::StoredConnectionActivity {
+        crate::models::StoredConnectionActivity {
+            first_seen: 1,
+            last_seen: 2,
+            conn: crate::models::Connection {
+                key: key.into(),
+                app: "example".into(),
+                exe: String::new(),
+                pid: 0,
+                proto: "tcp".into(),
+                local_ip: "192.0.2.1".into(),
+                local_port: 40000,
+                remote_ip: ip.into(),
+                remote_port: port,
+                remote_host: "-".into(),
+                state: "ESTABLISHED".into(),
+                is_local: false,
+                service: String::new(),
+                service_category: String::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn fw25_ask_offers_are_bounded_destination_only_when_identity_unreliable_and_not_preselected() {
+        let activity = (0..20)
+            .map(|index| fw07_activity(&format!("k{index}"), &format!("192.0.2.{index}"), 443))
+            .collect::<Vec<_>>();
+        let enabled = HashSet::from(["User rules".to_string()]);
+        let offers = build_ask_mode_offers(activity, &[], &enabled, ASK_MODE_OFFER_LIMIT);
+        assert_eq!(offers.len(), ASK_MODE_OFFER_LIMIT);
+        assert!(offers.iter().all(|offer| offer.identity.is_none()));
+        let rows = ask_offer_rows(&offers, &HashSet::new());
+        assert!(rows.iter().all(|row| !row.selected));
+        assert!(
+            rows.iter()
+                .all(|row| row.scope.contains("destination-only"))
+        );
+    }
+
+    #[test]
+    fn fw25_ask_offers_deduplicate_existing_covering_allows_and_create_only_narrow_rules() {
+        let mut covering = fw07_test_rule("existing", snm_core::RuleAction::Allow, "User rules");
+        covering.remote_host = Some("192.0.2.0/24".into());
+        let enabled = HashSet::from(["User rules".to_string()]);
+        let activity = vec![
+            fw07_activity("a", "192.0.2.10", 443),
+            fw07_activity("duplicate", "192.0.2.10", 443),
+        ];
+        assert!(build_ask_mode_offers(activity.clone(), &[covering], &enabled, 8).is_empty());
+
+        let offers = build_ask_mode_offers(activity, &[], &enabled, 8);
+        assert_eq!(offers.len(), 1);
+        let mut status = snm_core::FirewallDaemonStatus::default();
+        status.rule_groups.push(snm_core::FirewallRuleGroup {
+            name: "User rules".into(),
+            enabled: true,
+            built_in: false,
+            protected: false,
+            note: String::new(),
+        });
+        let selected = HashSet::from([offers[0].key.clone()]);
+        assert_eq!(
+            create_selected_ask_offer_rules(&mut status, &offers, &selected),
+            AskOfferCreationOutcome {
+                created: 1,
+                skipped_stale_identity: 0,
+            }
+        );
+        let rule = &status.rules[0];
+        assert!(matches!(rule.action, snm_core::RuleAction::Allow));
+        assert_eq!(rule.remote_host.as_deref(), Some("192.0.2.10"));
+        assert_eq!(rule.remote_ports, vec![snm_core::PortRange::single(443)]);
+        assert_eq!(rule.protocol.as_deref(), Some("tcp"));
+        assert!(rule.program.is_none());
+        assert!(rule.note.contains("destination-scoped"));
+        // A second attempt deduplicates instead of adding another allow.
+        assert_eq!(
+            create_selected_ask_offer_rules(&mut status, &offers, &selected),
+            AskOfferCreationOutcome::default()
+        );
+        assert_eq!(status.rules.len(), 1);
+
+        let mut pinned_cover = fw07_test_rule("pinned", snm_core::RuleAction::Allow, "User rules");
+        pinned_cover.remote_host = Some("192.0.2.10".into());
+        pinned_cover.program = Some("/usr/bin/example".into());
+        pinned_cover.program_sha256 = Some("matching".into());
+        let mut app_offer = offers[0].clone();
+        app_offer.identity = Some(AskProgramIdentity {
+            program: "/usr/bin/example".into(),
+            program_sha256: Some("matching".into()),
+            script: None,
+            script_sha256: None,
+        });
+        assert!(enabled_allow_rule_covers_offer(
+            &pinned_cover,
+            &app_offer,
+            &enabled
+        ));
+        pinned_cover.program_sha256 = Some("different".into());
+        assert!(!enabled_allow_rule_covers_offer(
+            &pinned_cover,
+            &app_offer,
+            &enabled
+        ));
+        pinned_cover.program_sha256 = None;
+        app_offer.identity.as_mut().unwrap().script = Some("/opt/example/tool.py".into());
+        assert!(!enabled_allow_rule_covers_offer(
+            &pinned_cover,
+            &app_offer,
+            &enabled
+        ));
+        // Unselected offers never create rules.
+        let mut empty_status = status.clone();
+        empty_status.rules.clear();
+        assert_eq!(
+            create_selected_ask_offer_rules(&mut empty_status, &offers, &HashSet::new()),
+            AskOfferCreationOutcome::default()
+        );
+        assert!(empty_status.rules.is_empty());
+    }
+
+    #[test]
+    fn fw25_disabled_user_rules_group_rejects_offer_apply_without_mode_change() {
+        let mut status = snm_core::FirewallDaemonStatus::default();
+        assert!(user_rules_group_accepts_ask_offers(&status));
+        status.rule_groups.push(snm_core::FirewallRuleGroup {
+            name: "User rules".into(),
+            enabled: false,
+            built_in: false,
+            protected: false,
+            note: String::new(),
+        });
+        assert!(!user_rules_group_accepts_ask_offers(&status));
+    }
+
+    #[test]
+    fn fw25_cancelled_review_preserves_prior_mode_without_starting_safe_apply() {
+        let status = ask_mode_cancelled_status("Silent deny");
+        assert!(status.contains("not enabled"));
+        assert!(status.contains("no allow rules were created"));
+        assert!(status.contains("no safe-apply change was started"));
+        assert!(status.contains("'Silent deny' remains unchanged"));
     }
 }

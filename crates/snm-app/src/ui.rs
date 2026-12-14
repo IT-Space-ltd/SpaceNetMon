@@ -110,6 +110,15 @@ slint::slint! {
         action_label: string,
     }
 
+    export struct FirewallAskOfferRow {
+        key: string,
+        app: string,
+        endpoint: string,
+        scope: string,
+        detail: string,
+        selected: bool,
+    }
+
     export struct BlacklistRow {
         id: int,
         kind: string,
@@ -1199,6 +1208,7 @@ slint::slint! {
         in-out property <int> firewall_input_policy_index: 0;
         in-out property <int> firewall_mode_index: 0;
         in-out property <bool> firewall_ask_wizard_open: false;
+        in-out property <[FirewallAskOfferRow]> firewall_ask_offer_rows: [];
         in-out property <bool> firewall_pending_confirmation: false;
         in-out property <string> firewall_pending_text: "";
         in-out property <[FirewallServiceRow]> firewall_service_rows: [];
@@ -1455,6 +1465,8 @@ slint::slint! {
         callback firewall_input_policy_selected(int);
         callback firewall_mode_selected(int);
         callback firewall_ask_wizard_confirmed();
+        callback firewall_ask_wizard_cancelled();
+        callback firewall_ask_offer_toggled(int);
         callback firewall_prompt_fail_open_toggled(bool);
         callback firewall_prompt_timeout_selected(int);
         callback firewall_service_toggled(string, bool);
@@ -4692,12 +4704,12 @@ slint::slint! {
             Panel {
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2;
-                width: 620px;
-                height: 438px;
+                width: 690px;
+                height: 566px;
                 border-color: ItSpaceTheme.accent.transparentize(0.45);
                 VerticalLayout {
                     padding: 18px;
-                    spacing: 10px;
+                    spacing: 9px;
                     Text {
                         text: "Enable Ask mode?";
                         color: ItSpaceTheme.foreground;
@@ -4711,15 +4723,91 @@ slint::slint! {
                         wrap: word-wrap;
                     }
                     Text {
-                        text: "Each prompt lets you choose:\n• Allow or Block\n• once, until the application quits, timed, until reboot, or permanent\n• this destination or a broader domain scope\n• this port or any port\n• the firewall rule group for persistent decisions";
-                        color: ItSpaceTheme.foreground.transparentize(0.16);
-                        font-size: 12.5px;
-                        wrap: word-wrap;
+                        text: "Optional reviewed allows from recently seen connections";
+                        color: ItSpaceTheme.foreground;
+                        font-size: 13px;
+                        font-weight: 750;
                     }
                     Text {
-                        text: "When uncertain, choose Block. You can review and change the resulting rule later in Firewall → Rules. Broad permanent Allow rules should be reserved for programs and destinations you trust.";
+                        text: "Nothing is allowed automatically. Tick only the exact narrow rules you want created before Ask mode is enabled. Entries marked destination-only do not have reliable live process identity, so they are intentionally not application-scoped. This wizard never creates broad any-destination or any-port rules; use the normal rule editor if you deliberately need one and confirm that scope there.";
+                        color: ItSpaceTheme.foreground.transparentize(0.16);
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 196px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.foreground.transparentize(0.82);
+                        background: ItSpaceTheme.surface.transparentize(0.2);
+                        if root.firewall_ask_offer_rows.length == 0: Text {
+                            x: 12px;
+                            y: 12px;
+                            width: parent.width - 24px;
+                            text: "No unused recent outbound destinations are available, or matching allow rules already exist.";
+                            color: ItSpaceTheme.foreground.transparentize(0.24);
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        ListView {
+                            x: 4px;
+                            y: 4px;
+                            width: parent.width - 8px;
+                            height: parent.height - 8px;
+                            for offer[index] in root.firewall_ask_offer_rows: Rectangle {
+                                height: 48px;
+                                border-radius: 5px;
+                                background: offer.selected ? ItSpaceTheme.accent.transparentize(0.78) : transparent;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.firewall_ask_offer_toggled(index); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 9px;
+                                    padding-right: 9px;
+                                    spacing: 8px;
+                                    Rectangle {
+                                        width: 17px;
+                                        height: 17px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 4px;
+                                        border-width: 1px;
+                                        border-color: offer.selected ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.45);
+                                        background: offer.selected ? ItSpaceTheme.accent : transparent;
+                                        Text {
+                                            text: offer.selected ? "✓" : "";
+                                            color: #ffffff;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Text {
+                                            text: offer.app + " → " + offer.endpoint;
+                                            color: ItSpaceTheme.foreground;
+                                            font-size: 12.5px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: offer.scope + " · " + offer.detail;
+                                            color: ItSpaceTheme.foreground.transparentize(0.2);
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: "When uncertain, leave offers unticked or choose Cancel. Cancel does not request a mode change: the previously active outbound mode remains in force. Enabling with offers first stores only the ticked narrow Allow rules, then requests Ask mode; if safe apply asks for confirmation, the pending state remains visible in the Firewall tab.";
                         color: ItSpaceTheme.warning-text;
-                        font-size: 12.5px;
+                        font-size: 12px;
                         font-weight: 650;
                         wrap: word-wrap;
                     }
@@ -4730,7 +4818,7 @@ slint::slint! {
                         Rectangle { horizontal-stretch: 1; }
                         ToolbarButton {
                             text: "Cancel";
-                            clicked => { root.firewall_ask_wizard_open = false; }
+                            clicked => { root.firewall_ask_wizard_cancelled(); }
                         }
                         ToolbarButton {
                             text: "Enable Ask mode";

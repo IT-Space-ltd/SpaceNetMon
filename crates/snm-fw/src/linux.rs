@@ -289,7 +289,14 @@ pub fn block_rule_log_marks(rules: &[FirewallRule]) -> std::collections::HashMap
     // resolved deterministically in lexical id order.
     stable_rule_marks(
         rules,
-        |rule| matches!(rule.action, RuleAction::Block),
+        |rule| {
+            matches!(rule.action, RuleAction::Block)
+                || (matches!(rule.action, RuleAction::Prompt)
+                    && rule.program.is_none()
+                    && rule.program_sha256.is_none()
+                    && rule.program_script.is_none()
+                    && rule.program_script_sha256.is_none())
+        },
         FIREWALL_RULE_LOG_MARK_BASE,
         FIREWALL_RULE_LOG_MARK_LIMIT,
     )
@@ -456,7 +463,8 @@ fn rule_line(
         program_mark
             .map(|mark| format!(" meta mark set {mark:#x}"))
             .unwrap_or_default()
-    } else if matches!(rule.action, RuleAction::Block) {
+    } else if matches!(rule.action, RuleAction::Block) || matches!(rule.action, RuleAction::Prompt)
+    {
         log_mark
             .map(|mark| format!(" meta mark set {mark:#x}"))
             .unwrap_or_default()
@@ -1292,12 +1300,22 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
     let program_marks = program_rule_marks(&expanded_rules);
     if ordered_rules
         .iter()
-        .filter(|rule| rule.enabled && matches!(rule.action, RuleAction::Block))
-        .count()
+        .filter(|rule| {
+            rule.enabled
+                && (matches!(rule.action, RuleAction::Block)
+                    || (matches!(rule.action, RuleAction::Prompt)
+                        && rule.program.is_none()
+                        && rule.program_sha256.is_none()
+                        && rule.program_script.is_none()
+                        && rule.program_script_sha256.is_none()))
+        })
+        .map(|rule| rule.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
         > FIREWALL_RULE_LOG_MARK_LIMIT
     {
         return Err(format!(
-            "at most {FIREWALL_RULE_LOG_MARK_LIMIT} enabled block rules are supported for exact kernel attribution"
+            "at most {FIREWALL_RULE_LOG_MARK_LIMIT} enabled block or non-application Ask rules are supported for exact kernel attribution"
         ));
     }
     for rule in &ordered_rules {
@@ -1325,7 +1343,7 @@ pub fn render_nftables_script_request(request: NftRenderRequest<'_>) -> Result<S
         FirewallInputPolicy::AllowAll => {}
     }
     out.push_str(
-        "  }\n  chain output {\n    type filter hook output priority filter; policy accept;\n    ct state established,related accept\n    oifname \"lo\" accept\n",
+        "  }\n  chain output {\n    type filter hook output priority filter; policy accept;\n    ct state established,related accept\n    oifname \"lo\" accept\n    udp sport 68 udp dport 67 counter accept\n    udp sport 546 udp dport 547 counter accept\n",
     );
     // DNS upstreams are connectivity essentials. They are accepted before user
     // rules and before the final silent-deny/Ask fallback so enabling the
@@ -2346,6 +2364,8 @@ mod tests {
         assert!(script.contains("ip daddr 1.1.1.1 tcp dport 853 counter accept"));
         assert!(script.contains("ip daddr 192.168.1.1 tcp dport 53 counter accept"));
         assert!(script.contains("ip daddr 192.168.1.1 udp dport 53 counter accept"));
+        assert!(script.contains("udp sport 68 udp dport 67 counter accept"));
+        assert!(script.contains("udp sport 546 udp dport 547 counter accept"));
         assert!(
             script.find("tcp dport 853").unwrap()
                 < script
@@ -2398,7 +2418,13 @@ mod tests {
             ..Default::default()
         };
         let script = render_nftables_script(LINUX_NFT_TABLE, &[rule.clone()]).unwrap();
-        assert!(script.contains("ct state new counter queue num 100 bypass"));
+        assert!(script.contains("ct state new"));
+        assert!(script.contains("counter queue num 100 bypass"));
+        let mark = block_rule_log_marks(&[rule.clone()])["ask"];
+        assert!(
+            script.contains(&format!("meta mark set {mark:#x}")),
+            "non-application Ask rules need exact prompt attribution marks:\n{script}"
+        );
         rule.direction = RuleDirection::Inbound;
         assert!(render_nftables_script(LINUX_NFT_TABLE, &[rule]).is_err());
     }

@@ -386,6 +386,7 @@ struct PromptShared {
     blocked_logged: Mutex<HashMap<String, Instant>>,
     rule_hits: Mutex<HashMap<String, FirewallRuleHit>>,
     program_rules: Mutex<HashMap<u32, FirewallRule>>,
+    prompt_rules: Mutex<HashMap<u32, FirewallRule>>,
     condvar: Condvar,
     overflow_count: AtomicUsize,
     next_id: AtomicU64,
@@ -454,6 +455,13 @@ impl CachedDecision {
     }
 }
 
+struct BlockedDecisionEvidence<'a> {
+    rule: Option<&'a FirewallRule>,
+    source: &'a str,
+    kind: &'a str,
+    subject: &'a str,
+}
+
 impl PromptShared {
     fn record_rule_hit(&self, rule_id: &str) {
         let now = crate::state::now_unix_ms();
@@ -473,10 +481,9 @@ impl PromptShared {
     fn record_blocked(
         &self,
         prompt: Option<&FirewallPrompt>,
-        rule_id: Option<String>,
         flow: &FlowKey,
         reason: &str,
-        decision_source: &str,
+        decision: BlockedDecisionEvidence<'_>,
     ) {
         let throttle_key = format!("{}|{reason}", flow.text());
         let now = Instant::now();
@@ -490,6 +497,15 @@ impl PromptShared {
             }
             logged.insert(throttle_key, now);
         }
+        let decision_rule_action = decision
+            .rule
+            .map(|rule| match rule.action {
+                RuleAction::Allow => "allow",
+                RuleAction::Block => "block",
+                RuleAction::Reject => "reject",
+                RuleAction::Prompt => "ask",
+            })
+            .unwrap_or_default();
         let event = FirewallBlockedConnection {
             id: format!(
                 "blocked-{}-{}",
@@ -503,13 +519,21 @@ impl PromptShared {
             pid: prompt.and_then(|prompt| prompt.pid),
             process_path: prompt.and_then(|prompt| prompt.process_path.clone()),
             source: flow.source.to_string(),
+            source_port: (flow.source_port != 0).then_some(flow.source_port),
             destination: flow.destination.to_string(),
             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
             protocol: flow.protocol_name(),
             direction: "outbound".into(),
-            rule_id,
+            rule_id: decision.rule.map(|rule| rule.id.clone()),
             reason: reason.into(),
-            decision_source: decision_source.into(),
+            decision_source: decision.source.into(),
+            decision_kind: decision.kind.into(),
+            decision_subject: decision.subject.into(),
+            decision_rule_action: decision_rule_action.into(),
+            decision_rule_group: decision
+                .rule
+                .map(|rule| rule.group.clone())
+                .unwrap_or_default(),
             count: 1,
         };
         if let Ok(mut events) = self.blocked_events.lock() {
@@ -646,6 +670,7 @@ impl FirewallPromptEngine {
             blocked_logged: Mutex::new(HashMap::new()),
             rule_hits: Mutex::new(HashMap::new()),
             program_rules: Mutex::new(HashMap::new()),
+            prompt_rules: Mutex::new(HashMap::new()),
             condvar: Condvar::new(),
             overflow_count: AtomicUsize::new(0),
             next_id: AtomicU64::new(1),
@@ -733,6 +758,12 @@ impl FirewallPromptEngine {
             let _ = queue.unbind(PROGRAM_RULE_QUEUE_NUM);
         }
         Ok(())
+    }
+
+    pub fn update_prompt_rules(&self, rules: HashMap<u32, FirewallRule>) {
+        if let Ok(mut current) = self.shared.prompt_rules.lock() {
+            *current = rules;
+        }
     }
 
     pub fn set_fail_open(&self, fail_open: bool) {
@@ -967,8 +998,8 @@ fn handle_program_packet(
                 queue,
                 shared,
                 Some(format!(
-                    "Program changed since firewall rule {} was pinned. Review it again instead of silently inheriting the old executable identity.",
-                    rule.id
+                    "Program changed since firewall rule {:?} in group {:?} was pinned. Review it again instead of silently inheriting the old executable identity.",
+                    rule.id, rule.group
                 )),
             );
         }
@@ -981,8 +1012,8 @@ fn handle_program_packet(
                     queue,
                     shared,
                     Some(format!(
-                        "Outbound connection is held by per-application Ask rule {}",
-                        rule.id
+                        "Outbound connection is held by the exact per-application Ask rule {:?} in group {:?}; executable path/hash identity matched through the bounded NFQUEUE program-rule queue",
+                        rule.id, rule.group
                     )),
                 ),
                 RuleAction::Block | RuleAction::Reject => {
@@ -1024,19 +1055,42 @@ fn handle_program_packet(
                     };
                     shared.record_blocked(
                         Some(&prompt),
-                        Some(rule.id.clone()),
                         &flow,
                         &format!(
                             "Outbound connection {action} by per-application firewall rule {}{teardown_note}",
                             rule.id
                         ),
-                        "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",
+                        BlockedDecisionEvidence {
+                            rule: Some(&rule),
+                            source: "userspace executable path/hash match through the bounded NFQUEUE program-rule queue",
+                            kind: "rule",
+                            subject: &rule.id,
+                        },
                     );
                     verdict_message(&queue, message, Verdict::Drop);
                 }
             }
         }
     }
+}
+
+fn prompt_trigger_detail(
+    forced_detail: Option<String>,
+    exact_prompt_rule: Option<&FirewallRule>,
+    packet_mark: u32,
+) -> String {
+    forced_detail.unwrap_or_else(|| {
+        if let Some(rule) = exact_prompt_rule {
+            format!(
+                "Outbound connection is held by the exact Ask rule {:?} in group {:?}; non-application packet conditions matched in the kernel and the packet mark was observed through the bounded NFQUEUE prompt queue",
+                rule.id, rule.group
+            )
+        } else if packet_mark != 0 {
+            "Outbound connection is held by a kernel-matched Ask rule, but exact rule attribution is unavailable for the observed packet mark. No allow has been created.".into()
+        } else {
+            "Outbound connection is held because no enabled rule decided it first; the unmatched-connection Ask-mode default applies. No allow has been created.".into()
+        }
+    })
 }
 
 fn handle_packet(
@@ -1050,6 +1104,11 @@ fn handle_packet(
         return;
     };
     let key = flow.text();
+    let exact_prompt_rule = shared
+        .prompt_rules
+        .lock()
+        .ok()
+        .and_then(|rules| rules.get(&message.get_nfmark()).cloned());
     if let Some(allow) = shared.cached_decision(&flow) {
         verdict_message(
             &queue,
@@ -1079,10 +1138,14 @@ fn handle_packet(
             shared.overflow_count.fetch_add(1, Ordering::SeqCst);
             shared.record_blocked(
                 None,
-                None,
                 &flow,
                 "Blocked because the bounded firewall prompt queue was full",
-                "NFQUEUE overflow fallback (deny once)",
+                BlockedDecisionEvidence {
+                    rule: None,
+                    source: "Ask-mode queue-overflow fallback: deny once; no permanent rule was created",
+                    kind: "ask_overflow_fallback",
+                    subject: "deny once",
+                },
             );
             drop(pending);
             verdict_message(&queue, message, Verdict::Drop);
@@ -1110,9 +1173,11 @@ fn handle_packet(
         interface: None,
         created_unix_ms: now,
         expires_unix_ms: now + prompt_timeout.as_millis() as u64,
-        detail: forced_detail.unwrap_or_else(|| {
-            "Outbound connection is held in the bounded NFQUEUE prompt queue".into()
-        }),
+        detail: prompt_trigger_detail(
+            forced_detail,
+            exact_prompt_rule.as_ref(),
+            message.get_nfmark(),
+        ),
     };
     {
         let Ok(mut pending) = shared.pending.lock() else {
@@ -1198,7 +1263,22 @@ fn handle_packet(
                     ),
                 )
             };
-            shared.record_blocked(final_prompt.as_ref(), None, &flow, &reason, &source);
+            let (kind, subject) = if decision.is_some() {
+                ("interactive_deny", source.clone())
+            } else {
+                ("ask_timeout_fallback", prompt_timeout.as_secs().to_string())
+            };
+            shared.record_blocked(
+                final_prompt.as_ref(),
+                &flow,
+                &reason,
+                BlockedDecisionEvidence {
+                    rule: None,
+                    source: &source,
+                    kind,
+                    subject: &subject,
+                },
+            );
         }
         verdict_message(
             &queue,
@@ -1217,7 +1297,7 @@ pub const INBOUND_BLOCK_LOG_QUEUE_NUM: u16 = 102;
 
 pub struct FirewallBlockLogEngine {
     events: Arc<Mutex<Vec<FirewallBlockedConnection>>>,
-    rule_marks: Arc<Mutex<HashMap<u32, String>>>,
+    rule_marks: Arc<Mutex<HashMap<u32, FirewallRule>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -1226,7 +1306,7 @@ impl FirewallBlockLogEngine {
     pub fn start(
         queue_num: u16,
         inbound: bool,
-        rule_marks: HashMap<u32, String>,
+        rule_marks: HashMap<u32, FirewallRule>,
     ) -> Result<Self, String> {
         let mut queue = Queue::open().map_err(|e| format!("cannot open NFQUEUE: {e}"))?;
         queue
@@ -1261,10 +1341,11 @@ impl FirewallBlockLogEngine {
                                     if logged.get(&key).is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                                         logged.insert(key, Instant::now());
                                         let identity = (!inbound).then(|| process_identity_for_block_log(&flow));
-                                        let exact_rule_id = rule_marks
+                                        let exact_rule = rule_marks
                                             .lock()
                                             .ok()
                                             .and_then(|marks| marks.get(&message.get_nfmark()).cloned());
+                                        let unattributed_rule_mark = exact_rule.is_none() && message.get_nfmark() != 0;
                                         let event = FirewallBlockedConnection {
                                             id: format!("kernel-blocked-{}-{next_id}", crate::state::now_unix_ms()),
                                             time_unix_ms: crate::state::now_unix_ms(),
@@ -1275,27 +1356,68 @@ impl FirewallBlockLogEngine {
                                             pid: identity.as_ref().and_then(|identity| identity.pid),
                                             process_path: identity.as_ref().and_then(|identity| identity.path.clone()),
                                             source: flow.source.to_string(),
+                                            source_port: (flow.source_port != 0).then_some(flow.source_port),
                                             destination: flow.destination.to_string(),
                                             destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
                                             protocol: flow.protocol_name(),
                                             direction: if inbound { "inbound" } else { "outbound" }.into(),
-                                            rule_id: exact_rule_id.clone(),
-                                            reason: if let Some(rule_id) = exact_rule_id.as_deref() {
+                                            rule_id: exact_rule.as_ref().map(|rule| rule.id.clone()),
+                                            reason: if let Some(rule_id) = exact_rule.as_ref().map(|rule| rule.id.as_str()) {
                                                 if inbound {
                                                     format!("Inbound connection blocked by firewall rule {rule_id}")
                                                 } else {
                                                     format!("Outbound connection blocked by firewall rule {rule_id}")
                                                 }
+                                            } else if unattributed_rule_mark {
+                                                if inbound {
+                                                    "Inbound connection blocked by a firewall rule; exact rule attribution is unavailable".into()
+                                                } else {
+                                                    "Outbound connection blocked by a firewall rule; exact rule attribution is unavailable".into()
+                                                }
                                             } else if inbound {
-                                                "Inbound connection blocked by input policy or a firewall rule".into()
+                                                "Inbound connection blocked by the input policy Drop".into()
                                             } else {
                                                 "Blocked by silent-deny outbound mode".into()
                                             },
-                                            decision_source: if exact_rule_id.is_some() {
+                                            decision_source: if exact_rule.is_some() {
                                                 "exact kernel nftables rule attribution from the rule-specific packet mark observed through the bounded logging queue".into()
+                                            } else if unattributed_rule_mark {
+                                                "kernel nftables block observed through the bounded logging queue with a nonzero rule packet mark, but the mark is unavailable in the current attribution map".into()
                                             } else {
                                                 "kernel nftables fallback block observed through the bounded logging queue; no user rule was attributed".into()
                                             },
+                                            decision_kind: if exact_rule.is_some() {
+                                                "rule".into()
+                                            } else if unattributed_rule_mark {
+                                                String::new()
+                                            } else if inbound {
+                                                "input_policy".into()
+                                            } else {
+                                                "mode_default".into()
+                                            },
+                                            decision_subject: if let Some(rule) = exact_rule.as_ref() {
+                                                rule.id.clone()
+                                            } else if unattributed_rule_mark {
+                                                String::new()
+                                            } else if inbound {
+                                                "drop".into()
+                                            } else {
+                                                "silent_deny".into()
+                                            },
+                                            decision_rule_action: exact_rule
+                                                .as_ref()
+                                                .map(|rule| match rule.action {
+                                                    RuleAction::Allow => "allow",
+                                                    RuleAction::Block => "block",
+                                                    RuleAction::Reject => "reject",
+                                                    RuleAction::Prompt => "ask",
+                                                })
+                                                .unwrap_or_default()
+                                                .into(),
+                                            decision_rule_group: exact_rule
+                                                .as_ref()
+                                                .map(|rule| rule.group.clone())
+                                                .unwrap_or_default(),
                                             count: 1,
                                         };
                                         next_id += 1;
@@ -1322,7 +1444,7 @@ impl FirewallBlockLogEngine {
         })
     }
 
-    pub fn update_rule_marks(&self, marks: HashMap<u32, String>) {
+    pub fn update_rule_marks(&self, marks: HashMap<u32, FirewallRule>) {
         if let Ok(mut current) = self.rule_marks.lock() {
             *current = marks;
         }
@@ -1469,6 +1591,31 @@ mod tests {
         };
         let matches = scan_processes_matching_rules(&[absent]).unwrap();
         assert!(matches.is_empty());
+    }
+
+    #[test]
+    fn fw02_prompt_detail_names_exact_ask_rule_or_mode_default() {
+        let rule = FirewallRule {
+            id: "ask-review".into(),
+            enabled: true,
+            action: RuleAction::Prompt,
+            direction: snm_core::RuleDirection::Outbound,
+            group: "User rules".into(),
+            protocol: Some("tcp".into()),
+            ..Default::default()
+        };
+        let exact = prompt_trigger_detail(None, Some(&rule), 0x534e0001);
+        assert!(exact.contains("\"ask-review\""));
+        assert!(exact.contains("\"User rules\""));
+        assert!(exact.contains("packet mark"));
+        let fallback = prompt_trigger_detail(None, None, 0);
+        assert!(fallback.contains("unmatched-connection Ask-mode default"));
+        assert!(fallback.contains("No allow has been created"));
+        let unattributed = prompt_trigger_detail(None, None, 0x534e0001);
+        assert!(unattributed.contains("exact rule attribution is unavailable"));
+        assert!(!unattributed.contains("unmatched-connection"));
+        let forced = prompt_trigger_detail(Some("forced exact evidence".into()), Some(&rule), 0);
+        assert_eq!(forced, "forced exact evidence");
     }
 
     #[test]

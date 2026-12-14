@@ -1903,6 +1903,7 @@ type BlacklistData = (
     Rc<BlacklistMatcher>,
     BlacklistFeedStats,
     ThreatIndicatorRowMap,
+    Arc<firewall_ui::ThreatIndicatorSourceMap>,
 );
 
 struct AppState {
@@ -1924,6 +1925,7 @@ struct AppState {
     blacklist_matcher: Rc<BlacklistMatcher>,
     blacklist_feed_stats: BlacklistFeedStats,
     threat_indicator_rows: ThreatIndicatorRowMap,
+    threat_indicator_sources: Arc<firewall_ui::ThreatIndicatorSourceMap>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -1986,6 +1988,7 @@ impl AppState {
             blacklist_matcher: Rc::new(BlacklistMatcher::default()),
             blacklist_feed_stats: Rc::new(Vec::new()),
             threat_indicator_rows: Rc::new(HashMap::new()),
+            threat_indicator_sources: Arc::new(HashMap::new()),
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
@@ -2032,6 +2035,8 @@ impl AppState {
             let mut preview = Vec::new();
             let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
             let mut threat_indicator_rows = HashMap::<(String, String), Vec<i64>>::new();
+            let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
+            let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
             let mut after_id = 0_i64;
             let mut ordinal = 0_usize;
             loop {
@@ -2056,9 +2061,22 @@ impl AppState {
                         if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value)
                         {
                             threat_indicator_rows
-                                .entry((entry.kind.clone(), key))
+                                .entry((entry.kind.clone(), key.clone()))
                                 .or_default()
                                 .push(entry.id);
+                            let sources = threat_indicator_sources
+                                .entry((entry.kind.clone(), key))
+                                .or_default();
+                            let interned = threat_source_interner
+                                .entry(entry.source.clone())
+                                .or_insert_with(|| Arc::from(entry.source.as_str()))
+                                .clone();
+                            if !sources
+                                .iter()
+                                .any(|source| source.as_ref() == entry.source.as_str())
+                            {
+                                sources.push(interned);
+                            }
                         }
                     }
                     stat.2 += entry.usage_count;
@@ -2081,6 +2099,7 @@ impl AppState {
             self.blacklists = Rc::new(preview);
             self.blacklist_matcher = Rc::new(matcher.finish());
             self.threat_indicator_rows = Rc::new(threat_indicator_rows);
+            self.threat_indicator_sources = Arc::new(threat_indicator_sources);
             self.blacklist_revision = db.blacklist_revision();
             #[cfg(target_os = "linux")]
             unsafe {
@@ -2092,6 +2111,7 @@ impl AppState {
             Rc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
             Rc::clone(&self.threat_indicator_rows),
+            Arc::clone(&self.threat_indicator_sources),
         )
     }
 }
@@ -5700,7 +5720,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     }
                                 }
                             }
-                            firewall_ui::apply_status(&app, &status, &state.catalog);
+                            firewall_ui::apply_status(
+                                &app,
+                                &status,
+                                &state.catalog,
+                                &state.threat_indicator_sources,
+                            );
                         }
                         app.set_threat_firewall_status(
                             if threat_sync_error.is_empty() {
@@ -5847,13 +5872,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         continue;
                                     }
                                     let port = event.destination_port.unwrap_or(0);
+                                    let threat_sources = firewall_ui::last_threat_indicator_sources();
                                     let message = format!(
-                                        "Blocked inbound connection on port {port} from {}",
+                                        "Blocked inbound connection on port {port} from {} — decided by {}",
                                         if event.source.is_empty() {
                                             "unknown peer"
                                         } else {
                                             event.source.as_str()
-                                        }
+                                        },
+                                        firewall_ui::blocked_decision_explanation(
+                                            &status,
+                                            event,
+                                            &threat_sources,
+                                        )
                                     );
                                     if notify_private(
                                         &db,
@@ -5881,11 +5912,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         event.process_path.as_deref().unwrap_or_default(),
                                     )
                                 };
+                                let threat_sources = firewall_ui::last_threat_indicator_sources();
                                 let message = format!(
-                                    "{} → {}:{} blocked: no prompt answer",
+                                    "{} → {}:{} blocked by {}",
                                     app_label,
                                     event.destination,
-                                    event.destination_port.unwrap_or(0)
+                                    event.destination_port.unwrap_or(0),
+                                    firewall_ui::blocked_decision_explanation(
+                                        &status,
+                                        event,
+                                        &threat_sources,
+                                    )
                                 );
                                 if notify_private(
                                     &db,
@@ -6469,9 +6506,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         )
                                     },
                                 );
+                                let list_text = list
+                                    .map(|list| {
+                                        format!(
+                                            " by adblock list \"{}\" ({}){}",
+                                            list.name,
+                                            list.category,
+                                            query
+                                                .matched_pattern
+                                                .as_ref()
+                                                .map(|pattern| format!(", pattern {pattern}"))
+                                                .unwrap_or_default()
+                                        )
+                                    })
+                                    .unwrap_or_else(|| {
+                                        " by adblock protection (exact list unavailable)".to_string()
+                                    });
                                 let message = format!(
-                                    "Blocked {kind} domain {} requested by {}",
-                                    query.name, requester
+                                    "Blocked {kind} domain {} requested by {}{}",
+                                    query.name, requester, list_text
                                 );
                                 if notify_private(
                                     &db,
@@ -8338,39 +8391,33 @@ fn explain_connection_firewall_decision(
     std::thread::spawn(move || {
         let message = match firewall_client::status() {
             Ok(status) => {
-                let enabled_groups = status
-                    .rule_groups
-                    .iter()
-                    .filter(|group| group.enabled)
-                    .map(|group| group.name.clone())
-                    .collect::<HashSet<_>>();
-                let mut rules = status
-                    .rules
-                    .iter()
-                    .filter(|rule| enabled_groups.contains(&rule.group))
-                    .collect::<Vec<_>>();
-                rules.sort_by_key(|rule| {
-                    (
-                        usize::from(rule.priority != snm_core::RulePriority::High),
-                        usize::from(matches!(rule.action, snm_core::RuleAction::Prompt)),
+                let threat_sources = firewall_ui::last_threat_indicator_sources();
+                if !status.enabled {
+                    format!(
+                        "Firewall decision for {}:{}/{}: enforcement is off; no firewall decision was made",
+                        conn.remote_ip, conn.remote_port, conn.proto
                     )
-                });
-                if let Some(rule) = rules
-                    .into_iter()
-                    .find(|rule| connection_firewall_rule_matches(rule, &conn))
+                } else if let Some(event) =
+                    firewall_ui::exact_blocked_event_for_connection(&status, &conn)
                 {
                     format!(
-                        "Firewall decision for {}:{}/{}: {:?} by rule {:?} in group {:?}. Interface, user and per-application conditions are outside the current Linux matcher.",
+                        "Firewall decision for {}:{}/{}: {}. Evidence: {}",
                         conn.remote_ip,
                         conn.remote_port,
                         conn.proto,
-                        rule.action,
-                        rule.id,
-                        rule.group
+                        firewall_ui::blocked_decision_explanation(&status, event, &threat_sources,),
+                        event.decision_source
+                    )
+                } else if let Some(essential) =
+                    firewall_ui::protected_essential_decision(&status, &conn)
+                {
+                    format!(
+                        "Firewall decision for {}:{}/{}: allowed by {}",
+                        conn.remote_ip, conn.remote_port, conn.proto, essential
                     )
                 } else {
                     format!(
-                        "Firewall decision for {}:{}/{}: no enabled rule matches, so outbound mode {:?} applies. If numeric threat enforcement is active, enabled IP/CIDR/IP:port indicators are kernel-enforced before normal-priority rules; domain indicators are enforced only on active daemon resolver/TLS-inspection paths, not in this numeric firewall decision.",
+                        "Firewall decision for {}:{}/{}: unknown; no exact recorded enforcement evidence is available for this live socket. The current unmatched-outbound mode is {:?}, but configuration inspection alone cannot prove which rule, list, policy, fallback, or protected essential admitted this flow.",
                         conn.remote_ip, conn.remote_port, conn.proto, status.mode
                     )
                 }
@@ -8496,6 +8543,108 @@ fn observed_program_identity(_pid: u32, _fallback_exe: &str) -> Option<ObservedP
     None
 }
 
+struct FirewallRuleCreationSpec {
+    allow: bool,
+    destination: Option<String>,
+    any_port: bool,
+    lifetime: snm_core::RuleLifetime,
+    origin: String,
+}
+
+fn firewall_rule_from_connection_creation(
+    conn: &Connection,
+    spec: FirewallRuleCreationSpec,
+    existing_ids: &HashSet<String>,
+    now: u64,
+) -> Result<snm_core::FirewallRule, String> {
+    let FirewallRuleCreationSpec {
+        allow,
+        destination,
+        any_port,
+        lifetime,
+        origin,
+    } = spec;
+    if destination.is_none() && conn.remote_ip.is_empty() {
+        return Err("the connection has no usable observed destination".into());
+    }
+    let mut id = format!("conn-{now:x}");
+    while existing_ids.contains(&id) {
+        id.push('x');
+    }
+    let action = if allow {
+        snm_core::RuleAction::Allow
+    } else {
+        snm_core::RuleAction::Block
+    };
+    let observed_identity = observed_program_identity(conn.pid, &conn.exe);
+    let program = observed_identity
+        .as_ref()
+        .map(|identity| identity.program.clone())
+        .or_else(|| {
+            (!conn.exe.is_empty() && !path_looks_interpreted_script(&conn.exe)).then(|| {
+                std::fs::canonicalize(&conn.exe)
+                    .ok()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| conn.exe.clone())
+            })
+        });
+    let program_sha256 = observed_identity
+        .as_ref()
+        .and_then(|identity| identity.program_sha256.clone())
+        .or_else(|| {
+            program.as_deref().and_then(|path| {
+                use sha2::{Digest, Sha256};
+                std::fs::read(path)
+                    .ok()
+                    .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+            })
+        });
+    let program_script = observed_identity
+        .as_ref()
+        .and_then(|identity| identity.script.clone());
+    let program_script_sha256 = observed_identity
+        .as_ref()
+        .and_then(|identity| identity.script_sha256.clone());
+    Ok(snm_core::FirewallRule {
+        id,
+        enabled: true,
+        action,
+        direction: snm_core::RuleDirection::Outbound,
+        program: program.clone(),
+        program_sha256,
+        program_script,
+        program_script_sha256,
+        remote_host: destination,
+        remote_port: None,
+        remote_ports: (!any_port && conn.remote_port != 0)
+            .then_some(snm_core::PortRange::single(conn.remote_port))
+            .into_iter()
+            .collect(),
+        protocol: matches!(conn.proto.to_ascii_lowercase().as_str(), "tcp" | "udp")
+            .then(|| conn.proto.to_ascii_lowercase()),
+        user: None,
+        interface: None,
+        lifetime,
+        priority: snm_core::RulePriority::Normal,
+        group: "User rules".into(),
+        note: format!(
+            "Created from {origin} for {} to {}:{}{}",
+            conn.app,
+            conn.remote_ip,
+            conn.remote_port,
+            if program.is_some() {
+                "; scoped to the observed executable"
+            } else {
+                "; application identity unavailable, so destination-scoped"
+            }
+        ),
+        created_unix_ms: now,
+        hit_count: 0,
+        lifetime_hit_baseline: 0,
+        last_hit_unix_ms: 0,
+    })
+}
+
 fn spawn_firewall_rule_creation(
     conn: &Connection,
     allow: bool,
@@ -8509,87 +8658,26 @@ fn spawn_firewall_rule_creation(
     let origin = origin.to_string();
     std::thread::spawn(move || {
         let outcome = (|| -> Result<String, String> {
-            if destination.is_none() && conn.remote_ip.is_empty() {
-                return Err("the connection has no usable observed destination".into());
-            }
             let mut status = firewall_client::status()?;
             let now = epoch_millis();
-            let mut id = format!("conn-{now:x}");
-            while status.rules.iter().any(|rule| rule.id == id) {
-                id.push('x');
-            }
-            let action = if allow {
-                snm_core::RuleAction::Allow
-            } else {
-                snm_core::RuleAction::Block
-            };
-            let observed_identity = observed_program_identity(conn.pid, &conn.exe);
-            let program = observed_identity
-                .as_ref()
-                .map(|identity| identity.program.clone())
-                .or_else(|| {
-                    (!conn.exe.is_empty() && !path_looks_interpreted_script(&conn.exe)).then(|| {
-                        std::fs::canonicalize(&conn.exe)
-                            .ok()
-                            .map(|path| path.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| conn.exe.clone())
-                    })
-                });
-            let program_sha256 = observed_identity
-                .as_ref()
-                .and_then(|identity| identity.program_sha256.clone())
-                .or_else(|| {
-                    program.as_deref().and_then(|path| {
-                        use sha2::{Digest, Sha256};
-                        std::fs::read(path)
-                            .ok()
-                            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
-                    })
-                });
-            let program_script = observed_identity
-                .as_ref()
-                .and_then(|identity| identity.script.clone());
-            let program_script_sha256 = observed_identity
-                .as_ref()
-                .and_then(|identity| identity.script_sha256.clone());
-            status.rules.push(snm_core::FirewallRule {
-                id,
-                enabled: true,
-                action,
-                direction: snm_core::RuleDirection::Outbound,
-                program: program.clone(),
-                program_sha256,
-                program_script,
-                program_script_sha256,
-                remote_host: destination.clone(),
-                remote_port: None,
-                remote_ports: (!any_port && conn.remote_port != 0)
-                    .then_some(snm_core::PortRange::single(conn.remote_port))
-                    .into_iter()
-                    .collect(),
-                protocol: matches!(conn.proto.as_str(), "tcp" | "udp")
-                    .then_some(conn.proto.clone()),
-                user: None,
-                interface: None,
-                lifetime,
-                priority: snm_core::RulePriority::Normal,
-                group: "User rules".into(),
-                note: format!(
-                    "Created from {origin} for {} to {}:{}{}",
-                    conn.app,
-                    conn.remote_ip,
-                    conn.remote_port,
-                    if program.is_some() {
-                        "; scoped to the observed executable"
-                    } else {
-                        "; application identity unavailable, so destination-scoped"
-                    }
-                ),
-                created_unix_ms: now,
-                hit_count: 0,
-                lifetime_hit_baseline: 0,
-                last_hit_unix_ms: 0,
-            });
+            let existing_ids = status
+                .rules
+                .iter()
+                .map(|rule| rule.id.clone())
+                .collect::<HashSet<_>>();
+            let rule = firewall_rule_from_connection_creation(
+                &conn,
+                FirewallRuleCreationSpec {
+                    allow,
+                    destination: destination.clone(),
+                    any_port,
+                    lifetime,
+                    origin: origin.clone(),
+                },
+                &existing_ids,
+                now,
+            )?;
+            status.rules.push(rule);
             let status = firewall_client::replace_rules(status.rules)?;
             let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
             Ok(format!(
@@ -10732,7 +10820,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Inbound control"),
                 detail_row(
                     "Input policy",
-                    "The policy selector is in Overview. Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, and required IPv6 ICMP remain allowed.",
+                    "The policy selector is in Overview. Allow all accepts unsolicited inbound traffic. Block silently drops it and Reject sends a refusal. Established traffic, loopback, DHCP client traffic, required IPv6 ICMP, and verified resolver upstreams remain allowed as protected essentials.",
                 ),
                 detail_row(
                     "Service scope",
@@ -10748,8 +10836,16 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "The mode selector is in Overview. Silent allow permits unmatched outbound traffic, Silent deny blocks it, and Ask holds new outbound TCP/UDP connections in NFQUEUE until a prompt decision or timeout.",
                 ),
                 detail_row(
+                    "Ask-mode offer review",
+                    "Selecting Ask opens a bounded review of recent outbound destinations. Offers are never preselected or allowed automatically; ticked entries create exact IP/port/protocol allows before the mode change. Application scope is used only after live process identity is revalidated, otherwise the offer is explicitly destination-only. Cancel leaves the previous mode unchanged and starts no safe-apply change.",
+                ),
+                detail_row(
                     "Timeout and queue",
                     "Prompt timeout is configurable from 15 seconds to 5 minutes in Overview. Pending packets and prompts are bounded; overflow uses the safe fallback action and is recorded in Events.",
+                ),
+                detail_row(
+                    "Decision explanations",
+                    "The prompt detail, connection Decided by row, Firewall Why expansion, Events text, and notifications use the same decision taxonomy. Recorded decisions name the exact rule/group, synchronized list, mode default, input policy, fallback, or protected Essentials accept when that evidence exists. Configuration is never guessed as proof; when kernel or resolver evidence is missing, the text explicitly says unknown/unavailable. Ordinary successful allows often have no exact per-connection kernel evidence.",
                 ),
                 detail_row(
                     "Full-screen / do-not-disturb",
@@ -10778,7 +10874,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("What appears here"),
                 detail_row(
                     "Events",
-                    "Blacklist matches, favorite activity, known malware/worm-port hits, intelligence imports, GeoIP updates, and application lifecycle messages.",
+                    "Firewall/adblock decisions with exact available evidence, blacklist matches, favorite activity, known malware/worm-port hits, intelligence imports, GeoIP updates, and application lifecycle messages.",
                 ),
                 detail_row(
                     "Empty log",
@@ -11875,45 +11971,31 @@ fn connection_protection_rows(
                 .filter(|group| group.enabled)
                 .map(|group| group.name.clone())
                 .collect::<HashSet<_>>();
-            let mut rules = status
+            rule_count = status
                 .rules
                 .iter()
                 .filter(|rule| enabled_groups.contains(&rule.group))
                 .filter(|rule| connection_firewall_rule_matches(rule, conn))
-                .collect::<Vec<_>>();
-            rule_count = rules.len();
-            rules.sort_by_key(|rule| {
-                (
-                    usize::from(rule.priority != snm_core::RulePriority::High),
-                    usize::from(matches!(rule.action, snm_core::RuleAction::Prompt)),
-                )
-            });
-            if let Some(rule) = rules.first() {
-                verdict = match rule.action {
-                    snm_core::RuleAction::Allow => "Allowed",
-                    snm_core::RuleAction::Block | snm_core::RuleAction::Reject => "Blocked",
-                    snm_core::RuleAction::Prompt => "Ask",
+                .count();
+            let threat_sources = firewall_ui::last_threat_indicator_sources();
+            if let Some(event) = firewall_ui::exact_blocked_event_for_connection(status, conn) {
+                verdict = "Blocked".into();
+                decided_by =
+                    firewall_ui::blocked_decision_explanation(status, event, &threat_sources);
+            } else if let Some(essential) = firewall_ui::protected_essential_decision(status, conn)
+            {
+                verdict = "Allowed".into();
+                decided_by = essential;
+            } else {
+                verdict = if status.active {
+                    "Allowed"
+                } else {
+                    "Not enforced"
                 }
                 .into();
                 decided_by = format!(
-                    "{:?} rule {:?} in group {:?}",
-                    rule.action, rule.id, rule.group
+                    "unknown; no exact enforcement decision evidence is available for this live socket. Compatible configured rule(s): {rule_count}, but configuration alone is not decision evidence"
                 );
-            } else {
-                match status.mode.as_str() {
-                    "silent_deny" => {
-                        verdict = "Blocked".into();
-                        decided_by = "No rule matches; silent-deny outbound mode applies".into();
-                    }
-                    "ask" => {
-                        verdict = "Ask".into();
-                        decided_by = "No rule matches; Ask mode applies".into();
-                    }
-                    _ => {
-                        verdict = "Allowed".into();
-                        decided_by = "No rule matches; silent-allow outbound mode applies".into();
-                    }
-                }
             }
         }
     }
@@ -11921,15 +12003,33 @@ fn connection_protection_rows(
     if dns_blocked {
         verdict = "Blocked".into();
         if let Some(query) = dns_query {
-            decided_by = format!(
-                "Adblock DNS block{}",
-                query
-                    .list_id
-                    .map(|id| format!(" from list {id}"))
-                    .unwrap_or_default()
-            );
+            decided_by = query
+                .list_id
+                .and_then(|id| {
+                    adblock.as_ref().and_then(|status| {
+                        status
+                            .lists
+                            .iter()
+                            .find(|list| list.list_id == id)
+                            .map(|list| {
+                                format!(
+                                    "adblock DNS block by list \"{}\" ({}){}",
+                                    list.name,
+                                    list.category,
+                                    query
+                                        .matched_pattern
+                                        .as_ref()
+                                        .map(|pattern| format!(", matched pattern {pattern}"))
+                                        .unwrap_or_default()
+                                )
+                            })
+                    })
+                })
+                .unwrap_or_else(|| {
+                    "adblock DNS block (exact list unavailable in the resolver evidence)".into()
+                });
         } else {
-            decided_by = "Adblock DNS block".into();
+            decided_by = "adblock DNS block (no exact resolver query evidence is available)".into();
         }
     }
     if security_indicator.is_some() && matches!(verdict.as_str(), "Allowed" | "Not enforced") {
@@ -12263,21 +12363,29 @@ fn app_protection_rows(conns: &[Connection]) -> (Vec<DetailRow>, String) {
         "No recorded decisions yet; successful allows are not currently kept as decision history"
             .to_string()
     } else {
+        let threat_sources = firewall_ui::last_threat_indicator_sources();
         recent_blocked
             .iter()
             .take(5)
             .map(|event| {
                 format!(
-                    "{} · blocked · {}:{} {}{}",
+                    "{} · blocked · {}:{} {} · decided by {}",
                     format_unix_time((event.time_unix_ms / 1000) as i64),
                     event.destination,
                     event.destination_port.unwrap_or(0),
                     event.protocol,
-                    event
-                        .rule_id
+                    firewall
                         .as_ref()
-                        .map(|id| format!(" · rule {id}"))
-                        .unwrap_or_else(|| format!(" · {}", event.decision_source)),
+                        .map(|status| {
+                            firewall_ui::blocked_decision_explanation(
+                                status,
+                                event,
+                                &threat_sources,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            "unknown; firewall status is unavailable".to_string()
+                        }),
                 )
             })
             .collect::<Vec<_>>()
@@ -13559,5 +13667,55 @@ mod tests {
             connection_tls_text(&conn, Some(&quic)),
             "Passed through — never-intercept list"
         );
+    }
+
+    #[test]
+    fn fw04_context_rule_creation_keeps_exact_destination_port_and_rejects_script_app_scope() {
+        let mut conn = Connection {
+            app: "tool".into(),
+            exe: "/opt/tool.py".into(),
+            pid: 0,
+            proto: "TCP".into(),
+            remote_ip: "192.0.2.10".into(),
+            remote_port: 443,
+            ..Default::default()
+        };
+        let rule = firewall_rule_from_connection_creation(
+            &conn,
+            FirewallRuleCreationSpec {
+                allow: true,
+                destination: Some(conn.remote_ip.clone()),
+                any_port: false,
+                lifetime: snm_core::RuleLifetime::Permanent,
+                origin: "Connections".into(),
+            },
+            &HashSet::new(),
+            1,
+        )
+        .unwrap();
+        assert!(matches!(rule.action, snm_core::RuleAction::Allow));
+        assert_eq!(rule.remote_host.as_deref(), Some("192.0.2.10"));
+        assert_eq!(rule.remote_ports, vec![snm_core::PortRange::single(443)]);
+        assert_eq!(rule.protocol.as_deref(), Some("tcp"));
+        assert!(rule.program.is_none());
+        assert!(rule.note.contains("destination-scoped"));
+
+        conn.exe = "/usr/bin/example".into();
+        let rule = firewall_rule_from_connection_creation(
+            &conn,
+            FirewallRuleCreationSpec {
+                allow: false,
+                destination: Some(conn.remote_ip.clone()),
+                any_port: false,
+                lifetime: snm_core::RuleLifetime::Permanent,
+                origin: "Connections".into(),
+            },
+            &HashSet::new(),
+            1,
+        )
+        .unwrap();
+        assert!(matches!(rule.action, snm_core::RuleAction::Block));
+        assert_eq!(rule.program.as_deref(), Some("/usr/bin/example"));
+        assert!(rule.program_script.is_none());
     }
 }

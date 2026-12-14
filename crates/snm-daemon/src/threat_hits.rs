@@ -342,6 +342,7 @@ fn record_threat_event(
         pid,
         process_path,
         source: flow.source.to_string(),
+        source_port: (flow.source_port != 0).then_some(flow.source_port),
         destination: flow.destination.to_string(),
         destination_port: (flow.destination_port != 0).then_some(flow.destination_port),
         protocol: flow.protocol_name(),
@@ -356,6 +357,14 @@ fn record_threat_event(
         decision_source:
             "kernel threat-set match attributed to the covering synchronized indicator(s) through the bounded NFQUEUE correlation queue; the kernel still drops queued packets when no listener is bound"
                 .into(),
+        decision_kind: "threat_indicator".into(),
+        decision_subject: covering
+            .iter()
+            .map(|(kind, value)| format!("{kind}:{value}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        decision_rule_action: String::new(),
+        decision_rule_group: String::new(),
         count: 1,
     };
     if let Ok(mut events) = shared.events.lock() {

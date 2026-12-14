@@ -502,6 +502,8 @@ pub struct FirewallBlockedConnection {
     pub process_path: Option<String>,
     #[serde(default)]
     pub source: String,
+    #[serde(default)]
+    pub source_port: Option<u16>,
     pub destination: String,
     #[serde(default)]
     pub destination_port: Option<u16>,
@@ -512,6 +514,22 @@ pub struct FirewallBlockedConnection {
     pub rule_id: Option<String>,
     pub reason: String,
     pub decision_source: String,
+    /// Stable machine-readable decision taxonomy used by every user-visible
+    /// explanation surface. Empty means legacy/unavailable evidence.
+    #[serde(default)]
+    pub decision_kind: String,
+    /// Taxonomy-specific exact subject: rule id, mode/policy name, fallback
+    /// seconds/scope, or comma-separated canonical threat indicators.
+    #[serde(default)]
+    pub decision_subject: String,
+    /// Decision-time action for rule decisions. Rule configuration may be
+    /// edited or deleted later, so current configuration is not evidence of
+    /// what this historical event decided.
+    #[serde(default)]
+    pub decision_rule_action: String,
+    /// Decision-time group name for rule decisions; empty when unavailable.
+    #[serde(default)]
+    pub decision_rule_group: String,
     #[serde(default = "default_blocked_count")]
     pub count: u32,
 }

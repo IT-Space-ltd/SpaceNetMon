@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `2598920` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `2742157` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -52,6 +52,13 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. A fresh full `snm-daemon` Windows cross-check currently cannot compile the transitive `ring` build script because `x86_64-w64-mingw32-gcc`/MinGW headers are unavailable in this Linux container; do not claim fresh daemon Windows compile evidence until that toolchain exists.
 
 ## Recently completed work
+
+### Firewall decision explanations and Ask-mode recent-offer review (FW07)
+
+- FW-02: `FirewallBlockedConnection` now carries a stable machine-readable decision taxonomy (`decision_kind`/`decision_subject`) plus decision-time rule action/group metadata. Linux ordinary Block rules and non-application Ask rules receive stable nftables packet marks so kernel queue events can attribute exact rule hits instead of guessing from later configuration; per-application rules keep the existing userspace executable/script attribution path. Mode defaults, input-policy Drop, Ask timeout/overflow fallbacks, interactive deny decisions, threat indicators, and test events are recorded distinctly. Legacy or incomplete evidence remains explicitly unknown/unavailable.
+- All user-visible firewall explanations now share `crates/snm-app/src/firewall_ui.rs::blocked_decision_explanation`: connection details/context explanations, Firewall blocked-row `Why?`, application recent decisions, inbound/timeout notification and Events text. Rule decisions use recorded decision-time group/action (not current edited configuration); threat decisions list the covering canonical indicators and synchronized feed URLs when the local indicator-source map can prove them; protected Essentials accepts are claimed only for provable DHCP/DNS-upstream/established-related cases, with DNS-upstream evidence withheld when DNS-bypass masking makes it ambiguous. Successful allows otherwise report that exact per-connection kernel evidence is unavailable rather than inferring a compatible rule.
+- FW-25: enabling Ask mode opens a reviewable bounded recent-connection offer wizard before the mode change. Offers are deduplicated against enabled covering Allow rules, sorted by recency, never preselected, and never create broad any-destination/any-port rules. Selected entries become narrow permanent exact remote-IP/port/protocol allows in `User rules`; application scope is included only when Linux live process executable/script identity is revalidated; it is validated again before creation and stale application offers are skipped rather than broadened, while rows without reliable identity are explicitly destination-only. Rules are written before Ask is enabled; failure leaves the prior mode and any pending safe-apply state visible, and cancellation creates nothing, contacts no daemon mode endpoint, and starts no safe apply.
+- FW-04 context-menu rule creation was preserved through a shared creation helper and regression-tested for exact destination/port behavior plus rejection of unvalidated script-looking application scope. Linux runtime evidence is the only runtime platform evidence; Windows/macOS behavior remains compile-only/stored-unenforced where applicable. Kernel rule attribution is bounded by the packet-mark table, overlapping threat CIDRs remain covering-indicator attribution rather than unique-feed proof, and successful allows generally have no exact decision-history evidence outside protected Essentials.
 
 ### LAN DNS service, new-forwarded-device notification, and router-namespace coverage (FD02)
 

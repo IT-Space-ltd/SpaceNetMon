@@ -714,15 +714,20 @@ fn routed_threat_exception_notes(exceptions: &[String]) -> Vec<String> {
 
 fn blocked_history_key(event: &FirewallBlockedConnection) -> String {
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
         event.direction,
         event.source,
+        event.source_port.unwrap_or(0),
         event.process_path.as_deref().unwrap_or(&event.process_name),
         event.destination,
         event.destination_port.unwrap_or(0),
         event.protocol,
         event.reason,
-        event.decision_source
+        event.decision_source,
+        event.decision_kind,
+        event.decision_subject,
+        event.decision_rule_action,
+        event.decision_rule_group
     )
 }
 
@@ -1390,11 +1395,20 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
-    fn block_log_rule_marks(&self) -> std::collections::HashMap<u32, String> {
+    fn block_log_rule_marks(&self) -> std::collections::HashMap<u32, FirewallRule> {
         let effective = config_with_enforceable_rules(&self.config);
-        snm_fw::linux::block_rule_log_marks(&effective.rules)
+        let marks = snm_fw::linux::block_rule_log_marks(&effective.rules);
+        effective
+            .rules
             .into_iter()
-            .map(|(rule_id, mark)| (mark, rule_id))
+            .filter(|rule| {
+                matches!(rule.action, snm_core::RuleAction::Block)
+                    && rule.program.is_none()
+                    && rule.program_sha256.is_none()
+                    && rule.program_script.is_none()
+                    && rule.program_script_sha256.is_none()
+            })
+            .filter_map(|rule| marks.get(&rule.id).map(|mark| (*mark, rule)))
             .collect()
     }
 
@@ -1406,6 +1420,24 @@ impl FirewallManager {
             .rules
             .into_iter()
             .filter(|rule| rule.program.is_some())
+            .filter_map(|rule| marks.get(&rule.id).map(|mark| (*mark, rule)))
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn prompt_rule_marks(&self) -> std::collections::HashMap<u32, FirewallRule> {
+        let effective = config_with_enforceable_rules(&self.config);
+        let marks = snm_fw::linux::block_rule_log_marks(&effective.rules);
+        effective
+            .rules
+            .into_iter()
+            .filter(|rule| {
+                matches!(rule.action, snm_core::RuleAction::Prompt)
+                    && rule.program.is_none()
+                    && rule.program_sha256.is_none()
+                    && rule.program_script.is_none()
+                    && rule.program_script_sha256.is_none()
+            })
             .filter_map(|rule| marks.get(&rule.id).map(|mark| (*mark, rule)))
             .collect()
     }
@@ -1429,6 +1461,7 @@ impl FirewallManager {
                     self.program_rule_marks(),
                     self.config.prompt_fail_open,
                 )?;
+                engine.update_prompt_rules(self.prompt_rule_marks());
             }
         } else if let Some(mut engine) = self.prompt_engine.take() {
             engine.shutdown();
@@ -3817,6 +3850,7 @@ mod tests {
             pid: Some(10),
             process_path: Some("/usr/bin/example".into()),
             source: "192.0.2.1".into(),
+            source_port: Some(40000),
             destination: "192.0.2.10".into(),
             destination_port: Some(443),
             protocol: "tcp".into(),
@@ -3824,6 +3858,10 @@ mod tests {
             rule_id: None,
             reason: "blocked".into(),
             decision_source: "test".into(),
+            decision_kind: "test".into(),
+            decision_subject: "test".into(),
+            decision_rule_action: String::new(),
+            decision_rule_group: String::new(),
             count,
         }
     }
