@@ -65,6 +65,7 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                     if dns_maintenance_ticks >= 300 {
                         dns_maintenance_ticks = 0;
                         guard.adblock.ensure_system_dns();
+                        guard.adblock.maintain_lan_dns();
                         // Re-probe the loopback-resolver gate on the same slow
                         // cadence: `ensure_system_dns` may have just restored
                         // loopback DNS, or an outside change may have broken it.
@@ -166,6 +167,12 @@ pub fn wake_listener() {
     if let Ok(name) = endpoint_name() {
         let _ = ConnectOptions::new().name(name).connect_sync_as::<Stream>();
     }
+}
+
+fn firewall_status_with_lan(guard: &DaemonState) -> snm_core::FirewallDaemonStatus {
+    let mut status = guard.firewall.status();
+    status.lan_dns = guard.adblock.lan_dns_status();
+    status
 }
 
 fn handle_connection<S>(
@@ -500,14 +507,14 @@ fn dispatch(
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::FirewallStatus => match state.lock() {
-            Ok(guard) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+            Ok(guard) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::SetFirewallEnabled { enabled } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_enabled(enabled, actor) {
                 Ok(()) => {
                     guard.sync_threat_domain_runtime(false);
-                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                    IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard)))
                 }
                 Err(e) => error_result("firewall_failed", e),
             },
@@ -515,35 +522,35 @@ fn dispatch(
         },
         IpcCommand::ReplaceFirewallRules { rules } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_rules(rules, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::CreateFirewallRuleGroup { name } => match state.lock() {
             Ok(mut guard) => match guard.firewall.create_rule_group(name, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::RenameFirewallRuleGroup { old_name, new_name } => match state.lock() {
             Ok(mut guard) => match guard.firewall.rename_rule_group(old_name, new_name, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::SetFirewallRuleGroupEnabled { name, enabled } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_rule_group_enabled(name, enabled, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::DeleteFirewallRuleGroup { name } => match state.lock() {
             Ok(mut guard) => match guard.firewall.delete_rule_group(name, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -553,21 +560,21 @@ fn dispatch(
                 .map_err(|e| e.to_string())
                 .and_then(|policy| guard.firewall.set_input_policy(policy, actor))
             {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::SetFirewallPromptFailOpen { fail_open } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_prompt_fail_open(fail_open, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::SetFirewallPromptTimeout { seconds } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_prompt_timeout_seconds(seconds, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -577,21 +584,21 @@ fn dispatch(
                 .map_err(|e| e.to_string())
                 .and_then(|mode| guard.firewall.set_mode(mode, actor))
             {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::ReplaceFirewallInboundServices { services } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_inbound_services(services, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
         IpcCommand::SetFirewallForwardingConfig { config } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_forwarding_config(config, actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -600,7 +607,7 @@ fn dispatch(
             Ok(mut guard) => match guard.firewall.set_threat_firewall(config, actor) {
                 Ok(()) => {
                     guard.sync_threat_domain_runtime(true);
-                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                    IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard)))
                 }
                 Err(e) => error_result("firewall_failed", e),
             },
@@ -612,9 +619,19 @@ fn dispatch(
                     // The readiness probe re-runs on every opt-in change so an
                     // already-ready resolver activates the rejects immediately.
                     guard.sync_dns_bypass_runtime();
-                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                    IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard)))
                 }
                 Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
+        IpcCommand::SetFirewallLanDnsConfig { config } => match state.lock() {
+            Ok(mut guard) => match guard.adblock.set_lan_dns_config(config, actor) {
+                Ok(()) => {
+                    guard.sync_dns_bypass_runtime();
+                    IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard)))
+                }
+                Err(e) => error_result("lan_dns_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
@@ -658,7 +675,7 @@ fn dispatch(
         },
         IpcCommand::ConfirmFirewallApply => match state.lock() {
             Ok(mut guard) => match guard.firewall.confirm_apply(actor) {
-                Ok(()) => IpcResult::FirewallStatus(Box::new(guard.firewall.status())),
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
                 Err(e) => error_result("firewall_failed", e),
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
@@ -667,7 +684,7 @@ fn dispatch(
             Ok(mut guard) => match guard.firewall.rollback_apply(actor) {
                 Ok(()) => {
                     guard.sync_threat_domain_runtime(false);
-                    IpcResult::FirewallStatus(Box::new(guard.firewall.status()))
+                    IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard)))
                 }
                 Err(e) => error_result("firewall_failed", e),
             },

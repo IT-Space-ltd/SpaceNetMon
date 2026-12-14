@@ -2238,6 +2238,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_connection_timeouts(db.get_setting("notify_connection_timeouts", "1") != "0");
     app.set_notify_program_changed(db.get_setting("notify_program_changed", "1") != "0");
     app.set_notify_firewall_rollback(db.get_setting("notify_firewall_rollback", "1") != "0");
+    app.set_notify_forwarded_device(db.get_setting("notify_forwarded_device", "0") == "1");
     app.set_notify_connection_waiting(db.get_setting("notify_connection_waiting", "1") != "0");
     app.set_notify_inbound_blocked(db.get_setting("notify_inbound_blocked", "0") != "0");
     app.set_notify_list_update_failed(db.get_setting("notify_list_update_failed", "1") != "0");
@@ -4153,6 +4154,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
+                app.on_notify_forwarded_device_changed(f)
+            }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
+            "notify_forwarded_device",
+        ),
+        (
+            Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| {
                 app.on_notify_connection_waiting_changed(f)
             }) as Box<dyn Fn(&AppWindow, Box<dyn Fn(bool)>)>,
             "notify_connection_waiting",
@@ -5734,6 +5741,46 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             db.record_blacklist_indicator_uses(&uses);
                         }
+                        for device in &status.new_forwarded_devices {
+                            let label = {
+                                let state = state.borrow();
+                                let known = state
+                                    .lan_devices
+                                    .iter()
+                                    .find(|candidate| candidate.ip == device.address);
+                                match known {
+                                    Some(known) if !known.hostname.trim().is_empty() => format!(
+                                        "{} ({})",
+                                        known.hostname.trim(),
+                                        device.address
+                                    ),
+                                    Some(known) if !known.mac.trim().is_empty() => format!(
+                                        "{} (link MAC {})",
+                                        device.address,
+                                        known.mac.trim()
+                                    ),
+                                    _ => device.address.clone(),
+                                }
+                            };
+                            let message = format!(
+                                "New forwarded device observed on a zone: {label} [{}]. This is only a network-layer identifier; IP/MAC addresses can be spoofed and are not proof of physical device identity",
+                                device.family
+                            );
+                            db.log_event("firewall", &message);
+                            if db.get_setting("notify_forwarded_device", "0") == "1" {
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!(
+                                        "forwarded-device:{}:{}",
+                                        device.family, device.address
+                                    ),
+                                    "Space Net Monitor new LAN device",
+                                    &message,
+                                    "A new forwarded network address was observed",
+                                );
+                            }
+                        }
                         if status.prompt_overflow_count > previous_overflow {
                             let message = format!(
                                 "{} connection(s) have used the fallback action because the firewall prompt queue is full",
@@ -6311,6 +6358,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_firewall_custom_cidr("".into());
                         app.set_firewall_custom_interface("".into());
                         app.set_firewall_custom_anyone_confirmed(false);
+                    }
+                    FirewallUiMessage::LanDnsSaved => {
+                        app.set_firewall_lan_dns_dirty(false);
                     }
                     FirewallUiMessage::ForwardingZoneSaved => {
                         app.set_firewall_forwarding_zone_edit_id("".into());
@@ -10663,6 +10713,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Shows resolver status and provides the same encrypted DNS protocol, custom resolver, failover, exception, plaintext-fallback, test and five-minute captive-portal controls as Settings → Adblock lists, plus the opt-in Linux DNS-bypass protection that refuses remote DNS on ports 53/853 and bounded well-known public DoH endpoints while the daemon resolver owns system DNS. DNS-over-QUIC is not implemented yet.",
                 ),
                 detail_row(
+                    "Forwarding",
+                    "Router-style forwarding is separate from normal outbound protection and off by default. Zones group router interfaces for kernel packet/byte counters and bounded recent per-device talker visibility. The optional LAN DNS service (off by default) answers DNS only on the exact configured interface address and only for configured client subnets. It shares adblock filtering while adblock is on, threat-domain blocking only while firewall enforcement is on, and the encrypted-DNS exception/captive-portal pipeline; clients using their own encrypted DNS are not covered. It never falls back to a broader listener, does not redirect port 53, and does not punch a hole through a restrictive inbound policy. Newly seen forwarded-device observations can raise the optional New LAN device notification; IP/MAC addresses are spoofable network identifiers, never proof of physical device identity.",
+                ),
+                detail_row(
                     "System ruleset",
                     "Shows the read-only generated project-owned kernel objects and provides Copy for audit. Counters and live kernel state may differ from this template.",
                 ),
@@ -13305,6 +13359,7 @@ mod tests {
             recent_queries: Vec::new(),
             personal_allow_content: String::new(),
             personal_block_content: String::new(),
+            lan_dns: Default::default(),
             last_error: None,
         };
         let firewall = snm_core::FirewallDaemonStatus {

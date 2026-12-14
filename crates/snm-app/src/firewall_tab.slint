@@ -173,6 +173,12 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> forwarding_zone_interfaces: "";
     in-out property <string> forwarding_zone_note: "";
     in-out property <bool> forwarding_zone_enabled: true;
+    in-out property <bool> lan_dns_enabled: false;
+    in-out property <string> lan_dns_interface: "";
+    in-out property <string> lan_dns_listen_address: "";
+    in-out property <string> lan_dns_allowed_subnets: "";
+    in-out property <string> lan_dns_status_text: "LAN DNS is off";
+    in-out property <bool> lan_dns_dirty: false;
     property <string> blocked_detail_id: "";
     in-out property <string> group_delete_confirm: "";
     in-out property <string> group_name_text: "";
@@ -281,6 +287,7 @@ export component FirewallTab inherits Rectangle {
     callback edit_forwarding_zone(string);
     callback forwarding_zone_toggled(string, bool);
     callback remove_forwarding_zone(string);
+    callback lan_dns_apply();
     callback tls_apply();
     callback tls_export_ca();
     callback tls_rotate_ca();
@@ -853,6 +860,38 @@ export component FirewallTab inherits Rectangle {
                                 text: "Linux renders these zones in the project-owned nftables forward chain. NAT, Docker/libvirt/LXD/Podman rules and flow-offload interactions are shown as read-only inventory below and as external context in System ruleset; they are not edited.";
                                 color: ItSpaceTheme.foreground.transparentize(0.42);
                                 font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 205px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                CheckBox { width: 150px; text: "LAN DNS service"; checked <=> root.lan_dns_enabled; toggled => { root.lan_dns_dirty = true; } }
+                                Text { width: 58px; text: "Interface"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { width: 104px; placeholder-text: "lan0"; text <=> root.lan_dns_interface; edited(text) => { root.lan_dns_dirty = true; } }
+                                Text { width: 82px; text: "Listen address"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "192.0.2.1"; text <=> root.lan_dns_listen_address; edited(text) => { root.lan_dns_dirty = true; } }
+                            }
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                Text { width: 150px; text: "Allowed client subnets"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "192.0.2.0/24"; text <=> root.lan_dns_allowed_subnets; edited(text) => { root.lan_dns_dirty = true; } }
+                                FirewallActionButton { width: 88px; text: "Apply DNS"; clicked => { root.lan_dns_apply(); } }
+                            }
+                            Text { text: root.lan_dns_status_text; color: root.lan_dns_enabled ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.42); font-size: 10px; wrap: word-wrap; }
+                            Text {
+                                text: "Optional Linux LAN resolver, off by default. It shares the loopback resolver pipeline: adblock content only while adblock filtering is on, threat domains only while firewall enforcement is on, and configured encrypted-DNS/exception/captive-portal behavior. Clients using their own encrypted DNS are not covered. It does not redirect port 53, require forwarding or baseline firewall operation, or punch a hole through restrictive inbound policy. It binds only the exact interface address and silently refuses clients outside configured subnets; overlapping/default-route subnets are rejected. Source IP/MAC identity is spoofable network access control, not device authentication. Windows/macOS configuration is stored but runtime behavior is not validated.";
+                                color: ItSpaceTheme.foreground.transparentize(0.42);
+                                font-size: 9.5px;
                                 wrap: word-wrap;
                             }
                         }

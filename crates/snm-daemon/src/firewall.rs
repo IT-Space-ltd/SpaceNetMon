@@ -755,6 +755,11 @@ fn load_blocked_history() -> Vec<FirewallBlockedConnection> {
         .unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
+const MAX_KNOWN_FORWARDED_DEVICES: usize = 4096;
+#[cfg(target_os = "linux")]
+const MAX_PENDING_FORWARDED_DEVICE_EVENTS: usize = 128;
+
 pub struct FirewallManager {
     config: FirewallConfigState,
     pending: Option<PendingApply>,
@@ -784,6 +789,16 @@ pub struct FirewallManager {
     /// ten-second periodic scan.
     #[cfg(target_os = "linux")]
     forwarding_traffic_refresh_requested: bool,
+    /// Daemon-lifetime inventory of forwarded device keys already used as the
+    /// notification baseline. Keys deliberately remain known for the daemon
+    /// lifetime even after they expire from the kernel dynamic sets; this
+    /// avoids repeat notification bursts for intermittently quiet devices.
+    #[cfg(target_os = "linux")]
+    known_forwarded_devices: HashSet<String>,
+    #[cfg(target_os = "linux")]
+    forwarded_devices_initialized: bool,
+    #[cfg(target_os = "linux")]
+    new_forwarded_devices: Mutex<Vec<snm_core::ForwardedDeviceObservation>>,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -1029,6 +1044,12 @@ impl FirewallManager {
             forwarding_traffic_scanned_at: None,
             #[cfg(target_os = "linux")]
             forwarding_traffic_refresh_requested: false,
+            #[cfg(target_os = "linux")]
+            known_forwarded_devices: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            forwarded_devices_initialized: false,
+            #[cfg(target_os = "linux")]
+            new_forwarded_devices: Mutex::new(Vec::new()),
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -1559,6 +1580,41 @@ impl FirewallManager {
     }
 
     #[cfg(target_os = "linux")]
+    fn note_forwarded_devices(&mut self, keys: &[String], now_unix_ms: u64) {
+        if !self.forwarded_devices_initialized {
+            // The first successful kernel sample is a baseline, not a batch of
+            // newly-arrived devices. This avoids a notification burst for the
+            // devices already using the router when accounting first starts.
+            self.known_forwarded_devices
+                .extend(keys.iter().take(MAX_KNOWN_FORWARDED_DEVICES).cloned());
+            self.forwarded_devices_initialized = true;
+            return;
+        }
+        for key in keys {
+            if self.known_forwarded_devices.contains(key) {
+                continue;
+            }
+            if self.known_forwarded_devices.len() >= MAX_KNOWN_FORWARDED_DEVICES {
+                break;
+            }
+            self.known_forwarded_devices.insert(key.clone());
+            let (family, address) = key.split_once('|').unwrap_or(("", key.as_str()));
+            if let Ok(mut pending) = self.new_forwarded_devices.lock()
+                && pending.len() < MAX_PENDING_FORWARDED_DEVICE_EVENTS
+                && !pending
+                    .iter()
+                    .any(|event| event.address == address && event.family == family)
+            {
+                pending.push(snm_core::ForwardedDeviceObservation {
+                    address: address.to_string(),
+                    family: family.to_string(),
+                    first_seen_unix_ms: now_unix_ms,
+                });
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     fn harvest_forwarding_traffic(&mut self, post_apply_refresh: bool) {
         #[cfg(not(test))]
         const FORWARDING_TRAFFIC_SCAN_INTERVAL: Duration = Duration::from_secs(10);
@@ -1608,6 +1664,7 @@ impl FirewallManager {
             Ok(mut traffic) => {
                 traffic.scanned_unix_ms = now;
                 traffic.sample_pending = false;
+                self.note_forwarded_devices(&traffic.observed_device_keys, now);
                 self.forwarding_traffic = traffic;
             }
             Err(e) => {
@@ -2756,6 +2813,23 @@ impl FirewallManager {
                 }
             },
             essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
+            // Filled by the IPC server, which coordinates the separate
+            // resolver manager. Direct FirewallManager users see the explicit
+            // disabled default rather than a misleading partial status.
+            lan_dns: snm_core::LanDnsRuntimeStatus::default(),
+            new_forwarded_devices: {
+                #[cfg(target_os = "linux")]
+                {
+                    self.new_forwarded_devices
+                        .lock()
+                        .map(|mut pending| std::mem::take(&mut *pending))
+                        .unwrap_or_default()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    Vec::new()
+                }
+            },
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
             warnings: {
@@ -2800,6 +2874,11 @@ impl FirewallManager {
                             && !self.forwarding_traffic.detail.is_empty()
                         {
                             warnings.push(self.forwarding_traffic.detail.clone());
+                        }
+                        if self.known_forwarded_devices.len() >= MAX_KNOWN_FORWARDED_DEVICES {
+                            warnings.push(format!(
+                                "the daemon-lifetime forwarded-device notification inventory is at its bounded capacity of {MAX_KNOWN_FORWARDED_DEVICES} entries; additional device addresses will not produce new-device notifications until the daemon restarts"
+                            ));
                         }
                     }
                 }
@@ -3099,6 +3178,47 @@ mod tests {
         );
         config.prompt_timeout_seconds = 300;
         FirewallManager::validate(&config).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn first_forwarding_sample_baselines_then_reports_only_new_device_keys_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-firewall-device-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mut manager = FirewallManager::load_with_executor_and_engine_support(
+            Box::new(FakeExecutor {
+                calls,
+                answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+            }),
+            false,
+        );
+        manager.note_forwarded_devices(&["IPv4|192.0.2.10".to_string()], 1_000);
+        assert!(manager.status().new_forwarded_devices.is_empty());
+
+        manager.note_forwarded_devices(
+            &[
+                "IPv4|192.0.2.10".to_string(),
+                "IPv4|192.0.2.11".to_string(),
+                "IPv6|2001:db8::11".to_string(),
+            ],
+            2_000,
+        );
+        let events = manager.status().new_forwarded_devices;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].address, "192.0.2.11");
+        assert_eq!(events[0].family, "IPv4");
+        assert_eq!(events[0].first_seen_unix_ms, 2_000);
+        assert_eq!(events[1].address, "2001:db8::11");
+        assert!(manager.status().new_forwarded_devices.is_empty());
+
+        manager.note_forwarded_devices(&["IPv4|192.0.2.11".to_string()], 3_000);
+        assert!(manager.status().new_forwarded_devices.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[cfg(target_os = "linux")]

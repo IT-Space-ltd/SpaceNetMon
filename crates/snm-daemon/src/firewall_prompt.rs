@@ -271,7 +271,7 @@ fn process_identity_for_pid(
     }
 }
 
-pub(crate) fn process_identity(flow: &FlowKey) -> ProcessIdentity {
+fn process_identity_with_hash_pins(flow: &FlowKey, include_hash_pins: bool) -> ProcessIdentity {
     use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo};
     let flags = if flow.version == 4 {
         AddressFamilyFlags::IPV4
@@ -316,9 +316,17 @@ pub(crate) fn process_identity(flow: &FlowKey) -> ProcessIdentity {
     process_identity_for_pid(
         socket.associated_pids.first().copied().unwrap_or(0),
         Some(format!("uid {}", socket.uid)),
-        true,
-        true,
+        include_hash_pins,
+        include_hash_pins,
     )
+}
+
+pub(crate) fn process_identity(flow: &FlowKey) -> ProcessIdentity {
+    process_identity_with_hash_pins(flow, true)
+}
+
+fn process_identity_for_block_log(flow: &FlowKey) -> ProcessIdentity {
+    process_identity_with_hash_pins(flow, false)
 }
 
 pub(crate) fn scan_processes_matching_rules(rules: &[FirewallRule]) -> Option<HashSet<String>> {
@@ -1248,11 +1256,11 @@ impl FirewallBlockLogEngine {
                         match received {
                             Ok(message) => {
                                 if let Some(flow) = parse_flow(message.get_payload()) {
-                                    let key = flow.text();
+                                                            let key = flow.text();
                                     logged.retain(|_, at| at.elapsed() < Duration::from_secs(600));
                                     if logged.get(&key).is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                                         logged.insert(key, Instant::now());
-                                        let identity = (!inbound).then(|| process_identity(&flow));
+                                        let identity = (!inbound).then(|| process_identity_for_block_log(&flow));
                                         let exact_rule_id = rule_marks
                                             .lock()
                                             .ok()

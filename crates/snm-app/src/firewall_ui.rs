@@ -34,6 +34,7 @@ pub enum FirewallUiMessage {
     CustomServiceAdded,
     RuleSaved,
     ForwardingZoneSaved,
+    LanDnsSaved,
 }
 
 static LAST_FIREWALL_STATUS: Mutex<Option<snm_core::FirewallDaemonStatus>> = Mutex::new(None);
@@ -1666,6 +1667,41 @@ fn parse_forwarding_interfaces(text: &str) -> Vec<String> {
     interfaces
 }
 
+fn parse_lan_dns_subnets(text: &str) -> Vec<String> {
+    let mut subnets = Vec::<String>::new();
+    for subnet in text
+        .split([',', ';', ' ', '\n', '\t'])
+        .map(str::trim)
+        .filter(|subnet| !subnet.is_empty())
+    {
+        if !subnets.iter().any(|existing| existing == subnet) {
+            subnets.push(subnet.to_string());
+        }
+    }
+    subnets
+}
+
+fn send_lan_dns_config_async(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    config: snm_core::LanDnsConfig,
+) {
+    std::thread::spawn(move || match firewall_client::set_lan_dns_config(config) {
+        Ok(status) => {
+            let _ = tx.send(FirewallUiMessage::Notice(
+                "LAN DNS configuration updated".into(),
+            ));
+            let _ = tx.send(FirewallUiMessage::LanDnsSaved);
+            let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
+        }
+        Err(e) => {
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Could not update LAN DNS: {e}"
+            )));
+            let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+        }
+    });
+}
+
 fn send_forwarding_config_async(
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
     config: snm_core::FirewallForwardingConfig,
@@ -1837,6 +1873,30 @@ pub fn apply_status(
             .collect::<Vec<_>>(),
     )));
     app.set_firewall_forwarding_traffic_detail(forwarding_traffic_detail_text(status).into());
+    app.set_firewall_lan_dns_status_text(
+        format!(
+            "{} — {}",
+            if status.lan_dns.active {
+                "LAN DNS active"
+            } else if status.lan_dns.config.enabled {
+                "LAN DNS configured but inactive"
+            } else {
+                "LAN DNS off"
+            },
+            status.lan_dns.detail
+        )
+        .into(),
+    );
+    if !app.get_firewall_lan_dns_dirty() {
+        app.set_firewall_lan_dns_enabled(status.lan_dns.config.enabled);
+        app.set_firewall_lan_dns_interface(status.lan_dns.config.interface.clone().into());
+        app.set_firewall_lan_dns_listen_address(
+            status.lan_dns.config.listen_address.clone().into(),
+        );
+        app.set_firewall_lan_dns_allowed_subnets(
+            status.lan_dns.config.allowed_subnets.join(", ").into(),
+        );
+    }
     app.set_firewall_prompt_timeout_index(match status.prompt_timeout_seconds {
         0..=15 => 0,
         16..=30 => 1,
@@ -3143,6 +3203,25 @@ pub fn wire(
                 "Forwarding zone removed; confirm safe apply if prompted".into(),
                 true,
             );
+        }
+    });
+
+    app.on_firewall_lan_dns_apply({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let config = snm_core::LanDnsConfig {
+                enabled: app.get_firewall_lan_dns_enabled(),
+                interface: app.get_firewall_lan_dns_interface().trim().to_string(),
+                listen_address: app.get_firewall_lan_dns_listen_address().trim().to_string(),
+                allowed_subnets: parse_lan_dns_subnets(&app.get_firewall_lan_dns_allowed_subnets()),
+            };
+            if let Err(e) = config.validate() {
+                app.set_firewall_error_text(e.into());
+                return;
+            }
+            send_lan_dns_config_async(tx.clone(), config);
         }
     });
 

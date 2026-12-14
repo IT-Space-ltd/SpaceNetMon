@@ -1219,6 +1219,12 @@ slint::slint! {
         in-out property <string> firewall_forwarding_zone_interfaces: "";
         in-out property <string> firewall_forwarding_zone_note: "";
         in-out property <bool> firewall_forwarding_zone_enabled: true;
+        in-out property <bool> firewall_lan_dns_enabled: false;
+        in-out property <string> firewall_lan_dns_interface: "";
+        in-out property <string> firewall_lan_dns_listen_address: "";
+        in-out property <string> firewall_lan_dns_allowed_subnets: "";
+        in-out property <string> firewall_lan_dns_status_text: "LAN DNS is off";
+        in-out property <bool> firewall_lan_dns_dirty: false;
         in-out property <string> firewall_group_delete_confirm: "";
         in-out property <string> firewall_group_name_text: "";
         in-out property <string> firewall_group_import_preview: "";
@@ -1306,6 +1312,7 @@ slint::slint! {
         in-out property <bool> notify_connection_timeouts: true;
         in-out property <bool> notify_program_changed: true;
         in-out property <bool> notify_firewall_rollback: true;
+        in-out property <bool> notify_forwarded_device: false;
         in-out property <bool> notify_connection_waiting: true;
         in-out property <bool> notify_inbound_blocked: false;
         in-out property <bool> notify_list_update_failed: true;
@@ -1481,6 +1488,7 @@ slint::slint! {
         callback firewall_edit_forwarding_zone(string);
         callback firewall_forwarding_zone_toggled(string, bool);
         callback firewall_remove_forwarding_zone(string);
+        callback firewall_lan_dns_apply();
         callback tls_apply();
         callback tls_export_ca();
         callback tls_rotate_ca();
@@ -1505,6 +1513,7 @@ slint::slint! {
         callback notify_connection_timeouts_changed(bool);
         callback notify_program_changed_changed(bool);
         callback notify_firewall_rollback_changed(bool);
+        callback notify_forwarded_device_changed(bool);
         callback notify_connection_waiting_changed(bool);
         callback notify_inbound_blocked_changed(bool);
         callback notify_list_update_failed_changed(bool);
@@ -3240,6 +3249,12 @@ slint::slint! {
                         forwarding_zone_interfaces <=> root.firewall_forwarding_zone_interfaces;
                         forwarding_zone_note <=> root.firewall_forwarding_zone_note;
                         forwarding_zone_enabled <=> root.firewall_forwarding_zone_enabled;
+                        lan_dns_enabled <=> root.firewall_lan_dns_enabled;
+                        lan_dns_interface <=> root.firewall_lan_dns_interface;
+                        lan_dns_listen_address <=> root.firewall_lan_dns_listen_address;
+                        lan_dns_allowed_subnets <=> root.firewall_lan_dns_allowed_subnets;
+                        lan_dns_status_text: root.firewall_lan_dns_status_text;
+                        lan_dns_dirty <=> root.firewall_lan_dns_dirty;
                         group_delete_confirm <=> root.firewall_group_delete_confirm;
                         group_name_text <=> root.firewall_group_name_text;
                         group_import_preview <=> root.firewall_group_import_preview;
@@ -3344,6 +3359,7 @@ slint::slint! {
                         edit_forwarding_zone(id) => { root.firewall_edit_forwarding_zone(id); }
                         forwarding_zone_toggled(id, enabled) => { root.firewall_forwarding_zone_toggled(id, enabled); }
                         remove_forwarding_zone(id) => { root.firewall_remove_forwarding_zone(id); }
+                        lan_dns_apply() => { root.firewall_lan_dns_apply(); }
                         tls_apply() => { root.tls_apply(); }
                         tls_export_ca() => { root.tls_export_ca(); }
                         tls_rotate_ca() => { root.tls_rotate_ca(); }
@@ -3617,6 +3633,15 @@ slint::slint! {
                                                                 checked: root.notify_firewall;
                                                                 toggled(value) => { root.notify_firewall = value; root.notify_firewall_changed(value); }
                                                             }
+                                                        }
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            NotificationSwitch {
+                                                                text: "New LAN device";
+                                                                checked: root.notify_forwarded_device;
+                                                                toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
+                                                            }
+                                                            Text { horizontal-stretch: 1; text: "Uses IP/MAC network identifiers only; not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
                                                         }
                                                     }
 

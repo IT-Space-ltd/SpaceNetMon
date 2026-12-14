@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use snm_core::{
     AdblockStatus, DaemonStatus, DisableReport, DnsBypassConfig, DomainTestResult,
     EncryptedDnsConfig, FirewallDaemonStatus, FirewallForwardingConfig, FirewallPrompt,
-    FirewallPromptDecision, FirewallRule, IPC_PROTOCOL_VERSION, InboundService,
+    FirewallPromptDecision, FirewallRule, IPC_PROTOCOL_VERSION, InboundService, LanDnsConfig,
     ThreatFirewallConfig, TlsInspectionConfig, TlsInspectionStatus,
 };
 use std::io::{self, Read, Write};
@@ -100,6 +100,9 @@ pub enum IpcCommand {
     },
     SetFirewallDnsBypass {
         config: DnsBypassConfig,
+    },
+    SetFirewallLanDnsConfig {
+        config: LanDnsConfig,
     },
     TlsInspectionStatus,
     SetTlsInspectionConfig {

@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 9;
+pub const IPC_PROTOCOL_VERSION: u16 = 10;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -241,6 +241,10 @@ pub struct AdblockStatus {
     pub encrypted_dns: EncryptedDnsConfig,
     #[serde(default)]
     pub encrypted_dns_status: EncryptedDnsRuntimeStatus,
+    /// Optional LAN-facing listener state. This service is independent of
+    /// loopback system-DNS ownership and is inactive unless explicitly bound.
+    #[serde(default)]
+    pub lan_dns: LanDnsRuntimeStatus,
     pub domain_rule_count: usize,
     pub network_rule_count: usize,
     pub unsupported_lines: u32,
@@ -633,6 +637,15 @@ pub struct FirewallDaemonStatus {
     pub dns_bypass: DnsBypassConfig,
     #[serde(default)]
     pub essential_dns_upstreams: Vec<EssentialDnsUpstream>,
+    /// Optional LAN-facing DNS service state reported by the daemon resolver.
+    /// It is not part of baseline forwarding and `--disable-all` turns it off.
+    #[serde(default)]
+    pub lan_dns: LanDnsRuntimeStatus,
+    /// Forwarded-device source addresses first observed since the previous
+    /// status read. These are network-layer identifiers only, never
+    /// spoof-proof device identity.
+    #[serde(default)]
+    pub new_forwarded_devices: Vec<ForwardedDeviceObservation>,
     pub last_error: String,
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -1288,6 +1301,183 @@ pub struct FirewallForwardingTrafficStatus {
     /// inventory; existing entries remain bounded and expire normally.
     #[serde(default)]
     pub top_talker_set_full: bool,
+    /// Complete bounded device-key inventory read from the kernel dynamic
+    /// sets before top-talker truncation. This is daemon-internal metadata
+    /// used for newly-seen-device detection and is deliberately not carried
+    /// over IPC on every status poll.
+    #[serde(skip)]
+    pub observed_device_keys: Vec<String>,
+}
+
+/// A forwarded source address first observed by the daemon since the
+/// previous status read. Network addresses are identifiers of convenience
+/// only: they can be spoofed and are never proof of physical device identity.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardedDeviceObservation {
+    pub address: String,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub first_seen_unix_ms: u64,
+}
+
+/// Optional LAN-facing DNS listener configuration. The listener is off by
+/// default, binds only the exact configured interface address, and answers
+/// only clients whose source address is inside one of these configured
+/// network-base subnets. It never binds a wildcard address.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LanDnsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub interface: String,
+    #[serde(default)]
+    pub listen_address: String,
+    #[serde(default)]
+    pub allowed_subnets: Vec<String>,
+}
+
+/// Runtime state of the optional LAN-facing DNS listener. `active` is true
+/// only when the requested non-loopback UDP/TCP endpoint is actually bound;
+/// validation or bind failures are explicit in `detail` and never fall back
+/// to a broader listener.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LanDnsRuntimeStatus {
+    #[serde(default)]
+    pub config: LanDnsConfig,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub bound_addresses: Vec<String>,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// Compiled LAN-DNS client source-network ACL. Parsing is done once when the
+/// resolver starts so the per-query hot path performs only address-family
+/// containment checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LanDnsClientFilter {
+    networks: Vec<ipnet::IpNet>,
+}
+
+impl LanDnsClientFilter {
+    pub fn allows(&self, ip: std::net::IpAddr) -> bool {
+        self.networks.iter().any(|network| network.contains(&ip))
+    }
+}
+
+fn lan_dns_networks_overlap(a: &ipnet::IpNet, b: &ipnet::IpNet) -> bool {
+    match (a, b) {
+        (ipnet::IpNet::V4(a), ipnet::IpNet::V4(b)) => {
+            a.contains(&b.network()) || b.contains(&a.network())
+        }
+        (ipnet::IpNet::V6(a), ipnet::IpNet::V6(b)) => {
+            a.contains(&b.network()) || b.contains(&a.network())
+        }
+        _ => false,
+    }
+}
+
+impl LanDnsConfig {
+    /// Validate all stored fields even while disabled so a bad persisted or
+    /// typed configuration cannot silently become valid later. Interface
+    /// existence/address assignment is runtime state and is checked by the
+    /// daemon before binding.
+    pub fn validate(&self) -> Result<Vec<ipnet::IpNet>, String> {
+        if self.enabled {
+            if self.interface.trim().is_empty() {
+                return Err("LAN DNS requires an explicit interface name".into());
+            }
+            if self.listen_address.trim().is_empty() {
+                return Err("LAN DNS requires an explicit interface listen address".into());
+            }
+            if self.allowed_subnets.is_empty() {
+                return Err("LAN DNS requires at least one explicit allowed client subnet".into());
+            }
+        }
+        if !self.interface.is_empty() && !valid_forwarding_interface_name(&self.interface) {
+            return Err(format!(
+                "unsafe or unsupported LAN DNS interface name {:?}",
+                self.interface
+            ));
+        }
+        let listen_ip = if self.listen_address.is_empty() {
+            None
+        } else {
+            Some(
+                self.listen_address
+                    .parse::<std::net::IpAddr>()
+                    .map_err(|_| {
+                        format!(
+                            "LAN DNS listen address {:?} must be an exact IPv4 or IPv6 address",
+                            self.listen_address
+                        )
+                    })?,
+            )
+        };
+        if let Some(ip) = listen_ip {
+            if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+                return Err(format!(
+                    "LAN DNS listen address {ip} must be a non-loopback unicast interface address"
+                ));
+            }
+            if let std::net::IpAddr::V6(v6) = ip {
+                let segment = v6.segments()[0];
+                if (segment & 0xffc0) == 0xfe80 {
+                    return Err(
+                        "LAN DNS IPv6 link-local listen addresses are not supported yet; use a routable or unique-local interface address"
+                            .into(),
+                    );
+                }
+            }
+        }
+        if self.allowed_subnets.len() > 32 {
+            return Err("at most 32 LAN DNS client subnets are supported".into());
+        }
+        let mut networks = Vec::new();
+        for subnet in &self.allowed_subnets {
+            let network = parse_forwarded_source_network(subnet, "LAN DNS client subnet")?;
+            if network.prefix_len() == 0 {
+                return Err(format!(
+                    "LAN DNS client subnet {subnet:?} is too broad; default-route prefixes are not allowed"
+                ));
+            }
+            if network.network().is_loopback() {
+                return Err(format!(
+                    "LAN DNS client subnet {subnet:?} must not be loopback"
+                ));
+            }
+            if let Some(ip) = listen_ip {
+                let same_family = matches!(
+                    (&ip, &network),
+                    (std::net::IpAddr::V4(_), ipnet::IpNet::V4(_))
+                        | (std::net::IpAddr::V6(_), ipnet::IpNet::V6(_))
+                );
+                if !same_family {
+                    return Err(format!(
+                        "LAN DNS client subnet {subnet:?} does not match the listen-address family"
+                    ));
+                }
+            }
+            if networks
+                .iter()
+                .any(|existing| lan_dns_networks_overlap(existing, &network))
+            {
+                return Err(format!(
+                    "LAN DNS client subnet {subnet:?} overlaps another configured subnet"
+                ));
+            }
+            networks.push(network);
+        }
+        Ok(networks)
+    }
+
+    pub fn client_filter(&self) -> Result<LanDnsClientFilter, String> {
+        Ok(LanDnsClientFilter {
+            networks: self.validate()?,
+        })
+    }
 }
 
 /// One read-only external firewall object relevant to forwarding or NAT.
@@ -3203,5 +3393,61 @@ mod tests {
             ..Default::default()
         };
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn lan_dns_validation_rejects_open_and_overlapping_configuration() {
+        let valid = crate::LanDnsConfig {
+            enabled: true,
+            interface: "lan0".into(),
+            listen_address: "192.0.2.1".into(),
+            allowed_subnets: vec!["192.0.2.0/24".into()],
+        };
+        let networks = valid.validate().unwrap();
+        assert_eq!(networks.len(), 1);
+        let filter = valid.client_filter().unwrap();
+        assert!(filter.allows("192.0.2.44".parse().unwrap()));
+        assert!(!filter.allows("198.51.100.44".parse().unwrap()));
+        assert!(!filter.allows("2001:db8::44".parse().unwrap()));
+
+        for (field, value) in [
+            ("interface", ""),
+            ("listen_address", ""),
+            ("allowed_subnets", ""),
+        ] {
+            let mut invalid = valid.clone();
+            match field {
+                "interface" => invalid.interface = value.into(),
+                "listen_address" => invalid.listen_address = value.into(),
+                _ => invalid.allowed_subnets.clear(),
+            }
+            assert!(invalid.validate().is_err(), "{field} must be explicit");
+        }
+
+        for bad_address in ["0.0.0.0", "127.0.0.1", "224.0.0.1", "fe80::1"] {
+            let mut invalid = valid.clone();
+            invalid.listen_address = bad_address.into();
+            if bad_address == "fe80::1" {
+                invalid.allowed_subnets = vec!["2001:db8::/64".into()];
+            }
+            assert!(
+                invalid.validate().is_err(),
+                "{bad_address} must be rejected"
+            );
+        }
+        for bad_subnet in ["0.0.0.0/0", "192.0.2.10/24", "127.0.0.0/8", "2001:db8::/64"] {
+            let mut invalid = valid.clone();
+            invalid.allowed_subnets = vec![bad_subnet.into()];
+            assert!(invalid.validate().is_err(), "{bad_subnet} must be rejected");
+        }
+        let mut overlap = valid.clone();
+        overlap.allowed_subnets = vec!["192.0.2.0/25".into(), "192.0.2.64/26".into()];
+        assert!(overlap.validate().is_err());
+        let mut duplicate = valid.clone();
+        duplicate.allowed_subnets.push("192.0.2.0/24".into());
+        assert!(duplicate.validate().is_err());
+        let mut bad_interface = valid.clone();
+        bad_interface.interface = "bad name".into();
+        assert!(bad_interface.validate().is_err());
     }
 }

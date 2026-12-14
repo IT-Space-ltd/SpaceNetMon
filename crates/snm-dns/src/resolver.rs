@@ -59,6 +59,11 @@ pub struct DnsResolverConfig {
     pub network_upstreams: Vec<SocketAddr>,
     #[serde(default)]
     pub encrypted_dns: EncryptedDnsConfig,
+    /// Optional non-loopback LAN listener. It shares this resolver's filtering,
+    /// threat-intelligence, exception, encrypted-upstream and captive-portal
+    /// pipeline, but is bound independently only when explicitly enabled.
+    #[serde(default)]
+    pub lan_dns: snm_core::LanDnsConfig,
 }
 
 impl Default for DnsResolverConfig {
@@ -74,6 +79,7 @@ impl Default for DnsResolverConfig {
             upstream_timeout_ms: 2500,
             network_upstreams: Vec::new(),
             encrypted_dns: EncryptedDnsConfig::default(),
+            lan_dns: snm_core::LanDnsConfig::default(),
         }
     }
 }
@@ -856,7 +862,14 @@ impl FilterRuntime {
 pub struct ResolverHandle {
     shutdown: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    /// Loopback UDP/TCP endpoints used when the resolver owns system DNS.
     pub bound_addresses: Vec<SocketAddr>,
+    /// Exact non-loopback LAN endpoints actually bound for the optional LAN
+    /// DNS service. Empty means the service is not active.
+    pub lan_bound_addresses: Vec<SocketAddr>,
+    /// Explicit LAN-listener validation/bind failure. The resolver never
+    /// retries by binding a broader or wildcard address.
+    pub lan_dns_error: Option<String>,
 }
 
 impl ResolverHandle {
@@ -877,6 +890,25 @@ pub fn start_resolver(
     let in_flight = Arc::new(AtomicUsize::new(0));
     let mut threads = Vec::new();
     let mut bound = Vec::new();
+    let mut lan_bound = Vec::new();
+    let mut lan_dns_error = None;
+
+    let lan_filter =
+        if config.lan_dns.enabled {
+            match config.lan_dns.client_filter().and_then(|filter| {
+                validate_lan_interface_assignment(&config.lan_dns).map(|_| filter)
+            }) {
+                Ok(filter) => Some(filter),
+                Err(e) => {
+                    lan_dns_error = Some(format!(
+                        "{e}; LAN DNS is inactive and no broader listener was bound"
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
     let v4_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config.listen_port));
     match UdpSocket::bind(v4_addr) {
@@ -888,6 +920,7 @@ pub fn start_resolver(
                 runtime.clone(),
                 Arc::clone(&shutdown),
                 Arc::clone(&in_flight),
+                None,
             )?);
         }
         Err(e) => return Err(format!("cannot bind UDP {v4_addr}: {e}")),
@@ -903,6 +936,7 @@ pub fn start_resolver(
                 runtime.clone(),
                 Arc::clone(&shutdown),
                 Arc::clone(&in_flight),
+                None,
             )?);
         }
         Err(e) => {
@@ -921,6 +955,7 @@ pub fn start_resolver(
                     runtime.clone(),
                     Arc::clone(&shutdown),
                     Arc::clone(&in_flight),
+                    None,
                 )?);
             }
             Err(e) => {
@@ -930,15 +965,74 @@ pub fn start_resolver(
         }
     }
 
+    if let Some(filter) = lan_filter {
+        let listen_ip = config
+            .lan_dns
+            .listen_address
+            .parse::<IpAddr>()
+            .map_err(|_| "LAN DNS listen address is invalid".to_string())?;
+        let lan_addr = SocketAddr::new(listen_ip, config.listen_port);
+        match UdpSocket::bind(lan_addr) {
+            Ok(udp_socket) => match TcpListener::bind(lan_addr) {
+                Ok(tcp_listener) => {
+                    let udp_thread = spawn_udp_worker(
+                        udp_socket,
+                        config.clone(),
+                        runtime.clone(),
+                        Arc::clone(&shutdown),
+                        Arc::clone(&in_flight),
+                        Some(filter.clone()),
+                    );
+                    let tcp_thread = spawn_tcp_worker(
+                        tcp_listener,
+                        config.clone(),
+                        runtime.clone(),
+                        Arc::clone(&shutdown),
+                        Arc::clone(&in_flight),
+                        Some(filter),
+                    );
+                    match (udp_thread, tcp_thread) {
+                        (Ok(udp_thread), Ok(tcp_thread)) => {
+                            threads.push(udp_thread);
+                            threads.push(tcp_thread);
+                            lan_bound.push(lan_addr);
+                        }
+                        (udp_result, tcp_result) => {
+                            shutdown.store(true, Ordering::SeqCst);
+                            let udp_error = udp_result.err().unwrap_or_default();
+                            let tcp_error = tcp_result.err().unwrap_or_default();
+                            return Err(format!(
+                                "cannot start LAN DNS workers for {lan_addr}: {udp_error} {tcp_error}"
+                            ));
+                        }
+                    }
+                }
+                Err(e) => {
+                    lan_dns_error = Some(format!(
+                        "cannot bind exact LAN DNS TCP endpoint {lan_addr}: {e}; LAN DNS is inactive and no broader listener was bound"
+                    ));
+                }
+            },
+            Err(e) => {
+                lan_dns_error = Some(format!(
+                    "cannot bind exact LAN DNS UDP endpoint {lan_addr}: {e}; LAN DNS is inactive and no broader listener was bound"
+                ));
+            }
+        }
+    }
+
     Ok(ResolverHandle {
         shutdown,
         threads,
         bound_addresses: bound,
+        lan_bound_addresses: lan_bound,
+        lan_dns_error,
     })
 }
 
 pub fn validate_resolver_config(config: &DnsResolverConfig) -> Result<(), String> {
-    validate_upstream_config(config)
+    validate_upstream_config(config)?;
+    config.lan_dns.validate().map(|_| ())
 }
 
 fn validate_upstream_config(config: &DnsResolverConfig) -> Result<(), String> {
@@ -974,12 +1068,85 @@ fn validate_upstream_config(config: &DnsResolverConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Check that the configured listen address is currently assigned to the
+/// explicitly selected interface. This is deliberately separate from static
+/// config validation because interfaces and addresses are runtime state.
+#[cfg(unix)]
+pub fn validate_lan_interface_assignment(config: &snm_core::LanDnsConfig) -> Result<(), String> {
+    if !config.enabled {
+        return Ok(());
+    }
+    let listen_ip = config
+        .listen_address
+        .parse::<IpAddr>()
+        .map_err(|_| "LAN DNS listen address is invalid".to_string())?;
+    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut head) } != 0 {
+        return Err(format!(
+            "could not inspect interface addresses: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut interface_seen = false;
+    let mut address_seen = false;
+    let mut current = head;
+    while !current.is_null() {
+        let ifa = unsafe { &*current };
+        if !ifa.ifa_name.is_null() {
+            let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) };
+            if name.to_bytes() == config.interface.as_bytes() {
+                interface_seen = true;
+                if !ifa.ifa_addr.is_null() {
+                    let family = unsafe { (*ifa.ifa_addr).sa_family } as i32;
+                    match listen_ip {
+                        IpAddr::V4(want) if family == libc::AF_INET => {
+                            let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
+                            let have = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+                            address_seen |= have == want;
+                        }
+                        IpAddr::V6(want) if family == libc::AF_INET6 => {
+                            let sin6 = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in6) };
+                            let have = Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+                            address_seen |= have == want;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        current = ifa.ifa_next;
+    }
+    unsafe { libc::freeifaddrs(head) };
+    if !interface_seen {
+        return Err(format!(
+            "LAN DNS interface {:?} is not currently present",
+            config.interface
+        ));
+    }
+    if !address_seen {
+        return Err(format!(
+            "LAN DNS listen address {listen_ip} is not currently assigned to interface {:?}",
+            config.interface
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn validate_lan_interface_assignment(_config: &snm_core::LanDnsConfig) -> Result<(), String> {
+    // Interface/address pairing is validated before use on Unix. Windows
+    // support is compile-only here; a missing address still fails the exact
+    // bind explicitly rather than falling back to a wildcard listener.
+    Ok(())
+}
+
 fn spawn_udp_worker(
     socket: UdpSocket,
     config: DnsResolverConfig,
     runtime: FilterRuntime,
     shutdown: Arc<AtomicBool>,
     in_flight: Arc<AtomicUsize>,
+    client_filter: Option<snm_core::LanDnsClientFilter>,
 ) -> Result<JoinHandle<()>, String> {
     socket
         .set_read_timeout(Some(Duration::from_millis(250)))
@@ -989,6 +1156,12 @@ fn spawn_udp_worker(
         while !shutdown.load(Ordering::SeqCst) {
             match socket.recv_from(&mut packet) {
                 Ok((len, peer)) => {
+                    if client_filter
+                        .as_ref()
+                        .is_some_and(|filter| !filter.allows(peer.ip()))
+                    {
+                        continue;
+                    }
                     let bytes = packet[..len].to_vec();
                     let task_socket = socket.try_clone().ok();
                     let task_config = config.clone();
@@ -1046,6 +1219,7 @@ fn spawn_tcp_worker(
     runtime: FilterRuntime,
     shutdown: Arc<AtomicBool>,
     in_flight: Arc<AtomicUsize>,
+    client_filter: Option<snm_core::LanDnsClientFilter>,
 ) -> Result<JoinHandle<()>, String> {
     listener
         .set_nonblocking(true)
@@ -1054,6 +1228,13 @@ fn spawn_tcp_worker(
         while !shutdown.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, peer)) => {
+                    if client_filter
+                        .as_ref()
+                        .is_some_and(|filter| !filter.allows(peer.ip()))
+                    {
+                        drop(stream);
+                        continue;
+                    }
                     let task_config = config.clone();
                     if !spawn_query_task(&in_flight, &runtime, move |runtime| {
                         handle_tcp_client(stream, peer, runtime, task_config);

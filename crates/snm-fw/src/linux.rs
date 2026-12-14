@@ -1596,6 +1596,12 @@ pub fn read_nftables_forwarding_traffic(
             .then_with(|| b.packets.cmp(&a.packets))
             .then_with(|| a.address.cmp(&b.address))
     });
+    let mut observed_device_keys = talkers
+        .iter()
+        .map(|talker| format!("{}|{}", talker.family, talker.address))
+        .collect::<Vec<_>>();
+    observed_device_keys.sort();
+    observed_device_keys.dedup();
     talkers.truncate(FORWARDING_TOP_TALKER_LIMIT);
     Ok(FirewallForwardingTrafficStatus {
         available: true,
@@ -1613,6 +1619,7 @@ pub fn read_nftables_forwarding_traffic(
         top_talker_idle_timeout_seconds: FORWARDING_TALKER_IDLE_TIMEOUT_SECONDS,
         top_talker_set_limit_per_family: FORWARDING_TALKER_SET_LIMIT_PER_FAMILY,
         top_talker_set_full: set_full,
+        observed_device_keys,
     })
 }
 

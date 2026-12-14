@@ -3922,3 +3922,706 @@ fn netns_dns_bypass_config_syncs_but_stays_gated_without_local_resolver() {
         "owned nft table must be removed by disable-all"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn netns_lan_dns_zones_and_forwarded_device_detection() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_ns(pid: u32, args: &[&str]) -> String {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn wait_for_netns(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+    fn dig_ns(pid: u32, source: Option<&str>, server: &str, name: &str, tcp: bool) -> String {
+        let pid = pid.to_string();
+        let bind = source
+            .map(|source| format!("-b {source} "))
+            .unwrap_or_default();
+        let tcp_flag = if tcp { "+tcp " } else { "" };
+        let command =
+            format!("dig {tcp_flag}+time=1 +tries=1 +noedns {bind}@{server} {name} A 2>&1 || true");
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run dig in client namespace");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn echo_round_trip(pid: u32, source: &str, destination: &str) -> String {
+        let pid = pid.to_string();
+        let command = format!(
+            "printf ping | timeout 2 nc -w 1 -s {source} {destination} 443 2>/dev/null || true"
+        );
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run forwarded client");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn firewall_status(namespace: &str) -> Box<snm_core::FirewallDaemonStatus> {
+        let response = snm_ipc::request_with_namespace(namespace, IpcCommand::FirewallStatus)
+            .expect("firewall status request");
+        let IpcResult::FirewallStatus(status) = response else {
+            panic!("unexpected firewall status response: {response:?}");
+        };
+        status
+    }
+
+    // Router topology: this test process is the router namespace, with one
+    // veth pair to the client namespace and one to the upstream namespace.
+    run(&["ip", "link", "set", "lo", "up"]);
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "180"]);
+    let upstream_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "180"]);
+    wait_for_netns(client_ns.pid());
+    wait_for_netns(upstream_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let upstream_pid = upstream_ns.pid().to_string();
+    run(&[
+        "ip", "link", "add", "vldrlan", "type", "veth", "peer", "name", "vldclan",
+    ]);
+    run(&[
+        "ip", "link", "add", "vldrwan", "type", "veth", "peer", "name", "vldups",
+    ]);
+    run(&["ip", "link", "set", "vldclan", "netns", client_pid.as_str()]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "vldups",
+        "netns",
+        upstream_pid.as_str(),
+    ]);
+    for args in [
+        vec!["ip", "addr", "add", "192.0.30.1/24", "dev", "vldrlan"],
+        vec!["ip", "addr", "add", "fd30::1/64", "dev", "vldrlan"],
+        vec!["ip", "addr", "add", "203.0.130.1/24", "dev", "vldrwan"],
+        vec!["ip", "addr", "add", "fd31::1/64", "dev", "vldrwan"],
+        vec!["ip", "link", "set", "vldrlan", "up"],
+        vec!["ip", "link", "set", "vldrwan", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1").expect("enable IPv6 forwarding");
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "192.0.30.10/24", "dev", "vldclan"],
+        vec!["ip", "addr", "add", "192.0.30.11/24", "dev", "vldclan"],
+        vec!["ip", "addr", "add", "fd30::10/64", "dev", "vldclan"],
+        vec!["ip", "link", "set", "vldclan", "up"],
+        vec!["ip", "route", "add", "default", "via", "192.0.30.1"],
+        vec!["ip", "-6", "route", "add", "default", "via", "fd30::1"],
+    ] {
+        run_ns(client_ns.pid(), &args);
+    }
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "203.0.130.20/24", "dev", "vldups"],
+        vec!["ip", "addr", "add", "fd31::20/64", "dev", "vldups"],
+        vec!["ip", "link", "set", "vldups", "up"],
+        vec!["ip", "route", "add", "default", "via", "203.0.130.1"],
+        vec!["ip", "-6", "route", "add", "default", "via", "fd31::1"],
+    ] {
+        run_ns(upstream_ns.pid(), &args);
+    }
+    let _echo = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            upstream_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP-LISTEN:443,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.30.10", "203.0.130.20"),
+        "ping",
+        "routed control traffic did not pass before enforcement"
+    );
+
+    // An external flowtable with a forward-chain user must surface in the
+    // daemon's read-only coexistence warnings. The object is created before
+    // the daemon starts so the first inventory scan sees it. Some sandboxed
+    // kernels lack the flow offload expression; in that case the flowtable
+    // sub-check is skipped explicitly rather than faked.
+    let flowtable_created = {
+        let script = "table inet extflow {\n  flowtable ft {\n    hook ingress priority filter\n    devices = { vldrlan }\n  }\n  chain forward {\n    type filter hook forward priority filter; policy accept;\n    ip protocol tcp flow add @ft\n  }\n}\n";
+        let path = std::env::temp_dir().join(format!("snm-extflow-{}.nft", std::process::id()));
+        std::fs::write(&path, script).expect("write external flowtable nft script");
+        let output = Command::new("nft")
+            .args(["-f", path.to_str().expect("utf8 nft path")])
+            .output()
+            .expect("apply external flowtable nft script");
+        let _ = std::fs::remove_file(&path);
+        if !output.status.success() {
+            eprintln!(
+                "external flowtable could not be created in this sandbox; skipping flowtable-warning sub-check: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        output.status.success()
+    };
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str().to_string();
+    let namespace = namespace.as_str();
+
+    // Statically invalid LAN DNS configurations are rejected at the API:
+    // overlapping subnets can never be a valid client ACL.
+    let overlapping = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: "vldrlan".into(),
+        listen_address: "192.0.30.1".into(),
+        allowed_subnets: vec!["192.0.30.0/25".into(), "192.0.30.0/24".into()],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallLanDnsConfig {
+            config: overlapping,
+        },
+    )
+    .expect("overlapping LAN DNS response");
+    assert!(
+        matches!(response, IpcResult::Error { .. }),
+        "overlapping LAN DNS client subnets were accepted: {response:?}"
+    );
+    let default_route = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: "vldrlan".into(),
+        listen_address: "192.0.30.1".into(),
+        allowed_subnets: vec!["0.0.0.0/0".into()],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallLanDnsConfig {
+            config: default_route,
+        },
+    )
+    .expect("default-route LAN DNS response");
+    assert!(
+        matches!(response, IpcResult::Error { .. }),
+        "an open-resolver default-route LAN DNS subnet was accepted: {response:?}"
+    );
+
+    // A statically valid listen address that is not assigned to the named
+    // interface must produce an explicit inactive status, never a broader
+    // fallback listener.
+    let unassigned = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: "vldrlan".into(),
+        listen_address: "192.0.30.99".into(),
+        allowed_subnets: vec!["192.0.30.0/24".into()],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallLanDnsConfig { config: unassigned },
+    )
+    .expect("unassigned LAN DNS response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected unassigned LAN DNS response: {response:?}");
+    };
+    assert!(
+        !status.lan_dns.active,
+        "unassigned listen address must not become active: {:?}",
+        status.lan_dns
+    );
+    assert!(
+        status.lan_dns.detail.contains("192.0.30.99")
+            && status.lan_dns.detail.contains("no broader listener"),
+        "unassigned listen address needs an explicit no-fallback detail: {:?}",
+        status.lan_dns.detail
+    );
+    assert!(
+        status.lan_dns.bound_addresses.is_empty(),
+        "an invalid LAN configuration must not bind anything: {:?}",
+        status.lan_dns.bound_addresses
+    );
+
+    // A real bind failure must also be explicit and must not leave a UDP-only
+    // half-listener behind. Occupy only TCP/53 on the exact LAN address: the
+    // UDP bind can succeed first, so this exercises the cleanup path.
+    let tcp_occupant = ChildProcess::spawn(
+        "socat",
+        &["TCP-LISTEN:53,bind=192.0.30.1,fork,reuseaddr", "ECHO"],
+    );
+    let occupant_deadline = Instant::now() + Duration::from_secs(3);
+    while std::net::TcpStream::connect(("192.0.30.1", 53)).is_err() {
+        assert!(
+            Instant::now() < occupant_deadline,
+            "TCP LAN DNS occupant did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let occupied = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: "vldrlan".into(),
+        listen_address: "192.0.30.1".into(),
+        allowed_subnets: vec!["192.0.30.10/32".into()],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallLanDnsConfig { config: occupied },
+    )
+    .expect("occupied LAN DNS response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected occupied LAN DNS response: {response:?}");
+    };
+    assert!(
+        !status.lan_dns.active,
+        "an occupied LAN endpoint must not become active: {:?}",
+        status.lan_dns
+    );
+    assert!(
+        status
+            .lan_dns
+            .detail
+            .contains("cannot bind exact LAN DNS TCP endpoint")
+            && status.lan_dns.detail.contains("no broader listener"),
+        "occupied endpoint needs an explicit no-fallback detail: {:?}",
+        status.lan_dns.detail
+    );
+    assert!(
+        status.lan_dns.bound_addresses.is_empty(),
+        "TCP bind failure must not leave a UDP half-listener: {:?}",
+        status.lan_dns.bound_addresses
+    );
+    let udp_half_listener = dig_ns(client_ns.pid(), None, "192.0.30.1", "blocked.test", false);
+    assert!(
+        !udp_half_listener.contains("Got answer")
+            && !udp_half_listener.contains("SERVER: 192.0.30.1#53"),
+        "TCP bind failure left a UDP LAN DNS half-listener answering:\n{udp_half_listener}"
+    );
+    drop(tcp_occupant);
+    std::thread::sleep(Duration::from_millis(150));
+
+    // Valid exact-address LAN DNS configuration.
+    let valid = snm_core::LanDnsConfig {
+        enabled: true,
+        interface: "vldrlan".into(),
+        listen_address: "192.0.30.1".into(),
+        allowed_subnets: vec!["192.0.30.10/32".into()],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallLanDnsConfig { config: valid },
+    )
+    .expect("valid LAN DNS response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected valid LAN DNS response: {response:?}");
+    };
+    assert!(
+        status.lan_dns.active,
+        "valid LAN DNS did not become active: {:?}",
+        status.lan_dns
+    );
+    assert_eq!(
+        status.lan_dns.bound_addresses,
+        vec!["192.0.30.1:53".to_string()],
+        "LAN DNS must bind exactly the configured endpoint: {:?}",
+        status.lan_dns.bound_addresses
+    );
+
+    // Threat-domain intelligence must flow through the same resolver pipeline
+    // for LAN clients once the firewall master switch is on.
+    let threat = snm_core::ThreatFirewallConfig {
+        enabled: true,
+        revision: 1,
+        domains: vec!["blocked.test".into()],
+        ..Default::default()
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallThreatIntel { config: threat },
+    )
+    .expect("threat config response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+
+    // Forwarding zones over the two router interfaces, permissive policy.
+    let forwarding = snm_core::FirewallForwardingConfig {
+        enabled: true,
+        policy: snm_core::ForwardingPolicy::Accept,
+        zones: vec![
+            snm_core::ForwardingZone {
+                id: "lan".into(),
+                name: "LAN".into(),
+                enabled: true,
+                interfaces: vec!["vldrlan".into()],
+                note: String::new(),
+            },
+            snm_core::ForwardingZone {
+                id: "wan".into(),
+                name: "WAN".into(),
+                enabled: true,
+                interfaces: vec!["vldrwan".into()],
+                note: String::new(),
+            },
+        ],
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallForwardingConfig { config: forwarding },
+    )
+    .expect("forwarding config response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+
+    // Wait for the first forwarding-traffic kernel sample. This sample is the
+    // new-device baseline and must complete before any forwarded traffic is
+    // generated so the client address is guaranteed to be new.
+    let baseline_deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let status = firewall_status(namespace);
+        if status.forwarding_traffic.available && status.forwarding_traffic.scanned_unix_ms > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < baseline_deadline,
+            "first forwarding traffic sample never completed: {:?}",
+            status.forwarding_traffic
+        );
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    // LAN DNS serving: allowed client source gets a threat-blocked zero
+    // answer over UDP and TCP, proving both the listener and the shared
+    // filtering pipeline. Disallowed sources get silence, as does the same
+    // router address on the non-LAN interface.
+    let udp_allowed = dig_ns(client_ns.pid(), None, "192.0.30.1", "blocked.test", false);
+    assert!(
+        udp_allowed.contains("status: NOERROR") && udp_allowed.contains("0.0.0.0"),
+        "allowed LAN client did not receive the threat-blocked zero answer over UDP:\n{udp_allowed}"
+    );
+    let tcp_allowed = dig_ns(client_ns.pid(), None, "192.0.30.1", "blocked.test", true);
+    assert!(
+        tcp_allowed.contains("status: NOERROR") && tcp_allowed.contains("0.0.0.0"),
+        "allowed LAN client did not receive the threat-blocked zero answer over TCP:\n{tcp_allowed}"
+    );
+    let udp_denied = dig_ns(
+        client_ns.pid(),
+        Some("192.0.30.11"),
+        "192.0.30.1",
+        "blocked.test",
+        false,
+    );
+    assert!(
+        !udp_denied.contains("status: NOERROR") && !udp_denied.contains("0.0.0.0"),
+        "client outside the allowed subnets was answered over UDP:\n{udp_denied}"
+    );
+    let tcp_denied = dig_ns(
+        client_ns.pid(),
+        Some("192.0.30.11"),
+        "192.0.30.1",
+        "blocked.test",
+        true,
+    );
+    assert!(
+        !tcp_denied.contains("status: NOERROR") && !tcp_denied.contains("0.0.0.0"),
+        "client outside the allowed subnets was answered over TCP:\n{tcp_denied}"
+    );
+    let wan_side = dig_ns(
+        upstream_ns.pid(),
+        None,
+        "203.0.130.1",
+        "blocked.test",
+        false,
+    );
+    assert!(
+        !wan_side.contains("status: NOERROR") && !wan_side.contains("0.0.0.0"),
+        "LAN DNS answered on the non-LAN router address, so the listener is broader than configured:\n{wan_side}"
+    );
+
+    // Forwarded traffic from the client: passes under the permissive policy,
+    // then appears exactly once as a newly seen forwarded device.
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.30.10", "203.0.130.20"),
+        "ping",
+        "forwarded echo did not pass under the Accept policy"
+    );
+    let detect_deadline = Instant::now() + Duration::from_secs(20);
+    let detected = loop {
+        let status = firewall_status(namespace);
+        if !status.new_forwarded_devices.is_empty() {
+            break status.new_forwarded_devices;
+        }
+        assert!(
+            Instant::now() < detect_deadline,
+            "new forwarded device was never reported; traffic: {:?}",
+            status.forwarding_traffic
+        );
+        std::thread::sleep(Duration::from_millis(400));
+    };
+    assert!(
+        detected
+            .iter()
+            .any(|device| device.address == "192.0.30.10" && device.family == "IPv4"),
+        "new-device report does not contain the client address: {detected:?}"
+    );
+    assert!(
+        detected.iter().all(|device| device.first_seen_unix_ms > 0),
+        "new-device observations need real timestamps: {detected:?}"
+    );
+    assert!(
+        firewall_status(namespace).new_forwarded_devices.is_empty(),
+        "new-device observations must drain exactly once"
+    );
+
+    // Zone accounting and bounded top-talker visibility for the same traffic.
+    let counters_deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = firewall_status(namespace);
+        let lan = status
+            .forwarding_traffic
+            .zone_counters
+            .iter()
+            .find(|counter| counter.zone_id == "lan");
+        let talker_seen = status
+            .forwarding_traffic
+            .top_talkers
+            .iter()
+            .any(|talker| talker.address == "192.0.30.10" && talker.packets > 0);
+        if lan.is_some_and(|counter| counter.ingress_packets > 0) && talker_seen {
+            break;
+        }
+        assert!(
+            Instant::now() < counters_deadline,
+            "zone/talker counters never observed the client traffic: {:?}",
+            status.forwarding_traffic
+        );
+        std::thread::sleep(Duration::from_millis(400));
+    }
+
+    // Established flows survive a later restrictive policy, new forwarding is
+    // dropped, and ICMPv6 remains explicitly accepted. The persistent client
+    // runs in a thread that enters only the client network namespace.
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let client_pid_for_thread = client_ns.pid();
+    let persistent = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        use std::os::unix::io::AsRawFd;
+        let result = (|| -> Result<(std::net::TcpStream,), String> {
+            let ns = std::fs::File::open(format!("/proc/{client_pid_for_thread}/ns/net"))
+                .map_err(|e| format!("open client netns: {e}"))?;
+            if unsafe { libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
+                return Err(format!(
+                    "setns client netns: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let mut stream = std::net::TcpStream::connect(("203.0.130.20", 443))
+                .map_err(|e| format!("persistent connect: {e}"))?;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .map_err(|e| e.to_string())?;
+            stream.write_all(b"one\n").map_err(|e| e.to_string())?;
+            let mut buf = [0_u8; 4];
+            stream.read_exact(&mut buf).map_err(|e| e.to_string())?;
+            if &buf != b"one\n" {
+                return Err(format!("bad first echo: {buf:?}"));
+            }
+            Ok((stream,))
+        })();
+        match result {
+            Ok((mut stream,)) => {
+                let _ = ready_tx.send(Ok(()));
+                if go_rx.recv_timeout(Duration::from_secs(30)).is_err() {
+                    let _ = done_tx.send(Err("never signalled for second exchange".into()));
+                    return;
+                }
+                use std::io::{Read, Write};
+                let second = (|| -> Result<(), String> {
+                    stream.write_all(b"two\n").map_err(|e| e.to_string())?;
+                    let mut buf = [0_u8; 4];
+                    stream.read_exact(&mut buf).map_err(|e| e.to_string())?;
+                    if &buf != b"two\n" {
+                        return Err(format!("bad second echo: {buf:?}"));
+                    }
+                    Ok(())
+                })();
+                let _ = done_tx.send(second);
+            }
+            Err(e) => {
+                let _ = ready_tx.send(Err(e));
+            }
+        }
+    });
+    match ready_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(())) => {}
+        other => panic!(
+            "persistent client connection was not established before the Drop policy: {other:?}"
+        ),
+    }
+
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallForwardingConfig {
+            config: snm_core::FirewallForwardingConfig {
+                enabled: true,
+                policy: snm_core::ForwardingPolicy::Drop,
+                zones: vec![
+                    snm_core::ForwardingZone {
+                        id: "lan".into(),
+                        name: "LAN".into(),
+                        enabled: true,
+                        interfaces: vec!["vldrlan".into()],
+                        note: String::new(),
+                    },
+                    snm_core::ForwardingZone {
+                        id: "wan".into(),
+                        name: "WAN".into(),
+                        enabled: true,
+                        interfaces: vec!["vldrwan".into()],
+                        note: String::new(),
+                    },
+                ],
+            },
+        },
+    )
+    .expect("drop policy response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected drop policy response: {response:?}");
+    };
+    if status.pending_confirmation {
+        let response = snm_ipc::request_with_namespace(namespace, IpcCommand::ConfirmFirewallApply)
+            .expect("confirm drop policy");
+        assert!(
+            matches!(response, IpcResult::FirewallStatus(_)),
+            "{response:?}"
+        );
+    }
+    std::thread::sleep(Duration::from_millis(300));
+
+    let _ = go_tx.send(());
+    match done_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(())) => {}
+        other => panic!("established flow did not survive the Drop policy: {other:?}"),
+    }
+    let _ = persistent.join();
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.30.10", "203.0.130.20"),
+        "",
+        "new forwarded traffic was not dropped under the Drop policy"
+    );
+    let ping6 = run_ns(
+        client_ns.pid(),
+        &[
+            "sh",
+            "-c",
+            "ping -6 -c 1 -W 2 fd31::20 >/dev/null 2>&1 && echo ok || echo fail",
+        ],
+    );
+    assert_eq!(
+        ping6.trim(),
+        "ok",
+        "forwarded ICMPv6 echo did not pass under the Drop policy"
+    );
+
+    // Read-only flowtable-offload coexistence warning.
+    if flowtable_created {
+        let flowtable_deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = firewall_status(namespace);
+            if status
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("flowtable") && warning.contains("extflow"))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < flowtable_deadline,
+                "external flowtable warning never surfaced: {:?}",
+                status.warnings
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    // LAN DNS stays independent: disabling the firewall leaves the resolver
+    // serving, and disable-all recovers without LAN DNS being required for
+    // baseline operation.
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    // Threat-domain blocking is intentionally gated on the firewall master
+    // switch, so with the firewall disabled the same name is forwarded
+    // upstream instead of zero-answered. The sandbox upstream is unreachable,
+    // producing SERVFAIL — but receiving any answer at all from 192.0.30.1
+    // proves the LAN listener kept serving without the firewall running.
+    let udp_after = dig_ns(client_ns.pid(), None, "192.0.30.1", "blocked.test", false);
+    assert!(
+        udp_after.contains("Got answer") && udp_after.contains("SERVER: 192.0.30.1#53"),
+        "LAN DNS did not keep serving with the firewall disabled:\n{udp_after}"
+    );
+
+    let report = snm_ipc::request_with_namespace(namespace, IpcCommand::DisableAll)
+        .expect("disable-all response");
+    let IpcResult::DisableReport(report) = report else {
+        panic!("unexpected disable-all response: {report:?}");
+    };
+    assert!(report.firewall_removed, "report: {report:?}");
+}

@@ -26,6 +26,7 @@ pub struct AdblockManager {
     lists: Vec<AdblockListInfo>,
     network_rule_count: usize,
     unsupported_lines: u32,
+    lan_interface_valid: Option<bool>,
 }
 
 /// DNS endpoints which must remain reachable even in silent-deny/Ask mode.
@@ -77,6 +78,16 @@ pub(crate) fn configured_essential_dns_upstreams() -> Vec<snm_core::EssentialDns
 }
 
 impl AdblockManager {
+    fn resolver_needed(&self) -> bool {
+        self.enabled
+            || self.resolver_config.encrypted_dns.enabled
+            || self.resolver_config.lan_dns.enabled
+    }
+
+    fn owns_system_dns(&self) -> bool {
+        self.enabled || self.resolver_config.encrypted_dns.enabled
+    }
+
     pub fn load() -> Self {
         let enabled = state::read_setting(ENABLED_KEY)
             .ok()
@@ -99,12 +110,13 @@ impl AdblockManager {
             lists: Vec::new(),
             network_rule_count: 0,
             unsupported_lines: 0,
+            lan_interface_valid: None,
         };
         manager.runtime.set_filtering_enabled(enabled);
         if let Err(e) = manager.reload_rules() {
             manager.last_error = Some(format!("could not load adblock rules: {e}"));
         }
-        if enabled || manager.resolver_config.encrypted_dns.enabled {
+        if manager.resolver_needed() {
             manager.start_resolver();
         }
         manager
@@ -139,16 +151,27 @@ impl AdblockManager {
         }
         match start_resolver(self.resolver_config.clone(), self.runtime.clone()) {
             Ok(handle) => {
+                let lan_error = handle.lan_dns_error.clone();
                 self.resolver = Some(handle);
-                match snm_dns::system::apply_loopback_dns() {
-                    Ok(_) => {
-                        self.last_error = None;
+                if self.owns_system_dns() {
+                    match snm_dns::system::apply_loopback_dns() {
+                        Ok(_) => {
+                            self.last_error = lan_error;
+                        }
+                        Err(e) => {
+                            self.last_error = Some(match lan_error {
+                                Some(lan_error) => format!(
+                                    "resolver is running but system DNS was not changed: {e}; LAN DNS: {lan_error}"
+                                ),
+                                None => format!(
+                                    "resolver is running but system DNS was not changed: {e}"
+                                ),
+                            });
+                        }
                     }
-                    Err(e) => {
-                        self.last_error = Some(format!(
-                            "resolver is running but system DNS was not changed: {e}"
-                        ));
-                    }
+                } else {
+                    // LAN-only mode must not claim or rewrite host system DNS.
+                    self.last_error = lan_error;
                 }
             }
             Err(e) => {
@@ -241,7 +264,7 @@ impl AdblockManager {
     }
 
     pub fn ensure_system_dns(&mut self) {
-        if !self.enabled || self.resolver.is_none() {
+        if !self.owns_system_dns() || self.resolver.is_none() {
             return;
         }
         match snm_dns::system::ensure_loopback_dns() {
@@ -257,6 +280,7 @@ impl AdblockManager {
         self.enabled = false;
         self.runtime.set_filtering_enabled(false);
         self.resolver_config.encrypted_dns.enabled = false;
+        self.resolver_config.lan_dns.enabled = false;
         if let Ok(serialized) = serde_json::to_string(&self.resolver_config) {
             let _ = state::write_setting(RESOLVER_CONFIG_KEY, &serialized);
         }
@@ -272,7 +296,7 @@ impl AdblockManager {
         if enabled {
             self.runtime.pause_until(0);
         }
-        if enabled || self.resolver_config.encrypted_dns.enabled {
+        if self.resolver_needed() {
             self.start_resolver();
         } else {
             self.shutdown();
@@ -397,7 +421,7 @@ impl AdblockManager {
         let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
         state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
             .map_err(|e| format!("could not persist encrypted DNS configuration: {e}"))?;
-        if self.enabled || self.resolver_config.encrypted_dns.enabled {
+        if self.resolver_needed() {
             self.start_resolver();
         } else {
             self.shutdown();
@@ -414,6 +438,44 @@ impl AdblockManager {
             },
         )
         .map_err(|e| format!("could not audit encrypted DNS configuration: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_lan_dns_config(
+        &mut self,
+        config: snm_core::LanDnsConfig,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let mut candidate = self.resolver_config.clone();
+        candidate.lan_dns = config;
+        validate_resolver_config(&candidate)?;
+        let detail = if candidate.lan_dns.enabled {
+            format!(
+                "enabled interface:{} address:{} subnets:{}",
+                candidate.lan_dns.interface,
+                candidate.lan_dns.listen_address,
+                candidate.lan_dns.allowed_subnets.join(",")
+            )
+        } else {
+            "disabled".into()
+        };
+        self.resolver_config = candidate;
+        let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
+        state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
+            .map_err(|e| format!("could not persist LAN DNS configuration: {e}"))?;
+        if self.resolver_needed() {
+            self.start_resolver();
+        } else {
+            self.shutdown();
+            self.last_error = None;
+        }
+        state::write_config_with_audit(
+            &state::read_config().unwrap_or_default(),
+            actor,
+            "set_lan_dns",
+            &detail,
+        )
+        .map_err(|e| format!("could not audit LAN DNS configuration: {e}"))?;
         Ok(())
     }
 
@@ -435,7 +497,7 @@ impl AdblockManager {
         let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
         state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
             .map_err(|e| format!("could not persist captive-portal state: {e}"))?;
-        if self.enabled || self.resolver_config.encrypted_dns.enabled {
+        if self.resolver_needed() {
             self.start_resolver();
         }
         state::write_config_with_audit(
@@ -486,7 +548,7 @@ impl AdblockManager {
         let serialized = serde_json::to_string(&self.resolver_config).map_err(|e| e.to_string())?;
         state::write_setting(RESOLVER_CONFIG_KEY, &serialized)
             .map_err(|e| format!("could not persist resolver options: {e}"))?;
-        if self.enabled {
+        if self.resolver_needed() {
             self.start_resolver();
         }
         state::write_config_with_audit(
@@ -648,6 +710,97 @@ impl AdblockManager {
         self.runtime.set_answer_observer(observer);
     }
 
+    /// Revalidate the LAN interface/address pairing on the slow maintenance
+    /// cadence. If a previously bound interface or address disappears, restart
+    /// the resolver so the stale exact-address listener is closed; if it later
+    /// returns, restart once and bind the exact endpoint again. There is never
+    /// a wildcard fallback.
+    pub fn maintain_lan_dns(&mut self) {
+        if !self.resolver_config.lan_dns.enabled {
+            self.lan_interface_valid = None;
+            return;
+        }
+        let valid =
+            snm_dns::resolver::validate_lan_interface_assignment(&self.resolver_config.lan_dns)
+                .is_ok();
+        let was_valid = self.lan_interface_valid.replace(valid);
+        let lan_bound = self
+            .resolver
+            .as_ref()
+            .is_some_and(|resolver| !resolver.lan_bound_addresses.is_empty());
+        if (!valid && lan_bound) || (valid && was_valid == Some(false) && !lan_bound) {
+            self.start_resolver();
+        }
+    }
+
+    pub fn lan_dns_status(&self) -> snm_core::LanDnsRuntimeStatus {
+        let config = self.resolver_config.lan_dns.clone();
+        if !config.enabled {
+            return snm_core::LanDnsRuntimeStatus {
+                config,
+                active: false,
+                bound_addresses: Vec::new(),
+                detail: "LAN DNS is off; baseline DNS, forwarding and firewall operation do not require it".into(),
+            };
+        }
+        let validation_error = config
+            .validate()
+            .map(|_| ())
+            .and_then(|_| snm_dns::resolver::validate_lan_interface_assignment(&config))
+            .err();
+        let bound_addresses = self
+            .resolver
+            .as_ref()
+            .map(|resolver| {
+                resolver
+                    .lan_bound_addresses
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let desired = config
+            .listen_address
+            .parse::<std::net::IpAddr>()
+            .map(|ip| std::net::SocketAddr::new(ip, self.resolver_config.listen_port).to_string())
+            .unwrap_or_else(|_| {
+                format!(
+                    "{}:{}",
+                    config.listen_address, self.resolver_config.listen_port
+                )
+            });
+        let active =
+            validation_error.is_none() && bound_addresses.iter().any(|addr| addr == &desired);
+        let detail = if active {
+            format!(
+                "bound only to exact UDP/TCP endpoint {desired} on interface {}; answering only configured client subnets ({}) through the shared adblock/threat/encrypted-DNS resolver pipeline; source IP/subnet matching is not spoof-proof device identity",
+                config.interface,
+                config.allowed_subnets.join(", ")
+            )
+        } else if let Some(error) = validation_error {
+            format!("{error}; LAN DNS is inactive and no broader listener was bound")
+        } else if let Some(error) = self
+            .resolver
+            .as_ref()
+            .and_then(|resolver| resolver.lan_dns_error.clone())
+        {
+            error
+        } else if self.resolver.is_none() {
+            "LAN DNS is configured but the daemon resolver is not running; no LAN listener is bound"
+                .into()
+        } else {
+            format!(
+                "LAN DNS is configured for {desired} but that exact endpoint is not bound; no broader listener was bound"
+            )
+        };
+        snm_core::LanDnsRuntimeStatus {
+            config,
+            active,
+            bound_addresses,
+            detail,
+        }
+    }
+
     pub fn test_domain(&self, input: String) -> DomainTestResult {
         let normalized = normalize_query_name(&input);
         let Some(name) = normalized.clone() else {
@@ -729,6 +882,7 @@ impl AdblockManager {
             query_log_mode: format!("{:?}", self.resolver_config.query_log_mode),
             encrypted_dns: self.resolver_config.encrypted_dns.clone(),
             encrypted_dns_status,
+            lan_dns: self.lan_dns_status(),
             domain_rule_count: self.runtime.index().domain_rule_count,
             network_rule_count: self.network_rule_count,
             unsupported_lines: self.unsupported_lines,
