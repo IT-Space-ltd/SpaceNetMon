@@ -14,7 +14,9 @@
 #![cfg(target_os = "linux")]
 
 use nfq::{Queue, Verdict};
-use snm_core::{FirewallBlockedConnection, ThreatFirewallConfig, ThreatIndicatorHit};
+use snm_core::{
+    FirewallBlockedConnection, ThreatFirewallConfig, ThreatIndicatorHit, ThreatIndicatorIndex,
+};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -135,107 +137,6 @@ fn parse_threat_flow(payload: &[u8]) -> Option<ThreatFlow> {
             })
         }
         _ => None,
-    }
-}
-
-/// Userspace covering-index over the synchronized numeric indicators. Exact
-/// addresses and IP:port tuples are hash lookups; CIDR coverage is resolved
-/// by probing every masked prefix length, which needs no interval tree and
-/// stays bounded at 33/129 probes per queued packet. Queued packets are
-/// already kernel-filtered drops, so this cost only applies to blocked
-/// traffic, never to the forwarding fast path.
-#[derive(Default)]
-pub struct ThreatIndicatorIndex {
-    ips: HashMap<IpAddr, String>,
-    ipports: HashMap<(IpAddr, u16), String>,
-    cidrs4: HashMap<(u32, u8), String>,
-    cidrs6: HashMap<(u128, u8), String>,
-}
-
-impl ThreatIndicatorIndex {
-    pub fn build(threat: &ThreatFirewallConfig) -> Self {
-        let mut index = Self::default();
-        for value in &threat.ips {
-            if let Ok(ip) = value.trim().parse::<IpAddr>() {
-                index.ips.insert(ip, ip.to_string());
-            }
-        }
-        for value in &threat.cidrs {
-            let Ok(canonical) = snm_core::normalize_threat_cidr(value) else {
-                continue;
-            };
-            let Ok(network) = snm_core::parse_threat_cidr(value) else {
-                continue;
-            };
-            let prefix_len = network.prefix_len();
-            match network.network() {
-                IpAddr::V4(addr) => {
-                    index
-                        .cidrs4
-                        .insert((u32::from(addr), prefix_len), canonical);
-                }
-                IpAddr::V6(addr) => {
-                    index
-                        .cidrs6
-                        .insert((u128::from(addr), prefix_len), canonical);
-                }
-            }
-        }
-        for value in &threat.ipports {
-            if let Ok((ip, port)) = snm_core::parse_threat_ipport(value) {
-                let canonical = if ip.is_ipv6() {
-                    format!("[{ip}]:{port}")
-                } else {
-                    format!("{ip}:{port}")
-                };
-                index.ipports.insert((ip, port), canonical);
-            }
-        }
-        index
-    }
-
-    /// All indicators covering the given peer address/port, most specific
-    /// first: an IP:port tuple, then an exact address, then covering CIDRs in
-    /// descending prefix length. `port` is ignored for non-TCP/UDP packets.
-    fn covering(&self, ip: IpAddr, port: u16) -> Vec<(&'static str, String)> {
-        let mut found = Vec::new();
-        if port != 0
-            && let Some(value) = self.ipports.get(&(ip, port))
-        {
-            found.push(("ipport", value.clone()));
-        }
-        if let Some(value) = self.ips.get(&ip) {
-            found.push(("ip", value.clone()));
-        }
-        match ip {
-            IpAddr::V4(addr) => {
-                let bits = u32::from(addr);
-                for len in (0..=32_u8).rev() {
-                    let masked = if len == 0 {
-                        0
-                    } else {
-                        bits & (u32::MAX << (32 - len))
-                    };
-                    if let Some(value) = self.cidrs4.get(&(masked, len)) {
-                        found.push(("cidr", value.clone()));
-                    }
-                }
-            }
-            IpAddr::V6(addr) => {
-                let bits = u128::from(addr);
-                for len in (0..=128_u8).rev() {
-                    let masked = if len == 0 {
-                        0
-                    } else {
-                        bits & (u128::MAX << (128 - len))
-                    };
-                    if let Some(value) = self.cidrs6.get(&(masked, len)) {
-                        found.push(("cidr", value.clone()));
-                    }
-                }
-            }
-        }
-        found
     }
 }
 

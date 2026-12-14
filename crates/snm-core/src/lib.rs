@@ -763,6 +763,108 @@ pub fn normalize_threat_cidr(value: &str) -> Result<String, String> {
     }
 }
 
+/// Userspace covering-index over synchronized numeric threat indicators.
+/// Exact addresses and IP:port tuples are hash lookups; CIDR coverage is
+/// resolved by probing every masked prefix length, bounded at 33/129 probes
+/// per packet or event. The index is pure domain logic so Linux NFQUEUE,
+/// Windows WFP net-event correlation, and host-independent planner tests all
+/// use the same canonical attribution semantics.
+#[derive(Clone, Debug, Default)]
+pub struct ThreatIndicatorIndex {
+    ips: std::collections::HashMap<std::net::IpAddr, String>,
+    ipports: std::collections::HashMap<(std::net::IpAddr, u16), String>,
+    cidrs4: std::collections::HashMap<(u32, u8), String>,
+    cidrs6: std::collections::HashMap<(u128, u8), String>,
+}
+
+impl ThreatIndicatorIndex {
+    pub fn build(threat: &ThreatFirewallConfig) -> Self {
+        let mut index = Self::default();
+        for value in &threat.ips {
+            if let Ok(ip) = value.trim().parse::<std::net::IpAddr>() {
+                index.ips.insert(ip, ip.to_string());
+            }
+        }
+        for value in &threat.cidrs {
+            let Ok(canonical) = normalize_threat_cidr(value) else {
+                continue;
+            };
+            let Ok(network) = parse_threat_cidr(value) else {
+                continue;
+            };
+            let prefix_len = network.prefix_len();
+            match network.network() {
+                std::net::IpAddr::V4(addr) => {
+                    index
+                        .cidrs4
+                        .insert((u32::from(addr), prefix_len), canonical);
+                }
+                std::net::IpAddr::V6(addr) => {
+                    index
+                        .cidrs6
+                        .insert((u128::from(addr), prefix_len), canonical);
+                }
+            }
+        }
+        for value in &threat.ipports {
+            if let Ok((ip, port)) = parse_threat_ipport(value) {
+                let canonical = if ip.is_ipv6() {
+                    format!("[{ip}]:{port}")
+                } else {
+                    format!("{ip}:{port}")
+                };
+                index.ipports.insert((ip, port), canonical);
+            }
+        }
+        index
+    }
+
+    /// All indicators covering the given peer address/port, most specific
+    /// first: an IP:port tuple, then an exact address, then covering CIDRs in
+    /// descending prefix length. `port` is ignored when zero (for example an
+    /// ICMP packet or a network-only WFP classification event).
+    pub fn covering(&self, ip: std::net::IpAddr, port: u16) -> Vec<(&'static str, String)> {
+        let mut found = Vec::new();
+        if port != 0
+            && let Some(value) = self.ipports.get(&(ip, port))
+        {
+            found.push(("ipport", value.clone()));
+        }
+        if let Some(value) = self.ips.get(&ip) {
+            found.push(("ip", value.clone()));
+        }
+        match ip {
+            std::net::IpAddr::V4(addr) => {
+                let bits = u32::from(addr);
+                for len in (0..=32_u8).rev() {
+                    let masked = if len == 0 {
+                        0
+                    } else {
+                        bits & (u32::MAX << (32 - len))
+                    };
+                    if let Some(value) = self.cidrs4.get(&(masked, len)) {
+                        found.push(("cidr", value.clone()));
+                    }
+                }
+            }
+            std::net::IpAddr::V6(addr) => {
+                let bits = u128::from(addr);
+                for len in (0..=128_u8).rev() {
+                    let masked = if len == 0 {
+                        0
+                    } else {
+                        bits & (u128::MAX << (128 - len))
+                    };
+                    if let Some(value) = self.cidrs6.get(&(masked, len)) {
+                        found.push(("cidr", value.clone()));
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
 /// Canonicalize a threat-feed domain using the same suffix semantics as the
 /// application-side detection matcher: exact name plus subdomains. Wildcard
 /// prefixes and trailing root dots are input conveniences, not distinct rule

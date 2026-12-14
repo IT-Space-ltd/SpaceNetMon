@@ -465,7 +465,11 @@ pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> S
                 status.threat_firewall_indicators
             ),
             "windows-wfp" => format!(
-                "numeric firewall active on Windows via bounded WFP drop filters for local outbound, inbound, and routed traffic, {} numeric indicator(s); per-indicator hit attribution is not implemented and this backend is compile-checked but not runtime-validated",
+                "numeric firewall active on Windows via bounded WFP drop filters for local outbound, inbound, and routed traffic, {} numeric indicator(s); per-indicator hits use bounded classification-drop event correlation and this backend is compile-checked but not runtime-validated",
+                status.threat_firewall_indicators
+            ),
+            "macos-pf" => format!(
+                "numeric firewall active on macOS via per-entry-accounted pf tables for local outbound, inbound, and routed traffic, {} numeric indicator(s); per-indicator hits use table-entry counters and this backend is compile-checked but not runtime-validated",
                 status.threat_firewall_indicators
             ),
             backend => format!(
@@ -474,7 +478,10 @@ pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> S
             ),
         };
         format!("Threat enforcement: {detail}{domains}{exceptions}")
-    } else if !matches!(status.backend.as_str(), "linux-nftables" | "windows-wfp") {
+    } else if !matches!(
+        status.backend.as_str(),
+        "linux-nftables" | "windows-wfp" | "macos-pf"
+    ) {
         format!(
             "Threat enforcement: configured for {} numeric indicator(s), but this {} backend does not enforce numeric indicators yet{domains}{exceptions}",
             status.threat_firewall_indicators, status.backend

@@ -2,19 +2,33 @@ use crate::MACOS_PF_ANCHOR;
 use snm_core::{
     FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
     InboundService, InboundSource, RuleAction, RuleDirection, RuleLifetime, RulePriority,
-    ThreatFirewallConfig,
+    ThreatFirewallConfig, ThreatIndicatorHit,
 };
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::process::Command;
+use std::sync::Mutex;
 
-#[derive(Clone, Debug)]
+const MACOS_THREAT_HIT_POLL_INTERVAL_MS: u64 = 2_000;
+const MAX_MACOS_THREAT_IPPORT_TABLES_PER_POLL: usize = 8;
+
+#[derive(Debug, Default)]
+struct PfThreatHitPoller {
+    tracker: PfThreatHitTracker,
+    next_poll_unix_ms: u64,
+    next_ipport_table_index: usize,
+    last_error: Option<String>,
+}
+
+#[derive(Debug)]
 pub struct MacosPfFirewall {
     pub anchor: String,
     pub active: bool,
     threat: Option<MacosApplyDiagnostics>,
+    threat_config: Option<ThreatFirewallConfig>,
+    threat_hit_poller: Mutex<PfThreatHitPoller>,
 }
 
 impl Default for MacosPfFirewall {
@@ -23,6 +37,8 @@ impl Default for MacosPfFirewall {
             anchor: MACOS_PF_ANCHOR.into(),
             active: false,
             threat: None,
+            threat_config: None,
+            threat_hit_poller: Mutex::new(PfThreatHitPoller::default()),
         }
     }
 }
@@ -449,7 +465,7 @@ pub const MACOS_PF_FORWARD_REJECT_LABEL: &str = "snm-fwd-reject";
 /// skipped exceptions surface in daemon status instead of failing silently.
 #[derive(Clone, Debug, Default)]
 pub struct MacosApplyDiagnostics {
-    /// Aggregated network entries plus enforced `ip:port` indicator rows.
+    /// Canonical network entries plus enforced `ip:port` indicator rows.
     pub enforced_entries: usize,
     /// Indicators not enforced because a bound was reached.
     pub truncated_entries: usize,
@@ -484,6 +500,13 @@ pub struct MacosThreatPlan {
 
 fn threat_table_definition(name: &str, elements: &[String]) -> String {
     let mut out = String::new();
+    // Apple's pf fork predates the OpenBSD `counters` table option (added
+    // upstream in mid-2008 when per-entry accounting became optional): xnu's
+    // PFR_TFLAG mask has no counters bit, pfr_validate_table would reject the
+    // unknown flag with EINVAL, and pfr_update_stats unconditionally maintains
+    // per-entry packet/byte counters. Rendering the keyword here would make
+    // the anchor fail to load on a real macOS host, so the definitions rely
+    // on the unconditional accounting instead.
     let _ = writeln!(out, "table <{name}> persist {{");
     for chunk in elements.chunks(4) {
         let _ = writeln!(out, "  {}", chunk.join(", "));
@@ -495,9 +518,9 @@ fn threat_table_definition(name: &str, elements: &[String]) -> String {
 /// Plan numeric threat enforcement for the pf backend.
 ///
 /// Semantics mirror the Linux nftables renderer within pf's model:
-/// - exact IPs and CIDRs are canonicalized/aggregated (`ipnet::IpNet`)
-///   into one `snm_threat` table; pf tables scale with radix lookups so no
-///   per-entry filter materialization is needed (unlike WFP);
+/// - exact IPs and CIDRs are canonicalized but deliberately not aggregated
+///   inside one counter-enabled `snm_threat` table; pf tables scale with
+///   radix lookups and row identity is needed for per-entry attribution;
 /// - `ip:port` indicators are grouped by destination port into bounded
 ///   `snm_tp_<port>` address tables rendered for both TCP and UDP;
 /// - outbound drops match the indicator as destination and deliberately
@@ -523,30 +546,27 @@ pub fn plan_macos_threat_enforcement(
     if !threat.enabled || threat.indicator_count() == 0 {
         return Ok(plan);
     }
-    let mut networks = BTreeSet::new();
+    // Unlike the WFP backend, pf tables scale to large radix collections
+    // without materializing one filter per direction. Keep the original
+    // canonical indicators as separate entries rather than aggregating them:
+    // pf exposes per-table-entry accounting, and preserving row identity is
+    // what makes per-indicator hit attribution possible. Overlapping rows do
+    // not change enforcement (any match drops); nested network counts are
+    // propagated back to covering rows at read time, while overlaps split
+    // across different pf tables cannot all be recovered.
+    let mut network_entries = BTreeSet::new();
     for value in &threat.ips {
         let ip = value
             .trim()
             .parse::<IpAddr>()
             .map_err(|_| format!("invalid threat IP indicator {value:?}"))?;
-        networks.insert(ipnet::IpNet::from(ip));
+        network_entries.insert(ip.to_string());
     }
     for value in &threat.cidrs {
-        networks.insert(snm_core::parse_threat_cidr(value)?);
+        network_entries.insert(snm_core::normalize_threat_cidr(value)?);
     }
-    let aggregated: BTreeSet<String> =
-        ipnet::IpNet::aggregate(&networks.into_iter().collect::<Vec<_>>())
-            .into_iter()
-            .map(|network| {
-                if network.prefix_len() == network.max_prefix_len() {
-                    network.network().to_string()
-                } else {
-                    format!("{}/{}", network.network(), network.prefix_len())
-                }
-            })
-            .collect();
-    if !aggregated.is_empty() {
-        let elements: Vec<String> = aggregated.into_iter().collect();
+    if !network_entries.is_empty() {
+        let elements: Vec<String> = network_entries.into_iter().collect();
         plan.enforced_entries += elements.len();
         plan.definitions
             .push_str(&threat_table_definition(MACOS_PF_THREAT_TABLE, &elements));
@@ -1015,6 +1035,10 @@ impl MacosPfFirewall {
         if errors.is_empty() {
             self.active = false;
             self.threat = None;
+            self.threat_config = None;
+            if let Ok(mut poller) = self.threat_hit_poller.lock() {
+                *poller = PfThreatHitPoller::default();
+            }
             Ok(())
         } else {
             Err(errors.join("; "))
@@ -1048,16 +1072,108 @@ impl MacosPfFirewall {
         )?;
         let diagnostics = rendered.diagnostics;
         self.apply_anchor(&rendered.text)?;
-        self.threat = if threat.enabled && threat.indicator_count() > 0 {
-            Some(diagnostics)
-        } else {
-            None
-        };
+        let active_threat = threat.enabled && threat.indicator_count() > 0;
+        self.threat = active_threat.then_some(diagnostics);
+        self.threat_config = active_threat.then(|| threat.clone());
+        // Reinstalling the anchor can reset pf table-entry accounting. The
+        // next poll therefore intentionally becomes a fresh baseline rather
+        // than treating the post-reset cumulative counts as one huge delta.
+        if let Ok(mut poller) = self.threat_hit_poller.lock() {
+            *poller = PfThreatHitPoller::default();
+        }
         Ok(())
     }
 
     pub fn threat_diagnostics(&self) -> Option<&MacosApplyDiagnostics> {
         self.threat.as_ref()
+    }
+
+    /// Poll pf per-table-entry accounting and return newly observed drops for
+    /// synchronized numeric indicators. Table counters are cumulative kernel
+    /// accounting, so the tracker deliberately baselines each indicator's
+    /// first post-start/apply sample rather than replaying drops that happened
+    /// while the daemon was down. This path is compile-checked here but has not been
+    /// executed on a macOS host.
+    pub fn threat_indicator_hits(
+        &self,
+        now_unix_ms: u64,
+    ) -> Result<Vec<ThreatIndicatorHit>, String> {
+        let Some(threat) = self.threat_config.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let poll_ports = {
+            let mut poller = self
+                .threat_hit_poller
+                .lock()
+                .map_err(|_| "pf threat-hit tracker lock is poisoned".to_string())?;
+            if now_unix_ms < poller.next_poll_unix_ms {
+                return Ok(Vec::new());
+            }
+            poller.next_poll_unix_ms =
+                now_unix_ms.saturating_add(MACOS_THREAT_HIT_POLL_INTERVAL_MS);
+            let (ports, next) = select_pf_ipport_poll_ports(
+                &enforced_ipport_ports(threat),
+                poller.next_ipport_table_index,
+                MAX_MACOS_THREAT_IPPORT_TABLES_PER_POLL,
+            );
+            poller.next_ipport_table_index = next;
+            ports
+        };
+
+        let sampled = (|| {
+            let network_output = if !threat.ips.is_empty() || !threat.cidrs.is_empty() {
+                run_pfctl(&[
+                    "-a",
+                    &self.anchor,
+                    "-t",
+                    MACOS_PF_THREAT_TABLE,
+                    "-T",
+                    "show",
+                    "-v",
+                ])?
+            } else {
+                String::new()
+            };
+            let mut ipport_outputs = Vec::new();
+            for port in poll_ports {
+                let table = format!("{MACOS_PF_THREAT_IPPORT_TABLE_PREFIX}{port}");
+                let output = run_pfctl(&["-a", &self.anchor, "-t", &table, "-T", "show", "-v"])?;
+                ipport_outputs.push((port, output));
+            }
+            let ipport_refs = ipport_outputs
+                .iter()
+                .map(|(port, output)| (*port, output.as_str()))
+                .collect::<Vec<_>>();
+            Ok::<_, String>(pf_threat_hit_snapshot(
+                threat,
+                &network_output,
+                &ipport_refs,
+            ))
+        })();
+        let snapshot = match sampled {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                if let Ok(mut poller) = self.threat_hit_poller.lock() {
+                    poller.last_error = Some(error);
+                }
+                return Ok(Vec::new());
+            }
+        };
+        let mut poller = self
+            .threat_hit_poller
+            .lock()
+            .map_err(|_| "pf threat-hit tracker lock is poisoned".to_string())?;
+        poller.last_error = None;
+        Ok(poller.tracker.observe(snapshot, now_unix_ms))
+    }
+
+    /// Last pf table-accounting sampling failure, exposed as a daemon status
+    /// warning instead of silently losing attribution.
+    pub fn threat_hit_error(&self) -> Option<String> {
+        self.threat_hit_poller
+            .lock()
+            .ok()
+            .and_then(|poller| poller.last_error.clone())
     }
 
     /// Per-rule hit counters harvested from `pfctl -a <anchor> -s labels`.
@@ -1101,6 +1217,316 @@ pub fn parse_pfctl_label_counters(text: &str) -> BTreeMap<String, (u64, u64)> {
         counters.insert(label.to_string(), (packets, bytes));
     }
     counters
+}
+
+/// Per-entry packet counters exposed by `pfctl -t <table> -T show -v` for
+/// rules referencing a pf table. Only block directions are needed for threat
+/// attribution; pass counters belong to other uses of tables and are ignored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PfTableEntryCounters {
+    pub in_block_packets: u64,
+    pub out_block_packets: u64,
+}
+
+impl PfTableEntryCounters {
+    pub fn blocked_packets(&self) -> u64 {
+        self.in_block_packets.saturating_add(self.out_block_packets)
+    }
+}
+
+fn parse_pfctl_packets_field(line: &str) -> Option<u64> {
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    let packets_at = fields.iter().position(|field| *field == "Packets:")? + 1;
+    fields.get(packets_at)?.parse::<u64>().ok()
+}
+
+/// Parse the documented verbose table layout into canonical network/address
+/// rows. `pfctl` prints one address/network line followed by `Cleared` and
+/// direction/action counter lines. Rows use Rust's canonical IP rendering as
+/// well as pfctl's compressed IPv6 spelling; normalization through the shared
+/// threat CIDR parser keeps both forms stable. Malformed rows are skipped.
+pub fn parse_pfctl_table_entry_counters(text: &str) -> BTreeMap<String, PfTableEntryCounters> {
+    let mut rows = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("In/Block") {
+            if let Some(packets) = parse_pfctl_packets_field(trimmed)
+                && let Some(row) = current.as_deref()
+            {
+                rows.entry(row.to_string())
+                    .or_insert_with(PfTableEntryCounters::default)
+                    .in_block_packets = packets;
+            }
+            continue;
+        }
+        if trimmed.starts_with("Out/Block") {
+            if let Some(packets) = parse_pfctl_packets_field(trimmed)
+                && let Some(row) = current.as_deref()
+            {
+                rows.entry(row.to_string())
+                    .or_insert_with(PfTableEntryCounters::default)
+                    .out_block_packets = packets;
+            }
+            continue;
+        }
+        // Cleared/pass/match lines belong to the current row even though only
+        // block counters are consumed. In particular, OpenBSD/macOS output
+        // places In/Match between In/Block and Out/Block; treating it as an
+        // unknown row line would orphan the outbound counter.
+        if trimmed.is_empty()
+            || trimmed.starts_with("Cleared:")
+            || trimmed.starts_with("In/Pass")
+            || trimmed.starts_with("Out/Pass")
+            || trimmed.starts_with("In/XPass")
+            || trimmed.starts_with("Out/XPass")
+            || trimmed.starts_with("In/Match")
+            || trimmed.starts_with("Out/Match")
+        {
+            continue;
+        }
+        current = snm_core::normalize_threat_cidr(trimmed).ok();
+        if let Some(canonical) = current.clone() {
+            rows.entry(canonical)
+                .or_insert_with(PfTableEntryCounters::default);
+        }
+    }
+    rows
+}
+
+struct PfNetworkRow {
+    canonical: String,
+    start: u128,
+    end: u128,
+    count: u64,
+}
+
+fn pf_network_bounds(network: ipnet::IpNet) -> (u128, u128, bool) {
+    let (bits, start, max) = match network.network() {
+        IpAddr::V4(address) => (32_u8, u128::from(u32::from(address)), u128::from(u32::MAX)),
+        IpAddr::V6(address) => (128_u8, u128::from(address), u128::MAX),
+    };
+    let host_bits = u32::from(bits - network.prefix_len());
+    let size = 1_u128.checked_shl(host_bits).unwrap_or(0);
+    let end = if size == 0 {
+        max
+    } else {
+        start.saturating_add(size - 1).min(max)
+    };
+    (start, end, matches!(network, ipnet::IpNet::V6(_)))
+}
+
+fn accumulate_pf_network_family(rows: &mut [PfNetworkRow], output: &mut BTreeMap<String, u64>) {
+    rows.sort_by_key(|row| (row.start, std::cmp::Reverse(row.end)));
+    let mut prefix = Vec::with_capacity(rows.len() + 1);
+    prefix.push(0_u64);
+    for row in rows.iter() {
+        prefix.push(
+            prefix
+                .last()
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(row.count),
+        );
+    }
+    for index in 0..rows.len() {
+        let end = rows[index].end;
+        // Prefix-table intervals are disjoint or nested, never partially
+        // overlapping. Every row whose start falls inside this interval is
+        // therefore a more-specific descendant, and sorted order makes those
+        // descendants contiguous.
+        let hi = rows.partition_point(|row| row.start <= end);
+        let count = prefix[hi].saturating_sub(prefix[index]);
+        output.insert(rows[index].canonical.clone(), count);
+    }
+}
+
+/// Reconstruct covering-CIDR hit counts from pf's longest-match per-entry
+/// accounting. `pfr_update_stats` uses `rn_match`, so traffic inside nested
+/// table entries increments only the most specific row. Rows are prefix
+/// intervals; summing each row's contiguous descendant range restores the
+/// Linux all-covering-indicators semantics for rows within this one table.
+/// This cannot recover overlaps across different pf tables (notably an
+/// IP:port table shadowed by an earlier broad network drop), which remains a
+/// documented platform boundary.
+fn propagate_pf_network_counts(
+    rows: &BTreeMap<String, PfTableEntryCounters>,
+) -> BTreeMap<String, u64> {
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for (canonical, counters) in rows {
+        let Ok(network) = snm_core::parse_threat_cidr(canonical) else {
+            continue;
+        };
+        let (start, end, is_v6) = pf_network_bounds(network);
+        let row = PfNetworkRow {
+            canonical: canonical.clone(),
+            start,
+            end,
+            count: counters.blocked_packets(),
+        };
+        if is_v6 {
+            v6.push(row);
+        } else {
+            v4.push(row);
+        }
+    }
+    let mut output = BTreeMap::new();
+    accumulate_pf_network_family(&mut v4, &mut output);
+    accumulate_pf_network_family(&mut v6, &mut output);
+    output
+}
+
+fn canonical_threat_ipport(ip: IpAddr, port: u16) -> String {
+    if ip.is_ipv6() {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{ip}:{port}")
+    }
+}
+
+fn enforced_ipport_ports(threat: &ThreatFirewallConfig) -> BTreeSet<u16> {
+    threat
+        .ipports
+        .iter()
+        .filter_map(|value| snm_core::parse_threat_ipport(value).ok())
+        .map(|(_, port)| port)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .take(MAX_MACOS_THREAT_IPPORT_PORTS)
+        .collect()
+}
+
+/// Select a bounded round-robin slice of per-port tables for one polling
+/// cycle. `pfctl -T show` accepts only one table, so polling all 256 possible
+/// port tables every two seconds could spawn an unacceptable burst of helper
+/// processes on a small desktop. Rotating bounded slices smooths that cost;
+/// attribution remains eventual and counter state is cumulative, so no hits
+/// are lost because a table is sampled in a later slice.
+fn select_pf_ipport_poll_ports(
+    ports: &BTreeSet<u16>,
+    start_index: usize,
+    limit: usize,
+) -> (Vec<u16>, usize) {
+    let all = ports.iter().copied().collect::<Vec<_>>();
+    if all.len() <= limit {
+        return (all, 0);
+    }
+    let start = start_index % all.len();
+    let selected = all
+        .iter()
+        .cycle()
+        .skip(start)
+        .take(limit)
+        .copied()
+        .collect::<Vec<_>>();
+    (selected, (start + limit) % all.len())
+}
+
+/// Build a cumulative `(kind, canonical synchronized indicator) -> blocked
+/// packets` snapshot from verbose pf table output. Exact-IP and host-CIDR
+/// rows that canonicalize to the same table entry intentionally receive the
+/// same count because pf cannot distinguish those duplicate synchronized
+/// rows. Nested network rows are propagated back to covering-CIDR counts;
+/// overlaps split across different pf tables (notably network vs IP:port)
+/// cannot all be recovered because a quick pf verdict has only one final row.
+pub fn pf_threat_hit_snapshot(
+    threat: &ThreatFirewallConfig,
+    network_table_output: &str,
+    ipport_table_outputs: &[(u16, &str)],
+) -> BTreeMap<(String, String), u64> {
+    let mut snapshot = BTreeMap::new();
+    let mut network_indicators = BTreeSet::new();
+    for value in &threat.ips {
+        if let Ok(ip) = value.trim().parse::<IpAddr>() {
+            network_indicators.insert((ip.to_string(), "ip", ip.to_string()));
+        }
+    }
+    for value in &threat.cidrs {
+        if let Ok(canonical) = snm_core::normalize_threat_cidr(value) {
+            network_indicators.insert((canonical.clone(), "cidr", canonical));
+        }
+    }
+    let network_rows = parse_pfctl_table_entry_counters(network_table_output);
+    let network_counts = propagate_pf_network_counts(&network_rows);
+    for (entry, kind, value) in network_indicators {
+        let count = network_counts.get(&entry).copied().unwrap_or(0);
+        snapshot.insert((kind.to_string(), value), count);
+    }
+
+    let enforced_ports = enforced_ipport_ports(threat);
+    let parsed_port_tables = ipport_table_outputs
+        .iter()
+        .map(|(port, output)| (*port, parse_pfctl_table_entry_counters(output)))
+        .collect::<BTreeMap<_, _>>();
+    for value in &threat.ipports {
+        let Ok((ip, port)) = snm_core::parse_threat_ipport(value) else {
+            continue;
+        };
+        if !enforced_ports.contains(&port) {
+            continue;
+        }
+        // Ports outside the current bounded round-robin polling slice have
+        // no fresh sample. Omit them rather than writing zero: a false zero
+        // would reset the cumulative-counter baseline and later replay the
+        // entire table count as one spurious delta.
+        let Some(rows) = parsed_port_tables.get(&port) else {
+            continue;
+        };
+        let count = rows
+            .get(&ip.to_string())
+            .map(PfTableEntryCounters::blocked_packets)
+            .unwrap_or(0);
+        snapshot.insert(
+            ("ipport".to_string(), canonical_threat_ipport(ip, port)),
+            count,
+        );
+    }
+    snapshot
+}
+
+/// Stateful delta extractor for cumulative pf table-entry counters. The first
+/// sample of every indicator after daemon startup/apply is a baseline: packets
+/// dropped while that entry was unsampled (or while the daemon was not running)
+/// are never replayed into feed usage counts. Per-key baselines are required
+/// because bounded round-robin port-table polling sees different tables in
+/// different cycles. Counter resets are handled as a new visible suffix
+/// (`current` rather than a negative delta); removed indicators fall out of
+/// the active configuration; the whole tracker is reset on apply/clear, so
+/// stale omitted rows cannot grow across threat-config generations.
+#[derive(Clone, Debug, Default)]
+pub struct PfThreatHitTracker {
+    samples: BTreeMap<(String, String), u64>,
+}
+
+impl PfThreatHitTracker {
+    pub fn observe(
+        &mut self,
+        snapshot: BTreeMap<(String, String), u64>,
+        now_unix_ms: u64,
+    ) -> Vec<ThreatIndicatorHit> {
+        let mut hits = Vec::new();
+        for ((kind, value), current) in &snapshot {
+            let key = (kind.clone(), value.clone());
+            if let Some(previous) = self.samples.get(&key).copied() {
+                let delta = current.checked_sub(previous).unwrap_or(*current);
+                if delta > 0 {
+                    hits.push(ThreatIndicatorHit {
+                        kind: kind.clone(),
+                        value: value.clone(),
+                        count: delta,
+                        last_unix_ms: now_unix_ms,
+                    });
+                }
+            }
+            self.samples.insert(key, *current);
+        }
+        // Keys absent because their port table was outside this round-robin
+        // slice deliberately retain their previous baseline. Any truly removed
+        // indicator stops being sampled (and therefore never emits) while the
+        // full tracker is reset on every apply/clear, keeping memory bounded.
+        hits
+    }
 }
 
 #[cfg(test)]
@@ -1775,5 +2201,228 @@ block all"
         assert_eq!(counters.get("snm-threat-out"), Some(&(3, 180)));
         assert_eq!(counters.get("snm-fwd-drop"), Some(&(0, 0)));
         assert_eq!(counters.len(), 3);
+    }
+
+    #[test]
+    fn parses_pfctl_verbose_table_entry_counters() {
+        let counters = parse_pfctl_table_entry_counters(
+            "   192.0.2.10\n\
+              \tCleared:     Thu Feb 13 18:55:18 2003\n\
+              \tIn/Block:    [ Packets: 2        Bytes: 120      ]\n\
+              \tIn/Pass:     [ Packets: 0        Bytes: 0        ]\n\
+              \tOut/Block:   [ Packets: 3        Bytes: 180      ]\n\
+              \tOut/Pass:    [ Packets: 0        Bytes: 0        ]\n\
+               198.51.100.0/24\n\
+              \tCleared:     Thu Feb 13 18:55:18 2003\n\
+              \tIn/Block:    [ Packets: 4        Bytes: 240      ]\n\
+              \tOut/Block:   [ Packets: 5        Bytes: 300      ]\n\
+               2001:db8::10\n\
+              \tIn/Block:    [ Packets: 7        Bytes: 420      ]\n\
+              \tOut/Block:   [ Packets: 11       Bytes: 660      ]\n\
+               not-an-address\n\
+              \tIn/Block:    [ Packets: 99       Bytes: 1        ]\n",
+        );
+        assert_eq!(counters["192.0.2.10"].blocked_packets(), 5);
+        assert_eq!(counters["198.51.100.0/24"].blocked_packets(), 9);
+        assert_eq!(counters["2001:db8::10"].blocked_packets(), 18);
+        assert!(!counters.contains_key("not-an-address"));
+    }
+
+    #[test]
+    fn pf_table_outputs_become_canonical_per_indicator_snapshots() {
+        let config = threat(
+            &["192.0.2.10"],
+            &["192.0.2.10/32", "198.51.100.0/24"],
+            &["192.0.2.20:443", "[2001:db8::20]:8443"],
+            &[],
+        );
+        let network_table = " 192.0.2.10\n\
+             \tIn/Block: [ Packets: 2 Bytes: 80 ]\n\
+             \tIn/Match  [ Packets: 9 Bytes: 360 ]\n\
+             \tOut/Block: [ Packets: 3 Bytes: 120 ]\n\
+             \tOut/Match [ Packets: 8 Bytes: 320 ]\n\
+              198.51.100.0/24\n\
+             \tIn/Block: [ Packets: 4 Bytes: 160 ]\n";
+        let tcp443 = " 192.0.2.20\n\
+             \tOut/Block: [ Packets: 6 Bytes: 240 ]\n";
+        let tcp8443 = " 2001:db8::20\n\
+             \tIn/Block: [ Packets: 7 Bytes: 280 ]\n";
+        let snapshot =
+            pf_threat_hit_snapshot(&config, network_table, &[(443, tcp443), (8443, tcp8443)]);
+        // The exact-IP row and the canonical host-CIDR row cover exactly the
+        // same traffic and are inseparable in one pf table entry, so both
+        // synchronized rows receive the same table-entry count.
+        assert_eq!(snapshot[&("ip".into(), "192.0.2.10".into())], 5);
+        assert_eq!(snapshot[&("cidr".into(), "192.0.2.10".into())], 5);
+        assert_eq!(snapshot[&("cidr".into(), "198.51.100.0/24".into())], 4);
+        assert_eq!(snapshot[&("ipport".into(), "192.0.2.20:443".into())], 6);
+        assert_eq!(
+            snapshot[&("ipport".into(), "[2001:db8::20]:8443".into())],
+            7
+        );
+    }
+
+    #[test]
+    fn pf_hit_tracker_baselines_then_reports_deltas_and_reset_suffixes() {
+        let mut tracker = PfThreatHitTracker::default();
+        let key = ("ip".to_string(), "192.0.2.10".to_string());
+        let mut first = BTreeMap::new();
+        first.insert(key.clone(), 10_u64);
+        assert!(tracker.observe(first, 1_000).is_empty());
+
+        let mut second = BTreeMap::new();
+        second.insert(key.clone(), 13_u64);
+        let hits = tracker.observe(second, 2_000);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].count, 3);
+        assert_eq!(hits[0].last_unix_ms, 2_000);
+
+        // A kernel/table counter reset cannot be negative; only the suffix
+        // visible since the reset is a new delta.
+        let mut reset = BTreeMap::new();
+        reset.insert(key.clone(), 2_u64);
+        let hits = tracker.observe(reset, 3_000);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].count, 2);
+    }
+
+    #[test]
+    fn overlapping_network_indicators_stay_separate_pf_table_entries() {
+        let config = threat(&["192.0.2.10"], &["192.0.2.0/24"], &[], &[]);
+        let plan =
+            plan_macos_threat_enforcement(&config, &FirewallForwardingConfig::default()).unwrap();
+        assert!(plan.definitions.contains("192.0.2.10"));
+        assert!(plan.definitions.contains("192.0.2.0/24"));
+        assert_eq!(plan.enforced_entries, 2);
+    }
+
+    #[test]
+    fn nested_pf_network_counters_reconstruct_covering_cidr_hits() {
+        let config = threat(&["192.0.2.10"], &["192.0.2.0/24", "192.0.2.0/25"], &[], &[]);
+        // pf accounting increments only the longest matching table entry.
+        // These raw counts mean five packets for the exact host, three for
+        // other addresses in the /25, and two for the rest of the /24.
+        let table = " 192.0.2.10\n\
+             \tIn/Block: [ Packets: 2 Bytes: 80 ]\n\
+             \tOut/Block: [ Packets: 3 Bytes: 120 ]\n\
+              192.0.2.0/25\n\
+             \tOut/Block: [ Packets: 3 Bytes: 120 ]\n\
+              192.0.2.0/24\n\
+             \tOut/Block: [ Packets: 2 Bytes: 80 ]\n";
+        let snapshot = pf_threat_hit_snapshot(&config, table, &[]);
+        assert_eq!(
+            snapshot.get(&("ip".to_string(), "192.0.2.10".to_string())),
+            Some(&5)
+        );
+        assert_eq!(
+            snapshot.get(&("cidr".to_string(), "192.0.2.0/25".to_string())),
+            Some(&8)
+        );
+        assert_eq!(
+            snapshot.get(&("cidr".to_string(), "192.0.2.0/24".to_string())),
+            Some(&10)
+        );
+    }
+
+    #[test]
+    fn same_start_pf_prefixes_attribute_parent_before_child() {
+        let rows = parse_pfctl_table_entry_counters(
+            " 10.0.0.0/16\n\
+             \tOut/Block: [ Packets: 3 Bytes: 120 ]\n\
+              10.0.0.0/8\n\
+             \tOut/Block: [ Packets: 2 Bytes: 80 ]\n",
+        );
+        let counts = propagate_pf_network_counts(&rows);
+        assert_eq!(counts["10.0.0.0/16"], 3);
+        assert_eq!(counts["10.0.0.0/8"], 5);
+    }
+
+    #[test]
+    fn ipport_table_polling_round_robins_bounded_slices() {
+        let ports = (0_u16..20).map(|port| 1000 + port).collect::<BTreeSet<_>>();
+        let (first, next) = select_pf_ipport_poll_ports(&ports, 0, 8);
+        assert_eq!(first, (1000_u16..1008).collect::<Vec<_>>());
+        assert_eq!(next, 8);
+        let (wrapped, next) = select_pf_ipport_poll_ports(&ports, 18, 8);
+        assert_eq!(
+            wrapped,
+            vec![1018, 1019, 1000, 1001, 1002, 1003, 1004, 1005]
+        );
+        assert_eq!(next, 6);
+        let small = [443_u16].into_iter().collect::<BTreeSet<_>>();
+        assert_eq!(select_pf_ipport_poll_ports(&small, 7, 8), (vec![443], 0));
+    }
+
+    #[test]
+    fn unsampled_ipport_ports_are_omitted_not_zeroed() {
+        let config = threat(&[], &[], &["192.0.2.10:443", "192.0.2.11:444"], &[]);
+        let only_443 = " 192.0.2.10
+	Out/Block: [ Packets: 7 Bytes: 280 ]
+";
+        let snapshot = pf_threat_hit_snapshot(&config, "", &[(443, only_443)]);
+        assert_eq!(
+            snapshot.get(&("ipport".to_string(), "192.0.2.10:443".to_string())),
+            Some(&7)
+        );
+        assert!(
+            !snapshot.contains_key(&("ipport".to_string(), "192.0.2.11:444".to_string())),
+            "unsampled round-robin ports must retain their previous baseline: {snapshot:?}"
+        );
+    }
+
+    #[test]
+    fn pf_hit_tracker_baselines_keys_independently_for_round_robin_samples() {
+        let mut tracker = PfThreatHitTracker::default();
+        let first_key = ("ipport".to_string(), "192.0.2.10:443".to_string());
+        let second_key = ("ipport".to_string(), "192.0.2.11:444".to_string());
+        let mut first = BTreeMap::new();
+        first.insert(first_key, 10_u64);
+        assert!(tracker.observe(first, 1_000).is_empty());
+        // The second port was outside the first bounded polling slice. Its
+        // first appearance is also a baseline, not a replay of pre-sampling
+        // cumulative kernel accounting.
+        let mut second = BTreeMap::new();
+        second.insert(second_key.clone(), 8_u64);
+        assert!(tracker.observe(second, 2_000).is_empty());
+        let mut third = BTreeMap::new();
+        third.insert(second_key, 11_u64);
+        let hits = tracker.observe(third, 4_000);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].count, 3);
+    }
+
+    #[test]
+    fn pf_hit_tracker_preserves_baselines_for_unsampled_round_robin_keys() {
+        let mut tracker = PfThreatHitTracker::default();
+        let key = ("ipport".to_string(), "192.0.2.10:443".to_string());
+        let mut first = BTreeMap::new();
+        first.insert(key.clone(), 10_u64);
+        assert!(tracker.observe(first, 1_000).is_empty());
+        // A cycle sampling only other port tables must not erase this key's
+        // cumulative baseline.
+        assert!(tracker.observe(BTreeMap::new(), 2_000).is_empty());
+        let mut later = BTreeMap::new();
+        later.insert(key, 13_u64);
+        let hits = tracker.observe(later, 4_000);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].count, 3);
+    }
+
+    #[test]
+    fn parses_documented_pfctl_interleaved_match_counter_layout() {
+        let counters = parse_pfctl_table_entry_counters(
+            "   198.51.100.81
+             	Cleared: Fri Jun 28 11:17:37 2013
+             	In/Block: [ Packets: 1 Bytes: 40 ]
+             	In/Match  [ Packets: 54 Bytes: 10028 ]
+             	In/Pass: [ Packets: 5 Bytes: 1949 ]
+             	In/XPass: [ Packets: 0 Bytes: 0 ]
+             	Out/Block: [ Packets: 2 Bytes: 80 ]
+             	Out/Match [ Packets: 65 Bytes: 12684 ]
+             	Out/Pass: [ Packets: 6 Bytes: 389 ]
+             	Out/XPass: [ Packets: 0 Bytes: 0 ]
+",
+        );
+        assert_eq!(counters["198.51.100.81"].blocked_packets(), 3);
     }
 }

@@ -3,10 +3,12 @@
 use crate::windows_plan::{PlannedWfpFilter, WindowsFilterLayer, WindowsPlannedCondition};
 use snm_core::{
     FirewallForwardingConfig, FirewallInputPolicy, FirewallMode, FirewallRule, ForwardingPolicy,
-    InboundService, RuleAction, RuleDirection, ThreatFirewallConfig,
+    InboundService, RuleAction, RuleDirection, ThreatFirewallConfig, ThreatIndicatorHit,
 };
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::ptr;
+use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, LocalFree};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex, ConvertInterfaceNameToLuidW,
@@ -16,10 +18,136 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
 use windows_sys::Win32::Security::Authorization::{
     BuildExplicitAccessWithNameW, BuildSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
 };
+use windows_sys::Win32::System::Rpc::{
+    RPC_S_OK, RPC_S_UUID_LOCAL_ONLY, RPC_S_UUID_NO_ADDRESS, UuidCreate,
+};
 use windows_sys::core::GUID;
 
 pub const PROVIDER_KEY: GUID = GUID::from_u128(0x8f9b3a51_8f7f_4d52_9d25_1ab6f7f36201);
 pub const SUBLAYER_KEY: GUID = GUID::from_u128(0x5f753f60_b2fb_4d67_8d7e_2ce37fd0a102);
+
+/// Maximum classification-drop events retained between daemon status polls.
+/// The callback never allocates an unbounded queue under a drop flood; excess
+/// events increment a saturating overflow counter surfaced as a warning.
+pub const MAX_WINDOWS_NET_EVENTS_QUEUED: usize = 4_096;
+
+#[derive(Clone, Copy, Debug)]
+struct WindowsQueuedNetEvent {
+    filter_id: u64,
+    local_addr: Option<IpAddr>,
+    remote_addr: Option<IpAddr>,
+    local_port: Option<u16>,
+    remote_port: Option<u16>,
+    unix_ms: u64,
+}
+
+#[derive(Debug, Default)]
+struct WindowsNetEventState {
+    queued: VecDeque<WindowsQueuedNetEvent>,
+    overflowed_events: u64,
+    unresolved_events: u64,
+}
+
+fn lock_event_state(
+    state: &Mutex<WindowsNetEventState>,
+) -> std::sync::MutexGuard<'_, WindowsNetEventState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn filetime_unix_ms(time: windows_sys::Win32::Foundation::FILETIME) -> u64 {
+    let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    ticks.saturating_sub(11_644_473_600_000_000) / 10_000
+}
+
+fn event_ipv4(value: u32) -> IpAddr {
+    // WFP exposes IPv4 fields as host-order UINT32 values. Rust's numeric
+    // conversion is endian-independent: 192.0.2.1 is the integer 0xc0000201,
+    // and to_be_bytes recovers the dotted octet order.
+    IpAddr::V4(std::net::Ipv4Addr::from(value.to_be_bytes()))
+}
+
+unsafe fn extract_classification_drop(
+    event: *const FWPM_NET_EVENT1,
+) -> Option<WindowsQueuedNetEvent> {
+    if event.is_null() {
+        return None;
+    }
+    let event = unsafe { &*event };
+    if event.r#type != FWPM_NET_EVENT_TYPE_CLASSIFY_DROP {
+        return None;
+    }
+    let drop = unsafe { event.Anonymous.classifyDrop };
+    if drop.is_null() {
+        return None;
+    }
+    let header = &event.header;
+    let (local_addr, remote_addr) = match header.ipVersion {
+        FWP_IP_VERSION_V4 => {
+            let local = (header.flags & FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET != 0)
+                .then(|| event_ipv4(unsafe { header.Anonymous1.localAddrV4 }));
+            let remote = (header.flags & FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET != 0)
+                .then(|| event_ipv4(unsafe { header.Anonymous2.remoteAddrV4 }));
+            (local, remote)
+        }
+        FWP_IP_VERSION_V6 => {
+            let local = (header.flags & FWPM_NET_EVENT_FLAG_LOCAL_ADDR_SET != 0).then(|| {
+                IpAddr::V6(std::net::Ipv6Addr::from(unsafe {
+                    header.Anonymous1.localAddrV6.byteArray16
+                }))
+            });
+            let remote = (header.flags & FWPM_NET_EVENT_FLAG_REMOTE_ADDR_SET != 0).then(|| {
+                IpAddr::V6(std::net::Ipv6Addr::from(unsafe {
+                    header.Anonymous2.remoteAddrV6.byteArray16
+                }))
+            });
+            (local, remote)
+        }
+        _ => (None, None),
+    };
+    let local_port = (header.flags & FWPM_NET_EVENT_FLAG_LOCAL_PORT_SET != 0)
+        .then_some(header.localPort)
+        .filter(|port| *port != 0);
+    let remote_port = (header.flags & FWPM_NET_EVENT_FLAG_REMOTE_PORT_SET != 0)
+        .then_some(header.remotePort)
+        .filter(|port| *port != 0);
+    Some(WindowsQueuedNetEvent {
+        filter_id: unsafe { (*drop).filterId },
+        local_addr,
+        remote_addr,
+        local_port,
+        remote_port,
+        unix_ms: filetime_unix_ms(header.timeStamp),
+    })
+}
+
+unsafe extern "system" fn classification_drop_callback(
+    context: *mut core::ffi::c_void,
+    event: *const FWPM_NET_EVENT1,
+) {
+    if context.is_null() {
+        return;
+    }
+    let state = unsafe { &*(context as *const Mutex<WindowsNetEventState>) };
+    let Some(event) = (unsafe { extract_classification_drop(event) }) else {
+        return;
+    };
+    let mut state = lock_event_state(state);
+    if state.queued.len() >= MAX_WINDOWS_NET_EVENTS_QUEUED {
+        state.overflowed_events = state.overflowed_events.saturating_add(1);
+    } else {
+        state.queued.push_back(event);
+    }
+}
+
+fn lock_pending_threat_hits(
+    pending: &Mutex<BTreeMap<(String, String), (u64, u64)>>,
+) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), (u64, u64)>> {
+    pending
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -462,6 +590,7 @@ pub struct WindowsThreatDiagnostics {
 
 pub struct WindowsWfpFirewall {
     engine: HANDLE,
+    session_key: GUID,
     filters: Vec<u64>,
     /// filterId → owning object (`rule:<id>`, `service:<id>`,
     /// `policy:<name>`, `threat:<direction>:<kind>:<value>`). WFP
@@ -475,18 +604,37 @@ pub struct WindowsWfpFirewall {
     /// plain path match; the daemon surfaces these as status warnings.
     rule_warnings: Vec<String>,
     threat: Option<WindowsThreatDiagnostics>,
+    threat_config: Option<ThreatFirewallConfig>,
     active: bool,
+    event_state: Arc<Mutex<WindowsNetEventState>>,
+    event_subscription: HANDLE,
+    event_context: *const core::ffi::c_void,
+    /// Aggregated hits already correlated from queued raw events. Raw events
+    /// are converted before filter-owner state is replaced so a firewall
+    /// reapply does not silently drop attribution for packets classified by
+    /// the preceding ruleset generation.
+    pending_threat_hits: Mutex<BTreeMap<(String, String), (u64, u64)>>,
+    restore_net_event_collection: bool,
+    net_event_warning: Option<String>,
 }
 
 impl Default for WindowsWfpFirewall {
     fn default() -> Self {
         Self {
             engine: ptr::null_mut(),
+            session_key: GUID::from_u128(0),
             filters: Vec::new(),
             filter_owners: Vec::new(),
             rule_warnings: Vec::new(),
             threat: None,
+            threat_config: None,
             active: false,
+            event_state: Arc::new(Mutex::new(WindowsNetEventState::default())),
+            event_subscription: ptr::null_mut(),
+            event_context: ptr::null(),
+            pending_threat_hits: Mutex::new(BTreeMap::new()),
+            restore_net_event_collection: false,
+            net_event_warning: None,
         }
     }
 }
@@ -534,20 +682,59 @@ fn essential_dns_upstream_rules(
 }
 
 impl WindowsWfpFirewall {
-    fn open_engine() -> Result<HANDLE, String> {
+    fn open_engine() -> Result<(HANDLE, GUID), String> {
+        // A fixed session key would make every concurrent SpaceNetMon engine
+        // open collide (FWP_E_ALREADY_EXISTS). Generate a per-open UUID while
+        // retaining it for the net-event subscription, which must identify
+        // the exact owning session.
+        let mut session_key = GUID::from_u128(0);
+        let uuid_status = unsafe { UuidCreate(&mut session_key) };
+        if !matches!(
+            uuid_status,
+            RPC_S_OK | RPC_S_UUID_LOCAL_ONLY | RPC_S_UUID_NO_ADDRESS
+        ) {
+            return Err(format!(
+                "cannot generate a Windows Filtering Platform session key: RPC status {uuid_status}"
+            ));
+        }
         let mut name = wide("SpaceNetMon WFP session");
         let mut session = FWPM_SESSION0::default();
+        session.sessionKey = session_key;
         session.displayData.name = name.as_mut_ptr();
         session.flags = FWPM_SESSION_FLAG_DYNAMIC;
         let mut engine = ptr::null_mut();
         let result = unsafe { FwpmEngineOpen0(ptr::null(), 0, ptr::null(), &session, &mut engine) };
         if result == ERROR_SUCCESS && !engine.is_null() {
-            Ok(engine)
+            Ok((engine, session_key))
         } else {
             Err(format!(
                 "cannot open Windows Filtering Platform engine: error {result}"
             ))
         }
+    }
+
+    /// Engine options cannot be changed from a dynamic session
+    /// (`FWP_E_DYNAMIC_SESSION_IN_PROGRESS`). Open a short-lived non-dynamic
+    /// session solely for collection-state query/restore while keeping the
+    /// filter-owning session dynamic.
+    fn with_options_engine<T>(
+        operation: impl FnOnce(HANDLE) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut name = wide("SpaceNetMon WFP engine options");
+        let mut session = FWPM_SESSION0::default();
+        session.displayData.name = name.as_mut_ptr();
+        let mut engine = ptr::null_mut();
+        let result = unsafe { FwpmEngineOpen0(ptr::null(), 0, ptr::null(), &session, &mut engine) };
+        if result != ERROR_SUCCESS || engine.is_null() {
+            return Err(format!(
+                "cannot open Windows Filtering Platform options session: error {result}"
+            ));
+        }
+        let outcome = operation(engine);
+        unsafe {
+            FwpmEngineClose0(engine);
+        }
+        outcome
     }
 
     fn install_provider(&self) -> Result<(), String> {
@@ -590,6 +777,252 @@ impl WindowsWfpFirewall {
         }
     }
 
+    fn net_event_collection_enabled(engine: HANDLE) -> Result<bool, String> {
+        let mut value = ptr::null_mut();
+        let result =
+            unsafe { FwpmEngineGetOption0(engine, FWPM_ENGINE_COLLECT_NET_EVENTS, &mut value) };
+        if result != ERROR_SUCCESS || value.is_null() {
+            return Err(format!(
+                "query WFP net-event collection failed with Windows error {result}"
+            ));
+        }
+        let enabled = unsafe { (*value).r#type == FWP_UINT32 && (*value).Anonymous.uint32 != 0 };
+        let mut memory = value.cast::<core::ffi::c_void>();
+        unsafe {
+            FwpmFreeMemory0(&mut memory);
+        }
+        Ok(enabled)
+    }
+
+    fn set_net_event_collection(engine: HANDLE, enabled: bool) -> Result<(), String> {
+        let mut value = FWP_VALUE0::default();
+        value.r#type = FWP_UINT32;
+        value.Anonymous.uint32 = u32::from(enabled);
+        check(
+            unsafe { FwpmEngineSetOption0(engine, FWPM_ENGINE_COLLECT_NET_EVENTS, &value) },
+            if enabled {
+                "enable WFP net-event collection"
+            } else {
+                "restore WFP net-event collection"
+            },
+        )
+    }
+
+    /// Returns true when this process changed the persistent collection
+    /// setting and therefore owes a restore on cleanup. Collection defaults
+    /// to enabled on Windows, so this is normally only a query.
+    fn ensure_net_event_collection() -> Result<bool, String> {
+        Self::with_options_engine(|engine| {
+            let was_enabled = Self::net_event_collection_enabled(engine)?;
+            if !was_enabled {
+                Self::set_net_event_collection(engine, true)?;
+            }
+            Ok(!was_enabled)
+        })
+    }
+
+    fn restore_net_event_collection_disabled() -> Result<(), String> {
+        Self::with_options_engine(|engine| Self::set_net_event_collection(engine, false))
+    }
+
+    /// Enable engine net-event collection when needed and subscribe before
+    /// the filter transaction starts. `FwpmNetEventSubscribe0` is invalid
+    /// inside a transaction, and subscribing before commit means drops of the
+    /// newly installed filters cannot fall into an unobserved startup gap.
+    /// Events that occurred before this daemon subscription are never
+    /// replayed after a service restart.
+    fn start_net_event_subscription(&mut self) -> Result<(), String> {
+        if self.engine.is_null() || !self.event_subscription.is_null() {
+            return Ok(());
+        }
+        self.restore_net_event_collection = false;
+        self.restore_net_event_collection = Self::ensure_net_event_collection()?;
+
+        let mut event_type = FWP_CONDITION_VALUE0::default();
+        event_type.r#type = FWP_UINT32;
+        event_type.Anonymous.uint32 = FWPM_NET_EVENT_TYPE_CLASSIFY_DROP as u32;
+        let mut condition = FWPM_FILTER_CONDITION0 {
+            fieldKey: FWPM_CONDITION_NET_EVENT_TYPE,
+            matchType: FWP_MATCH_EQUAL,
+            conditionValue: event_type,
+        };
+        let mut template = FWPM_NET_EVENT_ENUM_TEMPLATE0::default();
+        // Subscriptions concern future events. Make the end of the template's
+        // time range explicit instead of relying on zero as an undocumented
+        // "unbounded" sentinel if the engine applies enumeration semantics.
+        template.endTime.dwLowDateTime = u32::MAX;
+        template.endTime.dwHighDateTime = u32::MAX;
+        template.numFilterConditions = 1;
+        template.filterCondition = &mut condition;
+        let mut subscription = FWPM_NET_EVENT_SUBSCRIPTION0::default();
+        subscription.enumTemplate = &mut template;
+        subscription.sessionKey = self.session_key;
+
+        let context = Arc::into_raw(Arc::clone(&self.event_state));
+        let mut handle = ptr::null_mut();
+        let result = unsafe {
+            FwpmNetEventSubscribe0(
+                self.engine,
+                &subscription,
+                Some(classification_drop_callback),
+                context.cast::<core::ffi::c_void>(),
+                &mut handle,
+            )
+        };
+        if result == ERROR_SUCCESS && !handle.is_null() {
+            self.event_subscription = handle;
+            self.event_context = context.cast::<core::ffi::c_void>();
+            return Ok(());
+        }
+        // No subscription owns the context reference. It is safe to reclaim
+        // immediately because no callback can have been attached by the failed call.
+        drop(unsafe { Arc::from_raw(context) });
+        if self.restore_net_event_collection {
+            let _ = Self::restore_net_event_collection_disabled();
+            self.restore_net_event_collection = false;
+        }
+        Err(format!(
+            "subscribe to WFP classification-drop net events failed with Windows error {result}"
+        ))
+    }
+
+    /// Stop event delivery before replacing/deleting filters. The WFP
+    /// unsubscribe call waits for an in-flight callback; this method never
+    /// holds the event-state mutex while calling it, avoiding that documented
+    /// deadlock shape. If unsubscribe itself fails, the context Arc reference
+    /// is deliberately left unreclaimed rather than risking use-after-free;
+    /// that bounded one-reference leak is preferable to unsafe lifetime
+    /// guessing and is reported as an error.
+    fn stop_net_event_subscription(&mut self) -> Vec<String> {
+        let mut errors = Vec::new();
+        if !self.event_subscription.is_null() {
+            let result = unsafe { FwpmNetEventUnsubscribe0(self.engine, self.event_subscription) };
+            if result == ERROR_SUCCESS {
+                self.event_subscription = ptr::null_mut();
+                if !self.event_context.is_null() {
+                    let context = self.event_context.cast::<Mutex<WindowsNetEventState>>();
+                    self.event_context = ptr::null();
+                    drop(unsafe { Arc::from_raw(context) });
+                }
+            } else {
+                errors.push(format!(
+                    "unsubscribe WFP classification-drop net events: error {result}"
+                ));
+            }
+        }
+        if self.restore_net_event_collection {
+            if let Err(error) = Self::restore_net_event_collection_disabled() {
+                errors.push(error);
+            }
+            self.restore_net_event_collection = false;
+        }
+        errors
+    }
+
+    /// Correlate currently queued raw classification drops into the pending
+    /// aggregate. This is separate from the status drain so `clear_all` can
+    /// convert the previous ruleset generation's events while its filterId
+    /// owners and synchronized indicator snapshot are still available.
+    /// Foreign filter IDs are expected because subscriptions are engine-wide;
+    /// they are discarded here rather than counted as unresolved SpaceNetMon
+    /// threat drops.
+    fn record_queued_net_events(&self) {
+        let events = {
+            let mut state = lock_event_state(&self.event_state);
+            state.queued.drain(..).collect::<Vec<_>>()
+        };
+        if events.is_empty() {
+            return;
+        }
+        let Some(threat) = self.threat_config.as_ref() else {
+            return;
+        };
+        let index = snm_core::ThreatIndicatorIndex::build(threat);
+        let owners = self
+            .filter_owners
+            .iter()
+            .map(|(id, owner)| (*id, owner.as_str()))
+            .collect::<HashMap<_, _>>();
+        let mut unresolved = 0_u64;
+        let mut pending = lock_pending_threat_hits(&self.pending_threat_hits);
+        for event in events {
+            let Some(owner) = owners.get(&event.filter_id).copied() else {
+                continue;
+            };
+            match crate::windows_plan::correlate_windows_classification_drop(
+                owner,
+                &index,
+                event.local_addr,
+                event.remote_addr,
+                event.local_port,
+                event.remote_port,
+            ) {
+                crate::windows_plan::WindowsThreatCorrelation::Hits(hits) => {
+                    for (kind, value) in hits {
+                        let entry = pending.entry((kind, value)).or_insert((0, 0));
+                        entry.0 = entry.0.saturating_add(1);
+                        entry.1 = entry.1.max(event.unix_ms);
+                    }
+                }
+                crate::windows_plan::WindowsThreatCorrelation::Unresolved(_) => {
+                    unresolved = unresolved.saturating_add(1);
+                }
+                crate::windows_plan::WindowsThreatCorrelation::NotThreat
+                | crate::windows_plan::WindowsThreatCorrelation::NotDrop => {}
+            }
+        }
+        drop(pending);
+        if unresolved > 0 {
+            let mut state = lock_event_state(&self.event_state);
+            state.unresolved_events = state.unresolved_events.saturating_add(unresolved);
+        }
+    }
+
+    /// Drain newly correlated hits since the previous status poll. Raw events
+    /// are bounded by `MAX_WINDOWS_NET_EVENTS_QUEUED`; the aggregate output is
+    /// additionally bounded by the synchronized indicator count.
+    pub fn threat_indicator_hits(&self) -> Vec<ThreatIndicatorHit> {
+        self.record_queued_net_events();
+        let mut pending = lock_pending_threat_hits(&self.pending_threat_hits);
+        std::mem::take(&mut *pending)
+            .into_iter()
+            .map(
+                |((kind, value), (count, last_unix_ms))| ThreatIndicatorHit {
+                    kind,
+                    value,
+                    count,
+                    last_unix_ms,
+                },
+            )
+            .collect()
+    }
+
+    /// Explicit attribution degradation warnings: subscription failure,
+    /// bounded-queue overflow, and drops that matched a threat filter but
+    /// lacked enough event tuple information for honest correlation.
+    pub fn net_event_attribution_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        if let Some(error) = &self.net_event_warning {
+            warnings.push(format!(
+                "Windows threat-hit attribution is unavailable: {error}; enforcement is unaffected"
+            ));
+        }
+        let state = lock_event_state(&self.event_state);
+        if state.overflowed_events > 0 {
+            warnings.push(format!(
+                "Windows threat-hit attribution dropped {} classification event(s) because the bounded {}-event queue overflowed; enforcement is unaffected",
+                state.overflowed_events, MAX_WINDOWS_NET_EVENTS_QUEUED
+            ));
+        }
+        if state.unresolved_events > 0 {
+            warnings.push(format!(
+                "Windows threat-hit attribution could not resolve {} threat-drop event(s) to a synchronized indicator; those hits are omitted rather than guessed",
+                state.unresolved_events
+            ));
+        }
+        warnings
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn apply_config(
         &mut self,
@@ -615,12 +1048,32 @@ impl WindowsWfpFirewall {
             );
         }
         self.clear_all().ok();
-        self.engine = Self::open_engine()?;
-        check(
+        let (engine, session_key) = Self::open_engine()?;
+        self.engine = engine;
+        self.session_key = session_key;
+        self.net_event_warning = None;
+        if threat.enabled
+            && threat.indicator_count() > 0
+            && let Err(error) = self.start_net_event_subscription()
+        {
+            self.net_event_warning = Some(error);
+        }
+        if let Err(error) = check(
             unsafe { FwpmTransactionBegin0(self.engine, 0) },
             "begin WFP transaction",
-        )?;
-        let outcome = self.apply_config_inside_transaction(
+        ) {
+            // Same cleanup contract as the abort paths below: an early
+            // failure must not leave the engine-wide subscription or the
+            // collection-setting change behind while the daemon object waits
+            // for a later retry.
+            let cleanup_errors = self.stop_net_event_subscription();
+            self.record_queued_net_events();
+            if cleanup_errors.is_empty() {
+                return Err(error);
+            }
+            return Err(format!("{error}; cleanup: {}", cleanup_errors.join("; ")));
+        }
+        let mut outcome = self.apply_config_inside_transaction(
             rules,
             inbound_services,
             input_policy,
@@ -636,17 +1089,36 @@ impl WindowsWfpFirewall {
                 "commit WFP transaction",
             ) {
                 let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+                // A failed apply must not leave an engine-wide subscription or
+                // a persistent collection-setting change behind merely because
+                // the daemon object remains alive for a later retry.
+                let cleanup_errors = self.stop_net_event_subscription();
                 self.filters.clear();
                 self.filter_owners.clear();
                 self.rule_warnings.clear();
-                return Err(error);
+                self.threat = None;
+                self.threat_config = None;
+                self.record_queued_net_events();
+                if cleanup_errors.is_empty() {
+                    return Err(error);
+                }
+                return Err(format!("{error}; cleanup: {}", cleanup_errors.join("; ")));
             }
             self.active = true;
         } else {
             let _ = unsafe { FwpmTransactionAbort0(self.engine) };
+            let cleanup_errors = self.stop_net_event_subscription();
             self.filters.clear();
             self.filter_owners.clear();
             self.rule_warnings.clear();
+            self.threat = None;
+            self.threat_config = None;
+            self.record_queued_net_events();
+            if !cleanup_errors.is_empty()
+                && let Err(error) = &mut outcome
+            {
+                error.push_str(&format!("; cleanup: {}", cleanup_errors.join("; ")));
+            }
         }
         outcome
     }
@@ -743,6 +1215,8 @@ impl WindowsWfpFirewall {
             .len()
             .saturating_sub(diagnostics.dropped_filters.len());
         self.threat = Some(diagnostics);
+        self.threat_config =
+            (threat.enabled && threat.indicator_count() > 0).then(|| threat.clone());
         Ok(())
     }
 
@@ -1051,12 +1525,19 @@ impl WindowsWfpFirewall {
     pub fn clear_all(&mut self) -> Result<(), String> {
         let mut errors = Vec::new();
         if !self.engine.is_null() {
+            // Remove the drop filters before unsubscribing so no new events
+            // are generated for this ruleset generation. Unsubscribe then
+            // waits for in-flight callbacks; only after that point is it
+            // meaningful to correlate the raw queue, because the owner map
+            // below is about to be replaced.
             for id in self.filters.drain(..) {
                 let result = unsafe { FwpmFilterDeleteById0(self.engine, id) };
                 if result != ERROR_SUCCESS {
                     errors.push(format!("delete WFP filter {id}: error {result}"));
                 }
             }
+            errors.extend(self.stop_net_event_subscription());
+            self.record_queued_net_events();
             for (kind, key) in [("sublayer", SUBLAYER_KEY), ("provider", PROVIDER_KEY)] {
                 let result = if kind == "sublayer" {
                     unsafe { FwpmSubLayerDeleteByKey0(self.engine, &key) }
@@ -1072,10 +1553,26 @@ impl WindowsWfpFirewall {
             }
             unsafe { FwpmEngineClose0(self.engine) };
             self.engine = ptr::null_mut();
+            self.session_key = GUID::from_u128(0);
+            // Subscriptions are automatically canceled when their session
+            // terminates even if the explicit unsubscribe call failed. After
+            // the close it is therefore safe to reclaim any unreclaimed
+            // callback context reference; keeping it would turn every repeat
+            // of that rare RPC failure into a growing leak.
+            if !self.event_context.is_null() {
+                let context = self.event_context.cast::<Mutex<WindowsNetEventState>>();
+                self.event_context = ptr::null();
+                self.event_subscription = ptr::null_mut();
+                drop(unsafe { Arc::from_raw(context) });
+            }
+        } else {
+            errors.extend(self.stop_net_event_subscription());
+            self.record_queued_net_events();
         }
         self.filter_owners.clear();
         self.rule_warnings.clear();
         self.threat = None;
+        self.threat_config = None;
         self.active = false;
         if errors.is_empty() {
             Ok(())

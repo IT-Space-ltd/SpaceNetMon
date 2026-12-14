@@ -95,6 +95,130 @@ pub struct PlannedFilterAttribution {
     pub direction: &'static str,
 }
 
+/// Result of correlating one WFP classification-drop net event to the
+/// synchronized threat indicators it covers. This logic is deliberately
+/// host-independent: the Windows-only module only extracts the matched filter
+/// owner and event addresses, while all canonical indicator semantics are
+/// testable here on any development host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WindowsThreatCorrelation {
+    /// The matched filter is owned by an ordinary rule, service, or policy.
+    NotThreat,
+    /// The filter is threat-related but is a routed-exception permit, not a
+    /// drop whose hit should be counted.
+    NotDrop,
+    /// `(kind, canonical synchronized indicator)` hits in most-specific-first
+    /// order, matching the Linux NFQUEUE attribution semantics.
+    Hits(Vec<(String, String)>),
+    /// The event was a threat drop but could not be mapped honestly (for
+    /// example the peer address was absent or the filter snapshot raced a
+    /// ruleset replacement). These events are counted as unresolved, never
+    /// guessed onto an indicator.
+    Unresolved(&'static str),
+}
+
+/// Parse the compact filter-owner string installed by `windows.rs`:
+/// `threat:<direction>:<kind>:<value>`. `splitn` keeps IPv6/IP:port values
+/// intact despite their interior colons.
+pub fn windows_threat_filter_owner_parts(owner: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = owner.splitn(4, ':');
+    let threat = parts.next()?;
+    let direction = parts.next()?;
+    let kind = parts.next()?;
+    let value = parts.next()?;
+    (threat == "threat" && !direction.is_empty() && !kind.is_empty() && !value.is_empty())
+        .then_some((direction, kind, value))
+}
+
+fn hits_from_index(
+    index: &snm_core::ThreatIndicatorIndex,
+    ip: IpAddr,
+    port: u16,
+) -> Vec<(String, String)> {
+    index
+        .covering(ip, port)
+        .into_iter()
+        .map(|(kind, value)| (kind.to_string(), value))
+        .collect()
+}
+
+/// Correlate a classification-drop event owner plus optional event tuple.
+///
+/// WFP filters materialize aggregated networks, while feed rows contain the
+/// original exact IP/CIDR indicators. For network filters the event address is
+/// therefore necessary to split aggregated space back to the original covering
+/// rows. At ALE layers the remote address/port is the peer tuple (the source
+/// tuple inbound, matching the Linux renderer). IPFORWARD net-event
+/// documentation does not define a local endpoint in the same way, so forward
+/// events conservatively try remote first and then local with the paired port,
+/// but only when the candidate is inside the matched network; no address means
+/// unresolved rather than a guess. Once the peer tuple is established, the
+/// shared covering index attributes all synchronized IP/CIDR/IP:port rows —
+/// not merely the one filter WFP arbitration happened to report — mirroring
+/// the Linux covering-indicator semantics as closely as event availability
+/// allows. IP:port filters are exact tuples, so their canonical filter value
+/// itself supplies the peer/port even when the event omits port fields.
+pub fn correlate_windows_classification_drop(
+    owner: &str,
+    index: &snm_core::ThreatIndicatorIndex,
+    local_addr: Option<IpAddr>,
+    remote_addr: Option<IpAddr>,
+    local_port: Option<u16>,
+    remote_port: Option<u16>,
+) -> WindowsThreatCorrelation {
+    let Some((direction, kind, value)) = windows_threat_filter_owner_parts(owner) else {
+        return WindowsThreatCorrelation::NotThreat;
+    };
+    if kind == "exception" {
+        return WindowsThreatCorrelation::NotDrop;
+    }
+    match kind {
+        "ipport" => {
+            let Ok((ip, port)) = snm_core::parse_threat_ipport(value) else {
+                return WindowsThreatCorrelation::Unresolved(
+                    "the matched threat filter carried a malformed IP:port owner value",
+                );
+            };
+            let hits = hits_from_index(index, ip, port);
+            if hits.is_empty() {
+                WindowsThreatCorrelation::Unresolved(
+                    "the matched IP:port threat filter no longer corresponds to synchronized indicators",
+                )
+            } else {
+                WindowsThreatCorrelation::Hits(hits)
+            }
+        }
+        "network" => {
+            let Ok(network) = snm_core::parse_threat_cidr(value) else {
+                return WindowsThreatCorrelation::Unresolved(
+                    "the matched threat filter carried a malformed network owner value",
+                );
+            };
+            let mut candidates = Vec::new();
+            if let Some(remote) = remote_addr {
+                candidates.push((remote, remote_port.unwrap_or(0)));
+            }
+            if direction == "forward"
+                && let Some(local) = local_addr
+            {
+                candidates.push((local, local_port.unwrap_or(0)));
+            }
+            for (candidate, port) in candidates {
+                if network.contains(&candidate) {
+                    let hits = hits_from_index(index, candidate, port);
+                    if !hits.is_empty() {
+                        return WindowsThreatCorrelation::Hits(hits);
+                    }
+                }
+            }
+            WindowsThreatCorrelation::Unresolved(
+                "the classification event did not expose a peer address covered by synchronized indicators",
+            )
+        }
+        _ => WindowsThreatCorrelation::NotThreat,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PlannedWfpFilter {
     /// Deterministic identity hashed into `FWPM_FILTER0::filterKey` via
@@ -851,6 +975,146 @@ mod tests {
             windows_program_pin_error(&pinned)
                 .unwrap()
                 .contains("cannot be read")
+        );
+    }
+
+    #[test]
+    fn classification_drop_correlates_aggregated_network_to_original_indicators() {
+        let config = threat(&["192.0.2.0", "192.0.2.1"], &["192.0.2.0/24"], &[], &[]);
+        let index = snm_core::ThreatIndicatorIndex::build(&config);
+        let result = correlate_windows_classification_drop(
+            "threat:outbound:network:192.0.2.0/31",
+            &index,
+            Some("10.0.0.8".parse().unwrap()),
+            Some("192.0.2.1".parse().unwrap()),
+            None,
+            None,
+        );
+        assert_eq!(
+            result,
+            WindowsThreatCorrelation::Hits(vec![
+                ("ip".into(), "192.0.2.1".into()),
+                ("cidr".into(), "192.0.2.0/24".into()),
+            ])
+        );
+        let unresolved = correlate_windows_classification_drop(
+            "threat:outbound:network:192.0.2.0/31",
+            &index,
+            Some("10.0.0.8".parse().unwrap()),
+            None,
+            None,
+            None,
+        );
+        assert!(matches!(
+            unresolved,
+            WindowsThreatCorrelation::Unresolved(_)
+        ));
+    }
+
+    #[test]
+    fn classification_drop_correlates_ipport_and_covering_indicators() {
+        let config = threat(
+            &["2001:db8::7"],
+            &["2001:db8::/64"],
+            &["[2001:db8::7]:443"],
+            &[],
+        );
+        let index = snm_core::ThreatIndicatorIndex::build(&config);
+        let result = correlate_windows_classification_drop(
+            "threat:inbound:ipport:[2001:db8::7]:443",
+            &index,
+            Some("2001:db8::7".parse().unwrap()),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            result,
+            WindowsThreatCorrelation::Hits(vec![
+                ("ipport".into(), "[2001:db8::7]:443".into()),
+                ("ip".into(), "2001:db8::7".into()),
+                ("cidr".into(), "2001:db8::/64".into()),
+            ])
+        );
+    }
+
+    #[test]
+    fn classification_drop_uses_local_address_only_as_forward_fallback() {
+        let config = threat(&["192.0.2.44"], &[], &[], &[]);
+        let index = snm_core::ThreatIndicatorIndex::build(&config);
+        let result = correlate_windows_classification_drop(
+            "threat:forward:network:192.0.2.44",
+            &index,
+            Some("192.0.2.44".parse().unwrap()),
+            Some("10.0.0.8".parse().unwrap()),
+            None,
+            None,
+        );
+        assert_eq!(
+            result,
+            WindowsThreatCorrelation::Hits(vec![("ip".into(), "192.0.2.44".into())])
+        );
+        let outbound = correlate_windows_classification_drop(
+            "threat:outbound:network:192.0.2.44",
+            &index,
+            Some("192.0.2.44".parse().unwrap()),
+            Some("10.0.0.8".parse().unwrap()),
+            None,
+            None,
+        );
+        assert!(matches!(outbound, WindowsThreatCorrelation::Unresolved(_)));
+    }
+
+    #[test]
+    fn classification_drop_ignores_non_drops_and_non_threat_owners() {
+        let index = snm_core::ThreatIndicatorIndex::default();
+        assert_eq!(
+            correlate_windows_classification_drop(
+                "rule:abc",
+                &index,
+                None,
+                Some("192.0.2.1".parse().unwrap()),
+                None,
+                None,
+            ),
+            WindowsThreatCorrelation::NotThreat
+        );
+        assert_eq!(
+            correlate_windows_classification_drop(
+                "threat:forward:exception:10.0.0.0/8",
+                &index,
+                None,
+                Some("192.0.2.1".parse().unwrap()),
+                None,
+                None,
+            ),
+            WindowsThreatCorrelation::NotDrop
+        );
+    }
+
+    #[test]
+    fn classification_network_drop_uses_event_port_for_all_covering_indicators() {
+        let config = threat(&["192.0.2.10"], &["192.0.2.0/24"], &["192.0.2.10:443"], &[]);
+        let index = snm_core::ThreatIndicatorIndex::build(&config);
+        // Even when WFP reports the broad network filter as the arbitration
+        // winner, the event tuple proves the exact IP:port indicator also
+        // covers the flow. Attribute all covering synchronized rows like the
+        // Linux NFQUEUE path instead of only the single reported filter.
+        let result = correlate_windows_classification_drop(
+            "threat:outbound:network:192.0.2.0/24",
+            &index,
+            Some("10.0.0.8".parse().unwrap()),
+            Some("192.0.2.10".parse().unwrap()),
+            Some(44_444),
+            Some(443),
+        );
+        assert_eq!(
+            result,
+            WindowsThreatCorrelation::Hits(vec![
+                ("ipport".into(), "192.0.2.10:443".into()),
+                ("ip".into(), "192.0.2.10".into()),
+                ("cidr".into(), "192.0.2.0/24".into()),
+            ])
         );
     }
 }

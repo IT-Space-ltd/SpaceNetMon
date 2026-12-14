@@ -1,4 +1,6 @@
 use crate::state::{self, Actor};
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use snm_core::ThreatIndicatorHit;
 use snm_core::{
     FirewallBlockedConnection, FirewallDaemonStatus, FirewallForwardingConfig, FirewallInputPolicy,
     FirewallMode, FirewallRule, FirewallRuleGroup, ForwardingPolicy, InboundService, RuleAction,
@@ -362,6 +364,13 @@ trait FirewallExecutor: Send {
     fn backend_warnings(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Newly observed numeric threat-indicator hits since the previous
+    /// status drain. Linux uses its NFQUEUE worker outside this trait;
+    /// Windows/macOS executors override their event/table implementations.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    fn threat_indicator_hits(&self) -> Vec<ThreatIndicatorHit> {
+        Vec::new()
+    }
     /// Kernel-side per-rule hit counters keyed by the shared
     /// `firewall_rule_counter_tag` namespace (nftables counters on Linux, pf
     /// label counters on macOS). Backends without readable counters return an
@@ -481,6 +490,18 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         self.macos.rule_label_counters()
     }
 
+    #[cfg(target_os = "macos")]
+    fn threat_indicator_hits(&self) -> Vec<ThreatIndicatorHit> {
+        self.macos
+            .threat_indicator_hits(state::now_unix_ms())
+            .unwrap_or_default()
+    }
+
+    #[cfg(target_os = "windows")]
+    fn threat_indicator_hits(&self) -> Vec<ThreatIndicatorHit> {
+        self.windows.threat_indicator_hits()
+    }
+
     fn backend_warnings(&self) -> Vec<String> {
         #[cfg(target_os = "macos")]
         {
@@ -502,6 +523,11 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                         diagnostics.zones_stored_unenforced
                     ));
                 }
+            }
+            if let Some(error) = self.macos.threat_hit_error() {
+                warnings.push(format!(
+                    "numeric threat drops are enforced, but macOS pf per-entry hit attribution is temporarily unavailable: {error}"
+                ));
             }
             return warnings;
         }
@@ -526,6 +552,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
                 }
             }
             warnings.extend(self.windows.rule_warnings().iter().cloned());
+            warnings.extend(self.windows.net_event_attribution_warnings());
             warnings
         }
     }
@@ -2840,7 +2867,11 @@ impl FirewallManager {
                         .map(crate::threat_hits::ThreatHitEngine::drain_indicator_hits)
                         .unwrap_or_default()
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                {
+                    self.executor.threat_indicator_hits()
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
                 {
                     Vec::new()
                 }
@@ -2998,14 +3029,14 @@ impl FirewallManager {
                     #[cfg(target_os = "windows")]
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(format!(
-                            "numeric threat firewall entries are enforced on Windows as bounded per-indicator WFP drop filters (at most {} aggregated entries) for local outbound, inbound, and routed/forwarded traffic; high-priority user rules outrank outbound drops while all user rules outrank inbound drops, ALE-layer drops classify new flows so already-established local connections are not covered while IPFORWARD drops classify every routed packet, per-indicator hit attribution is not implemented because WFP has no inline counters and classification net events are not wired yet, and the backend is compile-checked but not runtime-validated",
+                            "numeric threat firewall entries are enforced on Windows as bounded per-indicator WFP drop filters (at most {} aggregated entries) for local outbound, inbound, and routed/forwarded traffic; high-priority user rules outrank outbound drops while all user rules outrank inbound drops, ALE-layer drops classify new flows so already-established local connections are not covered while IPFORWARD drops classify every routed packet, per-indicator hit attribution uses a bounded classification-drop net-event queue correlated back to covering synchronized indicators when event tuples are exposed (overflow/unresolvable events are reported rather than guessed, and drops before daemon subscription/restart are never replayed), and the backend is compile-checked but not runtime-validated",
                             snm_fw::windows_plan::MAX_WINDOWS_THREAT_INDICATORS
                         ));
                     }
                     #[cfg(target_os = "macos")]
                     if self.config.threat_firewall.indicator_count() > 0 {
                         warnings.push(format!(
-                            "numeric threat firewall entries are enforced on macOS as pf tables in the SpaceNetMon anchor for local outbound, inbound, and routed/forwarded traffic; ip:port indicators render as at most {} per-port tables with excess stored but not enforced, per-indicator hit attribution is not implemented because pf labels count per rule line not per indicator, and the backend is compile-checked but not runtime-validated",
+                            "numeric threat firewall entries are enforced on macOS as counter-enabled pf tables in the SpaceNetMon anchor for local outbound, inbound, and routed/forwarded traffic; ip:port indicators render as at most {} per-port tables with excess stored but not enforced, per-indicator hit attribution polls per-table-entry pf counters in bounded round-robin table slices (nested network rows reconstruct Linux-style covering-CIDR counts, but overlaps split across separate pf tables (notably network vs IP:port rows) cannot all be recovered, and per-entry counters add linear kernel-memory overhead), and the backend is compile-checked but not runtime-validated",
                             snm_fw::macos::MAX_MACOS_THREAT_IPPORT_PORTS
                         ));
                     }
