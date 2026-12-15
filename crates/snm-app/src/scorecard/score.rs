@@ -1,5 +1,6 @@
 use super::context::ItemContext;
 use super::factors::{FACTORS, FactorHit};
+use super::model::{UNUSUALNESS_FACTOR_ID, Unusualness, unusualness};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScoreBand {
@@ -18,13 +19,14 @@ impl ScoreBand {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScoreResult {
     pub rule_score: i32,
     pub attention_score: i32,
     pub band: ScoreBand,
     pub hits: Vec<FactorHit>,
     pub not_checked: Vec<FactorHit>,
+    pub unusualness: Option<Unusualness>,
 }
 
 pub fn band(score: i32) -> ScoreBand {
@@ -49,6 +51,28 @@ pub fn score_item(context: &ItemContext<'_>) -> ScoreResult {
             }
         }
     }
+    let rule_score = hits
+        .iter()
+        .map(|hit| i64::from(hit.points))
+        .sum::<i64>()
+        .clamp(0, 100) as i32;
+    let unusualness = unusualness(context);
+    let mut bonus = 0;
+    if let Some(value) = unusualness.as_ref()
+        && value.bonus > 0
+    {
+        bonus = value.bonus;
+        hits.push(FactorHit {
+            id: UNUSUALNESS_FACTOR_ID,
+            points: bonus,
+            text: format!(
+                "Unusual for this computer (+{}): local baseline unusualness is {} of 100.",
+                bonus, value.value
+            ),
+            link: None,
+            inactive: false,
+        });
+    }
     hits.sort_by(|a, b| {
         b.points
             .cmp(&a.points)
@@ -56,18 +80,14 @@ pub fn score_item(context: &ItemContext<'_>) -> ScoreResult {
             .then_with(|| a.text.cmp(&b.text))
     });
     not_checked.sort_by(|a, b| a.id.cmp(b.id));
-    let rule_score = hits
-        .iter()
-        .map(|hit| i64::from(hit.points))
-        .sum::<i64>()
-        .clamp(0, 100) as i32;
-    let attention_score = rule_score;
+    let attention_score = (i64::from(rule_score) + i64::from(bonus)).clamp(0, 100) as i32;
     ScoreResult {
         rule_score,
         attention_score,
         band: band(attention_score),
         hits,
         not_checked,
+        unusualness,
     }
 }
 
@@ -80,6 +100,9 @@ mod tests {
     use std::collections::HashMap;
 
     fn baseline() -> Baseline {
+        let mut hour_counts = [0.0; 24];
+        hour_counts[12] = 10.0;
+        hour_counts[9] = 40.0;
         Baseline {
             days_observed: 7,
             total_conns: 50,
@@ -87,7 +110,7 @@ mod tests {
             port_counts: HashMap::from([(443, 10), (4444, 1)]),
             asn_counts: HashMap::from([("AS64500 Example Net".to_string(), 10)]),
             country_counts: HashMap::from([("DE".to_string(), 10)]),
-            hour_counts: [0.0; 24],
+            hour_counts,
             tx_daily: vec![1024 * 1024],
         }
     }
@@ -167,7 +190,8 @@ mod tests {
                 ("S02", 25),
                 ("R03", 20),
                 ("S03", 10),
-                ("S12", 10)
+                ("S12", 10),
+                ("U01", 4)
             ]
         );
     }
@@ -188,7 +212,13 @@ mod tests {
         assert_eq!(result.rule_score, 0);
         assert_eq!(
             result.hits.iter().map(|hit| hit.id).collect::<Vec<_>>(),
-            ["R01"]
+            ["U01", "R01"]
+        );
+        assert_eq!(result.rule_score, 0);
+        assert_eq!(result.attention_score, 3);
+        assert_eq!(
+            result.unusualness.as_ref().map(|value| value.value),
+            Some(22)
         );
     }
 
@@ -205,11 +235,45 @@ mod tests {
     #[test]
     fn scoring_is_deterministic() {
         let baseline = baseline();
-        let context = busy_context(&baseline);
+        let mut context = base_context(&baseline);
+        context.catalog = Some(CatalogInfo {
+            confidence: CatalogConfidence::ExactExePath,
+            display_name: "Firefox".to_string(),
+            source_label: "fixture".to_string(),
+        });
         let first = score_item(&context);
         let second = score_item(&context);
         assert_eq!(first, second);
-        assert_eq!(first.attention_score, first.rule_score);
+        assert!(first.attention_score >= first.rule_score);
+        assert_eq!(
+            first.attention_score - first.rule_score,
+            first
+                .unusualness
+                .as_ref()
+                .map(|value| value.bonus)
+                .unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn unusualness_bonus_raises_attention_without_changing_rule_score() {
+        let baseline = baseline();
+        let mut context = base_context(&baseline);
+        context.catalog = Some(CatalogInfo {
+            confidence: CatalogConfidence::ExactExePath,
+            display_name: "Firefox".to_string(),
+            source_label: "fixture".to_string(),
+        });
+        let result = score_item(&context);
+        assert_eq!(result.rule_score, 0);
+        assert_eq!(
+            result.unusualness.as_ref().map(|value| value.bonus),
+            Some(3)
+        );
+        assert_eq!(result.attention_score, 3);
+        assert!(result.hits.iter().any(|hit| hit.id == "U01"
+            && hit.points == 3
+            && hit.text.contains("Unusual for this computer")));
     }
 
     #[test]

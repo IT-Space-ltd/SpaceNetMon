@@ -8,11 +8,10 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::context::{ConnectionObservation, Prefetch, build_item_contexts};
-use super::factors::{FactorHit, factor_title};
-use super::score::{ScoreBand, ScoreResult, band, score_item};
+use super::context::{ConnectionObservation, ItemContext, Prefetch, build_item_contexts};
+use super::score::{ScoreBand, ScoreResult, score_item};
 use super::store;
-use super::{LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
+use super::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
 
 pub const MAX_SCORECARD_ROWS: usize = 1000;
 pub const SCORECARD_TAB_ID: i32 = 10;
@@ -35,6 +34,7 @@ pub struct ScoredItem {
     pub last_seen: i64,
     pub conn: Connection,
     pub result: ScoreResult,
+    pub learning_status: String,
 }
 
 impl ScoredItem {
@@ -333,7 +333,12 @@ pub fn build_table_rows(
             app: item.app_name.clone(),
             destination: item.destination.clone(),
             reason: item.main_reason(),
-            unusual: "-".to_string(),
+            unusual: item
+                .result
+                .unusualness
+                .as_ref()
+                .map(|value| value.value.to_string())
+                .unwrap_or_else(|| "-".to_string()),
             suggestion: "-".to_string(),
             decided: -1,
         })
@@ -360,7 +365,7 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
         rows.push(detail_row(
             "Learning",
             if learning_enabled {
-                "Needs learning data before baseline reasons can be checked"
+                "Baseline factors run after enough per-application learning history exists"
             } else {
                 "Learning is off; rules-only scoring is used when a run finishes"
             },
@@ -380,6 +385,28 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
         ),
     ));
     rows.push(detail_row("Main reason", item.main_reason()));
+    if let Some(unusualness) = item.result.unusualness.as_ref() {
+        rows.push(detail_row(
+            "Unusualness",
+            format!(
+                "{} of 100 — adds +{} attention points",
+                unusualness.value, unusualness.bonus
+            ),
+        ));
+        rows.push(detail_row(
+            "Unusualness evidence",
+            unusualness.evidence_text(),
+        ));
+    } else {
+        rows.push(detail_row(
+            "Unusualness",
+            if learning_enabled {
+                "Not computed for this item because its local baseline is still learning, missing, or incomplete"
+            } else {
+                "Not computed because learning is off"
+            },
+        ));
+    }
     if !item.result.hits.is_empty() {
         rows.push(detail_row(
             "Reasons",
@@ -407,14 +434,7 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
                 .join("\n"),
         ));
     }
-    rows.push(detail_row(
-        "Learning",
-        if learning_enabled {
-            "Learning is on. Baseline and unusualness scoring are not available in this version yet."
-        } else {
-            "Learning is off. This run used deterministic rule factors only."
-        },
-    ));
+    rows.push(detail_row("Learning", item.learning_status.clone()));
     rows.push(detail_row(
         "Meaning",
         "Advice only: a high score means worth a look, not a verdict. A low score only means fewer attention reasons were found. The scorecard does not block anything.",
@@ -433,7 +453,7 @@ pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<
         rows.push(detail_row(
             "Learning",
             if learning_enabled {
-                "Needs learning data before baseline reasons can be checked"
+                "Baseline factors run after enough per-application learning history exists"
             } else {
                 "Learning is off; rules-only scoring is used when a run finishes"
             },
@@ -457,6 +477,7 @@ pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<
             items.len()
         ),
     ));
+    rows.push(detail_row("Learning", worst.learning_status.clone()));
     rows.push(detail_row(
         "Top scored destinations",
         items
@@ -529,7 +550,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Rules in this version",
-            "Rows currently use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, unencrypted administrative protocols, listener exposure, and executable location.",
+            "Rows use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, unencrypted administrative protocols, listener exposure, executable location, and mature local baseline comparisons.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -543,7 +564,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         detail_row("What is stored when on", text::LEARNING_STORAGE_DISCLOSURE),
         detail_row(
             "Learning state",
-            "Baseline factors need at least 7 days and 50 learned connections. In this version the baseline/unusualness calculation is not enabled yet; missing factors are listed as not checked instead of being hidden.",
+            "Baseline factors and unusualness need at least 7 days and 50 learned connections for the same application. Until then those factors are listed as not checked instead of being hidden. Unusualness compares destination, port, network owner, and connection start hour using only local history. Novelty comparisons use completed prior UTC days, so a first contact today does not erase its own novelty when the ingest batch flushes.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -561,41 +582,65 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
     ]
 }
 
-const BASELINE_RULE_FACTOR_IDS: [&str; 5] = ["S04", "S05", "S06", "S07", "S08"];
+fn item_learning_status(context: &ItemContext<'_>) -> String {
+    if !context.learning_enabled {
+        return "Learning is off. This score used deterministic rule factors only.".to_string();
+    }
+    let Some(baseline) = context.baseline else {
+        return "Learning is on. No learned baseline is available yet for this application."
+            .to_string();
+    };
+    if baseline.is_learning() {
+        format!(
+            "{} for this application; baseline factors and unusualness are not active yet",
+            baseline.learning_summary()
+        )
+    } else {
+        format!(
+            "Learning active for this application: {} days and {} learned connections in the local baseline",
+            baseline.days_observed, baseline.total_conns
+        )
+    }
+}
 
-fn enforce_rules_only_result(mut result: ScoreResult, learning_enabled: bool) -> ScoreResult {
+fn computer_learning_status(
+    learning_enabled: bool,
+    baselines: &HashMap<String, Baseline>,
+) -> String {
     if !learning_enabled {
-        return result;
+        return "Learning is off: scores use rules only".to_string();
     }
-    result
-        .hits
-        .retain(|hit| !BASELINE_RULE_FACTOR_IDS.contains(&hit.id));
-    result
-        .not_checked
-        .retain(|hit| !BASELINE_RULE_FACTOR_IDS.contains(&hit.id));
-    for id in BASELINE_RULE_FACTOR_IDS {
-        result.not_checked.push(FactorHit {
-            id,
-            points: 0,
-            text: format!(
-                "Not checked: {} — baseline scoring is not available in this version yet",
-                factor_title(id)
-            ),
-            link: None,
-            inactive: true,
-        });
+    if baselines.is_empty() {
+        return "Learning: no local baseline rows yet".to_string();
     }
-    result.not_checked.sort_by(|a, b| a.id.cmp(b.id));
-    let rule_score = result
-        .hits
-        .iter()
-        .map(|hit| i64::from(hit.points))
-        .sum::<i64>()
-        .clamp(0, 100) as i32;
-    result.rule_score = rule_score;
-    result.attention_score = rule_score;
-    result.band = band(rule_score);
-    result
+    let learning = baselines
+        .values()
+        .filter(|baseline| baseline.is_learning())
+        .collect::<Vec<_>>();
+    let ready = baselines.len().saturating_sub(learning.len());
+    if learning.is_empty() {
+        format!(
+            "Learning on: local baseline and unusualness active for {} application{}",
+            baselines.len(),
+            if baselines.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        let most_advanced = learning
+            .iter()
+            .max_by_key(|baseline| {
+                (
+                    baseline.days_observed.min(LEARNING_MIN_DAYS),
+                    baseline.total_conns.min(LEARNING_MIN_CONNECTIONS),
+                )
+            })
+            .map(|baseline| baseline.learning_summary())
+            .unwrap_or_else(|| "Learning: baseline not ready".to_string());
+        format!(
+            "Learning on: {} of {} application baselines ready; {most_advanced}",
+            ready,
+            baselines.len()
+        )
+    }
 }
 
 fn compile_blacklist(db: &Db) -> BlacklistMatcher {
@@ -717,7 +762,7 @@ fn run_scoring(
         })
         .collect::<Vec<_>>();
     let learning_enabled = store::learning_enabled(db);
-    let baselines = store::load_baselines(db);
+    let baselines = store::load_baselines_before_day(db, request.now_unix.div_euclid(86_400));
     let feedback = store::load_feedback(db);
     let prefetch = Prefetch {
         catalog: Some(&resources.catalog),
@@ -747,7 +792,7 @@ fn run_scoring(
     let mut items = contexts
         .iter()
         .map(|context| {
-            let result = enforce_rules_only_result(score_item(context), learning_enabled);
+            let result = score_item(context);
             let conn = newest
                 .get(&context.item_key)
                 .map(|(_, conn)| conn.clone())
@@ -775,6 +820,7 @@ fn run_scoring(
                     service: context.service.clone(),
                     service_category: context.service_category.clone(),
                 });
+            let learning_status = item_learning_status(context);
             ScoredItem {
                 item_key: context.item_key.clone(),
                 app_key: context.app_key.clone(),
@@ -800,6 +846,7 @@ fn run_scoring(
                 last_seen: context.last_seen,
                 conn,
                 result,
+                learning_status,
             }
         })
         .collect::<Vec<_>>();
@@ -816,29 +863,7 @@ fn run_scoring(
         .iter()
         .filter(|item| item.result.band == ScoreBand::HighAttention)
         .count();
-    let learning_status = if learning_enabled {
-        if let Some(learning) = baselines
-            .values()
-            .filter(|baseline| baseline.is_learning())
-            .max_by_key(|baseline| {
-                (
-                    baseline.days_observed.min(LEARNING_MIN_DAYS),
-                    baseline.total_conns.min(LEARNING_MIN_CONNECTIONS),
-                )
-            })
-        {
-            format!(
-                "{}; baseline scoring is not available in this version yet",
-                learning.learning_summary()
-            )
-        } else if baselines.is_empty() {
-            "Learning: no local baseline rows yet; baseline scoring is not available in this version yet".to_string()
-        } else {
-            "Learning on; baseline scoring is not available in this version yet".to_string()
-        }
-    } else {
-        "Learning off; deterministic rules only".to_string()
-    };
+    let learning_status = computer_learning_status(learning_enabled, &baselines);
     ScorecardRunResult {
         run_id: request.run_id,
         items,
@@ -894,7 +919,7 @@ mod tests {
                 rule_score: score,
                 attention_score: score,
                 band,
-                hits: vec![FactorHit {
+                hits: vec![crate::scorecard::FactorHit {
                     id: "T",
                     points: score,
                     text: format!("reason {score}"),
@@ -902,7 +927,9 @@ mod tests {
                     inactive: false,
                 }],
                 not_checked: Vec::new(),
+                unusualness: None,
             },
+            learning_status: "Learning active for this application".into(),
         }
     }
 
@@ -1068,37 +1095,88 @@ mod tests {
     }
 
     #[test]
-    fn rules_only_scoring_defers_baseline_factors_when_learning_is_on() {
-        let mut result = ScoreResult {
-            rule_score: 70,
-            attention_score: 70,
-            band: ScoreBand::HighAttention,
-            hits: vec![
-                FactorHit {
-                    id: "S01",
-                    points: 40,
-                    text: "listed".into(),
-                    link: None,
-                    inactive: false,
-                },
-                FactorHit {
-                    id: "S04",
-                    points: 30,
-                    text: "new learned destination".into(),
-                    link: None,
-                    inactive: false,
-                },
-            ],
-            not_checked: Vec::new(),
-        };
-        result = enforce_rules_only_result(result, true);
-        assert_eq!(result.rule_score, 40);
-        assert_eq!(result.attention_score, 40);
-        assert_eq!(result.band, ScoreBand::Review);
-        assert!(result.hits.iter().all(|hit| hit.id != "S04"));
-        assert!(result.not_checked.iter().any(|hit| hit.id == "S04"
-            && hit.text.contains("New destination for this application")
-            && hit.text.contains("baseline scoring is not available")));
+    fn table_and_details_surface_unusualness_and_evidence() {
+        let mut scored = item("app|host", "App", "host.example", 30);
+        scored.result.unusualness = Some(crate::scorecard::Unusualness {
+            value: 63,
+            bonus: 9,
+            host_count: 0,
+            port_count: 3,
+            asn_count: Some(8),
+            hour_count: 2.0,
+            total_conns: 412,
+            port: 443,
+            hour: 12,
+        });
+        let (rows, _) = build_table_rows(
+            &[scored.clone()],
+            "",
+            0,
+            false,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(rows[0].unusual, "63");
+        let details = score_detail_rows(Some(&scored), true);
+        assert!(details.iter().any(|row| row.label == "Unusualness"
+            && row.value.contains("63 of 100")
+            && row.value.contains("+9")));
+        assert!(details.iter().any(|row| {
+            row.label == "Unusualness evidence"
+                && row.value.contains("destination seen 0 times before")
+                && row
+                    .value
+                    .contains("3 of 412 learned connections used port 443")
+                && row.value.contains("started in hour 12")
+        }));
+        assert!(
+            details
+                .iter()
+                .any(|row| row.label == "Learning" && row.value.contains("Learning active"))
+        );
+    }
+
+    #[test]
+    fn learning_status_helpers_describe_off_not_ready_and_ready_states() {
+        assert_eq!(
+            computer_learning_status(false, &HashMap::new()),
+            "Learning is off: scores use rules only"
+        );
+        assert_eq!(
+            computer_learning_status(true, &HashMap::new()),
+            "Learning: no local baseline rows yet"
+        );
+        let mut baselines = HashMap::new();
+        baselines.insert(
+            "learning".to_string(),
+            crate::scorecard::Baseline {
+                days_observed: 3,
+                total_conns: 20,
+                ..crate::scorecard::Baseline::default()
+            },
+        );
+        baselines.insert(
+            "ready".to_string(),
+            crate::scorecard::Baseline {
+                days_observed: 7,
+                total_conns: 50,
+                ..crate::scorecard::Baseline::default()
+            },
+        );
+        let status = computer_learning_status(true, &baselines);
+        assert!(status.contains("1 of 2 application baselines ready"));
+        assert!(status.contains("Learning: 3 of 7 days"));
+        baselines.insert(
+            "learning".to_string(),
+            crate::scorecard::Baseline {
+                days_observed: 8,
+                total_conns: 80,
+                ..crate::scorecard::Baseline::default()
+            },
+        );
+        assert_eq!(
+            computer_learning_status(true, &baselines),
+            "Learning on: local baseline and unusualness active for 2 applications"
+        );
     }
 
     #[test]

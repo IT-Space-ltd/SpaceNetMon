@@ -2407,9 +2407,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_scorecard_learn(initial_scorecard_learning);
     app.set_scorecard_learning_status(
         if initial_scorecard_learning {
-            "Learning on; baseline scoring is not available in this version yet"
+            "Learning on; waiting for local baseline scoring"
         } else {
-            "Learning off; deterministic rules only"
+            "Learning is off: scores use rules only"
         }
         .into(),
     );

@@ -466,6 +466,17 @@ fn prune_starts(tx: &Transaction<'_>, cutoff_ts: i64) -> rusqlite::Result<()> {
 }
 
 pub fn load_baselines(db: &Db) -> HashMap<String, Baseline> {
+    load_baselines_with_cutoff(db, None)
+}
+
+/// Load the baseline evidence available before a UTC day. Scoring uses this
+/// form so a destination first learned today remains "new before today" for
+/// the whole day instead of disappearing as soon as the ingest batch flushes.
+pub fn load_baselines_before_day(db: &Db, before_day: i64) -> HashMap<String, Baseline> {
+    load_baselines_with_cutoff(db, Some(before_day))
+}
+
+fn load_baselines_with_cutoff(db: &Db, before_day: Option<i64>) -> HashMap<String, Baseline> {
     #[derive(Default)]
     struct Aggregate {
         baseline: Baseline,
@@ -477,9 +488,9 @@ pub fn load_baselines(db: &Db) -> HashMap<String, Baseline> {
         let mut aggregates = HashMap::<String, Aggregate>::new();
         let scan = (|| -> rusqlite::Result<()> {
             let mut stmt = conn.prepare(
-                "SELECT app_key,day,host_key,remote_port,country,asn_org,conn_count,tx_bytes FROM behaviour_daily",
+                "SELECT app_key,day,host_key,remote_port,country,asn_org,conn_count,tx_bytes FROM behaviour_daily WHERE (?1 IS NULL OR day < ?1)",
             )?;
-            let rows = stmt.query_map([], |row| {
+            let rows = stmt.query_map(params![before_day], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
@@ -1061,6 +1072,66 @@ mod tests {
         assert_eq!(baseline.days_observed, 2);
         assert_eq!(baseline.total_conns, 5);
         assert_eq!(baseline.tx_daily, vec![125]);
+    }
+
+    #[test]
+    fn baseline_cutoff_excludes_the_current_day_for_novelty_scoring() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts) VALUES (1,'app','old.example',443,'tcp',49,100,200)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts) VALUES (2,'app','new.example',443,'tcp',1,300,400)",
+                [],
+            )
+            .unwrap();
+        });
+        let all = load_baselines(&db);
+        assert_eq!(all.get("app").unwrap().days_observed, 2);
+        assert_eq!(all.get("app").unwrap().total_conns, 50);
+        let before = load_baselines_before_day(&db, 2);
+        let baseline = before.get("app").unwrap();
+        assert_eq!(baseline.days_observed, 1);
+        assert_eq!(baseline.total_conns, 49);
+        assert_eq!(baseline.host_counts.get("old.example"), Some(&49));
+        assert!(!baseline.host_counts.contains_key("new.example"));
+    }
+
+    #[test]
+    fn pruning_and_decay_shape_loaded_baseline_together() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_setting(SETTING_DAYS, "30");
+        let today = unix_day(TS);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts,tx_bytes) VALUES (?1,'app','expired.example',443,'tcp',40,100,200,1000)",
+                params![today - 40],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts,tx_bytes) VALUES (?1,'app','recent.example',443,'tcp',10,300,400,500)",
+                params![today - 1],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_app_hour (app_key,hour,count) VALUES ('app',12,100.0)",
+                [],
+            )
+            .unwrap();
+        });
+
+        maintain(&db, TS);
+        let baselines = load_baselines(&db);
+        let baseline = baselines.get("app").unwrap();
+        assert_eq!(baseline.days_observed, 1);
+        assert_eq!(baseline.total_conns, 10);
+        assert!(!baseline.host_counts.contains_key("expired.example"));
+        assert_eq!(baseline.host_counts.get("recent.example"), Some(&10));
+        assert_eq!(baseline.tx_daily, vec![500]);
+        assert!((baseline.hour_counts[12] - 98.0).abs() < 0.0001);
     }
 
     #[test]

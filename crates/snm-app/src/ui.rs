@@ -1345,7 +1345,7 @@ slint::slint! {
         in-out property <string> scorecard_high_count: "0";
         in-out property <string> scorecard_review_count: "0";
         in-out property <string> scorecard_low_count: "0";
-        in-out property <string> scorecard_learning_status: "Learning off; deterministic rules only";
+        in-out property <string> scorecard_learning_status: "Learning is off: scores use rules only";
         in-out property <string> scorecard_status_text: "No scoring run yet";
         in-out property <string> scorecard_more_text: "";
         in-out property <int> scorecard_sort_index: 0;
@@ -4627,7 +4627,7 @@ slint::slint! {
                                                     }
                                                     Text {
                                                         height: 72px;
-                                                        text: root.scorecard_learning_disclosure + " Learning is off by default. Score rows use deterministic rules in this version; baseline scoring is not available yet.";
+                                                        text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.24);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;

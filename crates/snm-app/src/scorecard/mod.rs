@@ -13,12 +13,13 @@ pub use context::{
     Prefetch, build_item_contexts,
 };
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
+pub use model::{UNUSUALNESS_FACTOR_ID, Unusualness, unusualness};
 pub use score::{ScoreBand, ScoreResult, band, score_item};
 pub(crate) use store::app_key;
 pub use store::{
     ClearLearnedMode, ScorecardIngestor, clear_learned, flush_if_due, flush_on_exit, ingest,
-    learning_enabled, load_baselines, load_feedback, maintain, reset_suggestions, retention_days,
-    set_learning_enabled, set_retention_days,
+    learning_enabled, load_baselines, load_baselines_before_day, load_feedback, maintain,
+    reset_suggestions, retention_days, set_learning_enabled, set_retention_days,
 };
 pub use text::LEARNING_STORAGE_DISCLOSURE;
 
