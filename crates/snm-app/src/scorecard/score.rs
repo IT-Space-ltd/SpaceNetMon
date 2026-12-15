@@ -174,6 +174,54 @@ mod tests {
     }
 
     #[test]
+    fn feedback_factors_change_only_the_deterministic_rule_score() {
+        let baseline = baseline();
+        let mut context = base_context(&baseline);
+        context.blacklist = Some(BlacklistHit {
+            id: 1,
+            kind: "domain".to_string(),
+            value: "example.com".to_string(),
+            source: "fixture".to_string(),
+        });
+        let base = score_item(&context);
+        assert!(
+            (30..=70).contains(&base.rule_score),
+            "fixture must stay inside clamp bounds: {}",
+            base.rule_score
+        );
+        let base_unusual_bonus = base
+            .unusualness
+            .as_ref()
+            .map(|value| value.bonus)
+            .unwrap_or_default();
+
+        context.feedback = Some(0);
+        let fine = score_item(&context);
+        assert!(
+            fine.hits
+                .iter()
+                .any(|hit| hit.id == "R02" && hit.points == -30)
+        );
+        assert_eq!(fine.rule_score, base.rule_score - 30);
+        assert_eq!(
+            fine.attention_score,
+            fine.rule_score + base_unusual_bonus,
+            "the unusualness bonus is independent of feedback"
+        );
+
+        context.feedback = Some(1);
+        let suspicious = score_item(&context);
+        assert!(
+            suspicious
+                .hits
+                .iter()
+                .any(|hit| hit.id == "R03" && hit.points == 20)
+        );
+        assert_eq!(suspicious.rule_score, base.rule_score + 20);
+        assert!(!suspicious.hits.iter().any(|hit| hit.id == "R02"));
+    }
+
+    #[test]
     fn hits_are_ordered_by_points_then_identifier() {
         let baseline = baseline();
         let context = busy_context(&baseline);

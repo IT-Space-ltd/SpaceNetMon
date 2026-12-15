@@ -1,11 +1,11 @@
 use crate::firewall_client;
-use crate::ui::{
+use serde::{Deserialize, Serialize};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use snm_app_ui::{
     AppWindow, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow,
     FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow,
     FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
-use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -3152,7 +3152,7 @@ pub fn build_ask_mode_offers(
 fn ask_offer_rows(
     offers: &[AskModeOffer],
     selected: &HashSet<String>,
-) -> Vec<crate::ui::FirewallAskOfferRow> {
+) -> Vec<snm_app_ui::FirewallAskOfferRow> {
     offers
         .iter()
         .map(|offer| {
@@ -3161,7 +3161,7 @@ fn ask_offer_rows(
             } else {
                 "destination-only exact IP/port (no reliable process identity)"
             };
-            crate::ui::FirewallAskOfferRow {
+            snm_app_ui::FirewallAskOfferRow {
                 key: offer.key.clone().into(),
                 app: offer.conn.app.clone().into(),
                 endpoint: format!(

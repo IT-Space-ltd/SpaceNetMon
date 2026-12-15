@@ -28,8 +28,10 @@
 
 ## Architecture
 
+- `crates/snm-app/src/lib.rs` — non-UI application/domain library target. Keep capture, collection, persistence, catalog, GeoIP, scorecard, and other Slint-independent logic here; this partitioning is load-bearing because the monolithic Slint GUI test binary otherwise exceeds the 4 GiB cgroup during rustc test compilation.
 - `crates/snm-app/src/main.rs` — UI state, callbacks, rendering orchestration, zoom/history/help/settings logic
-- `crates/snm-app/src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel
+- `crates/snm-app-ui/` — separate Slint UI compile crate. It intentionally includes `crates/snm-app/src/ui.rs` by path so the giant macro expansion is typechecked/codegened outside the application binary test crate; do not fold it back into `main.rs`/`snm-app` without measured rustc anonymous-memory headroom.
+- `crates/snm-app/src/ui.rs` — Slint UI definitions, custom toolbar/tabs/details/cards/tray panel (compiled through `snm-app-ui`)
 - `crates/snm-app/src/theme.slint` — centralized IT-Space brand palette and dark/light semantic color mapping
 - `crates/snm-app/src/controls.slint` — shared opaque application button/combo-box controls; use these instead of stock Slint buttons/combo boxes in the main UI
 - `crates/snm-app/src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization

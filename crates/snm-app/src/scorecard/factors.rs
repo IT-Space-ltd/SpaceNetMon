@@ -18,6 +18,7 @@ pub(crate) const WEIGHTS: &[(&str, i32)] = &[
     ("S11", 8),
     ("S12", 10),
     ("R01", -10),
+    ("R02", -30),
     ("R03", 20),
 ];
 
@@ -102,6 +103,11 @@ pub static FACTORS: &[FactorDef] = &[
         id: "R01",
         title: "Verified identity",
         eval: verified_identity,
+    },
+    FactorDef {
+        id: "R02",
+        title: "You marked this looks fine",
+        eval: marked_looks_fine,
     },
     FactorDef {
         id: "R03",
@@ -488,6 +494,19 @@ fn verified_identity(context: &ItemContext<'_>) -> Option<FactorHit> {
     })
 }
 
+fn marked_looks_fine(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if !context.feedback_checked {
+        return Some(inactive("R02", text::NO_FEEDBACK_INDEX_REASON));
+    }
+    (context.feedback == Some(0)).then(|| {
+        hit(
+            "R02",
+            weight("R02"),
+            "You marked this item as looking fine.".to_string(),
+        )
+    })
+}
+
 fn marked_suspicious(context: &ItemContext<'_>) -> Option<FactorHit> {
     if !context.feedback_checked {
         return Some(inactive("R03", text::NO_FEEDBACK_INDEX_REASON));
@@ -791,6 +810,18 @@ mod tests {
         assert_eq!(hit.points, -10);
         context.exe.clear();
         assert!(eval_one("R01", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn r02_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("R02", &context).is_none());
+        context.feedback = Some(1);
+        assert!(eval_one("R02", &context).is_none());
+        context.feedback = Some(0);
+        assert_eq!(fire("R02", &context).points, -30);
+        context.feedback_checked = false;
+        assert!(eval_one("R02", &context).is_some_and(|hit| hit.inactive));
     }
 
     #[test]

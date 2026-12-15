@@ -1,29 +1,12 @@
-mod adblock_client;
-mod attention;
-mod capture;
-mod catalog;
-mod chart;
-mod collector;
-mod db;
-mod firewall_client;
 mod firewall_ui;
-mod flags;
-mod flow;
-mod geo;
-mod icons;
-mod identify;
-mod map;
-mod mdns;
-mod models;
-mod notifier;
-pub mod scorecard;
-mod security;
-mod services;
 mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
-mod ui;
-mod userdb;
+use snm_app::{
+    ControlState, adblock_client, attention, capture, catalog, chart, collector, db,
+    firewall_client, flags, flow, geo, icons, identify, map, mdns, models, notifier, scorecard,
+    security, userdb,
+};
 
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
@@ -37,6 +20,12 @@ use models::{BlacklistEntry, Connection, Favorite, Snapshot};
 use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use snm_app_ui::{
+    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
+    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow, ScoreRow,
+    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
+    TrayMenu, TrayPanel,
+};
 use snm_core::{
     EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
     PromptDestinationScope, PromptDuration, PromptPortScope, TlsInspectionStatus,
@@ -49,12 +38,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use ui::{
-    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow, ScoreRow,
-    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
-    TrayMenu, TrayPanel,
-};
 
 static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -1924,15 +1907,6 @@ fn apply_adblock_status(
         })
         .collect::<Vec<_>>();
     app.set_adblock_query_rows(ModelRc::new(VecModel::from(queries)));
-}
-
-pub struct ControlState {
-    pub paused: AtomicBool,
-    pub show_listen: AtomicBool,
-    pub interval_ms: AtomicU64,
-    pub capture_enabled: AtomicBool,
-    pub interface: Mutex<String>,
-    pub hidden: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -4236,6 +4210,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.set_setting("filter", &state.filter);
                     app.set_current_tab(1);
                 }
+                "fine" | "suspicious" | "undo" => {
+                    let label = if action == "fine" { 0 } else { 1 };
+                    if action == "undo" {
+                        undo_scorecard_decision(&app, &mut state, &db, &item);
+                    } else {
+                        apply_scorecard_decision(&app, &mut state, &db, &item, label);
+                    }
+                }
                 "favorite" => {
                     if app.get_scorecard_mode_index() == 0 {
                         db.add_favorite("app", &item.app_name, "");
@@ -4251,7 +4233,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 "block-domain" => {
-                    add_connection_domain_to_adblock(&item.conn, adblock_tx.clone());
+                    if add_connection_domain_to_adblock(&item.conn, adblock_tx.clone()) {
+                        apply_scorecard_decision(&app, &mut state, &db, &item, 1);
+                    }
                     app.set_status_text("Adding domain to personal blocklist…".into());
                 }
                 _ => {}
@@ -4326,6 +4310,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             scorecard::clear_learned(&db, scorecard::ClearLearnedMode::IncludeFeedback);
             state.scorecard_ingest.discard_pending();
+            for item in &mut state.scorecard_items {
+                item.decision = -1;
+                item.suggestion = "-".into();
+            }
+            app.set_details_score_decision(-1);
             state.scorecard_clear_clicked_at = None;
             app.set_scorecard_clear_confirm(false);
             db.log_event("settings", "Cleared learned scorecard behavior data");
@@ -4344,11 +4333,26 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_scorecard_reset_suggestions({
         let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
         let weak = app.as_weak();
         move || {
             scorecard::reset_suggestions(&db);
             if let Some(app) = weak.upgrade() {
-                app.set_status_text("Reset learned scorecard suggestions".into());
+                let mut state = state.borrow_mut();
+                for item in &mut state.scorecard_items {
+                    item.suggestion = "-".into();
+                }
+                refresh_scorecard_table(&app, &mut state);
+                app.set_status_text(
+                    "Reset learned scorecard suggestions; decisions were kept".into(),
+                );
+                submit_scorecard_run_if_possible(
+                    &mut state,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                    app.get_details_visible(),
+                    false,
+                );
             }
         }
     });
@@ -4926,11 +4930,93 @@ fn main() -> Result<(), Box<dyn Error>> {
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         let adblock_tx = adblock_tx.clone();
+        let db = Arc::clone(&db);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            if let Some(conn) = selected_detail_connection(&app, &state) {
-                add_connection_domain_to_adblock(&conn, adblock_tx.clone());
-                app.set_status_text("Adding domain to personal blocklist…".into());
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if add_connection_domain_to_adblock(&conn, adblock_tx.clone())
+                && let Some(item) = scorecard_item_for_connection(&state, &conn)
+            {
+                apply_scorecard_decision(&app, &mut state, &db, &item, 1);
+            }
+            app.set_status_text("Adding domain to personal blocklist…".into());
+        }
+    });
+
+    app.on_detail_score_fine({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
+                apply_scorecard_decision(&app, &mut state, &db, &item, 0);
+            } else {
+                app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_suspicious({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
+                apply_scorecard_decision(&app, &mut state, &db, &item, 1);
+            } else {
+                app.set_status_text("Score not calculated yet; wait for the scorecard run".into());
+            }
+        }
+    });
+
+    app.on_detail_score_undo({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            if let Some(item) = scorecard_item_for_connection(&state, &conn) {
+                undo_scorecard_decision(&app, &mut state, &db, &item);
+            }
+        }
+    });
+
+    app.on_detail_score_watch({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(conn) = selected_detail_connection(&app, &state) else {
+                return;
+            };
+            let host = if !conn.remote_host.is_empty() && conn.remote_host != "-" {
+                conn.remote_host.as_str()
+            } else {
+                conn.remote_ip.as_str()
+            };
+            if host.is_empty() {
+                app.set_status_text("No destination is available to watch".into());
+            } else {
+                db.add_favorite("host", host, "");
+                app.set_status_text("Added destination to Favorites".into());
             }
         }
     });
@@ -7900,6 +7986,8 @@ fn detail_rows_from_score(rows: Vec<scorecard::ScoreDetailRow>) -> Vec<DetailRow
 struct ScoreDetailsPresentation {
     rows: Vec<DetailRow>,
     attention_first: bool,
+    score_visible: bool,
+    decision: i32,
 }
 
 fn score_details_for_conn(
@@ -7916,6 +8004,8 @@ fn score_details_for_conn(
             .find(|item| item.item_key == key)
     });
     let attention_first = item.is_some_and(|item| item.result.attention_score >= 25);
+    let score_visible = item.is_some();
+    let decision = item.map(|item| item.decision).unwrap_or(-1);
     let missing = item.is_none();
     let rows = detail_rows_from_score(scorecard::score_detail_rows(
         item,
@@ -7927,6 +8017,8 @@ fn score_details_for_conn(
     ScoreDetailsPresentation {
         rows,
         attention_first,
+        score_visible,
+        decision,
     }
 }
 
@@ -7955,6 +8047,106 @@ fn score_details_for_app(
         submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);
     }
     rows
+}
+
+fn scorecard_item_for_connection(
+    state: &AppState,
+    conn: &Connection,
+) -> Option<scorecard::ScoredItem> {
+    let key = scorecard::item_key_for_connection(conn)?;
+    state
+        .scorecard_items
+        .iter()
+        .find(|item| item.item_key == key)
+        .cloned()
+}
+
+fn details_show_scorecard_item(
+    app: &AppWindow,
+    state: &AppState,
+    item: &scorecard::ScoredItem,
+) -> bool {
+    app.get_details_visible()
+        && app.get_details_context_kind().as_str() == "connection"
+        && state.selected_conn_key.as_deref() == Some(item.conn.key.as_str())
+}
+
+fn apply_scorecard_decision(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    item: &scorecard::ScoredItem,
+    label: u8,
+) -> bool {
+    let changed = scorecard::save_decision(
+        db,
+        &item.item_key,
+        &item.app_key,
+        &item.host_key,
+        label,
+        &item.features,
+        now_unix(),
+    );
+    if !changed {
+        app.set_status_text("Could not store the scorecard decision locally".into());
+        return false;
+    }
+    let new_decision = i32::from(label);
+    if let Some(stored) = state
+        .scorecard_items
+        .iter_mut()
+        .find(|stored| stored.item_key == item.item_key)
+    {
+        stored.decision = new_decision;
+    }
+    if details_show_scorecard_item(app, state, item) {
+        app.set_details_score_decision(new_decision);
+    }
+    let message = if label == 0 {
+        "Marked item as looking fine; rescore is running"
+    } else {
+        "Marked item as suspicious; rescore is running"
+    };
+    app.set_status_text(message.into());
+    submit_scorecard_run_if_possible(
+        state,
+        app.get_current_tab(),
+        app.window().is_visible(),
+        app.get_details_visible(),
+        false,
+    );
+    true
+}
+
+fn undo_scorecard_decision(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    item: &scorecard::ScoredItem,
+) -> bool {
+    if !scorecard::delete_decision(db, &item.item_key) {
+        app.set_status_text("Could not remove the scorecard decision".into());
+        return false;
+    }
+    if let Some(stored) = state
+        .scorecard_items
+        .iter_mut()
+        .find(|stored| stored.item_key == item.item_key)
+    {
+        stored.decision = -1;
+    }
+    if details_show_scorecard_item(app, state, item) {
+        app.set_details_score_decision(-1);
+    }
+    app.set_status_text("Removed the scorecard decision; rescore is running".into());
+    submit_scorecard_run_if_possible(
+        state,
+        app.get_current_tab(),
+        app.window().is_visible(),
+        app.get_details_visible(),
+        false,
+    );
+    true
 }
 
 fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
@@ -9331,17 +9523,29 @@ fn selected_detail_connection(
     })
 }
 
+fn adblock_domain_for_connection(conn: &Connection) -> Option<String> {
+    let host = conn.remote_host.trim().trim_end_matches('.');
+    if host.is_empty() || host == "-" || host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let domain = crate::identify::normalize_domain(&registrable_domain(host));
+    if domain.is_empty() {
+        None
+    } else {
+        Some(domain)
+    }
+}
+
 fn add_connection_domain_to_adblock(
     conn: &Connection,
     tx: crossbeam_channel::Sender<AdblockUiMessage>,
-) {
-    let domain = crate::identify::normalize_domain(&registrable_domain(&conn.remote_host));
-    if domain.is_empty() || domain == "-" || domain.parse::<std::net::IpAddr>().is_ok() {
+) -> bool {
+    let Some(domain) = adblock_domain_for_connection(conn) else {
         let _ = tx.send(AdblockUiMessage::Notice(
             "This connection does not have a DNS name suitable for domain blocking".into(),
         ));
-        return;
-    }
+        return false;
+    };
     std::thread::spawn(move || {
         let outcome = (|| -> Result<String, String> {
             let status = adblock_client::status()?;
@@ -9373,6 +9577,7 @@ fn add_connection_domain_to_adblock(
             adblock_client::status().map(Box::new),
         ));
     });
+    true
 }
 
 fn prepare_firewall_rule_editor_for_connection(app: &AppWindow, conn: &Connection) {
@@ -12844,6 +13049,8 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_context_kind("".into());
     app.set_details_protection_visible(false);
     app.set_details_protection_verdict("".into());
+    app.set_details_score_visible(false);
+    app.set_details_score_decision(-1);
     app.set_details_show_domain_action(false);
     app.set_details_rule_choice_open(false);
     app.set_details_kind("".into());
@@ -13560,6 +13767,8 @@ fn show_connection_details(
     ]);
     let score_attention_first = score_details.attention_first;
     let score_row_count = score_details.rows.len();
+    app.set_details_score_visible(score_details.score_visible);
+    app.set_details_score_decision(score_details.decision);
     if score_attention_first {
         rows.splice(0..0, score_details.rows.clone());
     } else if let Some(position) = rows
@@ -13934,6 +14143,8 @@ fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon:
     app.set_details_stat_right_label("Destinations".into());
     app.set_details_stat_right_value(destinations_vec.len().to_string().into());
     app.set_details_protection_verdict(app_protection_verdict.into());
+    app.set_details_score_visible(false);
+    app.set_details_score_decision(-1);
     set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
     app.set_details_icon(icon);
     app.set_details_visible(true);
@@ -14990,6 +15201,24 @@ mod tests {
             connection_tls_text(&conn, Some(&quic)),
             "Passed through — never-intercept list"
         );
+    }
+
+    #[test]
+    fn panel_domain_blocking_validation_keeps_existing_registrable_domain_rules() {
+        let mut conn = Connection {
+            remote_host: "WWW.Sub.Example.COM".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            adblock_domain_for_connection(&conn).as_deref(),
+            Some("example.com")
+        );
+        conn.remote_host = "192.0.2.10".into();
+        assert_eq!(adblock_domain_for_connection(&conn), None);
+        conn.remote_host = "-".into();
+        assert_eq!(adblock_domain_for_connection(&conn), None);
+        conn.remote_host.clear();
+        assert_eq!(adblock_domain_for_connection(&conn), None);
     }
 
     #[test]

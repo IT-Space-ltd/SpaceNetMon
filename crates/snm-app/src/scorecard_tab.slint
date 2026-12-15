@@ -290,6 +290,9 @@ export component ScorecardTab inherits Rectangle {
                             Menu {
                                 MenuItem { title: "Open details"; activated => { score_context_menu.close(); root.row_action(i, "details"); } }
                                 MenuItem { title: "Show connections"; activated => { score_context_menu.close(); root.row_action(i, "connections"); } }
+                                MenuItem { title: "Looks fine"; activated => { score_context_menu.close(); root.row_action(i, "fine"); } }
+                                MenuItem { title: "Suspicious"; activated => { score_context_menu.close(); root.row_action(i, "suspicious"); } }
+                                MenuItem { title: "Undo decision"; enabled: row.decided != -1; activated => { score_context_menu.close(); root.row_action(i, "undo"); } }
                                 MenuItem { title: "Add to Favorites"; activated => { score_context_menu.close(); root.row_action(i, "favorite"); } }
                                 MenuItem { title: "Block domain"; enabled: root.daemon_available; activated => { score_context_menu.close(); root.row_action(i, "block-domain"); } }
                             }

@@ -9,8 +9,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::context::{ConnectionObservation, ItemContext, Prefetch, build_item_contexts};
+use super::model::{
+    PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
+};
 use super::score::{ScoreBand, ScoreResult, score_item};
-use super::store;
+use super::store::{self, PreferenceModelState};
 use super::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
 
 pub const MAX_SCORECARD_ROWS: usize = 1000;
@@ -35,6 +38,9 @@ pub struct ScoredItem {
     pub conn: Connection,
     pub result: ScoreResult,
     pub learning_status: String,
+    pub decision: i32,
+    pub suggestion: String,
+    pub features: PreferenceFeatures,
 }
 
 impl ScoredItem {
@@ -339,8 +345,8 @@ pub fn build_table_rows(
                 .as_ref()
                 .map(|value| value.value.to_string())
                 .unwrap_or_else(|| "-".to_string()),
-            suggestion: "-".to_string(),
-            decided: -1,
+            suggestion: item.suggestion.clone(),
+            decided: item.decision,
         })
         .collect::<Vec<_>>();
     (rows, total)
@@ -385,6 +391,15 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
         ),
     ));
     rows.push(detail_row("Main reason", item.main_reason()));
+    rows.push(detail_row("Suggestion", item.suggestion.clone()));
+    rows.push(detail_row(
+        "Your decision",
+        match item.decision {
+            0 => "Marked: looks fine",
+            1 => "Marked: suspicious",
+            _ => "No decision recorded",
+        },
+    ));
     if let Some(unusualness) = item.result.unusualness.as_ref() {
         rows.push(detail_row(
             "Unusualness",
@@ -565,6 +580,19 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         detail_row(
             "Learning state",
             "Baseline factors and unusualness need at least 7 days and 50 learned connections for the same application. Until then those factors are listed as not checked instead of being hidden. Unusualness compares destination, port, network owner, and connection start hour using only local history. Novelty comparisons use completed prior UTC days, so a first contact today does not erase its own novelty when the ingest batch flushes.",
+        ),
+        ScoreDetailRow {
+            is_section: true,
+            label: "Decisions and suggestions".into(),
+            value: String::new(),
+        },
+        detail_row(
+            "Your decisions",
+            "Looks fine and Suspicious are explicit local feedback decisions. They affect only the R02/R03 score factors: looks fine subtracts attention points and suspicious adds them. Undo removes that decision. Watch uses the existing local Favorites feature and does not block anything. Using Block domain for a scored item also records a Suspicious decision because that is explicit negative feedback.",
+        ),
+        detail_row(
+            "Suggestion model",
+            "After at least 30 decisions with at least 8 of each label, a small deterministic logistic-regression model trained only on this computer can say whether an item is similar to items you marked fine or suspicious. The suggestion is separate advice and never changes the score or band. Reset learned suggestions removes the model while keeping decisions; Clear learned data removes both.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -764,6 +792,7 @@ fn run_scoring(
     let learning_enabled = store::learning_enabled(db);
     let baselines = store::load_baselines_before_day(db, request.now_unix.div_euclid(86_400));
     let feedback = store::load_feedback(db);
+    let preference_state = store::load_or_train_preference_model(db, request.now_unix);
     let prefetch = Prefetch {
         catalog: Some(&resources.catalog),
         blacklist: Some(&resources.blacklist),
@@ -793,6 +822,15 @@ fn run_scoring(
         .iter()
         .map(|context| {
             let result = score_item(context);
+            let features = preference_features(context, &result);
+            let suggestion = match &preference_state {
+                PreferenceModelState::Ready(model) => suggestion_text(model, &features),
+                PreferenceModelState::Insufficient { decisions } => {
+                    insufficient_suggestion(*decisions)
+                }
+                PreferenceModelState::Reset { .. } => "-".to_string(),
+            };
+            let decision = context.feedback.unwrap_or(-1);
             let conn = newest
                 .get(&context.item_key)
                 .map(|(_, conn)| conn.clone())
@@ -847,6 +885,9 @@ fn run_scoring(
                 conn,
                 result,
                 learning_status,
+                decision,
+                suggestion,
+                features,
             }
         })
         .collect::<Vec<_>>();
@@ -930,6 +971,9 @@ mod tests {
                 unusualness: None,
             },
             learning_status: "Learning active for this application".into(),
+            decision: -1,
+            suggestion: "-".into(),
+            features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
         }
     }
 
@@ -1132,6 +1176,35 @@ mod tests {
             details
                 .iter()
                 .any(|row| row.label == "Learning" && row.value.contains("Learning active"))
+        );
+    }
+
+    #[test]
+    fn table_and_details_surface_suggestion_and_decision_without_changing_band() {
+        let mut scored = item("app|host", "App", "host.example", 30);
+        scored.suggestion =
+            "Similar to items you marked suspicious. Based on 30 of your decisions.".into();
+        scored.decision = 0;
+        let band_before = scored.band_index();
+        let (rows, _) = build_table_rows(
+            &[scored.clone()],
+            "",
+            0,
+            false,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(rows[0].suggestion, scored.suggestion);
+        assert_eq!(rows[0].decided, 0);
+        assert_eq!(rows[0].band, band_before);
+        let details = score_detail_rows(Some(&scored), true);
+        assert!(
+            details.iter().any(|row| row.label == "Suggestion"
+                && row.value.contains("Based on 30 of your decisions"))
+        );
+        assert!(
+            details
+                .iter()
+                .any(|row| row.label == "Your decision" && row.value == "Marked: looks fine")
         );
     }
 

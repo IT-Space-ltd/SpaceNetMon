@@ -6,6 +6,7 @@ members = [
     "crates/snm-dns",
     "crates/snm-daemon",
     "crates/snm-app",
+    "crates/snm-app-ui",
 ]
 default-members = ["crates/snm-app", "crates/snm-daemon"]
 resolver = "3"

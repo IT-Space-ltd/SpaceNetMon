@@ -155,8 +155,7 @@ impl Db {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_in_memory() -> rusqlite::Result<Self> {
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self {

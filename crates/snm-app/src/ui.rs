@@ -417,6 +417,8 @@ slint::slint! {
         in-out property <string> custom_description;
         in property <bool> protection_visible: false;
         in property <string> protection_verdict: "";
+        in property <bool> score_visible: false;
+        in property <int> score_decision: -1;
         in-out property <bool> rule_choice_open: false;
         in-out property <string> rule_choice_action: "Allow";
         in-out property <int> rule_destination_scope_index: 0;
@@ -429,6 +431,10 @@ slint::slint! {
         callback detail_block_domain();
         callback detail_create_rule();
         callback detail_show_rules();
+        callback detail_score_fine();
+        callback detail_score_suspicious();
+        callback detail_score_watch();
+        callback detail_score_undo();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_row(string);
@@ -582,6 +588,39 @@ slint::slint! {
                 DetailActionButton {
                     label: "Show rules";
                     clicked => { root.detail_show_rules(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.score_visible: HorizontalLayout {
+                height: 29px;
+                spacing: 6px;
+                DetailActionButton {
+                    label: "Looks fine";
+                    action_background: ItSpaceTheme.success.transparentize(0.78);
+                    action_color: ItSpaceTheme.success;
+                    clicked => { root.detail_score_fine(); }
+                }
+                DetailActionButton {
+                    label: "Suspicious";
+                    action_background: ItSpaceTheme.warning.transparentize(0.76);
+                    action_color: ItSpaceTheme.warning-text;
+                    clicked => { root.detail_score_suspicious(); }
+                }
+                DetailActionButton {
+                    label: "Watch";
+                    clicked => { root.detail_score_watch(); }
+                }
+                if root.score_decision != -1 && root.width >= 470px: Text {
+                    text: root.score_decision == 0 ? "Marked: looks fine" : "Marked: suspicious";
+                    color: ItSpaceTheme.foreground.transparentize(0.28);
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.score_decision != -1: DetailActionButton {
+                    label: "Undo";
+                    clicked => { root.detail_score_undo(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -1110,6 +1149,8 @@ slint::slint! {
         in-out property <string> details_context_kind: "";
         in-out property <bool> details_protection_visible: false;
         in-out property <string> details_protection_verdict: "";
+        in-out property <bool> details_score_visible: false;
+        in-out property <int> details_score_decision: -1;
         in-out property <bool> details_rule_choice_open: false;
         in-out property <string> details_rule_choice_action: "Allow";
         in-out property <int> details_rule_destination_scope_index: 0;
@@ -1422,6 +1463,10 @@ slint::slint! {
         callback detail_block_domain();
         callback detail_create_rule();
         callback detail_show_rules();
+        callback detail_score_fine();
+        callback detail_score_suspicious();
+        callback detail_score_watch();
+        callback detail_score_undo();
         callback detail_rule_choice_confirm();
         callback detail_rule_choice_cancel();
         callback copy_detail_text(string);
@@ -4651,7 +4696,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows on this computer." : "Clear learned data asks for confirmation. Reset suggestions removes the local learned suggestion model when feedback decisions exist; scoring bands are not changed. Tray and notification preferences are saved now, but those surfaces are connected in a later update.";
+                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows and feedback decisions on this computer." : "Clear learned data asks for confirmation and removes both learned rows and feedback decisions. Reset suggestions removes only the local suggestion model; decisions stay and can train it again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray and notification preferences are saved now, but those surfaces are connected in a later update.";
                                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
@@ -4844,6 +4889,8 @@ slint::slint! {
             custom_description <=> root.details_custom_description;
             protection_visible: root.details_protection_visible;
             protection_verdict: root.details_protection_verdict;
+            score_visible: root.details_score_visible;
+            score_decision: root.details_score_decision;
             rule_choice_open <=> root.details_rule_choice_open;
             rule_choice_action <=> root.details_rule_choice_action;
             rule_destination_scope_index <=> root.details_rule_destination_scope_index;
@@ -4856,6 +4903,10 @@ slint::slint! {
             detail_block_domain => { root.detail_block_domain(); }
             detail_create_rule => { root.detail_create_rule(); }
             detail_show_rules => { root.detail_show_rules(); }
+            detail_score_fine => { root.detail_score_fine(); }
+            detail_score_suspicious => { root.detail_score_suspicious(); }
+            detail_score_watch => { root.detail_score_watch(); }
+            detail_score_undo => { root.detail_score_undo(); }
             detail_rule_choice_confirm => { root.detail_rule_choice_confirm(); }
             detail_rule_choice_cancel => { root.detail_rule_choice_cancel(); }
             copy_detail_row(text) => { root.copy_detail_text(text); }

@@ -1,4 +1,6 @@
-use super::context::ItemContext;
+use super::context::{CatalogConfidence, ItemContext};
+use super::score::ScoreResult;
+use serde::{Deserialize, Serialize};
 
 pub const UNUSUALNESS_FACTOR_ID: &str = "U01";
 const ALPHA: f64 = 0.5;
@@ -152,6 +154,247 @@ pub fn unusualness(context: &ItemContext<'_>) -> Option<Unusualness> {
     })
 }
 
+/// Fixed preference-model feature order. The first eleven entries are the
+/// rule-factor states S01, S02, S03, S04, S05, S06, S07, S08, S10,
+/// S11 and S12 (S03 is 0.5 for a name-only catalog match), followed by
+/// unusualness/100, local-connection scope, whether any remote port is below
+/// 1024, exact catalog verification, and the constant bias feature. Missing
+/// or inactive evidence is always zero; feedback factors R02/R03 are never
+/// part of the input because they are outcomes of a user decision.
+pub const PREFERENCE_FEATURE_COUNT: usize = 16;
+pub const PREFERENCE_FEATURE_NAMES: [&str; PREFERENCE_FEATURE_COUNT] = [
+    "S01",
+    "S02",
+    "S03",
+    "S04",
+    "S05",
+    "S06",
+    "S07",
+    "S08",
+    "S10",
+    "S11",
+    "S12",
+    "U/100",
+    "is_local",
+    "remote_port<1024",
+    "catalog verified",
+    "bias",
+];
+const PREFERENCE_MIN_DECISIONS: usize = 30;
+const PREFERENCE_MIN_PER_LABEL: usize = 8;
+const PREFERENCE_LEARNING_RATE: f64 = 0.1;
+const PREFERENCE_L2: f64 = 0.01;
+const PREFERENCE_MAX_ITERATIONS: usize = 300;
+const PREFERENCE_LOSS_EPSILON: f64 = 1e-5;
+
+pub type PreferenceFeatures = [f32; PREFERENCE_FEATURE_COUNT];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreferenceSample {
+    pub item_key: String,
+    pub label: u8,
+    pub features: PreferenceFeatures,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PreferenceModel {
+    pub version: u32,
+    pub n: usize,
+    pub trained_at: i64,
+    pub w: Vec<f64>,
+}
+
+impl PreferenceModel {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    pub fn from_json(json: &str) -> Option<Self> {
+        let model = serde_json::from_str::<Self>(json).ok()?;
+        (model.version == 1
+            && model.n > 0
+            && model.w.len() == PREFERENCE_FEATURE_COUNT
+            && model.w.iter().all(|weight| weight.is_finite()))
+        .then_some(model)
+    }
+
+    pub fn probability(&self, features: &PreferenceFeatures) -> f64 {
+        let z = self
+            .w
+            .iter()
+            .zip(features.iter())
+            .map(|(weight, feature)| weight * f64::from(*feature))
+            .sum::<f64>()
+            .clamp(-60.0, 60.0);
+        1.0 / (1.0 + (-z).exp())
+    }
+}
+
+fn factor_active(result: &ScoreResult, id: &str) -> bool {
+    result.hits.iter().any(|hit| hit.id == id)
+}
+
+/// Build the fixed 16-value feature vector for one already-scored item. The
+/// vector intentionally uses factor activity rather than factor points so
+/// local-network point halving does not rescale the preference input.
+pub fn preference_features(context: &ItemContext<'_>, result: &ScoreResult) -> PreferenceFeatures {
+    let mut features = [0.0_f32; PREFERENCE_FEATURE_COUNT];
+    for (id, feature_index) in [
+        ("S01", 0),
+        ("S02", 1),
+        ("S04", 3),
+        ("S05", 4),
+        ("S06", 5),
+        ("S07", 6),
+        ("S08", 7),
+        ("S10", 8),
+        ("S11", 9),
+        ("S12", 10),
+    ] {
+        if factor_active(result, id) {
+            features[feature_index] = 1.0;
+        }
+    }
+    if context.catalog_available {
+        features[2] = match context.catalog.as_ref().map(|catalog| &catalog.confidence) {
+            Some(CatalogConfidence::ExactExePath) => 0.0,
+            Some(CatalogConfidence::NameOnly) => 0.5,
+            None => 1.0,
+        };
+    }
+    features[11] = result
+        .unusualness
+        .as_ref()
+        .map(|unusualness| f32::from(unusualness.value) / 100.0)
+        .unwrap_or(0.0);
+    features[12] = f32::from(u8::from(context.is_local));
+    features[13] = f32::from(u8::from(
+        context
+            .remote_ports
+            .iter()
+            .any(|observed| observed.port != 0 && observed.port < 1024),
+    ));
+    features[14] = f32::from(u8::from(matches!(
+        context.catalog.as_ref().map(|catalog| &catalog.confidence),
+        Some(CatalogConfidence::ExactExePath)
+    )));
+    features[15] = 1.0;
+    features
+}
+
+/// Train the deterministic full-batch logistic regression specified for the
+/// preference model. The objective is summed binary cross-entropy plus L2
+/// regularization on the non-bias weights; every sample contributes a full
+/// gradient term to each batch step. Samples are sorted by item key so
+/// database iteration order cannot affect the bit-identical result.
+pub fn train_preference_model(
+    samples: &[PreferenceSample],
+    trained_at: i64,
+) -> Result<PreferenceModel, usize> {
+    let mut samples = samples
+        .iter()
+        .filter(|sample| {
+            sample.label <= 1 && sample.features.iter().all(|feature| feature.is_finite())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    samples.sort_by(|a, b| a.item_key.cmp(&b.item_key));
+    let decisions = samples.len();
+    let fine = samples.iter().filter(|sample| sample.label == 0).count();
+    let suspicious = decisions.saturating_sub(fine);
+    if decisions < PREFERENCE_MIN_DECISIONS
+        || fine < PREFERENCE_MIN_PER_LABEL
+        || suspicious < PREFERENCE_MIN_PER_LABEL
+    {
+        return Err(decisions);
+    }
+
+    let mut weights = vec![0.0_f64; PREFERENCE_FEATURE_COUNT];
+    let mut previous_loss: Option<f64> = None;
+    for _ in 0..PREFERENCE_MAX_ITERATIONS {
+        let mut gradients = [0.0_f64; PREFERENCE_FEATURE_COUNT];
+        let mut loss = 0.0;
+        for sample in &samples {
+            let z = weights
+                .iter()
+                .zip(sample.features.iter())
+                .map(|(weight, feature)| weight * f64::from(*feature))
+                .sum::<f64>()
+                .clamp(-60.0, 60.0);
+            let probability = 1.0 / (1.0 + (-z).exp());
+            let clamped = probability.clamp(1e-15, 1.0 - 1e-15);
+            let label = f64::from(sample.label);
+            loss += -(label * clamped.ln() + (1.0 - label) * (1.0 - clamped).ln());
+            for (gradient, feature) in gradients.iter_mut().zip(sample.features.iter()) {
+                *gradient += (probability - label) * f64::from(*feature);
+            }
+        }
+        loss += 0.5
+            * PREFERENCE_L2
+            * weights[..PREFERENCE_FEATURE_COUNT - 1]
+                .iter()
+                .map(|weight| weight * weight)
+                .sum::<f64>();
+        for index in 0..PREFERENCE_FEATURE_COUNT {
+            let regularization = if index + 1 == PREFERENCE_FEATURE_COUNT {
+                0.0
+            } else {
+                PREFERENCE_L2 * weights[index]
+            };
+            weights[index] -= PREFERENCE_LEARNING_RATE * (gradients[index] + regularization);
+        }
+        if previous_loss.is_some_and(|previous| (previous - loss).abs() < PREFERENCE_LOSS_EPSILON) {
+            break;
+        }
+        previous_loss = Some(loss);
+    }
+
+    Ok(PreferenceModel {
+        version: 1,
+        n: decisions,
+        trained_at,
+        w: weights,
+    })
+}
+
+pub fn insufficient_suggestion(decisions: usize) -> String {
+    format!("Suggestion available after 30 decisions (you have {decisions})")
+}
+
+pub fn suggestion_text(model: &PreferenceModel, features: &PreferenceFeatures) -> String {
+    let probability = model.probability(features);
+    let text = if probability >= 0.70 {
+        "Similar to items you marked suspicious"
+    } else if probability <= 0.30 {
+        "Similar to items you marked fine"
+    } else {
+        "No clear suggestion"
+    };
+    format!("{text}. Based on {} of your decisions.", model.n)
+}
+
+/// Stable fingerprint of the training rows. It is not a security primitive;
+/// it only lets the worker distinguish an intentional reset at the current
+/// decision set from missing/corrupt model JSON that should be retrained.
+pub fn preference_samples_fingerprint(samples: &[PreferenceSample]) -> String {
+    let mut samples = samples.to_vec();
+    samples.sort_by(|a, b| a.item_key.cmp(&b.item_key));
+    let mut hash = 0xcbf29ce484222325_u64;
+    for sample in samples {
+        for byte in sample.item_key.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= u64::from(sample.label);
+        hash = hash.wrapping_mul(0x100000001b3);
+        for feature in sample.features {
+            hash ^= u64::from(feature.to_bits());
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{hash:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +544,179 @@ mod tests {
         let mut context = context(&baseline);
         context.learning_enabled = false;
         assert!(unusualness(&context).is_none());
+    }
+
+    fn preference_fixture_sample(item_key: String, label: u8) -> PreferenceSample {
+        let mut features = [0.0; PREFERENCE_FEATURE_COUNT];
+        if label == 1 {
+            features[0] = 1.0;
+            features[1] = 1.0;
+            features[10] = 1.0;
+        }
+        features[15] = 1.0;
+        PreferenceSample {
+            item_key,
+            label,
+            features,
+        }
+    }
+
+    fn separable_samples() -> Vec<PreferenceSample> {
+        let mut samples = Vec::new();
+        for index in 0..15 {
+            samples.push(preference_fixture_sample(format!("suspicious{index}"), 1));
+            samples.push(preference_fixture_sample(format!("fine{index}"), 0));
+        }
+        samples
+    }
+
+    #[test]
+    fn separable_preference_fixture_reaches_required_probabilities() {
+        let samples = separable_samples();
+        let model = train_preference_model(&samples, 123).expect("separable model trains");
+        assert_eq!(model.version, 1);
+        assert_eq!(model.n, 30);
+        assert_eq!(model.trained_at, 123);
+        assert_eq!(model.w.len(), PREFERENCE_FEATURE_COUNT);
+        let suspicious = samples
+            .iter()
+            .find(|sample| sample.label == 1)
+            .expect("suspicious fixture");
+        let fine = samples
+            .iter()
+            .find(|sample| sample.label == 0)
+            .expect("fine fixture");
+        assert!(
+            model.probability(&suspicious.features) >= 0.9,
+            "suspicious probability {}",
+            model.probability(&suspicious.features)
+        );
+        assert!(
+            model.probability(&fine.features) <= 0.1,
+            "fine probability {}",
+            model.probability(&fine.features)
+        );
+    }
+
+    #[test]
+    fn insufficient_decisions_or_labels_do_not_train() {
+        let mut samples = separable_samples();
+        samples.pop();
+        assert_eq!(train_preference_model(&samples, 1), Err(29));
+
+        let mut labels_unbalanced = (0..23)
+            .map(|index| preference_fixture_sample(format!("unbalanced-suspicious{index}"), 1))
+            .collect::<Vec<_>>();
+        labels_unbalanced.extend(
+            (0..7).map(|index| preference_fixture_sample(format!("unbalanced-fine{index}"), 0)),
+        );
+        assert_eq!(labels_unbalanced.len(), 30);
+        assert_eq!(
+            labels_unbalanced
+                .iter()
+                .filter(|sample| sample.label == 0)
+                .count(),
+            7
+        );
+        assert_eq!(train_preference_model(&labels_unbalanced, 1), Err(30));
+        assert_eq!(
+            insufficient_suggestion(17),
+            "Suggestion available after 30 decisions (you have 17)"
+        );
+    }
+
+    #[test]
+    fn preference_training_is_bit_identical_for_same_input() {
+        let samples = separable_samples();
+        let first = train_preference_model(&samples, 99).expect("first model");
+        let second = train_preference_model(&samples, 99).expect("second model");
+        assert_eq!(first, second);
+        let mut reversed = samples.clone();
+        reversed.reverse();
+        assert_eq!(
+            first,
+            train_preference_model(&reversed, 99).expect("sorted model")
+        );
+    }
+
+    #[test]
+    fn bad_model_json_is_ignored_defensively() {
+        assert!(PreferenceModel::from_json("not json").is_none());
+        assert!(
+            PreferenceModel::from_json(r#"{"version":1,"n":30,"trained_at":1,"w":[]}"#).is_none()
+        );
+        assert!(
+            PreferenceModel::from_json(
+                r#"{"version":2,"n":30,"trained_at":1,"w":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"#
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn suggestion_threshold_texts_include_decision_count() {
+        let mut model = PreferenceModel {
+            version: 1,
+            n: 30,
+            trained_at: 1,
+            w: vec![0.0; PREFERENCE_FEATURE_COUNT],
+        };
+        let features = [1.0; PREFERENCE_FEATURE_COUNT];
+        model.w[0] = 6.0;
+        assert!(
+            suggestion_text(&model, &features).contains("Similar to items you marked suspicious")
+        );
+        model.w[0] = -6.0;
+        assert!(suggestion_text(&model, &features).contains("Similar to items you marked fine"));
+        model.w[0] = 0.0;
+        let text = suggestion_text(&model, &features);
+        assert!(text.contains("No clear suggestion"));
+        assert!(text.contains("Based on 30 of your decisions"));
+        assert!(!text.contains('%'));
+    }
+
+    #[test]
+    fn preference_feature_vector_uses_documented_order_and_missing_zeroes() {
+        let baseline = baseline();
+        let mut context = context(&baseline);
+        context.catalog = Some(crate::scorecard::CatalogInfo {
+            confidence: CatalogConfidence::ExactExePath,
+            display_name: "Firefox".into(),
+            source_label: "fixture".into(),
+        });
+        let result = crate::scorecard::score_item(&context);
+        let features = preference_features(&context, &result);
+        assert_eq!(PREFERENCE_FEATURE_NAMES.len(), 16);
+        assert_eq!(features[2], 0.0, "exact catalog identity is not S03");
+        assert_eq!(
+            features[11],
+            f32::from(result.unusualness.as_ref().expect("U").value) / 100.0
+        );
+        assert_eq!(features[12], 0.0);
+        assert_eq!(features[13], 1.0, "443 is a low remote port");
+        assert_eq!(features[14], 1.0, "exact catalog verification");
+        assert_eq!(features[15], 1.0, "bias");
+
+        context.feedback = Some(1);
+        let feedback_result = crate::scorecard::score_item(&context);
+        assert!(
+            feedback_result.hits.iter().any(|hit| hit.id == "R03"),
+            "fixture decision must activate R03"
+        );
+        assert_eq!(
+            preference_features(&context, &feedback_result),
+            features,
+            "feedback factors R02/R03 must not become model inputs"
+        );
+        context.feedback = None;
+
+        context.catalog_available = false;
+        context.catalog = None;
+        context.remote_ports.clear();
+        let result = crate::scorecard::score_item(&context);
+        let missing = preference_features(&context, &result);
+        assert_eq!(missing[2], 0.0, "missing catalog evidence is zero");
+        assert_eq!(missing[13], 0.0, "missing port evidence is zero");
+        assert_eq!(missing[15], 1.0);
     }
 }

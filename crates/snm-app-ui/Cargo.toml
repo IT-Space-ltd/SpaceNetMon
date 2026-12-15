@@ -1,0 +1,9 @@
+[package]
+name = "snm-app-ui"
+version = "0.1.0"
+edition = "2024"
+description = "Space Net Monitor Slint UI definitions"
+license = "MIT"
+
+[dependencies]
+slint = { version = "1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }

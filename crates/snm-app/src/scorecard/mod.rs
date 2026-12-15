@@ -13,13 +13,20 @@ pub use context::{
     Prefetch, build_item_contexts,
 };
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
-pub use model::{UNUSUALNESS_FACTOR_ID, Unusualness, unusualness};
+pub use model::{
+    PREFERENCE_FEATURE_COUNT, PREFERENCE_FEATURE_NAMES, PreferenceFeatures, PreferenceModel,
+    PreferenceSample, UNUSUALNESS_FACTOR_ID, Unusualness, insufficient_suggestion,
+    preference_features, preference_samples_fingerprint, suggestion_text, train_preference_model,
+    unusualness,
+};
 pub use score::{ScoreBand, ScoreResult, band, score_item};
-pub(crate) use store::app_key;
+pub use store::app_key;
 pub use store::{
-    ClearLearnedMode, ScorecardIngestor, clear_learned, flush_if_due, flush_on_exit, ingest,
-    learning_enabled, load_baselines, load_baselines_before_day, load_feedback, maintain,
-    reset_suggestions, retention_days, set_learning_enabled, set_retention_days,
+    ClearLearnedMode, PreferenceModelState, ScorecardIngestor, clear_learned, delete_decision,
+    flush_if_due, flush_on_exit, ingest, learning_enabled, load_baselines,
+    load_baselines_before_day, load_feedback, load_feedback_samples,
+    load_or_train_preference_model, maintain, reset_suggestions, retention_days, save_decision,
+    set_learning_enabled, set_retention_days,
 };
 pub use text::LEARNING_STORAGE_DISCLOSURE;
 

@@ -1,4 +1,8 @@
 use super::baseline::Baseline;
+use super::model::{
+    PreferenceFeatures, PreferenceModel, PreferenceSample, preference_samples_fingerprint,
+    train_preference_model,
+};
 use crate::capture::ByteCounts;
 use crate::db::Db;
 use crate::identify::normalize_exe_name;
@@ -12,6 +16,8 @@ const SETTING_LEARN: &str = "scorecard_learn";
 const SETTING_DAYS: &str = "scorecard_days";
 const SETTING_LAST_DECAY_DAY: &str = "scorecard_last_decay_day";
 const SETTING_MODEL: &str = "scorecard_model_v1";
+const SETTING_MODEL_FINGERPRINT: &str = "scorecard_model_fingerprint";
+const SETTING_MODEL_RESET_FINGERPRINT: &str = "scorecard_model_reset_fingerprint";
 const DEFAULT_RETENTION_DAYS: i64 = 90;
 const VALID_RETENTION_DAYS: [i64; 3] = [30, 90, 180];
 const MAX_BEHAVIOUR_ROWS: i64 = 300_000;
@@ -564,6 +570,162 @@ where
     *entry = entry.saturating_add(count);
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreferenceModelState {
+    Ready(PreferenceModel),
+    Insufficient { decisions: usize },
+    Reset { decisions: usize },
+}
+
+impl PreferenceModelState {
+    pub fn decisions(&self) -> usize {
+        match self {
+            Self::Ready(model) => model.n,
+            Self::Insufficient { decisions } | Self::Reset { decisions } => *decisions,
+        }
+    }
+}
+
+fn encode_features(features: &PreferenceFeatures) -> String {
+    serde_json::to_string(features).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn decode_features(json: &str) -> Option<PreferenceFeatures> {
+    let values = serde_json::from_str::<Vec<f32>>(json).ok()?;
+    let features: PreferenceFeatures = values.try_into().ok()?;
+    features
+        .iter()
+        .all(|feature| feature.is_finite())
+        .then_some(features)
+}
+
+/// Persist one explicit user decision for an item. Re-deciding the same item
+/// replaces its label, feature snapshot and timestamp rather than inflating
+/// the decision count; undo uses `delete_decision` below.
+#[allow(clippy::too_many_arguments)]
+pub fn save_decision(
+    db: &Db,
+    item_key: &str,
+    app_key: &str,
+    host_key: &str,
+    label: u8,
+    features: &PreferenceFeatures,
+    ts: i64,
+) -> bool {
+    if label > 1 || item_key.is_empty() || app_key.is_empty() || host_key.is_empty() {
+        return false;
+    }
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO score_feedback (item_key,app_key,host_key,label,features,ts) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                item_key,
+                app_key,
+                host_key,
+                i64::from(label),
+                encode_features(features),
+                ts
+            ],
+        )
+    })
+    .is_ok()
+}
+
+pub fn delete_decision(db: &Db, item_key: &str) -> bool {
+    db.with_connection(|conn| {
+        conn.execute(
+            "DELETE FROM score_feedback WHERE item_key=?1",
+            params![item_key],
+        )
+    })
+    .is_ok()
+}
+
+pub fn load_feedback_samples(db: &Db) -> Vec<PreferenceSample> {
+    db.with_connection(|conn| {
+        let result = (|| -> rusqlite::Result<Vec<PreferenceSample>> {
+            let mut stmt = conn
+                .prepare("SELECT item_key,label,features FROM score_feedback ORDER BY item_key")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut samples = Vec::new();
+            for row in rows {
+                let (item_key, label, features_json) = row?;
+                if !(0..=1).contains(&label) {
+                    continue;
+                }
+                if let Some(features) = decode_features(&features_json) {
+                    samples.push(PreferenceSample {
+                        item_key,
+                        label: label as u8,
+                        features,
+                    });
+                }
+            }
+            Ok(samples)
+        })();
+        result.unwrap_or_default()
+    })
+}
+
+fn save_model(db: &Db, model: &PreferenceModel, fingerprint: &str) {
+    db.set_setting(SETTING_MODEL, &model.to_json());
+    db.set_setting(SETTING_MODEL_FINGERPRINT, fingerprint);
+}
+
+fn delete_model(db: &Db) {
+    let _ = db.with_connection(|conn| -> rusqlite::Result<()> {
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM settings WHERE key=?1", params![SETTING_MODEL])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![SETTING_MODEL_FINGERPRINT],
+        )?;
+        tx.commit()
+    });
+}
+
+/// Load a valid current model or retrain it on the caller's background
+/// thread. A reset records the current training-row fingerprint and suppresses
+/// retraining until the decisions themselves change; malformed or stale model
+/// JSON is ignored and trained again as required.
+pub fn load_or_train_preference_model(db: &Db, trained_at: i64) -> PreferenceModelState {
+    let samples = load_feedback_samples(db);
+    let fingerprint = preference_samples_fingerprint(&samples);
+    let decisions = samples.len();
+    let reset_fingerprint = db.get_setting(SETTING_MODEL_RESET_FINGERPRINT, "");
+    if !reset_fingerprint.is_empty() && reset_fingerprint == fingerprint {
+        delete_model(db);
+        return PreferenceModelState::Reset { decisions };
+    }
+
+    let stored = db.get_setting(SETTING_MODEL, "");
+    let stored_fingerprint = db.get_setting(SETTING_MODEL_FINGERPRINT, "");
+    if !stored.is_empty()
+        && stored_fingerprint == fingerprint
+        && let Some(model) = PreferenceModel::from_json(&stored)
+        && model.n == decisions
+    {
+        return PreferenceModelState::Ready(model);
+    }
+
+    match train_preference_model(&samples, trained_at) {
+        Ok(model) => {
+            save_model(db, &model, &fingerprint);
+            PreferenceModelState::Ready(model)
+        }
+        Err(decisions) => {
+            delete_model(db);
+            PreferenceModelState::Insufficient { decisions }
+        }
+    }
+}
+
 pub fn load_feedback(db: &Db) -> HashMap<String, i32> {
     db.with_connection(|conn| {
         let result = (|| -> rusqlite::Result<HashMap<String, i32>> {
@@ -578,9 +740,9 @@ pub fn load_feedback(db: &Db) -> HashMap<String, i32> {
 }
 
 pub fn reset_suggestions(db: &Db) {
-    let _ = db.with_connection(|conn| {
-        conn.execute("DELETE FROM settings WHERE key=?1", params![SETTING_MODEL])
-    });
+    let fingerprint = preference_samples_fingerprint(&load_feedback_samples(db));
+    db.set_setting(SETTING_MODEL_RESET_FINGERPRINT, &fingerprint);
+    delete_model(db);
 }
 
 pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
@@ -593,6 +755,14 @@ pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
             tx.execute("DELETE FROM score_feedback", [])?;
         }
         tx.execute("DELETE FROM settings WHERE key=?1", params![SETTING_MODEL])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![SETTING_MODEL_FINGERPRINT],
+        )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![SETTING_MODEL_RESET_FINGERPRINT],
+        )?;
         tx.execute(
             "DELETE FROM settings WHERE key=?1",
             params![SETTING_LAST_DECAY_DAY],
@@ -616,7 +786,7 @@ fn key_parts(conn: &Connection) -> Option<(String, String, String)> {
     Some((app_key, host_key, proto))
 }
 
-pub(crate) fn app_key(conn: &Connection) -> String {
+pub fn app_key(conn: &Connection) -> String {
     let file_name = conn
         .exe
         .trim()
@@ -1349,5 +1519,166 @@ mod tests {
         );
         let listener = connection("listen", "", "0.0.0.0", 0);
         assert_eq!(destination_key(&listener), None);
+    }
+
+    fn decision_features(suspicious: bool) -> PreferenceFeatures {
+        let mut features = [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT];
+        if suspicious {
+            features[0] = 1.0;
+            features[1] = 1.0;
+            features[10] = 1.0;
+        }
+        features[15] = 1.0;
+        features
+    }
+
+    fn write_decision(db: &Db, index: usize, suspicious: bool) {
+        assert!(save_decision(
+            db,
+            &format!("app|host{index}"),
+            "app",
+            &format!("host{index}"),
+            u8::from(suspicious),
+            &decision_features(suspicious),
+            TS + index as i64,
+        ));
+    }
+
+    fn write_training_decisions(db: &Db) {
+        for index in 0..15 {
+            write_decision(db, index, true);
+            write_decision(db, 100 + index, false);
+        }
+    }
+
+    #[test]
+    fn save_replace_load_and_delete_decisions() {
+        let db = Db::open_in_memory().unwrap();
+        write_decision(&db, 1, true);
+        assert_eq!(row_count(&db, "score_feedback"), 1);
+        assert!(save_decision(
+            &db,
+            "app|host1",
+            "app",
+            "host1",
+            0,
+            &decision_features(false),
+            TS + 10,
+        ));
+        assert_eq!(row_count(&db, "score_feedback"), 1);
+        assert_eq!(load_feedback(&db).get("app|host1"), Some(&0));
+        let samples = load_feedback_samples(&db);
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].label, 0);
+        assert_eq!(samples[0].features[15], 1.0);
+        assert!(delete_decision(&db, "app|host1"));
+        assert_eq!(row_count(&db, "score_feedback"), 0);
+        assert!(load_feedback_samples(&db).is_empty());
+    }
+
+    #[test]
+    fn malformed_feedback_feature_json_is_ignored() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO score_feedback (item_key,app_key,host_key,label,features,ts) VALUES (?1,?2,?3,?4,?5,?6)",
+                params!["app|bad", "app", "bad", 1, "not json", TS],
+            )
+            .unwrap();
+        });
+        assert!(load_feedback_samples(&db).is_empty());
+        assert_eq!(load_feedback(&db).get("app|bad"), Some(&1));
+    }
+
+    #[test]
+    fn preference_model_trains_persists_and_reuses_deterministic_json() {
+        let db = Db::open_in_memory().unwrap();
+        write_training_decisions(&db);
+        let first = load_or_train_preference_model(&db, 100);
+        let PreferenceModelState::Ready(first_model) = first else {
+            panic!("30 balanced decisions should train")
+        };
+        assert_eq!(first_model.n, 30);
+        assert_eq!(first_model.trained_at, 100);
+        let stored = db.get_setting(SETTING_MODEL, "");
+        let parsed = PreferenceModel::from_json(&stored).expect("valid stored model JSON");
+        assert_eq!(parsed, first_model);
+
+        let second = load_or_train_preference_model(&db, 200);
+        let PreferenceModelState::Ready(second_model) = second else {
+            panic!("valid current stored model should be reused")
+        };
+        assert_eq!(second_model, first_model);
+        assert_eq!(
+            second_model.trained_at, 100,
+            "unchanged decisions must not retrain"
+        );
+    }
+
+    #[test]
+    fn bad_stored_model_json_is_ignored_and_retrained() {
+        let db = Db::open_in_memory().unwrap();
+        write_training_decisions(&db);
+        let PreferenceModelState::Ready(original) = load_or_train_preference_model(&db, 100) else {
+            panic!("initial model")
+        };
+        db.set_setting(SETTING_MODEL, "bad json");
+        let PreferenceModelState::Ready(retrained) = load_or_train_preference_model(&db, 200)
+        else {
+            panic!("bad stored JSON should retrain")
+        };
+        assert_eq!(retrained.trained_at, 200);
+        assert_eq!(retrained.w, original.w);
+        assert!(PreferenceModel::from_json(&db.get_setting(SETTING_MODEL, "")).is_some());
+    }
+
+    #[test]
+    fn insufficient_decisions_do_not_persist_a_fake_model() {
+        let db = Db::open_in_memory().unwrap();
+        for index in 0..29 {
+            write_decision(&db, index, index % 2 == 0);
+        }
+        assert_eq!(
+            load_or_train_preference_model(&db, 100),
+            PreferenceModelState::Insufficient { decisions: 29 }
+        );
+        assert_eq!(db.get_setting(SETTING_MODEL, ""), "");
+    }
+
+    #[test]
+    fn reset_suggestions_keeps_decisions_and_waits_for_decision_change() {
+        let db = Db::open_in_memory().unwrap();
+        write_training_decisions(&db);
+        assert!(matches!(
+            load_or_train_preference_model(&db, 100),
+            PreferenceModelState::Ready(_)
+        ));
+        reset_suggestions(&db);
+        assert_eq!(row_count(&db, "score_feedback"), 30);
+        assert_eq!(db.get_setting(SETTING_MODEL, ""), "");
+        assert_eq!(
+            load_or_train_preference_model(&db, 200),
+            PreferenceModelState::Reset { decisions: 30 }
+        );
+        write_decision(&db, 200, true);
+        assert!(matches!(
+            load_or_train_preference_model(&db, 300),
+            PreferenceModelState::Ready(ref model) if model.n == 31
+        ));
+    }
+
+    #[test]
+    fn clear_learned_data_deletes_decisions_and_model_state() {
+        let db = Db::open_in_memory().unwrap();
+        write_training_decisions(&db);
+        assert!(matches!(
+            load_or_train_preference_model(&db, 100),
+            PreferenceModelState::Ready(_)
+        ));
+        clear_learned(&db, ClearLearnedMode::IncludeFeedback);
+        assert_eq!(row_count(&db, "score_feedback"), 0);
+        assert_eq!(db.get_setting(SETTING_MODEL, ""), "");
+        assert_eq!(db.get_setting(SETTING_MODEL_FINGERPRINT, ""), "");
+        assert_eq!(db.get_setting(SETTING_MODEL_RESET_FINGERPRINT, ""), "");
     }
 }
