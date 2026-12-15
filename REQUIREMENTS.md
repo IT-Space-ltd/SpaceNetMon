@@ -57,7 +57,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - macOS `.app` bundle normalization
 - Helper process attribution in the form `parent via helper` where available
 - Forward-confirmed reverse DNS with positive/negative TTL caching
-- Linux desktop-entry/icon lookup, reverse-DNS desktop IDs, bundled application icons, canonicalized process-name variants
+- Linux freedesktop icon-theme lookup on a background worker (inheritance, size/scalable matching, hicolor/pixmaps, Flatpak/Snap/AppImage integration), reverse-DNS desktop IDs, bundled application resources, Windows executable/Store-package and process-path fallback, macOS `.app` bundle icons, and deterministic non-empty letter/globe/system fallbacks
 
 ### Intelligence and security
 

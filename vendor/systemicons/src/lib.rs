@@ -5,7 +5,8 @@
 //! SpaceNetMon only uses `get_icon` on Windows/macOS, and upstream's Linux
 //! support drags glib 0.18 (RUSTSEC-2024-0429 unsoundness) plus the
 //! gtk3-macros/proc-macro-error stack into the lockfile even though it can
-//! never be compiled into a SpaceNetMon artifact.
+//! never be compiled into a SpaceNetMon artifact. Windows extraction also
+//! carries a small SpaceNetMon patch that requests exact HiDPI icon sizes.
 //!
 //! With this lib you can retrieve the system icon which is associated
 //! to a certain file extension. The icon will be in the .png format.

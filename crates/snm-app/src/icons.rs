@@ -1,82 +1,554 @@
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const ICON_SOURCE_SIZE: u32 = 64;
+const MAX_CACHE_ENTRIES: usize = 600;
+const MAX_CACHE_BYTES: usize = 5 * 1024 * 1024;
+const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const PENDING_CACHE_TTL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CacheState {
+    Positive,
+    Negative,
+    Pending,
+}
+
+struct CachedIcon {
+    image: Image,
+    state: CacheState,
+    inserted: Instant,
+    last_access: u64,
+    bytes: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct IconLookupHints {
+    pub catalog_icon: Option<String>,
+    pub category: Option<String>,
+    pub service_name: Option<String>,
+}
 
 #[derive(Default)]
 pub struct IconCache {
-    icons: HashMap<String, Image>,
+    icons: HashMap<String, CachedIcon>,
+    total_bytes: usize,
+    access_clock: u64,
+    #[cfg(target_os = "windows")]
+    resolved_process_paths: HashMap<u32, (Option<String>, Instant)>,
 }
 
 impl IconCache {
     pub fn icon_for(&mut self, app: &str, exe: &str) -> Image {
-        // System-owned endpoints and inferred system services are one logical
-        // group, so they share a single computer icon instead of letter blobs.
+        self.icon_for_process(app, exe, 0)
+    }
+
+    pub fn icon_for_process(&mut self, app: &str, exe: &str, pid: u32) -> Image {
+        self.icon_for_process_with_hints(app, exe, pid, &IconLookupHints::default())
+    }
+
+    pub fn icon_for_with_hints(&mut self, app: &str, exe: &str, hints: &IconLookupHints) -> Image {
+        self.icon_for_process_with_hints(app, exe, 0, hints)
+    }
+
+    pub fn icon_for_process_with_hints(
+        &mut self,
+        app: &str,
+        exe: &str,
+        pid: u32,
+        hints: &IconLookupHints,
+    ) -> Image {
         if is_system_service_name(app) {
-            if let Some(icon) = self.icons.get("system-pc") {
-                return icon.clone();
-            }
-            let icon = system_pc_icon();
-            self.icons.insert("system-pc".to_string(), icon.clone());
+            return self.cached_generated("system-pc", system_pc_icon);
+        }
+        let resolved_exe = self.resolved_executable(exe, pid);
+        let key = cache_key_with_service(app, &resolved_exe, hints.service_name.as_deref());
+        if let Some(icon) = self.cached_valid(&key) {
             return icon;
         }
-        let canonical_app = canonical_name(app);
-        let canonical_exe = Path::new(exe)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(canonical_name)
-            .unwrap_or_default();
-        let base = if canonical_app.is_empty() {
-            canonical_exe
+        let fallback_seed = if app.trim().is_empty() {
+            resolved_exe.as_str()
         } else {
-            canonical_app
+            app
         };
-        let key = if base.is_empty() {
-            format!("{app}|{exe}")
+        let (image, state) = match load_app_icon(app, &resolved_exe) {
+            IconResolution::Ready(Some(image)) => (image, CacheState::Positive),
+            IconResolution::Ready(None) => {
+                if let Some(image) = bundled_hint_icon(hints) {
+                    (image, CacheState::Positive)
+                } else {
+                    (letter_tile_icon(fallback_seed), CacheState::Negative)
+                }
+            }
+            IconResolution::Pending => (letter_tile_icon(fallback_seed), CacheState::Pending),
+        };
+        self.insert(key, image, state)
+    }
+
+    fn cached_generated(&mut self, key: &str, make: fn() -> Image) -> Image {
+        if let Some(icon) = self.cached_valid(key) {
+            return icon;
+        }
+        self.insert(key.to_string(), make(), CacheState::Positive)
+    }
+
+    fn cached_valid(&mut self, key: &str) -> Option<Image> {
+        let now = Instant::now();
+        let mut remove = false;
+        let result = if let Some(entry) = self.icons.get_mut(key) {
+            let expired = match entry.state {
+                CacheState::Positive => false,
+                CacheState::Negative => now.duration_since(entry.inserted) >= NEGATIVE_CACHE_TTL,
+                CacheState::Pending => {
+                    now.duration_since(entry.inserted) >= PENDING_CACHE_TTL || linux_index_ready()
+                }
+            };
+            if expired {
+                remove = true;
+                None
+            } else {
+                self.access_clock = self.access_clock.wrapping_add(1);
+                entry.last_access = self.access_clock;
+                Some(entry.image.clone())
+            }
         } else {
-            base
+            None
         };
-        if let Some(icon) = self.icons.get(&key) {
-            return icon.clone();
+        if remove {
+            self.remove_entry(key);
         }
-        let icon = load_app_icon(app, exe).unwrap_or_else(|| fallback_icon(app));
-        if self.icons.len() > 600 {
-            // Evicting the entire cache caused every row render to rescan the
-            // filesystem; a larger bounded cache avoids the lookup storm.
-            self.icons.clear();
+        result
+    }
+
+    fn insert(&mut self, key: String, image: Image, state: CacheState) -> Image {
+        let bytes = estimated_image_bytes(&image);
+        self.access_clock = self.access_clock.wrapping_add(1);
+        if let Some(old) = self.icons.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
         }
-        self.icons.insert(key, icon.clone());
-        icon
+        self.icons.insert(
+            key,
+            CachedIcon {
+                image: image.clone(),
+                state,
+                inserted: Instant::now(),
+                last_access: self.access_clock,
+                bytes,
+            },
+        );
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.enforce_limits();
+        image
+    }
+
+    fn remove_entry(&mut self, key: &str) {
+        if let Some(entry) = self.icons.remove(key) {
+            self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+        }
+    }
+
+    fn enforce_limits(&mut self) {
+        while self.icons.len() > MAX_CACHE_ENTRIES || self.total_bytes > MAX_CACHE_BYTES {
+            let Some((oldest_key, _)) = self
+                .icons
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_access)
+                .map(|(key, entry)| (key.clone(), entry.last_access))
+            else {
+                break;
+            };
+            self.remove_entry(&oldest_key);
+        }
+    }
+
+    fn resolved_executable(&mut self, exe: &str, pid: u32) -> String {
+        if !exe.trim().is_empty() {
+            return exe.to_string();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if pid == 0 {
+                return String::new();
+            }
+            if let Some((cached, at)) = self.resolved_process_paths.get(&pid)
+                && at.elapsed() < Duration::from_secs(60)
+            {
+                return cached.clone().unwrap_or_default();
+            }
+            let resolved = query_windows_process_executable(pid);
+            if self.resolved_process_paths.len() >= 512 {
+                let cutoff = Instant::now()
+                    .checked_sub(Duration::from_secs(60))
+                    .unwrap_or_else(Instant::now);
+                self.resolved_process_paths
+                    .retain(|_, (_, at)| *at >= cutoff);
+                if self.resolved_process_paths.len() >= 512 {
+                    self.resolved_process_paths.clear();
+                }
+            }
+            self.resolved_process_paths
+                .insert(pid, (resolved.clone(), Instant::now()));
+            resolved.unwrap_or_default()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = pid;
+            String::new()
+        }
     }
 }
 
-fn load_app_icon(app: &str, exe: &str) -> Option<Image> {
+fn non_empty_image(image: Image) -> Option<Image> {
+    let size = image.size();
+    (size.width > 0 && size.height > 0).then_some(image)
+}
+
+fn estimated_image_bytes(image: &Image) -> usize {
+    let size = image.size();
+    let width = (size.width as usize).max(ICON_SOURCE_SIZE as usize);
+    let height = (size.height as usize).max(ICON_SOURCE_SIZE as usize);
+    width
+        .saturating_mul(height)
+        .saturating_mul(4)
+        .saturating_add(128)
+}
+
+#[cfg(test)]
+fn cache_key(app: &str, exe: &str) -> String {
+    cache_key_with_service(app, exe, None)
+}
+
+fn cache_key_with_service(app: &str, exe: &str, service_hint: Option<&str>) -> String {
+    let exe = exe.trim();
+    let bundle_path = enclosing_app_bundle(exe);
+    let bundle = macos_bundle_identity(exe)
+        .or(bundle_path)
+        .unwrap_or_default();
+    let package = windows_store_package_identity(exe).unwrap_or_default();
+    let service = service_hint
+        .map(canonical_service_name)
+        .filter(|service| !service.is_empty())
+        .unwrap_or_else(|| {
+            if is_system_service_name(app) || is_shared_service_host(exe) {
+                canonical_service_name(app)
+            } else {
+                String::new()
+            }
+        });
+    let mut parts = Vec::new();
+    if !exe.is_empty() {
+        #[cfg(target_os = "windows")]
+        let exe = exe.to_lowercase();
+        #[cfg(not(target_os = "windows"))]
+        let exe = exe.to_string();
+        parts.push(format!("exe={exe}"));
+    }
+    if !bundle.is_empty() {
+        parts.push(format!("bundle={bundle}"));
+    }
+    if !package.is_empty() {
+        parts.push(format!("package={package}"));
+    }
+    if !service.is_empty() {
+        parts.push(format!("service={service}"));
+    }
+    if parts.is_empty() {
+        let app_key = canonical_name(app);
+        if app_key.is_empty() {
+            "app=unknown".to_string()
+        } else {
+            format!("app={app_key}")
+        }
+    } else {
+        parts.join("|")
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+enum IconResolution {
+    Ready(Option<Image>),
+    Pending,
+}
+
+fn load_app_icon(app: &str, exe: &str) -> IconResolution {
     #[cfg(target_os = "linux")]
     {
-        linux_icon(app, exe)
+        linux_icon_resolution(app, exe)
     }
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
-        platform_icon(exe)
+        let _ = app;
+        IconResolution::Ready(platform_icon(exe))
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
         let _ = (app, exe);
-        None
+        IconResolution::Ready(None)
     }
+}
+
+fn bundled_hint_icon(hints: &IconLookupHints) -> Option<Image> {
+    let _ = (&hints.catalog_icon, &hints.category);
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn query_windows_process_executable(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut len = 1024u32;
+    let mut buffer = vec![0u16; len as usize];
+    let ok =
+        unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len as *mut u32) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 || len == 0 {
+        return None;
+    }
+    let len = len.min((buffer.len() - 1) as u32) as usize;
+    let path = String::from_utf16_lossy(&buffer[..len]);
+    if path.trim().is_empty() {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+fn is_shared_service_host(exe: &str) -> bool {
+    let lower = exe
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe)
+        .to_ascii_lowercase();
+    let name = lower.trim_end_matches(".exe");
+    matches!(name, "svchost" | "services" | "servicehost")
+}
+
+fn windows_store_package_identity(exe: &str) -> Option<String> {
+    let normalized = exe.replace('/', "\\").to_lowercase();
+    let marker = "\\windowsapps\\";
+    let start = normalized.find(marker)? + marker.len();
+    let package = normalized[start..]
+        .split('\\')
+        .next()
+        .filter(|part| !part.is_empty())?;
+    Some(package.to_string())
+}
+
+fn enclosing_app_bundle(exe: &str) -> Option<String> {
+    if exe.is_empty() {
+        return None;
+    }
+    Path::new(exe)
+        .ancestors()
+        .find(|ancestor| {
+            ancestor
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+        })
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+fn plist_string_value(text: &str, key: &str) -> Option<String> {
+    let key_token = format!("<key>{key}</key>");
+    let key_pos = text.find(&key_token)? + key_token.len();
+    let after_key = &text[key_pos..];
+    let string_start = after_key.find("<string>")? + "<string>".len();
+    let value_text = &after_key[string_start..];
+    let string_end = value_text.find("</string>")?;
+    let value = value_text[..string_end].trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(
+        value
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+fn macos_bundle_identity(exe: &str) -> Option<String> {
+    let bundle = enclosing_app_bundle(exe)?;
+    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Option<String>>>> =
+        std::sync::OnceLock::new();
+    let identities = IDENTITIES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Some(cached) = identities
+        .lock()
+        .ok()
+        .and_then(|entries| entries.get(&bundle).cloned())
+    {
+        return cached;
+    }
+    let plist = Path::new(&bundle).join("Contents/Info.plist");
+    let identity = std::fs::read_to_string(plist)
+        .ok()
+        .and_then(|text| plist_string_value(&text, "CFBundleIdentifier"));
+    if let Ok(mut entries) = identities.lock() {
+        if entries.len() >= 512 {
+            entries.clear();
+        }
+        entries.insert(bundle, identity.clone());
+    }
+    identity
+}
+
+#[cfg(target_os = "windows")]
+fn windows_store_package_root(exe: &str) -> Option<PathBuf> {
+    let package = windows_store_package_identity(exe)?;
+    Path::new(exe).ancestors().find_map(|ancestor| {
+        let matches = ancestor
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_lowercase() == package);
+        matches.then(|| ancestor.to_path_buf())
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_store_logo_score(path: &Path) -> Option<(u32, u8, u32, String)> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())?
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
+        return None;
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())?
+        .to_ascii_lowercase();
+    if !stem.contains("logo") {
+        return None;
+    }
+    let type_rank = if stem.starts_with("square44x44logo") {
+        0
+    } else if stem.starts_with("storelogo") {
+        1
+    } else if stem.starts_with("square150x150logo") {
+        2
+    } else {
+        3
+    };
+    let scale = stem
+        .split("scale-")
+        .nth(1)
+        .and_then(|suffix| {
+            suffix
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u32>()
+                .ok()
+        })
+        .unwrap_or(100);
+    let base_size: u32 = if stem.starts_with("square44x44logo") {
+        44
+    } else if stem.starts_with("storelogo") {
+        50
+    } else if stem.starts_with("square150x150logo") {
+        150
+    } else {
+        64
+    };
+    let effective_size = base_size.saturating_mul(scale) / 100;
+    let distance = effective_size.abs_diff(ICON_SOURCE_SIZE);
+    let undersized = u32::from(effective_size < ICON_SOURCE_SIZE) * 1_000;
+    Some((undersized + distance, type_rank, u32::MAX - scale, stem))
+}
+
+#[cfg(target_os = "windows")]
+fn scan_windows_store_assets(
+    dir: &Path,
+    depth: usize,
+    candidates: &mut Vec<(u32, u8, u32, String, PathBuf)>,
+    budget: &mut usize,
+) {
+    if depth > 2 || *budget == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let path = entry.path();
+        if path.is_dir() {
+            scan_windows_store_assets(&path, depth + 1, candidates, budget);
+        } else if let Some((distance, type_rank, scale_rank, stem)) =
+            windows_store_logo_score(&path)
+        {
+            candidates.push((distance, type_rank, scale_rank, stem, path));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_store_logo_icon(exe: &str) -> Option<Image> {
+    let root = windows_store_package_root(exe)?;
+    let mut candidates = Vec::new();
+    let mut budget = 512usize;
+    scan_windows_store_assets(&root, 0, &mut candidates, &mut budget);
+    candidates.sort();
+    candidates
+        .into_iter()
+        .take(8)
+        .find_map(|(_, _, _, _, path)| Image::load_from_path(&path).ok().and_then(non_empty_image))
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn platform_icon(exe: &str) -> Option<Image> {
-    if exe.is_empty() {
+    if exe.trim().is_empty() {
         return None;
     }
-    systemicons::get_icon(exe, 32)
+    #[cfg(target_os = "macos")]
+    let effective = enclosing_app_bundle(exe).unwrap_or_else(|| exe.to_string());
+    #[cfg(target_os = "windows")]
+    let effective = {
+        if windows_store_package_identity(exe).is_some() {
+            if let Some(image) = windows_store_logo_icon(exe) {
+                return Some(image);
+            }
+            if !Path::new(exe).exists() {
+                return None;
+            }
+        }
+        exe.to_string()
+    };
+    systemicons::get_icon(&effective, ICON_SOURCE_SIZE as i32)
         .ok()
         .and_then(|bytes| Image::load_from_data(&bytes, Some("png")).ok())
+        .and_then(non_empty_image)
 }
 
 #[cfg(target_os = "linux")]
-fn linux_icon(app: &str, exe: &str) -> Option<Image> {
+fn linux_icon_resolution(app: &str, exe: &str) -> IconResolution {
+    let Some(index) = linux_icon_index() else {
+        return IconResolution::Pending;
+    };
+    IconResolution::Ready(linux_icon_with_index(&index, app, exe))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option<Image> {
     let mut candidates = Vec::new();
     add_candidate(&mut candidates, app);
     if let Some(stem) = Path::new(exe).file_stem().and_then(|s| s.to_str()) {
@@ -90,16 +562,16 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
         }
     }
     for candidate in &candidates {
-        if let Some(icon) = desktop_entries()
-            .iter()
-            .find_map(|entry| entry.icon_for_candidate(candidate))
-            && let Some(image) = load_named_icon(&icon)
-        {
-            return Some(image);
+        for entry in &index.desktop_entries {
+            if let Some(icon) = entry.icon_for_candidate(candidate)
+                && let Some(image) = load_named_icon(index, &icon)
+            {
+                return Some(image);
+            }
         }
     }
     for candidate in &candidates {
-        if let Some(image) = load_named_icon(candidate) {
+        if let Some(image) = load_named_icon(index, candidate) {
             return Some(image);
         }
     }
@@ -107,11 +579,32 @@ fn linux_icon(app: &str, exe: &str) -> Option<Image> {
 }
 
 fn normalize_name(value: &str) -> String {
-    value
-        .trim()
+    let lower = value.trim().to_lowercase();
+    lower
         .trim_end_matches(".desktop")
         .trim_end_matches(".exe")
-        .to_lowercase()
+        .trim_end_matches(".png")
+        .trim_end_matches(".svg")
+        .trim_end_matches(".jpg")
+        .trim_end_matches(".jpeg")
+        .trim_end_matches(".xpm")
+        .to_string()
+}
+
+fn canonical_service_name(value: &str) -> String {
+    let lower = value.trim().to_lowercase();
+    let stripped = lower
+        .strip_suffix(" (system service)")
+        .or_else(|| lower.strip_suffix(" (system endpoint)"))
+        .unwrap_or(&lower);
+    let canonical = canonical_name(stripped);
+    if let Some(pos) = canonical.rfind('_') {
+        let suffix = &canonical[pos + 1..];
+        if suffix.len() >= 4 && suffix.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return canonical[..pos].to_string();
+        }
+    }
+    canonical
 }
 
 fn canonical_name(value: &str) -> String {
@@ -133,6 +626,7 @@ fn canonical_name(value: &str) -> String {
     name
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn add_candidate(candidates: &mut Vec<String>, value: &str) {
     for candidate in [normalize_name(value), canonical_name(value)] {
         if !candidate.is_empty() && !candidates.contains(&candidate) {
@@ -141,6 +635,7 @@ fn add_candidate(candidates: &mut Vec<String>, value: &str) {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn name_aliases(value: &str) -> Vec<String> {
     let mut aliases = Vec::new();
     let normalized = normalize_name(value);
@@ -160,9 +655,15 @@ fn name_aliases(value: &str) -> Vec<String> {
             }
         }
     }
-    if base.contains('.')
-        && let Some(tail) = base.rsplit('.').next()
-    {
+    if base.contains('.') {
+        let components = base
+            .split('.')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        let mut tail = components.last().copied().unwrap_or_default();
+        if matches!(tail, "app" | "desktop" | "client") && components.len() > 1 {
+            tail = components[components.len() - 2];
+        }
         for alias in [tail.to_string(), tail.replace('_', "-")] {
             if !alias.is_empty() && !aliases.contains(&alias) {
                 aliases.push(alias);
@@ -201,44 +702,21 @@ impl DesktopEntry {
 }
 
 #[cfg(target_os = "linux")]
-fn desktop_entries() -> &'static [DesktopEntry] {
-    static ENTRIES: std::sync::OnceLock<Vec<DesktopEntry>> = std::sync::OnceLock::new();
-    ENTRIES.get_or_init(|| {
-        let mut dirs = vec![
-            PathBuf::from("/usr/share/applications"),
-            PathBuf::from("/usr/local/share/applications"),
-            PathBuf::from("/var/lib/flatpak/exports/share/applications"),
-            PathBuf::from("/var/lib/snapd/desktop/applications"),
-        ];
-        if let Some(home) = dirs::home_dir() {
-            dirs.push(home.join(".local/share/applications"));
-        }
-        let mut entries = Vec::new();
-        for dir in dirs {
-            let Ok(read_dir) = std::fs::read_dir(dir) else {
-                continue;
-            };
-            for file in read_dir.flatten() {
-                let path = file.path();
-                if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
-                    continue;
-                }
-                if let Some(entry) = parse_desktop_entry(&path) {
-                    entries.push(entry);
-                }
-            }
-        }
-        entries
-    })
-}
-
-#[cfg(target_os = "linux")]
 fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let text = std::fs::read_to_string(path).ok()?;
     let mut exec = None;
     let mut try_exec = None;
     let mut icon = None;
+    let mut desktop_entry_section = false;
     for line in text.lines() {
+        let line = line.trim_end();
+        if line.starts_with('[') && line.ends_with(']') {
+            desktop_entry_section = line == "[Desktop Entry]";
+            continue;
+        }
+        if !desktop_entry_section {
+            continue;
+        }
         if let Some(value) = line.strip_prefix("Exec=") {
             exec = Some(value.to_string());
         } else if let Some(value) = line.strip_prefix("TryExec=") {
@@ -249,10 +727,12 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     }
     let mut exec_names = Vec::new();
     for value in [exec, try_exec].into_iter().flatten() {
-        if let Some(first) = value.split_whitespace().next() {
-            let clean = first.trim_matches('"');
-            if let Some(name) = Path::new(clean).file_name().and_then(|s| s.to_str()) {
-                exec_names.push(normalize_name(name));
+        for word in desktop_exec_program_words(&value) {
+            if let Some(name) = Path::new(&word).file_name().and_then(|s| s.to_str()) {
+                let name = normalize_name(name);
+                if !name.is_empty() && !exec_names.contains(&name) {
+                    exec_names.push(name);
+                }
             }
         }
     }
@@ -268,97 +748,952 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
 }
 
 #[cfg(target_os = "linux")]
-fn load_named_icon(name: &str) -> Option<Image> {
-    if name.is_empty() {
+fn split_exec_words(value: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut chars = value.chars().peekable();
+    let mut quote = None;
+    while let Some(ch) = chars.next() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else if ch == '\\' && active == '"' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        } else if ch == '\\' {
+            if let Some(next) = chars.next() {
+                current.push(next);
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_exec_program_words(value: &str) -> Vec<String> {
+    let words = split_exec_words(value);
+    if words.is_empty() {
+        return words;
+    }
+    let mut start = 0usize;
+    if words
+        .first()
+        .and_then(|word| Path::new(word).file_name())
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "env")
+    {
+        start = 1;
+        while start < words.len() {
+            let word = &words[start];
+            if (word.contains('=') && !word.starts_with('-'))
+                || matches!(word.as_str(), "-i" | "-0" | "--ignore-environment")
+            {
+                start += 1;
+            } else if matches!(word.as_str(), "-u" | "--unset") {
+                start += 2;
+            } else if word.starts_with('-') {
+                start += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    let mut result = Vec::new();
+    if let Some(command) = words.get(start) {
+        result.push(command.clone());
+        let shell = Path::new(command)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "sh" | "bash" | "dash" | "zsh"));
+        if shell
+            && words.get(start + 1).is_some_and(|arg| arg == "-c")
+            && let Some(script) = words.get(start + 2)
+        {
+            result.extend(
+                split_exec_words(script)
+                    .into_iter()
+                    .take(1)
+                    .filter(|inner| inner != command),
+            );
+        }
+    }
+    result
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ThemeDirectoryKind {
+    Fixed,
+    Scalable,
+    Threshold,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ThemeDirectory {
+    size: u32,
+    scale: u32,
+    kind: ThemeDirectoryKind,
+    min_size: u32,
+    max_size: u32,
+    threshold: u32,
+    context: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Default for ThemeDirectory {
+    fn default() -> Self {
+        Self {
+            size: 48,
+            scale: 1,
+            kind: ThemeDirectoryKind::Threshold,
+            min_size: 48,
+            max_size: 48,
+            threshold: 2,
+            context: String::new(),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, Default)]
+struct ThemeDefinition {
+    inherits: Vec<String>,
+    directories: HashMap<String, ThemeDirectory>,
+}
+
+#[cfg(target_os = "linux")]
+struct ThemeSource {
+    theme_root: PathBuf,
+    definition: ThemeDefinition,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug)]
+struct IconFile {
+    path: PathBuf,
+    directory: ThemeDirectory,
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxIconIndex {
+    desktop_entries: Vec<DesktopEntry>,
+    themes: HashMap<String, HashMap<String, Vec<IconFile>>>,
+    theme_chain: Vec<String>,
+    unthemed: HashMap<String, PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxIconIndexState {
+    index: Option<std::sync::Arc<LinuxIconIndex>>,
+    building: bool,
+    built_at: Option<Instant>,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_icon_state() -> &'static std::sync::Mutex<LinuxIconIndexState> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<LinuxIconIndexState>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(|| {
+        std::sync::Mutex::new(LinuxIconIndexState {
+            index: None,
+            building: false,
+            built_at: None,
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_index_ready() -> bool {
+    linux_icon_state()
+        .lock()
+        .map(|state| state.index.is_some())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+pub fn background_icons_ready() -> bool {
+    linux_index_ready()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn linux_index_ready() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn background_icons_ready() -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn linux_icon_index() -> Option<std::sync::Arc<LinuxIconIndex>> {
+    let mut build = false;
+    let current = {
+        let mut state = linux_icon_state()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stale = state
+            .built_at
+            .map(|built| built.elapsed() >= NEGATIVE_CACHE_TTL)
+            .unwrap_or(true);
+        if stale && !state.building {
+            state.building = true;
+            build = true;
+        }
+        state.index.clone()
+    };
+    if build {
+        let result = std::thread::Builder::new()
+            .name("snm-icon-index".into())
+            .spawn(|| {
+                let built = std::panic::catch_unwind(build_linux_icon_index).ok();
+                let mut state = linux_icon_state()
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(index) = built {
+                    state.index = Some(std::sync::Arc::new(index));
+                }
+                state.built_at = Some(Instant::now());
+                state.building = false;
+            });
+        if result.is_err() {
+            let mut state = linux_icon_state()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.building = false;
+        }
+    }
+    current
+}
+
+#[cfg(target_os = "linux")]
+fn build_linux_icon_index() -> LinuxIconIndex {
+    let roots = linux_icon_roots();
+    let definitions = read_theme_definitions(&roots);
+    let selected_theme = choose_icon_theme(&definitions);
+    let theme_chain = resolve_theme_chain(&definitions, &selected_theme);
+    let mut themes: HashMap<String, HashMap<String, Vec<IconFile>>> = HashMap::new();
+    let mut file_budget = 60_000usize;
+    for theme_key in &theme_chain {
+        let mut icons = HashMap::new();
+        if let Some(sources) = definitions.get(theme_key) {
+            for source in sources {
+                scan_theme_source(source, &mut icons, &mut file_budget);
+            }
+        }
+        for root in &roots {
+            for theme_root in theme_dirs_named(root, theme_key) {
+                if theme_root.join("index.theme").is_file() {
+                    continue;
+                }
+                let source = ThemeSource {
+                    theme_root,
+                    definition: ThemeDefinition::default(),
+                };
+                scan_theme_source(&source, &mut icons, &mut file_budget);
+            }
+        }
+        themes.insert(theme_key.clone(), icons);
+    }
+    let mut desktop_entries = Vec::new();
+    for dir in desktop_entry_dirs() {
+        scan_desktop_entries(&dir, &mut desktop_entries);
+    }
+    let mut unthemed = HashMap::new();
+    for root in unthemed_icon_roots() {
+        scan_unthemed_icons(&root, 0, &mut unthemed, &mut file_budget);
+    }
+    LinuxIconIndex {
+        desktop_entries,
+        themes,
+        theme_chain,
+        unthemed,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !path.as_os_str().is_empty() && !paths.contains(&path) {
+        paths.push(path);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn xdg_data_home() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| dirs::home_dir().map(|home| home.join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+#[cfg(target_os = "linux")]
+fn xdg_data_dirs() -> Vec<PathBuf> {
+    std::env::var("XDG_DATA_DIRS")
+        .unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string())
+        .split(':')
+        .filter(|part| !part.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_icon_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let data_home = xdg_data_home();
+    if let Some(home) = dirs::home_dir() {
+        push_unique_path(&mut roots, home.join(".icons"));
+    }
+    push_unique_path(&mut roots, data_home.join("icons"));
+    for data in xdg_data_dirs() {
+        push_unique_path(&mut roots, data.join("icons"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        push_unique_path(
+            &mut roots,
+            home.join(".local/share/flatpak/exports/share/icons"),
+        );
+    }
+    push_unique_path(
+        &mut roots,
+        PathBuf::from("/var/lib/flatpak/exports/share/icons"),
+    );
+    push_unique_path(&mut roots, PathBuf::from("/var/lib/snapd/desktop/icons"));
+    roots
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_entry_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let data_home = xdg_data_home();
+    push_unique_path(&mut dirs, data_home.join("applications"));
+    for data in xdg_data_dirs() {
+        push_unique_path(&mut dirs, data.join("applications"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        push_unique_path(
+            &mut dirs,
+            home.join(".local/share/flatpak/exports/share/applications"),
+        );
+        push_unique_path(&mut dirs, home.join(".local/share/appimagekit"));
+    }
+    push_unique_path(
+        &mut dirs,
+        PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+    );
+    push_unique_path(
+        &mut dirs,
+        PathBuf::from("/var/lib/snapd/desktop/applications"),
+    );
+    dirs
+}
+
+#[cfg(target_os = "linux")]
+fn unthemed_icon_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    push_unique_path(&mut roots, xdg_data_home().join("pixmaps"));
+    for data in xdg_data_dirs() {
+        push_unique_path(&mut roots, data.join("pixmaps"));
+    }
+    push_unique_path(&mut roots, PathBuf::from("/usr/share/pixmaps"));
+    push_unique_path(&mut roots, PathBuf::from("/usr/local/share/pixmaps"));
+    push_unique_path(
+        &mut roots,
+        PathBuf::from("/var/lib/flatpak/exports/share/pixmaps"),
+    );
+    push_unique_path(&mut roots, PathBuf::from("/var/lib/snapd/desktop/pixmaps"));
+    if let Some(home) = dirs::home_dir() {
+        push_unique_path(&mut roots, home.join(".icons"));
+        push_unique_path(&mut roots, home.join(".local/share/appimagekit/icons"));
+        push_unique_path(&mut roots, home.join(".local/share/appimagekit"));
+        push_unique_path(&mut roots, home.join("Applications"));
+    }
+    roots
+}
+
+#[cfg(target_os = "linux")]
+fn scan_desktop_entries(dir: &Path, entries: &mut Vec<DesktopEntry>) {
+    scan_desktop_entries_at(dir, entries, 0);
+}
+
+#[cfg(target_os = "linux")]
+fn scan_desktop_entries_at(dir: &Path, entries: &mut Vec<DesktopEntry>, depth: usize) {
+    if depth > 2 || entries.len() >= 4_096 {
+        return;
+    }
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for file in read_dir.flatten() {
+        let path = file.path();
+        if path.is_dir() {
+            scan_desktop_entries_at(&path, entries, depth + 1);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("desktop")
+            && let Some(entry) = parse_desktop_entry(&path)
+        {
+            entries.push(entry);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_theme_definitions(roots: &[PathBuf]) -> HashMap<String, Vec<ThemeSource>> {
+    let mut definitions: HashMap<String, Vec<ThemeSource>> = HashMap::new();
+    for root in roots {
+        let Ok(theme_dirs) = std::fs::read_dir(root) else {
+            continue;
+        };
+        for theme_dir in theme_dirs.flatten() {
+            let path = theme_dir.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let index_path = path.join("index.theme");
+            let Ok(text) = std::fs::read_to_string(index_path) else {
+                continue;
+            };
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let definition = parse_index_theme(&text);
+            definitions
+                .entry(name.to_lowercase())
+                .or_default()
+                .push(ThemeSource {
+                    theme_root: path,
+                    definition,
+                });
+        }
+    }
+    definitions
+}
+
+#[cfg(target_os = "linux")]
+fn parse_index_theme(text: &str) -> ThemeDefinition {
+    let mut definition = ThemeDefinition::default();
+    let mut section = String::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line[1..line.len() - 1].trim().to_string();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if section == "Icon Theme" {
+            match key {
+                "Inherits" => {
+                    definition.inherits = value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|theme| !theme.is_empty())
+                        .map(str::to_lowercase)
+                        .collect();
+                }
+                "Directories" => {
+                    for directory in value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|dir| !dir.is_empty())
+                    {
+                        definition
+                            .directories
+                            .entry(directory.to_string())
+                            .or_default();
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(directory) = definition.directories.get_mut(&section) {
+            match key {
+                "Size" => {
+                    if let Ok(size) = value.parse::<u32>() {
+                        directory.size = size;
+                        if directory.kind != ThemeDirectoryKind::Scalable {
+                            directory.min_size = size;
+                            directory.max_size = size;
+                        }
+                    }
+                }
+                "Scale" => {
+                    if let Ok(scale) = value.parse::<u32>() {
+                        directory.scale = scale.max(1);
+                    }
+                }
+                "MinSize" => {
+                    if let Ok(size) = value.parse::<u32>() {
+                        directory.min_size = size;
+                    }
+                }
+                "MaxSize" => {
+                    if let Ok(size) = value.parse::<u32>() {
+                        directory.max_size = size;
+                    }
+                }
+                "Threshold" => {
+                    if let Ok(threshold) = value.parse::<u32>() {
+                        directory.threshold = threshold;
+                    }
+                }
+                "Type" => {
+                    directory.kind = match value.to_ascii_lowercase().as_str() {
+                        "fixed" => ThemeDirectoryKind::Fixed,
+                        "scalable" => ThemeDirectoryKind::Scalable,
+                        _ => ThemeDirectoryKind::Threshold,
+                    };
+                }
+                "Context" => {
+                    directory.context = value.to_ascii_lowercase();
+                }
+                _ => {}
+            }
+        }
+    }
+    definition
+}
+
+#[cfg(target_os = "linux")]
+fn theme_from_command_output(output: std::process::Output) -> Option<String> {
+    if !output.status.success() {
         return None;
     }
-    let path = if Path::new(name).is_absolute() {
-        PathBuf::from(name)
-    } else {
-        name_aliases(name)
-            .into_iter()
-            .find_map(|alias| icon_index().get(&alias).cloned())?
-    };
-    if matches!(
-        path.extension().and_then(|s| s.to_str()),
-        Some("png" | "svg" | "jpg" | "jpeg")
-    ) {
-        return Image::load_from_path(&path).ok();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let theme = text
+        .lines()
+        .next()?
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim();
+    (!theme.is_empty()).then(|| theme.to_lowercase())
+}
+
+#[cfg(target_os = "linux")]
+fn gnome_icon_theme() -> Option<String> {
+    std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .output()
+        .ok()
+        .and_then(theme_from_command_output)
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_settings_icon_theme() -> Option<String> {
+    let home = dirs::home_dir()?;
+    for path in [
+        home.join(".config/gtk-3.0/settings.ini"),
+        home.join(".config/gtk-4.0/settings.ini"),
+    ] {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(value) = line.strip_prefix("gtk-icon-theme-name=") {
+                let theme = value.trim().trim_matches('"').trim_matches('\'');
+                if !theme.is_empty() {
+                    return Some(theme.to_lowercase());
+                }
+            }
+        }
     }
     None
 }
 
 #[cfg(target_os = "linux")]
-fn icon_index() -> &'static HashMap<String, PathBuf> {
-    static INDEX: std::sync::OnceLock<HashMap<String, PathBuf>> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| {
-        let mut index = HashMap::new();
-        let mut roots = vec![
-            PathBuf::from("/usr/share/icons"),
-            PathBuf::from("/usr/share/pixmaps"),
-            PathBuf::from("/usr/local/share/icons"),
-            PathBuf::from("/var/lib/flatpak/exports/share/icons"),
-            PathBuf::from("/var/lib/snapd/desktop/icons"),
-        ];
-        if let Some(home) = dirs::home_dir() {
-            roots.push(home.join(".local/share/icons"));
+fn kde_icon_theme() -> Option<String> {
+    let path = dirs::home_dir()?.join(".config/kdeglobals");
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut icons_section = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            icons_section = line == "[Icons]";
+            continue;
         }
-        for root in roots {
-            scan_icons(&root, 0, &mut index);
+        if icons_section && let Some(value) = line.strip_prefix("Theme=") {
+            let theme = value.trim();
+            if !theme.is_empty() {
+                return Some(theme.to_lowercase());
+            }
         }
-        index
-    })
+    }
+    None
 }
 
 #[cfg(target_os = "linux")]
-fn scan_icons(dir: &Path, depth: usize, index: &mut HashMap<String, PathBuf>) {
-    if depth > 4 {
+fn choose_icon_theme(definitions: &HashMap<String, Vec<ThemeSource>>) -> String {
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
+    let mut candidates = Vec::new();
+    for variable in ["SNM_ICON_THEME", "XDG_ICON_THEME"] {
+        if let Ok(value) = std::env::var(variable)
+            && !value.trim().is_empty()
+        {
+            candidates.push(value.trim().to_lowercase());
+        }
+    }
+    if (desktop.contains("gnome") || desktop.contains("zorin") || desktop.contains("unity"))
+        && let Some(theme) = gnome_icon_theme()
+    {
+        candidates.push(theme);
+    }
+    if (desktop.contains("kde") || desktop.contains("plasma"))
+        && let Some(theme) = kde_icon_theme()
+    {
+        candidates.push(theme);
+    }
+    if !(desktop.contains("kde") || desktop.contains("plasma"))
+        && let Some(theme) = gtk_settings_icon_theme()
+    {
+        candidates.push(theme);
+    }
+    if desktop.contains("kde") || desktop.contains("plasma") {
+        candidates.push("breeze".into());
+    } else {
+        candidates.push("adwaita".into());
+    }
+    candidates.push("hicolor".into());
+    candidates
+        .into_iter()
+        .find(|candidate| definitions.contains_key(candidate))
+        .unwrap_or_else(|| "hicolor".into())
+}
+
+#[cfg(target_os = "linux")]
+fn resolve_theme_chain(
+    definitions: &HashMap<String, Vec<ThemeSource>>,
+    selected: &str,
+) -> Vec<String> {
+    fn visit(
+        key: &str,
+        definitions: &HashMap<String, Vec<ThemeSource>>,
+        chain: &mut Vec<String>,
+        visiting: &mut Vec<String>,
+    ) {
+        if chain.iter().any(|item| item == key) || visiting.iter().any(|item| item == key) {
+            return;
+        }
+        visiting.push(key.to_string());
+        chain.push(key.to_string());
+        if let Some(sources) = definitions.get(key)
+            && let Some(source) = sources.first()
+        {
+            for inherited in source.definition.inherits.clone() {
+                visit(&inherited, definitions, chain, visiting);
+            }
+        }
+        visiting.retain(|item| item != key);
+    }
+
+    let mut chain = Vec::new();
+    let mut visiting = Vec::new();
+    visit(
+        &selected.to_lowercase(),
+        definitions,
+        &mut chain,
+        &mut visiting,
+    );
+    visit("hicolor", definitions, &mut chain, &mut visiting);
+    chain
+}
+
+#[cfg(target_os = "linux")]
+fn theme_dirs_named(root: &Path, theme_key: &str) -> Vec<PathBuf> {
+    let mut matches = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return matches;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_lowercase() == theme_key)
+        {
+            matches.push(path);
+        }
+    }
+    matches
+}
+
+#[cfg(target_os = "linux")]
+fn scan_theme_source(
+    source: &ThemeSource,
+    icons: &mut HashMap<String, Vec<IconFile>>,
+    file_budget: &mut usize,
+) {
+    if source.definition.directories.is_empty() {
+        scan_theme_directory_recursive(
+            &source.theme_root,
+            &ThemeDirectory::default(),
+            0,
+            icons,
+            file_budget,
+        );
+        return;
+    }
+    for (subdir, directory) in &source.definition.directories {
+        let leaf = subdir
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(subdir)
+            .to_ascii_lowercase();
+        let application_context = matches!(
+            directory.context.as_str(),
+            "apps" | "applications" | "categories"
+        ) || (directory.context.is_empty()
+            && matches!(leaf.as_str(), "apps" | "categories"));
+        if application_context {
+            let path = source.theme_root.join(subdir);
+            scan_theme_files(&path, directory, icons, file_budget);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn insert_icon_file(icons: &mut HashMap<String, Vec<IconFile>>, name: String, file: IconFile) {
+    let files = icons.entry(name).or_default();
+    if files.iter().any(|existing| existing.path == file.path) {
+        return;
+    }
+    files.push(file);
+    if files.len() > 4 {
+        files.sort_by(|a, b| {
+            icon_file_score(a, ICON_SOURCE_SIZE)
+                .cmp(&icon_file_score(b, ICON_SOURCE_SIZE))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        files.truncate(4);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn scan_theme_files(
+    dir: &Path,
+    directory: &ThemeDirectory,
+    icons: &mut HashMap<String, Vec<IconFile>>,
+    file_budget: &mut usize,
+) {
+    if *file_budget == 0 {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if *file_budget == 0 {
+            return;
+        }
+        let path = entry.path();
+        if !path.is_file() || !supported_icon_extension(&path) {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        insert_icon_file(
+            icons,
+            normalize_name(stem),
+            IconFile {
+                path,
+                directory: directory.clone(),
+            },
+        );
+        *file_budget -= 1;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn scan_theme_directory_recursive(
+    dir: &Path,
+    directory: &ThemeDirectory,
+    depth: usize,
+    icons: &mut HashMap<String, Vec<IconFile>>,
+    file_budget: &mut usize,
+) {
+    if depth > 2 || *file_budget == 0 {
+        return;
+    }
+    scan_theme_files(dir, directory, icons, file_budget);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            scan_icons(&path, depth + 1, index);
-        } else if matches!(
-            path.extension().and_then(|s| s.to_str()),
-            Some("png" | "svg")
-        ) && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            scan_theme_directory_recursive(&path, directory, depth + 1, icons, file_budget);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn supported_icon_extension(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "svg" | "jpg" | "jpeg" | "xpm")
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn scan_unthemed_icons(
+    dir: &Path,
+    depth: usize,
+    index: &mut HashMap<String, PathBuf>,
+    file_budget: &mut usize,
+) {
+    if depth > 2 || *file_budget == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if *file_budget == 0 {
+            return;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            scan_unthemed_icons(&path, depth + 1, index, file_budget);
+        } else if supported_icon_extension(&path)
+            && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
         {
-            let key = normalize_name(stem);
-            let replace = index
-                .get(&key)
-                .map(|existing| icon_score(&path) > icon_score(existing))
-                .unwrap_or(true);
-            if replace {
-                index.insert(key, path);
+            index.entry(normalize_name(stem)).or_insert(path);
+            *file_budget -= 1;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn icon_file_score(file: &IconFile, desired: u32) -> (u32, u32, u32) {
+    let physical_size = file
+        .directory
+        .size
+        .saturating_mul(file.directory.scale.max(1));
+    let distance = physical_size.abs_diff(desired);
+    let raster_scalable = file.directory.kind == ThemeDirectoryKind::Scalable
+        && !matches!(
+            file.path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase())
+                .as_deref(),
+            Some("svg" | "svgz")
+        );
+    match file.directory.kind {
+        ThemeDirectoryKind::Scalable if raster_scalable => {
+            if distance == 0 {
+                (0, 0, 0)
+            } else if distance <= file.directory.threshold {
+                (1, distance, 0)
+            } else {
+                (3, distance, 0)
+            }
+        }
+        ThemeDirectoryKind::Scalable => {
+            let min = file.directory.min_size.min(file.directory.max_size);
+            let max = file.directory.min_size.max(file.directory.max_size);
+            if (min..=max).contains(&desired) {
+                (0, 0, 1)
+            } else {
+                let outside = desired.abs_diff(if desired < min { min } else { max });
+                (2, outside, distance)
+            }
+        }
+        ThemeDirectoryKind::Fixed => {
+            if distance == 0 {
+                (0, 0, 0)
+            } else if distance <= file.directory.threshold {
+                (1, distance, 0)
+            } else {
+                (3, distance, 0)
+            }
+        }
+        ThemeDirectoryKind::Threshold => {
+            if distance <= file.directory.threshold {
+                (1, distance, 0)
+            } else {
+                (3, distance, 0)
             }
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn icon_score(path: &Path) -> i32 {
-    let text = path.to_string_lossy();
-    let mut score = 0;
-    if text.contains("hicolor") {
-        score += 8;
+fn lookup_named_paths(index: &LinuxIconIndex, name: &str) -> Vec<PathBuf> {
+    if name.is_empty() {
+        return Vec::new();
     }
-    if text.contains("48x48") {
-        score += 5;
+    if Path::new(name).is_absolute() {
+        return vec![PathBuf::from(name)];
     }
-    if text.contains("32x32") {
-        score += 4;
+    let mut paths = Vec::new();
+    for alias in name_aliases(name) {
+        for theme in &index.theme_chain {
+            let Some(icons) = index.themes.get(theme).and_then(|theme| theme.get(&alias)) else {
+                continue;
+            };
+            let mut ranked = icons.iter().collect::<Vec<_>>();
+            ranked.sort_by_key(|file| {
+                let score = icon_file_score(file, ICON_SOURCE_SIZE);
+                (score, file.path.to_string_lossy().into_owned())
+            });
+            paths.extend(ranked.into_iter().take(4).map(|file| file.path.clone()));
+        }
+        if let Some(path) = index.unthemed.get(&alias) {
+            paths.push(path.clone());
+        }
     }
-    if text.contains("scalable") {
-        score += 3;
+    let mut unique = Vec::new();
+    for path in paths {
+        if !unique.contains(&path) {
+            unique.push(path);
+        }
+        if unique.len() >= 32 {
+            break;
+        }
     }
-    if text.ends_with(".png") {
-        score += 2;
-    }
-    score
+    unique
+}
+
+#[cfg(target_os = "linux")]
+fn load_named_icon(index: &LinuxIconIndex, name: &str) -> Option<Image> {
+    lookup_named_paths(index, name)
+        .into_iter()
+        .find_map(|path| {
+            if supported_icon_extension(&path) {
+                Image::load_from_path(&path).ok().and_then(non_empty_image)
+            } else {
+                None
+            }
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -384,7 +1719,6 @@ fn bundled_icon(app: &str, exe: &str) -> Option<Image> {
         };
         let interesting = dirname.contains(&canonical)
             || dirname.contains("venv")
-            || dirname.contains(".venv")
             || dirname == "resources"
             || dirname == "app"
             || dirname.contains("site-packages");
@@ -392,9 +1726,10 @@ fn bundled_icon(app: &str, exe: &str) -> Option<Image> {
             continue;
         }
         let mut best: Option<(i32, PathBuf)> = None;
-        scan_bundled_icons(ancestor, &canonical, 0, &mut best);
+        let mut scan_budget = 2_000usize;
+        scan_bundled_icons(ancestor, &canonical, 0, &mut best, &mut scan_budget);
         if let Some((_, path)) = best
-            && let Ok(image) = Image::load_from_path(&path)
+            && let Some(image) = Image::load_from_path(&path).ok().and_then(non_empty_image)
         {
             return Some(image);
         }
@@ -408,17 +1743,22 @@ fn scan_bundled_icons(
     canonical: &str,
     depth: usize,
     best: &mut Option<(i32, PathBuf)>,
+    scan_budget: &mut usize,
 ) {
-    if depth > 6 {
+    if depth > 6 || *scan_budget == 0 {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if *scan_budget == 0 {
+            return;
+        }
+        *scan_budget -= 1;
         let path = entry.path();
         if path.is_dir() {
-            scan_bundled_icons(&path, canonical, depth + 1, best);
+            scan_bundled_icons(&path, canonical, depth + 1, best, scan_budget);
             continue;
         }
         if !matches!(
@@ -514,131 +1854,742 @@ pub fn is_system_service_name(app: &str) -> bool {
     app == "system" || app.ends_with("(system service)") || app.ends_with("(system endpoint)")
 }
 
+fn put_pixel(
+    pixels: &mut [Rgba8Pixel],
+    size: usize,
+    x: usize,
+    y: usize,
+    color: (u8, u8, u8),
+    alpha: u8,
+) {
+    if x < size && y < size {
+        pixels[y * size + x] = Rgba8Pixel {
+            r: color.0,
+            g: color.1,
+            b: color.2,
+            a: alpha,
+        };
+    }
+}
+
 fn system_pc_icon() -> Image {
     // Simple original monitor graphic: rounded screen, bezel, stand.
-    let size = 32usize;
+    let size = ICON_SOURCE_SIZE as usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
     let pixels = buffer.make_mut_slice();
     let bezel = (88, 108, 132);
     let screen = (64, 130, 246);
     let stand = (110, 128, 150);
-    let put = |pixels: &mut [Rgba8Pixel], x: usize, y: usize, c: (u8, u8, u8), a: u8| {
-        pixels[y * size + x] = Rgba8Pixel {
-            r: c.0,
-            g: c.1,
-            b: c.2,
-            a,
-        };
-    };
     for y in 0..size {
         for x in 0..size {
-            // monitor body: x 4..28, y 6..21 with rounded corners
-            let in_body = (4..28).contains(&x) && (6..22).contains(&y);
+            let in_body = (8..56).contains(&x) && (12..43).contains(&y);
             if in_body {
-                let corner = !(7..25).contains(&x) && !(9..19).contains(&y);
+                let corner = !(13..51).contains(&x) && !(17..38).contains(&y);
                 if corner {
                     continue;
                 }
-                let in_screen = (6..26).contains(&x) && (8..19).contains(&y);
+                let in_screen = (12..52).contains(&x) && (16..38).contains(&y);
                 if in_screen {
-                    put(pixels, x, y, screen, 235);
+                    put_pixel(pixels, size, x, y, screen, 235);
                 } else {
-                    put(pixels, x, y, bezel, 240);
+                    put_pixel(pixels, size, x, y, bezel, 240);
                 }
             }
-            // neck
-            if (14..18).contains(&x) && (22..25).contains(&y) {
-                put(pixels, x, y, stand, 240);
+            if (28..36).contains(&x) && (43..50).contains(&y) {
+                put_pixel(pixels, size, x, y, stand, 240);
             }
-            // base
-            if (10..22).contains(&x) && (25..27).contains(&y) {
-                put(pixels, x, y, stand, 240);
+            if (20..44).contains(&x) && (50..54).contains(&y) {
+                put_pixel(pixels, size, x, y, stand, 240);
             }
         }
     }
     Image::from_rgba8(buffer)
 }
 
-fn fallback_icon(app: &str) -> Image {
-    let size = 32usize;
+pub fn globe_icon() -> Image {
+    thread_local! {
+        static GLOBE: std::cell::RefCell<Option<Image>> = const { std::cell::RefCell::new(None) };
+    }
+    GLOBE.with(|cached| {
+        if let Some(image) = cached.borrow().as_ref() {
+            return image.clone();
+        }
+        let image = make_globe_icon();
+        *cached.borrow_mut() = Some(image.clone());
+        image
+    })
+}
+
+fn make_globe_icon() -> Image {
+    let size = ICON_SOURCE_SIZE as usize;
     let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
     let pixels = buffer.make_mut_slice();
-    let hash = app
+    let center = (size as f32 - 1.0) / 2.0;
+    let radius = 27.0f32;
+    let ocean = (55, 123, 181);
+    let line = (190, 222, 241);
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance > radius {
+                continue;
+            }
+            let edge = distance > radius - 1.8;
+            let meridian = (dx.abs() < 0.9)
+                || ((dx * 0.45).abs() < 0.75 && distance < radius - 2.0)
+                || ((dx * 0.8).abs() < 0.65 && distance < radius - 2.0);
+            let latitude = (dy.abs() < 0.9)
+                || ((dy - 12.0).abs() < 0.8 && distance < radius - 2.0)
+                || ((dy + 12.0).abs() < 0.8 && distance < radius - 2.0);
+            if edge || meridian || latitude {
+                put_pixel(pixels, size, x, y, line, 235);
+            } else {
+                put_pixel(pixels, size, x, y, ocean, 225);
+            }
+        }
+    }
+    Image::from_rgba8(buffer)
+}
+
+pub fn letter_tile_icon(label: &str) -> Image {
+    let size = ICON_SOURCE_SIZE as usize;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(size as u32, size as u32);
+    let pixels = buffer.make_mut_slice();
+    let hash = label
         .bytes()
         .fold(0u32, |acc, b| acc.wrapping_mul(33).wrapping_add(b as u32));
     let base = [
-        (95, 120, 148),
-        (0, 182, 161),
-        (241, 207, 110),
-        (179, 200, 208),
-        (241, 234, 199),
-    ][(hash as usize) % 5];
-    for y in 0..size as i32 {
-        for x in 0..size as i32 {
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
-            let dist = (dx * dx + dy * dy).sqrt();
-            let alpha = if dist <= 14.5 { 230 } else { 0 };
-            pixels[y as usize * size + x as usize] = Rgba8Pixel {
-                r: base.0,
-                g: base.1,
-                b: base.2,
-                a: alpha,
-            };
+        (44, 105, 141),
+        (0, 132, 119),
+        (126, 91, 171),
+        (154, 91, 65),
+        (70, 125, 73),
+        (143, 76, 112),
+        (82, 101, 144),
+    ][(hash as usize) % 7];
+    for y in 0..size {
+        for x in 0..size {
+            let inset = 4usize;
+            if x < inset || y < inset || x >= size - inset || y >= size - inset {
+                continue;
+            }
+            let corner_distance = 9usize;
+            let in_corner_cut = (x < inset + corner_distance
+                && y < inset + corner_distance
+                && x + y < inset * 2 + corner_distance)
+                || (x >= size - inset - corner_distance
+                    && y < inset + corner_distance
+                    && (size - x) + y < inset * 2 + corner_distance)
+                || (x < inset + corner_distance
+                    && y >= size - inset - corner_distance
+                    && x + (size - y) < inset * 2 + corner_distance)
+                || (x >= size - inset - corner_distance
+                    && y >= size - inset - corner_distance
+                    && (size - x) + (size - y) < inset * 2 + corner_distance);
+            if !in_corner_cut {
+                put_pixel(pixels, size, x, y, base, 232);
+            }
         }
     }
+    let letter = fallback_letter(label);
+    draw_letter(pixels, size, letter, (246, 249, 252));
     Image::from_rgba8(buffer)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+fn fallback_letter(label: &str) -> char {
+    label
+        .chars()
+        .find(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_uppercase())
+        .unwrap_or('?')
+}
+
+fn draw_letter(pixels: &mut [Rgba8Pixel], size: usize, letter: char, color: (u8, u8, u8)) {
+    let Some(pattern) = letter_pattern(letter) else {
+        return;
+    };
+    let scale = 6usize;
+    let glyph_width = 5 * scale;
+    let glyph_height = 7 * scale;
+    let start_x = (size - glyph_width) / 2;
+    let start_y = (size - glyph_height) / 2;
+    for (row, bits) in pattern.iter().enumerate() {
+        for col in 0..5usize {
+            if bits & (1 << (4 - col)) == 0 {
+                continue;
+            }
+            for yy in 0..scale {
+                for xx in 0..scale {
+                    put_pixel(
+                        pixels,
+                        size,
+                        start_x + col * scale + xx,
+                        start_y + row * scale + yy,
+                        color,
+                        245,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn letter_pattern(letter: char) -> Option<[u8; 7]> {
+    match letter {
+        'A' => Some([
+            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ]),
+        'B' => Some([
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
+        ]),
+        'C' => Some([
+            0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111,
+        ]),
+        'D' => Some([
+            0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110,
+        ]),
+        'E' => Some([
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ]),
+        'F' => Some([
+            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000,
+        ]),
+        'G' => Some([
+            0b01111, 0b10000, 0b10000, 0b10011, 0b10001, 0b10001, 0b01111,
+        ]),
+        'H' => Some([
+            0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ]),
+        'I' => Some([
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111,
+        ]),
+        'J' => Some([
+            0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100,
+        ]),
+        'K' => Some([
+            0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
+        ]),
+        'L' => Some([
+            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+        ]),
+        'M' => Some([
+            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
+        ]),
+        'N' => Some([
+            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+        ]),
+        'O' => Some([
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ]),
+        'P' => Some([
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ]),
+        'Q' => Some([
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
+        ]),
+        'R' => Some([
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ]),
+        'S' => Some([
+            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
+        ]),
+        'T' => Some([
+            0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ]),
+        'U' => Some([
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ]),
+        'V' => Some([
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ]),
+        'W' => Some([
+            0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010,
+        ]),
+        'X' => Some([
+            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+        ]),
+        'Y' => Some([
+            0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+        ]),
+        'Z' => Some([
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ]),
+        '0' => Some([
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ]),
+        '1' => Some([
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ]),
+        '2' => Some([
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ]),
+        '3' => Some([
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ]),
+        '4' => Some([
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ]),
+        '5' => Some([
+            0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110,
+        ]),
+        '6' => Some([
+            0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ]),
+        '7' => Some([
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ]),
+        '8' => Some([
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ]),
+        '9' => Some([
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+        ]),
+        '?' => Some([
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100,
+        ]),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    fn visible_pixels(image: &Image) -> usize {
+        image
+            .to_rgba8()
+            .expect("generated icon should be rasterizable")
+            .as_slice()
+            .iter()
+            .filter(|pixel| pixel.a > 20)
+            .count()
+    }
+
     #[test]
-    fn inspect_icon_resolution() {
-        eprintln!("index size {}", icon_index().len());
-        eprintln!(
-            "gnome-software path {:?}",
-            icon_index().get("gnome-software")
+    fn fallback_tiles_are_non_empty_and_deterministic() {
+        let first = letter_tile_icon("firefox");
+        let second = letter_tile_icon("firefox");
+        assert_eq!(first.size().width, ICON_SOURCE_SIZE);
+        assert_eq!(first.size().height, ICON_SOURCE_SIZE);
+        assert!(visible_pixels(&first) > 1_000);
+        assert_eq!(fallback_letter("firefox"), 'F');
+        assert_eq!(fallback_letter(" systemd"), 'S');
+        assert_eq!(fallback_letter("---"), '?');
+        assert_eq!(
+            first.to_rgba8().expect("first pixels").as_slice(),
+            second.to_rgba8().expect("second pixels").as_slice()
         );
-        eprintln!(
-            "gnome-calendar path {:?}",
-            icon_index().get("gnome-calendar")
+    }
+
+    #[test]
+    fn globe_icon_is_non_empty() {
+        let globe = globe_icon();
+        assert_eq!(globe.size().width, ICON_SOURCE_SIZE);
+        assert!(visible_pixels(&globe) > 1_000);
+    }
+
+    #[test]
+    fn system_icon_is_non_empty() {
+        let system = system_pc_icon();
+        assert_eq!(system.size().width, ICON_SOURCE_SIZE);
+        assert!(visible_pixels(&system) > 1_000);
+    }
+
+    #[test]
+    fn default_image_is_rejected_as_empty() {
+        assert!(non_empty_image(Image::default()).is_none());
+        assert!(non_empty_image(letter_tile_icon("valid")).is_some());
+    }
+
+    #[test]
+    fn cache_key_uses_executable_bundle_package_and_service_identity() {
+        let exe_key = cache_key("Display Name", "/opt/example/bin/example");
+        assert!(exe_key.starts_with("exe=/opt/example/bin/example"));
+        assert!(!exe_key.contains("display name"));
+        let bundle_key = cache_key(
+            "Example",
+            "/Applications/Example.app/Contents/MacOS/Example",
         );
-        eprintln!(
-            "org.gnome.software path {:?}",
-            icon_index().get("org.gnome.software")
+        assert!(bundle_key.contains("exe=/Applications/Example.app/Contents/MacOS/Example"));
+        assert!(bundle_key.contains("bundle=/Applications/Example.app"));
+        let package_key = cache_key(
+            "Store app",
+            "C:\\Program Files\\WindowsApps\\Vendor.App_1.0_x64__abcdef\\App.exe",
         );
-        eprintln!("desktop entries {}", desktop_entries().len());
-        eprintln!(
-            "gnome-software load {:?}",
-            load_named_icon("gnome-software").map(|i| i.size())
+        assert!(package_key.contains("package=vendor.app_1.0_x64__abcdef"));
+        let service_key = cache_key("sshd (system service)", "");
+        assert_eq!(service_key, "service=sshd");
+        let hinted = cache_key_with_service("Service host", "", Some("CDPUserSvc_1a2b3c"));
+        assert_eq!(hinted, "service=cdpusersvc");
+    }
+
+    #[test]
+    fn cache_evicts_least_recently_used_within_memory_cap() {
+        let mut cache = IconCache::default();
+        let image = letter_tile_icon("memory-test");
+        for index in 0..400 {
+            cache.insert(format!("test-{index}"), image.clone(), CacheState::Positive);
+        }
+        assert!(cache.total_bytes <= MAX_CACHE_BYTES);
+        assert!(cache.icons.len() < 400);
+        assert!(cache.icons.len() > 1);
+        assert!(!cache.icons.contains_key("test-0"));
+        assert!(cache.icons.contains_key("test-399"));
+        let oldest = cache
+            .icons
+            .values()
+            .map(|entry| entry.last_access)
+            .min()
+            .expect("cache has entries");
+        assert!(oldest > 0);
+    }
+
+    #[test]
+    fn negative_entries_expire_after_ten_minutes() {
+        let mut cache = IconCache::default();
+        let image = letter_tile_icon("missing");
+        cache.insert("missing".into(), image, CacheState::Negative);
+        let entry = cache.icons.get_mut("missing").expect("negative entry");
+        entry.inserted = Instant::now()
+            .checked_sub(NEGATIVE_CACHE_TTL + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        assert!(cache.cached_valid("missing").is_none());
+        assert!(!cache.icons.contains_key("missing"));
+    }
+
+    #[test]
+    fn pending_entries_expire_instead_of_becoming_permanent() {
+        let mut cache = IconCache::default();
+        let image = letter_tile_icon("pending");
+        cache.insert("pending".into(), image, CacheState::Pending);
+        let entry = cache.icons.get_mut("pending").expect("pending entry");
+        entry.inserted = Instant::now()
+            .checked_sub(PENDING_CACHE_TTL + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        assert!(cache.cached_valid("pending").is_none());
+        assert!(!cache.icons.contains_key("pending"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn theme_parser_reads_inheritance_sizes_scale_and_types() {
+        let definition = parse_index_theme(
+            "[Icon Theme]\nName=Test\nInherits=Parent,hicolor\nDirectories=32x32/apps,scalable/apps,64x64@2/apps\n\n[32x32/apps]\nContext=Applications\nSize=32\nType=Fixed\n\n[scalable/apps]\nSize=48\nMinSize=16\nMaxSize=128\nType=Scalable\n\n[64x64@2/apps]\nSize=64\nScale=2\nType=Fixed\n",
         );
-        eprintln!(
-            "linux icon {:?}",
-            linux_icon("gnome-software", "/usr/bin/gnome-software").map(|i| i.size())
+        assert_eq!(definition.inherits, vec!["parent", "hicolor"]);
+        let fixed = &definition.directories["32x32/apps"];
+        assert_eq!(fixed.size, 32);
+        assert_eq!(fixed.kind, ThemeDirectoryKind::Fixed);
+        assert_eq!(fixed.context, "applications");
+        let scalable = &definition.directories["scalable/apps"];
+        assert_eq!(scalable.min_size, 16);
+        assert_eq!(scalable.max_size, 128);
+        assert_eq!(scalable.kind, ThemeDirectoryKind::Scalable);
+        assert_eq!(definition.directories["64x64@2/apps"].scale, 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn icon_file_scoring_prefers_exact_then_scalable_then_nearby() {
+        let exact = IconFile {
+            path: PathBuf::from("/exact.png"),
+            directory: ThemeDirectory {
+                size: 64,
+                kind: ThemeDirectoryKind::Fixed,
+                ..Default::default()
+            },
+        };
+        let near = IconFile {
+            path: PathBuf::from("/near.png"),
+            directory: ThemeDirectory {
+                size: 48,
+                kind: ThemeDirectoryKind::Fixed,
+                ..Default::default()
+            },
+        };
+        let scalable = IconFile {
+            path: PathBuf::from("/scalable.svg"),
+            directory: ThemeDirectory {
+                size: 48,
+                min_size: 16,
+                max_size: 128,
+                kind: ThemeDirectoryKind::Scalable,
+                ..Default::default()
+            },
+        };
+        let hidpi_exact = IconFile {
+            path: PathBuf::from("/hidpi.png"),
+            directory: ThemeDirectory {
+                size: 32,
+                scale: 2,
+                kind: ThemeDirectoryKind::Fixed,
+                ..Default::default()
+            },
+        };
+        let raster_scalable = IconFile {
+            path: PathBuf::from("/raster-scalable.png"),
+            directory: ThemeDirectory {
+                size: 512,
+                min_size: 64,
+                max_size: 512,
+                kind: ThemeDirectoryKind::Scalable,
+                ..Default::default()
+            },
+        };
+        assert!(icon_file_score(&exact, 64) < icon_file_score(&scalable, 64));
+        assert!(icon_file_score(&scalable, 64) < icon_file_score(&near, 64));
+        assert!(icon_file_score(&near, 64) < icon_file_score(&raster_scalable, 64));
+        assert!(icon_file_score(&hidpi_exact, 64) < icon_file_score(&near, 64));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn theme_chain_follows_inheritance_and_deduplicates_hicolor() {
+        let mut definitions = HashMap::new();
+        let make_source = |inherits: Vec<&str>| ThemeSource {
+            theme_root: PathBuf::from("/test-theme"),
+            definition: ThemeDefinition {
+                inherits: inherits.into_iter().map(str::to_string).collect(),
+                directories: HashMap::new(),
+            },
+        };
+        definitions.insert(
+            "child".to_string(),
+            vec![make_source(vec!["parent", "hicolor"])],
         );
-        eprintln!(
-            "buildbot icon {:?}",
-            linux_icon(
-                "buildbot-worker",
-                "/tmp/to28-verify/final-payload/buildbot-venv/bin/buildbot-worker"
-            )
-            .map(|i| i.size())
+        definitions.insert("parent".to_string(), vec![make_source(vec!["hicolor"])]);
+        definitions.insert("hicolor".to_string(), vec![make_source(Vec::new())]);
+        assert_eq!(
+            resolve_theme_chain(&definitions, "child"),
+            vec![
+                "child".to_string(),
+                "parent".to_string(),
+                "hicolor".to_string()
+            ]
         );
-        eprintln!(
-            "devin icon {:?}",
-            linux_icon(
-                "devin",
-                "/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin"
-            )
-            .map(|i| i.size())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn linux_test_dir(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "spacenetmon-icon-test-{}-{name}",
+            std::process::id()
+        ));
+        if path.exists() {
+            std::fs::remove_dir_all(&path).expect("remove stale icon test directory");
+        }
+        std::fs::create_dir_all(&path).expect("create icon test directory");
+        path
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_exec_parser_handles_env_and_quoted_paths() {
+        let root = linux_test_dir("desktop-exec");
+        let desktop = root.join("org.example.Test.desktop");
+        std::fs::write(
+            &desktop,
+            "[Desktop Entry]\nExec=env TEST_VALUE=1 \"/opt/example/bin/example app\" --flag %u\nIcon=example-test\n[Desktop Action other]\nExec=other-binary\nIcon=other-icon\n",
+        )
+        .expect("write desktop entry");
+        let entry = parse_desktop_entry(&desktop).expect("parse desktop entry");
+        assert_eq!(entry.icon, "example-test");
+        assert!(entry.exec_names.contains(&"example app".to_string()));
+        assert!(!entry.exec_names.contains(&"env".to_string()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn theme_scan_prefers_selected_theme_before_parent_and_pixmaps() {
+        let root = linux_test_dir("theme-scan");
+        let png = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/app-icon/app-icon-64.png"
+        ))
+        .expect("read test png");
+        let mut themes = HashMap::new();
+        let mut unthemed = HashMap::new();
+        for theme in ["child", "parent", "hicolor"] {
+            let dir = root.join(theme).join("64x64/apps");
+            std::fs::create_dir_all(&dir).expect("create theme icon directory");
+            let icon_path = dir.join("example.png");
+            std::fs::write(&icon_path, png.as_slice()).expect("write theme png");
+            let mut directories = HashMap::new();
+            directories.insert(
+                "64x64/apps".to_string(),
+                ThemeDirectory {
+                    size: 64,
+                    kind: ThemeDirectoryKind::Fixed,
+                    ..Default::default()
+                },
+            );
+            let source = ThemeSource {
+                theme_root: root.join(theme),
+                definition: ThemeDefinition {
+                    inherits: Vec::new(),
+                    directories,
+                },
+            };
+            let mut icons = HashMap::new();
+            let mut budget = 32usize;
+            scan_theme_source(&source, &mut icons, &mut budget);
+            themes.insert(theme.to_string(), icons);
+        }
+        let pixmap = root.join("pixmaps");
+        std::fs::create_dir_all(&pixmap).expect("create pixmap directory");
+        let pixmap_path = pixmap.join("example.png");
+        std::fs::write(&pixmap_path, png.as_slice()).expect("write pixmap png");
+        unthemed.insert("example".to_string(), pixmap_path);
+        let index = LinuxIconIndex {
+            desktop_entries: Vec::new(),
+            themes,
+            theme_chain: vec!["child".into(), "parent".into(), "hicolor".into()],
+            unthemed,
+        };
+        let paths = lookup_named_paths(&index, "example");
+        assert_eq!(
+            paths.first().map(|path| path.as_path()),
+            Some(root.join("child/64x64/apps/example.png").as_path())
         );
+        let image = load_named_icon(&index, "example").expect("load scanned png");
+        assert!(image.size().width > 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn theme_source_without_directories_falls_back_to_bounded_recursive_scan() {
+        let root = linux_test_dir("recursive-theme");
+        let dir = root.join("64x64/apps");
+        std::fs::create_dir_all(&dir).expect("create recursive theme directory");
+        let png = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/app-icon/app-icon-64.png"
+        ))
+        .expect("read test png");
+        std::fs::write(dir.join("example.png"), png.as_slice()).expect("write recursive png");
+        let source = ThemeSource {
+            theme_root: root.clone(),
+            definition: ThemeDefinition::default(),
+        };
+        let mut icons = HashMap::new();
+        let mut budget = 32usize;
+        scan_theme_source(&source, &mut icons, &mut budget);
+        assert!(icons.contains_key("example"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn icon_insert_pruning_keeps_best_size_candidates() {
+        let oversized = |index: usize| IconFile {
+            path: PathBuf::from(format!("/theme/512x512/apps/example-{index}.png")),
+            directory: ThemeDirectory {
+                size: 512,
+                min_size: 64,
+                max_size: 512,
+                kind: ThemeDirectoryKind::Scalable,
+                ..Default::default()
+            },
+        };
+        let mut icons = HashMap::new();
+        for index in 0..5 {
+            insert_icon_file(&mut icons, "example".to_string(), oversized(index));
+        }
+        insert_icon_file(
+            &mut icons,
+            "example".to_string(),
+            IconFile {
+                path: PathBuf::from("/theme/32x32@2x/apps/example.png"),
+                directory: ThemeDirectory {
+                    size: 32,
+                    scale: 2,
+                    kind: ThemeDirectoryKind::Fixed,
+                    ..Default::default()
+                },
+            },
+        );
+        let files = icons.get("example").expect("example icon candidates");
+        assert_eq!(files.len(), 4);
+        assert_eq!(
+            files.first().map(|file| file.path.as_path()),
+            Some(Path::new("/theme/32x32@2x/apps/example.png"))
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lookup_uses_theme_chain_before_pixmaps() {
+        let directory = ThemeDirectory {
+            size: 64,
+            kind: ThemeDirectoryKind::Fixed,
+            ..Default::default()
+        };
+        let themed = PathBuf::from("/themed/example.png");
+        let unthemed_path = PathBuf::from("/pixmaps/example.png");
+        let mut theme_icons = HashMap::new();
+        theme_icons.insert(
+            "example".to_string(),
+            vec![IconFile {
+                path: themed.clone(),
+                directory,
+            }],
+        );
+        let mut themes = HashMap::new();
+        themes.insert("hicolor".to_string(), theme_icons);
+        let mut unthemed = HashMap::new();
+        unthemed.insert("example".to_string(), unthemed_path);
+        let index = LinuxIconIndex {
+            desktop_entries: Vec::new(),
+            themes,
+            theme_chain: vec!["hicolor".into()],
+            unthemed,
+        };
+        assert_eq!(lookup_named_paths(&index, "example").first(), Some(&themed));
+    }
+
+    #[test]
+    fn plist_string_value_reads_bundle_identifier() {
+        let plist = r#"<?xml version="1.0"?><plist><dict>
+            <key>CFBundleName</key><string>Example</string>
+            <key>CFBundleIdentifier</key><string>com.example.App&amp;Tools</string>
+        </dict></plist>"#;
+        assert_eq!(
+            plist_string_value(plist, "CFBundleIdentifier").as_deref(),
+            Some("com.example.App&Tools")
+        );
+    }
+
+    #[test]
+    fn row_icons_never_use_empty_images() {
+        let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+            .expect("main.rs must be readable for row-icon regression test");
+        let compact = source
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>();
+        for assignment in [
+            concat!("icon:slint::", "Image::default()"),
+            concat!("icon:Image::", "default()"),
+            concat!("icon:Default::", "default()"),
+        ] {
+            assert!(
+                !compact.contains(assignment),
+                "row builders must not assign an empty Slint image to an icon property"
+            );
+        }
+        assert!(letter_tile_icon("row-test").size().width > 0);
+        assert!(globe_icon().size().width > 0);
     }
 
     #[test]
     fn aliases_reverse_dns_names() {
         assert!(name_aliases("org.gnome.Software").contains(&"software".to_string()));
+        assert!(name_aliases("com.example.Tool.app").contains(&"tool".to_string()));
+        assert!(!name_aliases("com.example.Tool.app").contains(&"app".to_string()));
         assert!(name_aliases("gnome_system-monitor").contains(&"gnome-system-monitor".to_string()));
         assert!(name_aliases("devin-desktop").contains(&"devin-desktop".to_string()));
         assert!(name_aliases("devin-desktop").contains(&"devin".to_string()));

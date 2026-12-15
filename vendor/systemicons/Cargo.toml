@@ -2,7 +2,7 @@
 # The Linux module and its GTK/gio/glib 0.18 dependency stack were removed;
 # SpaceNetMon only enables this crate on Windows/macOS, where the upstream
 # Linux deps could never be compiled anyway. Windows/macOS code is
-# byte-identical to upstream.
+# byte-identical to upstream except for the SpaceNetMon exact-size Windows extraction patch.
 
 [package]
 name = "systemicons"

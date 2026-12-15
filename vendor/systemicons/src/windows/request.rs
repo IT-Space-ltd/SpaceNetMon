@@ -8,8 +8,8 @@ use windows::{
         Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
         UI::{
             Shell::{
-                ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-                SHGFI_SMALLICON, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
+                ExtractIconExW, SHDefExtractIconW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON,
+                SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
             },
             WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO},
         },
@@ -221,9 +221,25 @@ fn get_icon_from_ext(ext: &str, size: i32) -> HICON {
 }
 
 fn extract_icon(path: &str, size: i32) -> HICON {
-    let mut icons: Vec<HICON> = vec![HICON::default(); 1];
-
     let path = utf_16_null_terminated(path);
+    let mut exact_icon = HICON::default();
+    let requested = size.clamp(16, 256) as u32;
+    let packed_sizes = requested | (requested << 16);
+    let exact = unsafe {
+        SHDefExtractIconW(
+            PCWSTR(path.as_ptr()),
+            0,
+            0,
+            Some(&mut exact_icon as *mut _),
+            None,
+            packed_sizes,
+        )
+    };
+    if exact.is_ok() && !exact_icon.is_invalid() {
+        return exact_icon;
+    }
+
+    let mut icons: Vec<HICON> = vec![HICON::default(); 1];
     unsafe {
         ExtractIconExW(
             PCWSTR(path.as_ptr()),

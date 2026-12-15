@@ -88,6 +88,7 @@ slint::slint! {
 
     export struct CountryRow {
         key: string,
+        icon: image,
         flag-x: int,
         flag-y: int,
         country: string,
@@ -459,8 +460,8 @@ slint::slint! {
                     background: transparent;
                     Image {
                         source: root.details_icon;
-                        width: 38px;
-                        height: 38px;
+                        width: 32px;
+                        height: 32px;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                     }
@@ -2569,14 +2570,13 @@ slint::slint! {
                                                         LineTo { x: 2; y: 12; }
                                                         Close {}
                                                     }
-                                                    if row.flag-x < 0 && row.code != "LAN": Text {
-                                                        text: "?";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.5);
-                                                        font-size: 11px;
-                                                        horizontal-alignment: center;
-                                                        vertical-alignment: center;
-                                                        width: parent.width;
-                                                        height: parent.height;
+                                                    if row.flag-x < 0 && row.code != "LAN": Image {
+                                                        source: row.icon;
+                                                        x: 3px;
+                                                        y: 0;
+                                                        width: 18px;
+                                                        height: 18px;
+                                                        image-fit: contain;
                                                     }
                                                 }
                                             }

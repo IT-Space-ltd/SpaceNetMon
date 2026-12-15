@@ -92,6 +92,10 @@ GeoIP MMDB files are stored beside the database. DB-IP Lite data requires attrib
 
 If opt-in Scorecard learning is enabled, its compact local behavior rows are stored in the same SQLite database: application, destination hostname or network, port/protocol, offline country/ASN organisation, counts, times, recent start times, and byte totals only when packet capture measured them. Explicit Looks fine/Suspicious decisions store their item key, label, time, and local feature snapshot; the optional suggestion model stores only numeric weights, the decision count, and the training time. They never leave the computer. Settings → Scorecard → Clear learned data removes the learned rows, feedback decisions, and model state. For full cleanup after uninstalling or stopping the application, removing `spacenetmon.db` (or the whole `~/.spacenetmon/` data directory) deletes those learned rows together with the rest of the local application state.
 
+## Application icons
+
+Application icons are resolved locally only. Linux uses the active freedesktop icon theme on a background worker, including theme inheritance, scalable/size matching, hicolor/pixmaps and Flatpak/Snap/AppImage integration locations; rows initially show a deterministic fallback and update when the index is ready. Windows uses executable/Store-package resources where available, including best-effort process-path recovery for empty paths, and macOS resolves the enclosing `.app` bundle. Icons are loaded at approximately 64 px source size where available and downscaled by the UI for sharp standard and HiDPI rows. Missing or unresolved icons never leave an empty row: system endpoints use the generated computer glyph, country/local rows use flags or a globe glyph, and other applications use a deterministic colored letter tile. No icon lookup uses the network.
+
 ## Map and icon assets
 
 - `crates/snm-app/assets/ne_110m_land.geojson` and `crates/snm-app/assets/country_centroids.tsv` are derived from public-domain Natural Earth data.
