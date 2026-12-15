@@ -13,6 +13,7 @@
 
 # Devin automation ephemeral files
 .devin/prompts/
+.devin/verification/
 .devin/.taskfile.lock
 .devin/leaklogs/
 .devin/*.log

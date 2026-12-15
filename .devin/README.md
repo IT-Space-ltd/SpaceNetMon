@@ -11,9 +11,10 @@ This directory contains a sequential command-line task queue modeled on the earl
 ## Main files
 
 - `SpaceNetMon-Task.md` — authoritative sequential task queue and detailed task specifications.
-- `taskloop.sh` — picks the first pending/in-progress row and invokes a command-line coding agent with one task.
+- `taskloop.sh` — picks the first pending/in-progress/verify/finalize row and drives its implementation, external verification, repair, and finalize phases strictly sequentially.
 - `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly; it can also append new pending rows and detail sections when rebuilding the queue.
 - `run-capped.sh` — fail-closed 4 GiB cgroup wrapper plus serializing build/test environment.
+- `verify-task.sh` — external heavyweight verification runner. It starts only after implementation/repair agents exit, so rustc does not share a cgroup with agent memory; it logs exact commands/results under the ignored `verification/` directory.
 - `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
 - `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
 - `check-leaks.sh` — valgrind definite/indirect leak gate for support crates.
@@ -29,6 +30,8 @@ This directory contains a sequential command-line task queue modeled on the earl
 ./.devin/taskloop.sh --dry-run    # show the selected task/prompt without changing state
 ```
 
+Start the loop directly, not inside `run-capped.sh`: the loop itself creates one capped scope for each agent/verification phase. Wrapping the whole loop would make nested invocations share the outer scope and would defeat both phase memory separation and named-scope OOM detection.
+
 The default agent command is:
 
 ```bash
@@ -43,13 +46,13 @@ SNM_AGENT_CMD="devin --process-model in-process --permission-mode smart --respec
 
 `SNM_AGENT_CMD` is whitespace-split as a command prefix and the generated prompt is passed as one final argument. No shell evaluation is used.
 
-Each agent systemd scope is named `snm-task-<ID>-<pid>-<launch>`. If the user journal records `oom-kill`/OOM-killer termination for that scope, the task loop automatically restarts the same row. It performs up to three memory restarts by default to avoid an unbounded failure loop; override with `SNM_MEMORY_RESTART_LIMIT`. Ordinary non-memory agent failures are not retried automatically.
+Each agent systemd scope is named `snm-task-<ID>-<phase>-<pid>-<launch>`; verification scopes are named `snm-verify-<ID>-<pid>-<round>`. If the user journal records `oom-kill`/OOM-killer termination for that scope, the task loop automatically restarts the same row. It performs up to three memory restarts by default to avoid an unbounded failure loop; override with `SNM_MEMORY_RESTART_LIMIT`. Ordinary non-memory agent failures are not retried automatically.
 
 If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled with Devin Desktop at `/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin` when present. `--model swe-2-1-medium` pins the required SWE-2.1 Medium engine explicitly. `--process-model in-process` is mandatory in the default command so the agent does not delegate work to an uncapped background daemon. `--respect-workspace-trust=false` is scoped to each noninteractive invocation because print mode cannot answer the workspace-trust prompt; it does not change global CLI configuration.
 
 ## Terminal row states
 
-`done` means implementation and verification are complete. `blocked` means the task could not be completed in this environment. `blocked-manual` means the implementation artifacts (for example a validation checklist) are complete and committed, but a human must perform the remaining runtime validation on real Windows/macOS hardware. The loop treats all three as terminal for the current row and continues with later rows.
+`verify` means implementation is ready for the external verification phase. `finalize` means verification passed and the final review/commit phase is pending. `done` means implementation and verification are complete. `blocked` means the task could not be completed in this environment. `blocked-manual` means the implementation artifacts (for example a validation checklist) are complete and committed, but a human must perform the remaining runtime validation on real Windows/macOS hardware. The loop treats `done`, `blocked`, and `blocked-manual` as terminal for the current row and continues with later rows.
 
 ## Quality gates
 
@@ -75,3 +78,5 @@ Generated prompts, logs, lock files, leak logs, and local `.devin/task-inputs/` 
 ## Memory/parallelism contract
 
 `run-capped.sh` uses `systemd-run --user --scope -p MemoryMax=4G` and fails closed if user scopes cannot enforce the limit. It also sets `CARGO_BUILD_JOBS=1`, `CARGO_NET_CONCURRENCY=1`, `MAKEFLAGS=-j1`, `RAYON_NUM_THREADS=1`, and `TOKIO_WORKER_THREADS=1`. Nested invocations detect the active cap and execute directly inside the same cgroup, preventing a child `systemd-run` sibling scope from escaping the total task budget. Do not bypass this wrapper for heavyweight work.
+
+The workspace test profile sets `debug = 0`. Measurements during the SC03 investigation showed the monolithic Slint GUI test binary reaching about 3.8 GiB RSS with full debug info and approximately 3.3 GiB peak anonymous cgroup memory with test debug info disabled in a clean verification scope. Line-table debug info still put total cgroup peak immediately against the 4 GiB ceiling. Do not restore test debug info without a fresh anonymous-memory measurement. A future ME01 subtask explicitly evaluates splitting non-UI logic out of the monolithic GUI test binary.

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# External heavyweight verification for one task row. This script is normally
+# started by taskloop after the implementation agent exits, so the compiler
+# does not share a memory cgroup with that agent.
+set -u
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ID=${1:-}
+if [ -z "$ID" ]; then
+    echo "usage: $0 <task-id> [log-file]" >&2
+    exit 64
+fi
+LOG=${2:-$ROOT/.devin/verification/$ID.log}
+mkdir -p "$(dirname -- "$LOG")"
+
+if [ "${SNM_RUN_CAPPED_ACTIVE:-0}" != 1 ]; then
+    : >"$LOG"
+    exec "$ROOT/.devin/run-capped.sh" "$0" "$ID" "$LOG"
+fi
+
+cd "$ROOT" || exit 70
+exec >>"$LOG" 2>&1
+
+trap 'cg=$(cut -d: -f3 /proc/self/cgroup 2>/dev/null); peakfile=/sys/fs/cgroup$cg/memory.peak; if [ -r "$peakfile" ]; then peak=$(cat "$peakfile"); echo "cgroup memory peak: $((peak/1024/1024)) MiB"; fi' EXIT
+
+echo "verification for $ID started: $(date -Is)"
+echo "repository: $ROOT"
+
+run_step() {
+    echo
+    echo "==> $*"
+    "$@"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "<== PASS: $*"
+    else
+        echo "<== FAIL($rc): $*"
+    fi
+    return "$rc"
+}
+
+mapfile -t changed_files < <({
+    git diff --name-only HEAD --
+    git ls-files --others --exclude-standard
+} | sort -u)
+
+printf 'changed files (%d):\n' "${#changed_files[@]}"
+printf '  %s\n' "${changed_files[@]}"
+
+has_changed() {
+    printf '%s\n' "${changed_files[@]}" | grep -Eq "$1"
+}
+
+code_changed=0
+if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
+    code_changed=1
+fi
+
+run_step cargo fmt --check || exit 1
+run_step cargo check --workspace || exit 1
+
+if [ "$code_changed" -eq 1 ]; then
+    run_step cargo test --workspace --no-fail-fast || exit 1
+else
+    echo "skipping workspace tests: no Rust/Cargo source change"
+fi
+
+if has_changed '^crates/(snm-fw|snm-core|snm-daemon)/'; then
+    run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+else
+    echo "skipping Windows snm-fw cross-check: no firewall/core/daemon source change"
+fi
+
+if [ "$code_changed" -eq 1 ]; then
+    run_step cargo build --release || exit 1
+else
+    echo "skipping release build: no Rust/Cargo source change"
+fi
+
+case "$ID" in
+    SL*)
+        run_step ./.devin/check-static.sh || exit 1
+        ;;
+    ME*)
+        run_step ./.devin/check-leaks.sh || exit 1
+        run_step ./.devin/check-cpu.sh || exit 1
+        ;;
+    QL*)
+        run_step ./.devin/quality-gate.sh || exit 1
+        ;;
+esac
+
+echo
+echo "verification PASS for $ID: $(date -Is)"
+exit 0

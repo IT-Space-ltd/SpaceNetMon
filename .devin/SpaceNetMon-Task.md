@@ -1,12 +1,12 @@
 # Devin autonomous task list — SpaceNetMon remaining requirements
 
-This file is the sequential task queue for `.devin/taskloop.sh`. Each run picks the first row whose Status is `pending` or `in_progress`, works only that task, verifies it, updates this file, commits, pushes, and stops.
+This file is the sequential task queue for `.devin/taskloop.sh`. Each run picks the first row whose Status is `pending`, `in_progress`, `verify`, or `finalize`. Implementation/repair agents write code and set `verify`; the loop then runs external heavyweight verification after the agent exits; passing rows move to `finalize` for review, detailed commit, push, and `done`.
 
-Status values: `pending` | `in_progress` | `done` | `blocked` | `blocked-manual`
+Status values: `pending` | `in_progress` | `verify` | `finalize` | `done` | `blocked` | `blocked-manual`
 
 Rules for the agent working this file:
 
-- Mark the row `in_progress` before starting and `done` only after the task-specific verification passes.
+- Mark the row `in_progress` while implementing or repairing, `verify` when ready for external verification, and `done` only in the finalize phase after verification passes and the detailed commit is ready.
 - Never fake completion. Use `blocked` plus a precise reason when genuinely impossible in the available environment.
 - One task per agent run. After committing and pushing, stop.
 - Do not execute independent builds/tests/checks in parallel. Use `.devin/run-capped.sh` for heavyweight commands; the memory ceiling is 4 GiB unless the user explicitly changes `SNM_MEMORY_LIMIT`.
@@ -58,7 +58,7 @@ Rules for the agent working this file:
 | WM02 | Produce Windows/macOS manual runtime-validation kit | blocked-manual | 1 | Manual validation kit complete in docs/platform-validation.md plus HANDOVER accuracy updates; it covers Windows/macOS service, firewall, unsupported-rule, safe-apply/disable-all, DNS/adblock/encrypted-DNS, threat, TLS, tray, notification, update-list, upgrade/downgrade, uninstall evidence and audited static watch items. Verified cargo fmt --check and cargo check --workspace through run-capped; docs-only change, no runtime tests applicable. blocked-manual because real Windows 11/macOS systems are unavailable from this Linux host; a human must execute the checklists before runtime support can be claimed. |
 | SC01 | Add local opt-in scorecard learning storage | done | 1 | Implemented opt-in local scorecard storage foundation: four exact schema tables, sanitized app/destination keys, in-memory 60s/exit batched ingest beside connection-history persistence, capture-only nullable byte deltas, retention/prune/300k cap/hourly decay/clear primitives, disclosure text/README privacy note, and 20 focused DB-rule tests. No Scorecard UI, scoring, baseline model, feedback workflow, tray integration, daemon change, network use, dependency, or firewall action. Verified cargo fmt --check, run-capped workspace check, focused 20/20 tests, workspace tests 456 pass/0 fail/5 ignored, static clippy gate PASS, release build PASS; live database schema observed read-only and release GUI restarted PID 3523444. Linux only; no Windows/macOS runtime validation. Hour-of-day uses current local UTC offset rather than historical DST reconstruction. |
 | SC02 | Implement deterministic advisory scorecard engine | done | 1 | Implemented deterministic pure scorecard rule engine: ItemContext/prefetch aggregation, catalog availability distinction, factors S01-S08/S10-S12/R01/R03 with weights/inactive reasons, exact S08 threshold, local halving, stable ordering/clamping/bands, baseline representation/learning gate/text helpers. No UI/worker/unusualness/R02/S09/S13/S14/R04/network/daemon/firewall/runtime wiring. Verified fmt, run-capped workspace check, focused 45 pass/1 ignored, workspace tests 481 pass/0 fail/6 ignored, clippy static PASS, release benchmark 10k in 17.852ms (<200ms), release build PASS; Linux only, no Windows/macOS runtime validation; GUI not restarted because engine is unused and no runtime behavior changed. |
-| SC03 | Add Scorecard tab and operator workflow | in_progress | 14 |  |
+| SC03 | Add Scorecard tab and operator workflow | in_progress | 17 |  |
 | XP01 | Implement opt-in cross-platform LAN explicit CONNECT proxy | pending | 0 |  |
 | SC04 | Add local baseline unusualness model | pending | 0 |  |
 | SC05 | Add scorecard feedback and preference suggestions | pending | 0 |  |
@@ -704,6 +704,8 @@ Verification:
 - Release GUI smoke test, including hidden/minimized behavior and the icon/graph-heavy views affected by the optimization.
 
 The commit body must include a measurement table with baseline and optimized numbers, exactly what was changed, what was intentionally not changed, test counts, leak/static-check results, binary/pack sizes, platform limitations, and remaining memory-use caveats. Do not claim an optimization without before/after evidence.
+
+Additional build-memory requirement from the SC03 cgroup-OOM investigation: evaluate whether non-UI logic can be moved out of the monolithic `snm-app` GUI binary into one or more library targets so ordinary tests do not compile the complete Slint UI expansion. Do not perform a risky big-bang refactor merely for architecture aesthetics; if a split is implemented, preserve behavior exactly and measure the before/after test-build anonymous-memory peak. If the split is deferred, document the measured reason and the remaining build-memory risk honestly.
 
 ### SL01
 

@@ -40,7 +40,7 @@ for line in open(path, encoding='utf-8'):
     cells=[c.strip() for c in text.strip('|').split('|')]
     if len(cells)!=5 or cells[0] in ('ID','----') or cells[0].startswith('---'):
         continue
-    if cells[2] in ('in_progress','pending'):
+    if cells[2] in ('in_progress','pending','verify','finalize'):
         print(cells[0])
         break
 PY
