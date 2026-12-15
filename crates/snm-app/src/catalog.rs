@@ -68,6 +68,10 @@ impl Catalog {
         }
     }
 
+    pub fn is_available(&self) -> bool {
+        self.conn.is_some() || self.ccbysa_conn.is_some()
+    }
+
     fn lookup_both(
         &self,
         id_type: &str,

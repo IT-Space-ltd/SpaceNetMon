@@ -1,1 +1,856 @@
+use crate::services::MALWARE_PORTS;
 
+use super::baseline::Baseline;
+use super::context::{CatalogConfidence, ItemContext};
+use super::text;
+
+pub(crate) const WEIGHTS: &[(&str, i32)] = &[
+    ("S01", 40),
+    ("S02", 25),
+    ("S03", 10),
+    ("S03_NAME_ONLY", 5),
+    ("S04", 10),
+    ("S05", 8),
+    ("S06", 8),
+    ("S07", 6),
+    ("S08", 12),
+    ("S10", 10),
+    ("S11", 8),
+    ("S12", 10),
+    ("R01", -10),
+    ("R03", 20),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactorLink {
+    pub label: &'static str,
+    pub target: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactorHit {
+    pub id: &'static str,
+    pub points: i32,
+    pub text: String,
+    pub link: Option<FactorLink>,
+    pub inactive: bool,
+}
+
+pub struct FactorDef {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub eval: fn(&ItemContext<'_>) -> Option<FactorHit>,
+}
+
+pub static FACTORS: &[FactorDef] = &[
+    FactorDef {
+        id: "S01",
+        title: "Listed by a blocklist",
+        eval: listed_by_blocklist,
+    },
+    FactorDef {
+        id: "S02",
+        title: "Port linked to malware",
+        eval: malware_port,
+    },
+    FactorDef {
+        id: "S03",
+        title: "Application not identified",
+        eval: application_not_identified,
+    },
+    FactorDef {
+        id: "S04",
+        title: "New destination for this application",
+        eval: new_destination,
+    },
+    FactorDef {
+        id: "S05",
+        title: "New network owner for this application",
+        eval: new_network_owner,
+    },
+    FactorDef {
+        id: "S06",
+        title: "New country for this application",
+        eval: new_country,
+    },
+    FactorDef {
+        id: "S07",
+        title: "Unusual port for this application",
+        eval: unusual_port,
+    },
+    FactorDef {
+        id: "S08",
+        title: "Large upload",
+        eval: large_upload,
+    },
+    FactorDef {
+        id: "S10",
+        title: "Unencrypted admin or file protocol",
+        eval: unencrypted_admin_protocol,
+    },
+    FactorDef {
+        id: "S11",
+        title: "Listening on all interfaces",
+        eval: listening_on_all_interfaces,
+    },
+    FactorDef {
+        id: "S12",
+        title: "Runs from a temporary or download folder",
+        eval: temporary_or_download_folder,
+    },
+    FactorDef {
+        id: "R01",
+        title: "Verified identity",
+        eval: verified_identity,
+    },
+    FactorDef {
+        id: "R03",
+        title: "You marked this suspicious",
+        eval: marked_suspicious,
+    },
+];
+
+pub(crate) fn weight(id: &str) -> i32 {
+    WEIGHTS
+        .iter()
+        .find_map(|(factor_id, points)| (*factor_id == id).then_some(*points))
+        .unwrap_or(0)
+}
+
+fn hit(id: &'static str, points: i32, text: String) -> FactorHit {
+    FactorHit {
+        id,
+        points,
+        text,
+        link: None,
+        inactive: false,
+    }
+}
+
+fn inactive(id: &'static str, reason: &str) -> FactorHit {
+    FactorHit {
+        id,
+        points: 0,
+        text: format!("Not checked: {reason}"),
+        link: None,
+        inactive: true,
+    }
+}
+
+fn baseline_state<'a>(context: &ItemContext<'a>) -> Result<&'a Baseline, String> {
+    if !context.learning_enabled {
+        return Err(text::LEARNING_OFF_REASON.to_string());
+    }
+    let Some(baseline) = context.baseline else {
+        return Err(text::NO_BASELINE_REASON.to_string());
+    };
+    if baseline.is_learning() {
+        return Err(baseline.learning_summary());
+    }
+    Ok(baseline)
+}
+
+fn baseline_points(id: &str, context: &ItemContext<'_>) -> i32 {
+    let points = weight(id);
+    if context.is_local { points / 2 } else { points }
+}
+
+fn ports_missing(context: &ItemContext<'_>) -> bool {
+    context
+        .remote_ports
+        .iter()
+        .all(|observed| observed.port == 0 || observed.proto.trim().is_empty())
+}
+
+fn listed_by_blocklist(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if !context.blacklist_checked {
+        return Some(inactive("S01", text::NO_BLACKLIST_INDEX_REASON));
+    }
+    context.blacklist.as_ref().map(|blacklist| {
+        hit(
+            "S01",
+            weight("S01"),
+            format!(
+                "This destination matches the {} blocklist entry `{}`.",
+                text::clean_display(&blacklist.kind, 32),
+                text::clean_display(&blacklist.value, 253)
+            ),
+        )
+    })
+}
+
+fn malware_port(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if ports_missing(context) {
+        return Some(inactive("S02", text::NO_PORT_REASON));
+    }
+    context
+        .remote_ports
+        .iter()
+        .find_map(|observed| {
+            MALWARE_PORTS
+                .iter()
+                .find(|(port, proto, _, _, _)| {
+                    *port == observed.port && observed.proto.eq_ignore_ascii_case(proto)
+                })
+                .map(|(_, _, _, description, _)| (observed, description))
+        })
+        .map(|(observed, description)| {
+            hit(
+                "S02",
+                weight("S02"),
+                format!(
+                    "Port {}/{} is linked to malware activity: {}.",
+                    observed.port,
+                    observed.proto.to_uppercase(),
+                    text::clean_display(description, 160)
+                ),
+            )
+        })
+}
+
+fn application_not_identified(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if context.app_key.is_empty() {
+        return Some(inactive("S03", text::NO_APP_IDENTITY_REASON));
+    }
+    if !context.catalog_available {
+        return Some(inactive("S03", text::CATALOG_UNAVAILABLE_REASON));
+    }
+    match context.catalog.as_ref().map(|catalog| &catalog.confidence) {
+        None => Some(hit(
+            "S03",
+            weight("S03"),
+            format!(
+                "The local catalog does not identify application `{}`.",
+                text::clean_display(&context.app_name, 120)
+            ),
+        )),
+        Some(CatalogConfidence::NameOnly) => Some(hit(
+            "S03",
+            weight("S03_NAME_ONLY"),
+            format!(
+                "Application `{}` is identified only by a probable name match.",
+                text::clean_display(&context.app_name, 120)
+            ),
+        )),
+        Some(CatalogConfidence::ExactExePath) => None,
+    }
+}
+
+fn new_destination(context: &ItemContext<'_>) -> Option<FactorHit> {
+    let baseline = match baseline_state(context) {
+        Ok(baseline) => baseline,
+        Err(reason) => return Some(inactive("S04", &reason)),
+    };
+    (baseline
+        .host_counts
+        .get(&context.host_key)
+        .copied()
+        .unwrap_or_default()
+        == 0)
+        .then(|| {
+            hit(
+                "S04",
+                baseline_points("S04", context),
+                format!(
+                    "This application has not contacted `{}` in the {} days I have been learning.",
+                    text::clean_display(&context.host_key, 253),
+                    baseline.days_observed
+                ),
+            )
+        })
+}
+
+fn new_network_owner(context: &ItemContext<'_>) -> Option<FactorHit> {
+    let baseline = match baseline_state(context) {
+        Ok(baseline) => baseline,
+        Err(reason) => return Some(inactive("S05", &reason)),
+    };
+    let asn = context
+        .geo
+        .as_ref()
+        .map(|geo| geo.asn_org.trim())
+        .filter(|asn| !asn.is_empty());
+    if !context.geo_asn_available || asn.is_none() {
+        return Some(inactive("S05", text::NO_ASN_REASON));
+    }
+    let asn = asn.unwrap_or_default();
+    (baseline.asn_counts.get(asn).copied().unwrap_or_default() == 0).then(|| {
+        hit(
+            "S05",
+            baseline_points("S05", context),
+            format!(
+                "This application has not contacted network owner `{}` in the learned baseline.",
+                text::clean_display(asn, 160)
+            ),
+        )
+    })
+}
+
+fn new_country(context: &ItemContext<'_>) -> Option<FactorHit> {
+    let baseline = match baseline_state(context) {
+        Ok(baseline) => baseline,
+        Err(reason) => return Some(inactive("S06", &reason)),
+    };
+    let country = context.geo.as_ref().and_then(|geo| {
+        if !geo.country_code.trim().is_empty() {
+            Some(geo.country_code.trim())
+        } else if !geo.country_name.trim().is_empty() {
+            Some(geo.country_name.trim())
+        } else {
+            None
+        }
+    });
+    if !context.geo_country_available || country.is_none() {
+        return Some(inactive("S06", text::NO_COUNTRY_REASON));
+    }
+    let country = country.unwrap_or_default();
+    (baseline
+        .country_counts
+        .get(country)
+        .copied()
+        .unwrap_or_default()
+        == 0)
+        .then(|| {
+            hit(
+                "S06",
+                baseline_points("S06", context),
+                format!(
+                    "This application has not contacted country `{}` in the learned baseline.",
+                    text::clean_display(country, 80)
+                ),
+            )
+        })
+}
+
+fn unusual_port(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if ports_missing(context) {
+        return Some(inactive("S07", text::NO_PORT_REASON));
+    }
+    let baseline = match baseline_state(context) {
+        Ok(baseline) => baseline,
+        Err(reason) => return Some(inactive("S07", &reason)),
+    };
+    context
+        .remote_ports
+        .iter()
+        .filter(|observed| !matches!(observed.port, 53 | 80 | 123 | 443))
+        .find(|observed| {
+            baseline
+                .port_counts
+                .get(&observed.port)
+                .copied()
+                .unwrap_or_default()
+                == 0
+        })
+        .map(|observed| {
+            hit(
+                "S07",
+                baseline_points("S07", context),
+                format!(
+                    "Port {}/{} has not appeared for this application in the learned baseline.",
+                    observed.port,
+                    observed.proto.to_uppercase()
+                ),
+            )
+        })
+}
+
+fn large_upload(context: &ItemContext<'_>) -> Option<FactorHit> {
+    let baseline = match baseline_state(context) {
+        Ok(baseline) => baseline,
+        Err(reason) => return Some(inactive("S08", &reason)),
+    };
+    let Some((_, tx_24h)) = context.bytes_24h else {
+        return Some(inactive("S08", text::NO_CAPTURE_BYTES_REASON));
+    };
+    let Some(median_x2) = baseline.median_daily_tx_x2() else {
+        return Some(inactive("S08", text::NO_BASELINE_BYTES_REASON));
+    };
+    let threshold_x2 = (20_u128 * 1024 * 1024).max(median_x2 * 5);
+    let threshold = threshold_x2 as f64 / 2.0;
+    (u128::from(tx_24h) * 2 > threshold_x2).then(|| {
+        hit(
+            "S08",
+            weight("S08"),
+            format!(
+                "This application uploaded {} in 24 hours, above its learned baseline ceiling of {}.",
+                text::format_bytes(tx_24h),
+                text::format_bytes_f64(threshold)
+            ),
+        )
+    })
+}
+
+fn unencrypted_admin_protocol(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if ports_missing(context) {
+        return Some(inactive("S10", text::NO_PORT_REASON));
+    }
+    if context.is_local {
+        return None;
+    }
+    const PROTOCOLS: &[(u16, &str)] = &[
+        (21, "FTP"),
+        (23, "Telnet"),
+        (69, "TFTP"),
+        (513, "rlogin"),
+        (514, "rsh"),
+    ];
+    context
+        .remote_ports
+        .iter()
+        .find_map(|observed| {
+            PROTOCOLS
+                .iter()
+                .find(|(port, _)| *port == observed.port)
+                .map(|(_, name)| (observed, name))
+        })
+        .map(|(observed, name)| {
+            hit(
+                "S10",
+                weight("S10"),
+                format!(
+                    "The connection uses unencrypted {} on port {}/{} to a non-local address.",
+                    name,
+                    observed.port,
+                    observed.proto.to_uppercase()
+                ),
+            )
+        })
+}
+
+fn listening_on_all_interfaces(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if !context.catalog_available {
+        return Some(inactive("S11", text::CATALOG_UNAVAILABLE_REASON));
+    }
+    if context.listen_all_endpoints.is_empty()
+        || matches!(
+            context.catalog.as_ref().map(|catalog| &catalog.confidence),
+            Some(CatalogConfidence::ExactExePath)
+        )
+    {
+        return None;
+    }
+    let endpoint = context
+        .listen_all_endpoints
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    Some(hit(
+        "S11",
+        weight("S11"),
+        format!(
+            "This application listens on all interfaces at `{}` and is not verified by exact executable path.",
+            text::clean_display(&endpoint, 120)
+        ),
+    ))
+}
+
+fn temporary_or_download_folder(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if context.exe.trim().is_empty() {
+        return Some(inactive("S12", text::NO_EXE_REASON));
+    }
+    is_temporary_or_download_path(&context.exe).then(|| {
+        hit(
+            "S12",
+            weight("S12"),
+            format!(
+                "The application runs from a temporary or download folder: `{}`.",
+                text::clean_display(&context.exe, 240)
+            ),
+        )
+    })
+}
+
+fn verified_identity(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if context.exe.trim().is_empty() {
+        return Some(inactive("R01", text::NO_EXE_REASON));
+    }
+    if !context.catalog_available {
+        return Some(inactive("R01", text::CATALOG_UNAVAILABLE_REASON));
+    }
+    matches!(
+        context.catalog.as_ref().map(|catalog| &catalog.confidence),
+        Some(CatalogConfidence::ExactExePath)
+    )
+    .then(|| {
+        hit(
+            "R01",
+            weight("R01"),
+            "The exact executable path is verified in the local catalog.".to_string(),
+        )
+    })
+}
+
+fn marked_suspicious(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if !context.feedback_checked {
+        return Some(inactive("R03", text::NO_FEEDBACK_INDEX_REASON));
+    }
+    (context.feedback == Some(1)).then(|| {
+        hit(
+            "R03",
+            weight("R03"),
+            "You marked this item as suspicious.".to_string(),
+        )
+    })
+}
+
+fn is_temporary_or_download_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_lowercase();
+    if normalized == "/tmp"
+        || normalized.starts_with("/tmp/")
+        || normalized == "/var/tmp"
+        || normalized.starts_with("/var/tmp/")
+        || normalized == "%temp%"
+        || normalized.starts_with("%temp%/")
+        || normalized.starts_with("%localappdata%/temp/")
+        || normalized == "~/downloads"
+        || normalized.starts_with("~/downloads/")
+        || normalized == "~/library/caches"
+        || normalized.starts_with("~/library/caches/")
+    {
+        return true;
+    }
+    let components = normalized
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    components
+        .windows(3)
+        .any(|window| window[0] == "appdata" && window[1] == "local" && window[2] == "temp")
+        || components
+            .windows(3)
+            .any(|window| window[0] == "users" && window[2] == "downloads")
+        || components
+            .windows(3)
+            .any(|window| window[0] == "home" && window[2] == "downloads")
+        || components
+            .windows(4)
+            .any(|window| window[0] == "users" && window[2] == "library" && window[3] == "caches")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::GeoInfo;
+    use crate::scorecard::Baseline;
+    use crate::scorecard::context::{BlacklistHit, CatalogInfo, ObservedPort};
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    fn ready_baseline() -> Baseline {
+        Baseline {
+            days_observed: 7,
+            total_conns: 50,
+            host_counts: HashMap::from([("example.com".to_string(), 4)]),
+            port_counts: HashMap::from([(443, 20)]),
+            asn_counts: HashMap::from([("AS64500 Example Net".to_string(), 30)]),
+            country_counts: HashMap::from([("DE".to_string(), 30)]),
+            hour_counts: [0.0; 24],
+            tx_daily: vec![1024 * 1024],
+        }
+    }
+
+    fn context_with_baseline<'a>(baseline: Option<&'a Baseline>) -> ItemContext<'a> {
+        ItemContext {
+            item_key: "firefox|example.com".to_string(),
+            app_key: "firefox".to_string(),
+            host_key: "example.com".to_string(),
+            app_name: "Firefox".to_string(),
+            exe: "/usr/bin/firefox".to_string(),
+            proto: "tcp".to_string(),
+            remote_host: "example.com".to_string(),
+            remote_ip: "192.0.2.8".to_string(),
+            remote_ports: vec![ObservedPort {
+                port: 443,
+                proto: "tcp".to_string(),
+            }],
+            listen_all_endpoints: Vec::new(),
+            is_local: false,
+            service: "https".to_string(),
+            service_category: "web".to_string(),
+            states: vec!["ESTABLISHED".to_string()],
+            first_seen: 100,
+            last_seen: 200,
+            start_hour: Some(12),
+            catalog: None,
+            catalog_available: true,
+            blacklist: None,
+            blacklist_checked: true,
+            geo: Some(GeoInfo {
+                country_code: "DE".to_string(),
+                country_name: "Germany".to_string(),
+                asn_org: "AS64500 Example Net".to_string(),
+            }),
+            geo_country_available: true,
+            geo_asn_available: true,
+            baseline,
+            learning_enabled: true,
+            bytes_24h: Some((0, 0)),
+            feedback: None,
+            feedback_checked: true,
+        }
+    }
+
+    fn context() -> ItemContext<'static> {
+        static BASELINE: OnceLock<Baseline> = OnceLock::new();
+        context_with_baseline(Some(BASELINE.get_or_init(ready_baseline)))
+    }
+
+    fn exact_catalog() -> CatalogInfo {
+        CatalogInfo {
+            confidence: CatalogConfidence::ExactExePath,
+            display_name: "Firefox".to_string(),
+            source_label: "test catalog".to_string(),
+        }
+    }
+
+    fn name_only_catalog() -> CatalogInfo {
+        CatalogInfo {
+            confidence: CatalogConfidence::NameOnly,
+            display_name: "Firefox".to_string(),
+            source_label: "test catalog".to_string(),
+        }
+    }
+
+    fn eval_one(id: &str, context: &ItemContext<'_>) -> Option<FactorHit> {
+        FACTORS
+            .iter()
+            .find(|factor| factor.id == id)
+            .and_then(|factor| (factor.eval)(context))
+    }
+
+    fn fire(id: &str, context: &ItemContext<'_>) -> FactorHit {
+        let hit = eval_one(id, context).unwrap_or_else(|| panic!("{id} did not fire"));
+        assert!(!hit.inactive);
+        hit
+    }
+
+    #[test]
+    fn s01_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("S01", &context).is_none());
+        context.blacklist = Some(BlacklistHit {
+            id: 1,
+            kind: "domain".to_string(),
+            value: "example.com".to_string(),
+            source: "test".to_string(),
+        });
+        let hit = fire("S01", &context);
+        assert_eq!(hit.points, 40);
+        assert!(hit.text.contains("example.com"));
+        context.blacklist_checked = false;
+        assert!(eval_one("S01", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s02_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("S02", &context).is_none());
+        context.remote_ports = vec![ObservedPort {
+            port: 4444,
+            proto: "tcp".to_string(),
+        }];
+        assert_eq!(fire("S02", &context).points, 25);
+        context.remote_ports.clear();
+        assert!(eval_one("S02", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s03_fires_for_missing_and_probable_identity_not_exact_and_inactive() {
+        let mut context = context();
+        assert_eq!(fire("S03", &context).points, 10);
+        context.catalog = Some(name_only_catalog());
+        assert_eq!(fire("S03", &context).points, 5);
+        context.catalog = Some(exact_catalog());
+        assert!(eval_one("S03", &context).is_none());
+        context.catalog_available = false;
+        assert!(eval_one("S03", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s04_fires_does_not_fire_and_is_inactive() {
+        let baseline = ready_baseline();
+        let mut context = context_with_baseline(Some(&baseline));
+        assert!(eval_one("S04", &context).is_none());
+        context.host_key = "new.example".to_string();
+        assert_eq!(fire("S04", &context).points, 10);
+        context.learning_enabled = false;
+        assert!(eval_one("S04", &context).is_some_and(|hit| hit.inactive));
+
+        let mut learning = ready_baseline();
+        learning.total_conns = 49;
+        let context = context_with_baseline(Some(&learning));
+        let hit = eval_one("S04", &context).expect("learning baseline is inactive");
+        assert!(hit.inactive);
+        assert!(
+            hit.text
+                .contains("Learning: 7 of 7 days and 49 of 50 connections")
+        );
+    }
+
+    #[test]
+    fn s05_fires_does_not_fire_and_is_inactive() {
+        let baseline = ready_baseline();
+        let mut context = context_with_baseline(Some(&baseline));
+        assert!(eval_one("S05", &context).is_none());
+        context.geo.as_mut().unwrap().asn_org = "AS64501 New Net".to_string();
+        assert_eq!(fire("S05", &context).points, 8);
+        context.geo_asn_available = false;
+        assert!(eval_one("S05", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s06_fires_does_not_fire_and_is_inactive() {
+        let baseline = ready_baseline();
+        let mut context = context_with_baseline(Some(&baseline));
+        assert!(eval_one("S06", &context).is_none());
+        context.geo.as_mut().unwrap().country_code = "FR".to_string();
+        assert_eq!(fire("S06", &context).points, 8);
+        context.geo_country_available = false;
+        assert!(eval_one("S06", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s07_fires_does_not_fire_and_is_inactive() {
+        let baseline = ready_baseline();
+        let mut context = context_with_baseline(Some(&baseline));
+        assert!(eval_one("S07", &context).is_none());
+        context.remote_ports = vec![ObservedPort {
+            port: 8080,
+            proto: "tcp".to_string(),
+        }];
+        assert_eq!(fire("S07", &context).points, 6);
+        context.remote_ports.clear();
+        assert!(eval_one("S07", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s08_fires_does_not_fire_and_is_inactive() {
+        let baseline = ready_baseline();
+        let mut context = context_with_baseline(Some(&baseline));
+        assert!(eval_one("S08", &context).is_none());
+        context.bytes_24h = Some((0, 10 * 1024 * 1024));
+        assert!(eval_one("S08", &context).is_none());
+        context.bytes_24h = Some((0, 10 * 1024 * 1024 + 1));
+        assert_eq!(fire("S08", &context).points, 12);
+        context.bytes_24h = None;
+        assert!(eval_one("S08", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s10_fires_does_not_fire_for_tls_or_local_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("S10", &context).is_none());
+        context.remote_ports = vec![ObservedPort {
+            port: 23,
+            proto: "tcp".to_string(),
+        }];
+        assert_eq!(fire("S10", &context).points, 10);
+        context.is_local = true;
+        assert!(eval_one("S10", &context).is_none());
+        context.is_local = false;
+        context.remote_ports.clear();
+        assert!(eval_one("S10", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s11_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("S11", &context).is_none());
+        context.listen_all_endpoints = vec!["0.0.0.0:8080/tcp".to_string()];
+        assert_eq!(fire("S11", &context).points, 8);
+        context.catalog = Some(exact_catalog());
+        assert!(eval_one("S11", &context).is_none());
+        context.catalog_available = false;
+        assert!(eval_one("S11", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s12_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("S12", &context).is_none());
+        context.exe = "/tmp/downloaded-tool".to_string();
+        assert_eq!(fire("S12", &context).points, 10);
+        context.exe.clear();
+        assert!(eval_one("S12", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn r01_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("R01", &context).is_none());
+        context.catalog = Some(exact_catalog());
+        let hit = fire("R01", &context);
+        assert_eq!(hit.points, -10);
+        context.exe.clear();
+        assert!(eval_one("R01", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn r03_fires_does_not_fire_and_is_inactive() {
+        let mut context = context();
+        assert!(eval_one("R03", &context).is_none());
+        context.feedback = Some(0);
+        assert!(eval_one("R03", &context).is_none());
+        context.feedback = Some(1);
+        assert_eq!(fire("R03", &context).points, 20);
+        context.feedback_checked = false;
+        assert!(eval_one("R03", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn local_items_halve_s04_to_s07_points() {
+        let mut baseline = ready_baseline();
+        baseline.host_counts.clear();
+        baseline.asn_counts.clear();
+        baseline.country_counts.clear();
+        baseline.port_counts.clear();
+        let mut context = context_with_baseline(Some(&baseline));
+        context.is_local = true;
+        context.geo.as_mut().unwrap().asn_org = "AS64501 New Net".to_string();
+        context.geo.as_mut().unwrap().country_code = "FR".to_string();
+        context.host_key = "new.example".to_string();
+        context.remote_ports = vec![ObservedPort {
+            port: 8080,
+            proto: "tcp".to_string(),
+        }];
+        assert_eq!(fire("S04", &context).points, 5);
+        assert_eq!(fire("S05", &context).points, 4);
+        assert_eq!(fire("S06", &context).points, 4);
+        assert_eq!(fire("S07", &context).points, 3);
+    }
+
+    #[test]
+    fn factor_registry_ids_are_unique_and_have_weights() {
+        let mut ids = FACTORS.iter().map(|factor| factor.id).collect::<Vec<_>>();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), FACTORS.len());
+        for factor in FACTORS {
+            assert_ne!(weight(factor.id), 0, "{} missing a weight", factor.id);
+        }
+    }
+
+    #[test]
+    fn temporary_and_download_path_matching_is_cross_platform() {
+        for path in [
+            "/tmp/tool",
+            "/var/tmp/tool",
+            "/home/alice/Downloads/tool",
+            "/Users/alice/Downloads/tool",
+            "/Users/alice/Library/Caches/tool",
+            "C:\\Users\\alice\\AppData\\Local\\Temp\\tool.exe",
+            "C:\\Users\\alice\\Downloads\\tool.exe",
+            "~/Library/Caches/tool",
+        ] {
+            assert!(is_temporary_or_download_path(path), "{path}");
+        }
+        for path in [
+            "/usr/bin/tool",
+            "/opt/tmpish/tool",
+            "/home/alice/Documents/DownloadsBackup/tool",
+        ] {
+            assert!(!is_temporary_or_download_path(path), "{path}");
+        }
+    }
+}

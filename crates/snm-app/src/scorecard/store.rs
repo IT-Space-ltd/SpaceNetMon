@@ -497,7 +497,7 @@ fn key_parts(conn: &Connection) -> Option<(String, String, String)> {
     Some((app_key, host_key, proto))
 }
 
-fn app_key(conn: &Connection) -> String {
+pub(crate) fn app_key(conn: &Connection) -> String {
     let file_name = conn
         .exe
         .trim()
@@ -512,7 +512,7 @@ fn app_key(conn: &Connection) -> String {
     truncate_bytes(&normalize_exe_name(source), 253)
 }
 
-fn destination_key(conn: &Connection) -> Option<String> {
+pub(crate) fn destination_key(conn: &Connection) -> Option<String> {
     let host = sanitize_network_name(&conn.remote_host);
     if !host.is_empty() && host != "-" {
         let normalized = crate::identify::normalize_domain(&host);
@@ -535,7 +535,7 @@ fn unix_day(ts: i64) -> i64 {
     ts.div_euclid(86_400)
 }
 
-fn local_hour(ts: i64) -> u8 {
+pub(crate) fn local_hour(ts: i64) -> u8 {
     let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     time::OffsetDateTime::from_unix_timestamp(ts)
         .map(|datetime| datetime.to_offset(offset).hour())
@@ -561,7 +561,7 @@ fn encode_starts(starts: &[i64]) -> String {
         .join(",")
 }
 
-fn sanitize_network_name(value: &str) -> String {
+pub(crate) fn sanitize_network_name(value: &str) -> String {
     let cleaned = value
         .trim()
         .chars()

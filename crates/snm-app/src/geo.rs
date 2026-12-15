@@ -10,7 +10,7 @@ pub struct GeoResolver {
     asn: Option<Reader<Vec<u8>>>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GeoInfo {
     pub country_code: String,
     pub country_name: String,
