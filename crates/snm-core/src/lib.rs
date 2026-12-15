@@ -2571,6 +2571,303 @@ pub fn default_tls_proxy_port() -> u16 {
     18080
 }
 
+pub fn default_tls_lan_proxy_port() -> u16 {
+    18081
+}
+
+pub const MAX_TLS_LAN_PROXY_BINDINGS: usize = 8;
+pub const MAX_TLS_LAN_PROXY_SOURCES: usize = 64;
+
+/// One exact interface/address pair for the opt-in LAN-facing explicit
+/// CONNECT proxy. `interface` is the operator-selected operating-system
+/// interface name and `address` is one exact private address currently
+/// expected on that interface. The daemon must never reinterpret this as a
+/// wildcard bind.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsLanProxyBinding {
+    #[serde(default)]
+    pub interface: String,
+    #[serde(default)]
+    pub address: String,
+}
+
+/// Configuration for the opt-in LAN-facing explicit CONNECT proxy. This is
+/// deliberately separate from the loopback-only proxy endpoint: remote LAN
+/// clients must explicitly configure this proxy, are source-ACL filtered, and
+/// are never treated as local application-scope identities.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TlsLanProxyConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Explicit TCP port shared by all exact LAN address bindings. Unlike the
+    /// test-only loopback proxy, zero is never valid here: the operator must
+    /// choose the exposed endpoint port.
+    #[serde(default = "default_tls_lan_proxy_port")]
+    pub port: u16,
+    /// Exact interface/address pairs to bind. Bounded so an accidental large
+    /// configuration cannot turn the daemon into a broad listener farm.
+    #[serde(default)]
+    pub bindings: Vec<TlsLanProxyBinding>,
+    /// Exact private client addresses or network-base private CIDRs in
+    /// canonical text form. No hostnames, wildcards, or public ranges.
+    #[serde(default)]
+    pub allowed_sources: Vec<String>,
+    /// Independently opt-in forwarded UDP/443 blocking for the configured
+    /// proxy source ranges. This is not HTTP/3 inspection; it makes QUIC fail
+    /// so explicitly proxied clients fall back to TCP instead of bypassing
+    /// the proxy.
+    #[serde(default)]
+    pub block_udp443_fallback: bool,
+    /// Operator acknowledgement recorded with the opt-in configuration. The
+    /// UI explains the exposure before setting this flag; a missing/old field
+    /// deserializes false and therefore cannot enable the LAN listener.
+    #[serde(default)]
+    pub exposure_acknowledged: bool,
+}
+
+impl Default for TlsLanProxyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: default_tls_lan_proxy_port(),
+            bindings: Vec::new(),
+            allowed_sources: Vec::new(),
+            block_udp443_fallback: false,
+            exposure_acknowledged: false,
+        }
+    }
+}
+
+/// True only for unicast private LAN addressing accepted by the explicit LAN
+/// proxy: RFC1918 or IPv4 link-local exact interface addresses, and IPv6 ULA
+/// or unicast link-local addressing. Loopback, unspecified, multicast,
+/// documentation, and public addresses are intentionally outside this set.
+pub fn tls_lan_proxy_ip_is_private(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                && (ip.is_private() || ip.is_link_local())
+        }
+        std::net::IpAddr::V6(ip) => {
+            !ip.is_unspecified()
+                && !ip.is_loopback()
+                && !ip.is_multicast()
+                && (ip.is_unique_local() || ip.is_unicast_link_local())
+        }
+    }
+}
+
+fn private_lan_network_containers() -> Vec<ipnet::IpNet> {
+    vec![
+        ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(10, 0, 0, 0), 8)
+            .unwrap()
+            .into(),
+        ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(172, 16, 0, 0), 12)
+            .unwrap()
+            .into(),
+        ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(192, 168, 0, 0), 16)
+            .unwrap()
+            .into(),
+        ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(169, 254, 0, 0), 16)
+            .unwrap()
+            .into(),
+        ipnet::Ipv6Net::new(std::net::Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7)
+            .unwrap()
+            .into(),
+        ipnet::Ipv6Net::new(std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10)
+            .unwrap()
+            .into(),
+    ]
+}
+
+/// Parse an exact private client address or network-base private CIDR for
+/// the LAN explicit-proxy ACL. The entire resulting network must remain
+/// inside RFC1918/IPv4 link-local/ULA/IPv6-link-local space; a shorter
+/// overlapping prefix such as `10.0.0.0/7` is rejected because it would
+/// silently include public addresses.
+pub fn parse_tls_lan_proxy_source(value: &str) -> Result<ipnet::IpNet, String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 64 {
+        return Err(
+            "LAN proxy sources must be non-empty IP addresses or CIDR networks of at most 64 characters"
+                .into(),
+        );
+    }
+    let network = if let Ok(ip) = value.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(ip) => ipnet::Ipv4Net::new(ip, 32).unwrap().into(),
+            std::net::IpAddr::V6(ip) => ipnet::Ipv6Net::new(ip, 128).unwrap().into(),
+        }
+    } else {
+        value.parse::<ipnet::IpNet>().map_err(|_| {
+            format!(
+                "LAN proxy source {value:?} must be an exact IPv4/IPv6 address or CIDR network; hostnames and wildcards are not allowed"
+            )
+        })?
+    };
+    if network != network.trunc() {
+        return Err(format!(
+            "LAN proxy source network {value:?} must use the network base address"
+        ));
+    }
+    if !private_lan_network_containers()
+        .iter()
+        .any(|container| container.contains(&network))
+    {
+        return Err(format!(
+            "LAN proxy source {value:?} is not entirely inside private LAN address space"
+        ));
+    }
+    Ok(network)
+}
+
+/// Canonical LAN ACL text: exact addresses have no redundant host prefix,
+/// while real networks retain their network-base/prefix form.
+pub fn canonical_tls_lan_proxy_source(value: &str) -> Result<String, String> {
+    let network = parse_tls_lan_proxy_source(value)?;
+    Ok(if network.prefix_len() == network.max_prefix_len() {
+        network.network().to_string()
+    } else {
+        format!("{}/{}", network.network(), network.prefix_len())
+    })
+}
+
+/// Parse the UI/editor form `interface=address` into a binding struct.
+pub fn parse_tls_lan_proxy_binding_text(value: &str) -> Result<TlsLanProxyBinding, String> {
+    let value = value.trim();
+    let Some((interface, address)) = value.split_once('=') else {
+        return Err(format!(
+            "LAN proxy binding {value:?} must use `interface=address` form"
+        ));
+    };
+    let binding = TlsLanProxyBinding {
+        interface: interface.trim().to_string(),
+        address: address.trim().to_string(),
+    };
+    validate_tls_lan_proxy_binding(&binding)?;
+    Ok(binding)
+}
+
+fn validate_tls_lan_proxy_binding(binding: &TlsLanProxyBinding) -> Result<(), String> {
+    let interface = binding.interface.trim();
+    if interface.is_empty()
+        || interface.len() > 128
+        || interface.chars().any(char::is_control)
+        || interface == "*"
+        || interface.eq_ignore_ascii_case("any")
+    {
+        return Err(
+            "LAN proxy bindings need an explicit interface name of at most 128 non-control characters"
+                .into(),
+        );
+    }
+    let address = binding
+        .address
+        .trim()
+        .parse::<std::net::IpAddr>()
+        .map_err(|_| "LAN proxy binding address must be an exact IPv4/IPv6 address".to_string())?;
+    if !tls_lan_proxy_ip_is_private(address) {
+        return Err(format!(
+            "LAN proxy binding address {address} is not a private unicast LAN interface address"
+        ));
+    }
+    Ok(())
+}
+
+impl TlsLanProxyConfig {
+    /// Normalize binding/interface whitespace, binding IP text, and ACL text
+    /// without weakening duplicate detection. Validation still runs after
+    /// canonicalization and rejects exact duplicates rather than silently
+    /// collapsing operator entries.
+    pub fn canonicalize(&mut self) -> Result<(), String> {
+        for binding in &mut self.bindings {
+            binding.interface = binding.interface.trim().to_string();
+            let address = binding
+                .address
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .map_err(|_| {
+                    "LAN proxy binding address must be an exact IPv4/IPv6 address".to_string()
+                })?;
+            binding.address = address.to_string();
+        }
+        let mut canonical_sources = Vec::with_capacity(self.allowed_sources.len());
+        for source in &self.allowed_sources {
+            canonical_sources.push(canonical_tls_lan_proxy_source(source)?);
+        }
+        self.allowed_sources = canonical_sources;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.port < 1024 {
+            return Err("LAN explicit proxy port must be between 1024 and 65535".into());
+        }
+        if self.bindings.len() > MAX_TLS_LAN_PROXY_BINDINGS {
+            return Err(format!(
+                "at most {MAX_TLS_LAN_PROXY_BINDINGS} LAN explicit proxy interface/address bindings are supported"
+            ));
+        }
+        if self.allowed_sources.len() > MAX_TLS_LAN_PROXY_SOURCES {
+            return Err(format!(
+                "at most {MAX_TLS_LAN_PROXY_SOURCES} LAN explicit proxy allowed-source entries are supported"
+            ));
+        }
+        let mut bindings = std::collections::BTreeSet::new();
+        for binding in &self.bindings {
+            validate_tls_lan_proxy_binding(binding)?;
+            let canonical_address = binding
+                .address
+                .trim()
+                .parse::<std::net::IpAddr>()
+                .map_err(|_| "invalid LAN proxy binding address".to_string())?
+                .to_string();
+            let key = (
+                binding.interface.trim().to_lowercase(),
+                canonical_address.clone(),
+            );
+            if !bindings.insert(key) {
+                return Err(format!(
+                    "LAN explicit proxy interface/address binding {}={canonical_address} is configured more than once",
+                    binding.interface.trim()
+                ));
+            }
+        }
+        let mut sources = std::collections::BTreeSet::new();
+        for source in &self.allowed_sources {
+            let canonical = canonical_tls_lan_proxy_source(source)?;
+            if !sources.insert(canonical.clone()) {
+                return Err(format!(
+                    "LAN explicit proxy allowed source {canonical} is configured more than once"
+                ));
+            }
+        }
+        if self.enabled {
+            if self.bindings.is_empty() {
+                return Err(
+                    "enabling the LAN explicit proxy requires at least one exact interface/address binding"
+                        .into(),
+                );
+            }
+            if self.allowed_sources.is_empty() {
+                return Err(
+                    "enabling the LAN explicit proxy requires at least one private allowed source"
+                        .into(),
+                );
+            }
+            if !self.exposure_acknowledged {
+                return Err(
+                    "enabling the LAN explicit proxy requires explicit acknowledgement of the LAN exposure"
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TlsInspectionConfig {
     #[serde(default)]
@@ -2604,6 +2901,10 @@ pub struct TlsInspectionConfig {
     pub removed_default_never_intercept: Vec<String>,
     #[serde(default)]
     pub forwarded_devices: Vec<String>,
+    /// Opt-in LAN-facing explicit CONNECT proxy. Missing in older daemon
+    /// configurations means the safe disabled default.
+    #[serde(default)]
+    pub lan_proxy: TlsLanProxyConfig,
 }
 
 impl Default for TlsInspectionConfig {
@@ -2620,6 +2921,7 @@ impl Default for TlsInspectionConfig {
             expert_never_intercept_override: false,
             removed_default_never_intercept: Vec::new(),
             forwarded_devices: Vec::new(),
+            lan_proxy: TlsLanProxyConfig::default(),
         }
     }
 }
@@ -2656,6 +2958,16 @@ impl TlsInspectionConfig {
                     entry.network
                 ));
             }
+        }
+        self.lan_proxy.validate()?;
+        if self.lan_proxy.enabled
+            && self.transparent_enabled
+            && tls_scope_covers_port(self, self.lan_proxy.port)
+        {
+            return Err(
+                "the LAN explicit proxy port must not overlap transparently redirected TLS scope ports"
+                    .into(),
+            );
         }
         if self.transparent_enabled {
             let mut ranges = std::collections::BTreeSet::new();
@@ -2929,6 +3241,23 @@ pub struct TlsInspectionStatus {
     pub transparent_active: bool,
     #[serde(default)]
     pub forwarded_active: bool,
+    /// Exact LAN explicit-proxy endpoints currently bound, formatted as
+    /// `interface ip:port` / `interface [ipv6]:port` display strings. Empty
+    /// means no LAN listener is active.
+    #[serde(default)]
+    pub lan_proxy_endpoints: Vec<String>,
+    /// Short aggregate runtime status for missing interfaces, bind failures,
+    /// or inactive configuration. It deliberately does not expose client
+    /// identifiers.
+    #[serde(default)]
+    pub lan_proxy_status: String,
+    /// Aggregate count of TCP peers closed before CONNECT because they were
+    /// outside the configured private source ACL. No per-peer oracle data is
+    /// exported.
+    #[serde(default)]
+    pub lan_proxy_rejected_total: u64,
+    #[serde(default)]
+    pub lan_proxy_udp443_fallback_active: bool,
     pub ca_present: bool,
     pub ca_subject: String,
     pub ca_created_unix_ms: u64,
@@ -2981,6 +3310,10 @@ impl Default for TlsInspectionStatus {
             proxy_endpoint: String::new(),
             transparent_active: false,
             forwarded_active: false,
+            lan_proxy_endpoints: Vec::new(),
+            lan_proxy_status: String::new(),
+            lan_proxy_rejected_total: 0,
+            lan_proxy_udp443_fallback_active: false,
             ca_present: false,
             ca_subject: String::new(),
             ca_created_unix_ms: 0,
@@ -3073,6 +3406,178 @@ mod tests {
         let status: crate::TlsInspectionStatus = serde_json::from_value(json).unwrap();
         assert!(status.implementation_available);
         assert!(crate::TlsInspectionStatus::default().implementation_available);
+    }
+
+    #[test]
+    fn tls_lan_proxy_sources_are_private_canonical_and_bounded() {
+        assert_eq!(
+            crate::canonical_tls_lan_proxy_source("192.168.10.20").unwrap(),
+            "192.168.10.20"
+        );
+        assert_eq!(
+            crate::canonical_tls_lan_proxy_source("192.168.10.0/24").unwrap(),
+            "192.168.10.0/24"
+        );
+        assert_eq!(
+            crate::canonical_tls_lan_proxy_source("FD00:0:0:0::/64").unwrap(),
+            "fd00::/64"
+        );
+        assert!(crate::canonical_tls_lan_proxy_source("169.254.0.0/16").is_ok());
+        assert!(crate::canonical_tls_lan_proxy_source("fe80::/10").is_ok());
+        assert!(crate::canonical_tls_lan_proxy_source("fc00::/7").is_ok());
+
+        for bad in [
+            "",
+            "lan.example",
+            "*",
+            "0.0.0.0/0",
+            "::/0",
+            "8.8.8.8",
+            "8.8.8.0/24",
+            "192.0.2.0/24",
+            "10.0.0.0/7",
+            "fc00::/6",
+            "192.168.10.1/24",
+            "127.0.0.1",
+            "224.0.0.1",
+        ] {
+            assert!(
+                crate::parse_tls_lan_proxy_source(bad).is_err(),
+                "source {bad:?} must be rejected"
+            );
+        }
+
+        let valid = crate::TlsLanProxyConfig {
+            enabled: true,
+            exposure_acknowledged: true,
+            bindings: vec![crate::TlsLanProxyBinding {
+                interface: "lan0".into(),
+                address: "192.168.10.1".into(),
+            }],
+            allowed_sources: vec!["192.168.10.0/24".into(), "fd00::/64".into()],
+            ..Default::default()
+        };
+        assert!(valid.validate().is_ok());
+
+        let mut duplicate = valid.clone();
+        duplicate.allowed_sources.push("192.168.10.2".into());
+        duplicate.allowed_sources.push("192.168.10.2/32".into());
+        assert!(duplicate.validate().is_err());
+
+        let mut too_many_sources = valid.clone();
+        too_many_sources.allowed_sources = (0..=crate::MAX_TLS_LAN_PROXY_SOURCES)
+            .map(|index| format!("10.99.{}.0/24", index % 250))
+            .collect();
+        assert!(too_many_sources.validate().is_err());
+
+        let mut too_many_bindings = valid.clone();
+        too_many_bindings.bindings = (0..=crate::MAX_TLS_LAN_PROXY_BINDINGS)
+            .map(|index| crate::TlsLanProxyBinding {
+                interface: format!("lan{index}"),
+                address: format!("10.80.{}.1", index + 1),
+            })
+            .collect();
+        assert!(too_many_bindings.validate().is_err());
+    }
+
+    #[test]
+    fn tls_lan_proxy_enablement_requires_exact_private_bindings_sources_and_acknowledgement() {
+        let mut config = crate::TlsLanProxyConfig {
+            enabled: true,
+            exposure_acknowledged: true,
+            bindings: vec![crate::TlsLanProxyBinding {
+                interface: "lan0".into(),
+                address: "192.168.20.1".into(),
+            }],
+            allowed_sources: vec!["192.168.20.0/24".into()],
+            ..Default::default()
+        };
+        assert!(config.validate().is_ok());
+
+        config.exposure_acknowledged = false;
+        assert!(config.validate().is_err());
+        config.exposure_acknowledged = true;
+        config.bindings.clear();
+        assert!(config.validate().is_err());
+        config.bindings = vec![crate::TlsLanProxyBinding {
+            interface: "lan0".into(),
+            address: "192.168.20.1".into(),
+        }];
+        config.allowed_sources.clear();
+        assert!(config.validate().is_err());
+        config.allowed_sources = vec!["192.168.20.0/24".into()];
+
+        for bad_address in [
+            "0.0.0.0",
+            "::",
+            "127.0.0.1",
+            "::1",
+            "8.8.8.8",
+            "192.0.2.1",
+            "224.0.0.1",
+        ] {
+            config.bindings[0].address = bad_address.into();
+            assert!(
+                config.validate().is_err(),
+                "binding address {bad_address} must be rejected"
+            );
+        }
+        config.bindings[0].address = "192.168.20.1".into();
+        config.bindings.push(config.bindings[0].clone());
+        assert!(config.validate().is_err());
+        config.bindings.pop();
+
+        assert_eq!(
+            crate::parse_tls_lan_proxy_binding_text("lan0=192.168.20.1")
+                .unwrap()
+                .address,
+            "192.168.20.1"
+        );
+        assert!(crate::parse_tls_lan_proxy_binding_text("lan0").is_err());
+        assert!(crate::parse_tls_lan_proxy_binding_text("any=192.168.20.1").is_err());
+
+        config.port = 0;
+        assert!(config.validate().is_err());
+        config.port = 1023;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn tls_lan_proxy_config_defaults_for_old_peers_and_rejects_transparent_port_overlap() {
+        let config: TlsInspectionConfig = serde_json::from_str("{}").unwrap();
+        assert!(!config.lan_proxy.enabled);
+        assert_eq!(config.lan_proxy.port, crate::default_tls_lan_proxy_port());
+        assert!(config.lan_proxy.bindings.is_empty());
+        assert!(config.lan_proxy.allowed_sources.is_empty());
+        assert!(!config.lan_proxy.block_udp443_fallback);
+        assert!(!config.lan_proxy.exposure_acknowledged);
+        assert!(config.validate().is_ok());
+
+        let mut config = TlsInspectionConfig {
+            transparent_enabled: true,
+            ..Default::default()
+        };
+        config.scope.push(TlsInspectionScopeEntry {
+            id: "example".into(),
+            enabled: true,
+            value: "example.com".into(),
+            ports: vec![crate::PortRange::single(443)],
+            ..Default::default()
+        });
+        config.lan_proxy = crate::TlsLanProxyConfig {
+            enabled: true,
+            port: 443,
+            exposure_acknowledged: true,
+            bindings: vec![crate::TlsLanProxyBinding {
+                interface: "lan0".into(),
+                address: "192.168.30.1".into(),
+            }],
+            allowed_sources: vec!["192.168.30.0/24".into()],
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
+        config.lan_proxy.port = 18081;
+        assert!(config.validate().is_ok());
     }
 
     fn zone(id: &str, interfaces: &[&str], enabled: bool) -> ForwardingZone {

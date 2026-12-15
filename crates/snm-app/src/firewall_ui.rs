@@ -5,7 +5,7 @@ use crate::ui::{
     FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
 use serde::{Deserialize, Serialize};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -2445,6 +2445,53 @@ fn split_tls_forwarded_devices(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn tls_lan_binding_candidates() -> Vec<String> {
+    let networks = sysinfo::Networks::new()
+        .or_else(|_| sysinfo::Networks::new_with_refreshed_list())
+        .ok();
+    let mut candidates = Vec::new();
+    if let Some(networks) = networks {
+        for (name, data) in &networks {
+            let name = name.to_string_lossy();
+            for network in data.ip_networks() {
+                if snm_core::tls_lan_proxy_ip_is_private(network.addr) {
+                    candidates.push(format!("{name}={}", network.addr));
+                }
+            }
+        }
+    }
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
+fn tls_lan_binding_candidates_text() -> String {
+    let candidates = tls_lan_binding_candidates();
+    if candidates.is_empty() {
+        "none detected".into()
+    } else {
+        candidates
+            .into_iter()
+            .take(16)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+fn set_tls_lan_binding_choices(app: &AppWindow) {
+    let mut choices = vec!["Select private interface/address…".to_string()];
+    choices.extend(tls_lan_binding_candidates());
+    let model = choices
+        .into_iter()
+        .map(slint::SharedString::from)
+        .collect::<Vec<_>>();
+    app.set_tls_lan_binding_model(ModelRc::new(VecModel::from(model)));
+}
+
+fn tls_lan_proxy_client_endpoint(endpoint: &str) -> &str {
+    endpoint.split_whitespace().last().unwrap_or(endpoint)
+}
+
 fn tls_ui_scope_text(config: &snm_core::TlsInspectionConfig) -> String {
     config
         .scope
@@ -2605,6 +2652,28 @@ fn tls_config_from_ui(
     }
     forwarded.sort();
     config.forwarded_devices = forwarded;
+
+    config.lan_proxy.enabled = app.get_tls_lan_proxy_enabled();
+    config.lan_proxy.exposure_acknowledged = app.get_tls_lan_proxy_acknowledged();
+    config.lan_proxy.block_udp443_fallback = app.get_tls_lan_proxy_block_udp443();
+    let lan_port_text = app.get_tls_lan_proxy_port_text().trim().to_string();
+    config.lan_proxy.port = lan_port_text.parse::<u16>().map_err(|_| {
+        "LAN explicit proxy port must be a number between 1024 and 65535".to_string()
+    })?;
+    if config.lan_proxy.port < 1024 {
+        return Err("LAN explicit proxy port must be between 1024 and 65535".into());
+    }
+    let mut bindings = Vec::new();
+    for value in split_tls_forwarded_devices(&app.get_tls_lan_proxy_bindings_text()) {
+        bindings.push(snm_core::parse_tls_lan_proxy_binding_text(&value)?);
+    }
+    config.lan_proxy.bindings = bindings;
+    let mut sources = Vec::new();
+    for value in split_tls_forwarded_devices(&app.get_tls_lan_proxy_sources_text()) {
+        sources.push(snm_core::canonical_tls_lan_proxy_source(&value)?);
+    }
+    config.lan_proxy.allowed_sources = sources;
+    config.lan_proxy.canonicalize()?;
     config.validate()?;
     Ok(config)
 }
@@ -2641,6 +2710,26 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         app.set_tls_app_scope_text(tls_ui_app_scope_text(&status.config).into());
         app.set_tls_never_intercept_text(status.config.extra_never_intercept.join(", ").into());
         app.set_tls_forwarded_devices_text(status.config.forwarded_devices.join(", ").into());
+        app.set_tls_lan_proxy_enabled(status.config.lan_proxy.enabled);
+        app.set_tls_lan_proxy_acknowledged(status.config.lan_proxy.exposure_acknowledged);
+        app.set_tls_lan_proxy_port_text(status.config.lan_proxy.port.to_string().into());
+        app.set_tls_lan_proxy_bindings_text(
+            status
+                .config
+                .lan_proxy
+                .bindings
+                .iter()
+                .map(|binding| format!("{}={}", binding.interface, binding.address))
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
+        );
+        app.set_tls_lan_proxy_sources_text(
+            status.config.lan_proxy.allowed_sources.join(", ").into(),
+        );
+        app.set_tls_lan_proxy_block_udp443(status.config.lan_proxy.block_udp443_fallback);
+        app.set_tls_lan_proxy_candidates_text(tls_lan_binding_candidates_text().into());
+        set_tls_lan_binding_choices(app);
         if let Ok(mut cached) = LAST_TLS_APPLIED_CONFIG.lock() {
             *cached = Some(status.config.clone());
         }
@@ -2711,6 +2800,52 @@ pub fn apply_tls_status(app: &AppWindow, status: &snm_core::TlsInspectionStatus)
         .collect::<Vec<_>>()
         .join("\n");
     app.set_tls_recent_text(recent.into());
+    let udp_fallback = if !status.config.lan_proxy.block_udp443_fallback {
+        "UDP/443 fallback blocking off"
+    } else if status.lan_proxy_udp443_fallback_active {
+        "UDP/443 fallback blocking active for configured sources"
+    } else {
+        "UDP/443 fallback blocking configured but inactive/unenforced"
+    };
+    let lan_state = if !status.implementation_available {
+        "LAN explicit proxy unavailable in this daemon build".to_string()
+    } else if !status.config.lan_proxy.enabled {
+        "LAN explicit proxy off".to_string()
+    } else if !status.enabled {
+        "LAN explicit proxy configured but inactive because TLS inspection is off".to_string()
+    } else if status.lan_proxy_status.is_empty() {
+        "LAN explicit proxy configured; listener status is starting or unavailable".to_string()
+    } else {
+        status.lan_proxy_status.clone()
+    };
+    app.set_tls_lan_proxy_status_text(
+        format!(
+            "{} · {} · {} unauthorized LAN connection(s) rejected by daemon ACL",
+            lan_state, udp_fallback, status.lan_proxy_rejected_total
+        )
+        .into(),
+    );
+    let endpoints = if status.lan_proxy_endpoints.is_empty() {
+        if status.config.lan_proxy.enabled {
+            "No LAN proxy endpoints active; check interface/address binding status".to_string()
+        } else {
+            "No LAN proxy endpoints active".to_string()
+        }
+    } else {
+        status
+            .lan_proxy_endpoints
+            .iter()
+            .map(|endpoint| {
+                format!(
+                    "{} — client proxy {}",
+                    endpoint,
+                    tls_lan_proxy_client_endpoint(endpoint)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    app.set_tls_lan_proxy_endpoints_text(endpoints.into());
     app.set_tls_error_text(status.last_error.clone().into());
 }
 
@@ -4861,6 +4996,12 @@ pub fn wire(
                 );
                 return;
             }
+            if app.get_tls_lan_proxy_enabled() && !app.get_tls_lan_proxy_acknowledged() {
+                app.set_tls_error_text(
+                    "Confirm the LAN proxy exposure acknowledgement before enabling the LAN explicit proxy".into(),
+                );
+                return;
+            }
             match tls_config_from_ui(&app, &base) {
                 Ok(config) => {
                     app.set_tls_error_text("".into());
@@ -4868,6 +5009,78 @@ pub fn wire(
                 }
                 Err(e) => app.set_tls_error_text(format!("Invalid TLS inspection settings: {e}").into()),
             }
+        }
+    });
+
+    app.on_tls_copy_lan_endpoints({
+        let tx = firewall_tx.clone();
+        move || {
+            let endpoints = last_tls_status()
+                .map(|status| {
+                    let mut endpoints = status
+                        .lan_proxy_endpoints
+                        .iter()
+                        .map(|endpoint| tls_lan_proxy_client_endpoint(endpoint).to_string())
+                        .collect::<Vec<_>>();
+                    endpoints.sort();
+                    endpoints.dedup();
+                    endpoints
+                })
+                .unwrap_or_default();
+            let text = endpoints.join("\n");
+            let copied = !text.is_empty()
+                && arboard::Clipboard::new()
+                    .and_then(|mut clipboard| clipboard.set_text(text))
+                    .is_ok();
+            let _ = tx.send(FirewallUiMessage::Notice(if copied {
+                "LAN explicit proxy endpoint(s) copied; configure clients to use one as their CONNECT proxy".into()
+            } else {
+                "No active LAN explicit proxy endpoint to copy (or clipboard unavailable)".into()
+            }));
+        }
+    });
+
+    app.on_tls_lan_binding_selected({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move |index| {
+            if index <= 0 {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let Some(candidate) = app
+                .get_tls_lan_binding_model()
+                .row_data(index as usize)
+                .map(|value| value.to_string())
+            else {
+                return;
+            };
+            let candidate = candidate.trim();
+            if !candidate.contains('=') {
+                return;
+            }
+            let current = app.get_tls_lan_proxy_bindings_text();
+            let duplicate = current
+                .split([',', '\n', ';'])
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .any(|entry| entry.eq_ignore_ascii_case(candidate));
+            if duplicate {
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "LAN proxy binding {candidate} is already present"
+                )));
+                return;
+            }
+            let updated = if current.trim().is_empty() {
+                candidate.to_string()
+            } else {
+                format!("{}, {}", current.trim().trim_end_matches(','), candidate)
+            };
+            app.set_tls_lan_proxy_bindings_text(updated.into());
+            app.set_tls_error_text("".into());
+            let _ = tx.send(FirewallUiMessage::Notice(format!(
+                "Added exact LAN proxy binding {candidate}"
+            )));
         }
     });
 

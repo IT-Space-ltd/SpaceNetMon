@@ -13,9 +13,9 @@ use snm_core::{
     tls_domain_matches,
 };
 use snm_dns::resolver::FilterRuntime;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -40,6 +40,9 @@ pub struct TlsProxyStats {
     /// QUIC packets dropped because classification could not produce a
     /// verified SNI (unclassifiable, malformed, timed-out).
     pub quic_packets_dropped: AtomicU64,
+    /// Explicit LAN-proxy connections rejected before reading any CONNECT
+    /// bytes because their remote source was outside the configured ACL.
+    pub lan_proxy_rejected_total: AtomicU64,
     recent_http: Mutex<VecDeque<TlsHttpMetadataEntry>>,
     recent_flows: Mutex<VecDeque<TlsFlowDecision>>,
 }
@@ -133,6 +136,7 @@ pub struct TlsProxyControl {
     pub ipv6_bind_error: Option<String>,
     pub forwarded_proxy_port: Option<u16>,
     pub forwarded_bind_error: Option<String>,
+    pub lan_proxy: Option<TlsLanProxyControl>,
     shutdown: Arc<AtomicBool>,
     threads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
@@ -149,7 +153,556 @@ impl TlsProxyControl {
                 let _ = thread.join();
             }
         }
+        if let Some(lan_proxy) = &self.lan_proxy {
+            lan_proxy.stop();
+        }
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TlsLanProxyRuntimeStatus {
+    pub endpoints: Vec<String>,
+    pub detail: String,
+    pub active_bindings: usize,
+    pub total_bindings: usize,
+}
+
+pub struct TlsLanProxyControl {
+    shutdown: Arc<AtomicBool>,
+    state: Arc<Mutex<TlsLanProxyRuntimeStatus>>,
+    supervisor: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl TlsLanProxyControl {
+    pub fn status(&self) -> TlsLanProxyRuntimeStatus {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn stop(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        if let Ok(mut supervisor) = self.supervisor.lock()
+            && let Some(thread) = supervisor.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for TlsLanProxyControl {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct InterfaceInventoryEntry {
+    addresses: HashSet<IpAddr>,
+    ipv6_scope_id: u32,
+}
+
+type InterfaceInventory = HashMap<String, InterfaceInventoryEntry>;
+
+#[cfg(unix)]
+fn unix_interface_scope_id(interface: &str) -> u32 {
+    let Ok(name) = std::ffi::CString::new(interface) else {
+        return 0;
+    };
+    unsafe { libc::if_nametoindex(name.as_ptr()) }
+}
+
+#[cfg(unix)]
+fn assigned_interface_addresses() -> Result<InterfaceInventory, String> {
+    let mut head = std::ptr::null_mut::<libc::ifaddrs>();
+    if unsafe { libc::getifaddrs(&mut head) } != 0 {
+        return Err(format!(
+            "cannot enumerate interface addresses: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut inventory = InterfaceInventory::new();
+    let mut current = head;
+    while !current.is_null() {
+        let ifa = unsafe { &*current };
+        if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
+            let interface = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                .to_string_lossy()
+                .into_owned();
+            let family = unsafe { (*ifa.ifa_addr).sa_family } as i32;
+            let address = if family == libc::AF_INET {
+                let socket = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
+                Some(IpAddr::V4(std::net::Ipv4Addr::from(
+                    socket.sin_addr.s_addr.to_ne_bytes(),
+                )))
+            } else if family == libc::AF_INET6 {
+                let socket = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in6) };
+                Some(IpAddr::V6(std::net::Ipv6Addr::from(
+                    socket.sin6_addr.s6_addr,
+                )))
+            } else {
+                None
+            };
+            if let Some(address) = address {
+                let entry = inventory.entry(interface.clone()).or_default();
+                entry.addresses.insert(address);
+                if entry.ipv6_scope_id == 0 {
+                    entry.ipv6_scope_id = unix_interface_scope_id(&interface);
+                }
+            }
+        }
+        current = ifa.ifa_next;
+    }
+    unsafe { libc::freeifaddrs(head) };
+    Ok(inventory)
+}
+
+#[cfg(target_os = "windows")]
+fn wide_z_to_string(value: windows_sys::core::PCWSTR) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    unsafe {
+        let mut len = 0usize;
+        while *value.add(len) != 0 {
+            len += 1;
+            if len > 4096 {
+                return None;
+            }
+        }
+        String::from_utf16(std::slice::from_raw_parts(value, len)).ok()
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn ansi_z_to_string(value: windows_sys::core::PSTR) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    unsafe {
+        let mut len = 0usize;
+        while *value.add(len) != 0 {
+            len += 1;
+            if len > 4096 {
+                return None;
+            }
+        }
+        let bytes = std::slice::from_raw_parts(value as *const u8, len);
+        Some(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn assigned_interface_addresses() -> Result<InterfaceInventory, String> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size = 0u32;
+    let first = unsafe {
+        GetAdaptersAddresses(0, flags, std::ptr::null(), std::ptr::null_mut(), &mut size)
+    };
+    const ERROR_BUFFER_OVERFLOW: u32 = 111;
+    if first != ERROR_BUFFER_OVERFLOW || size == 0 {
+        return Err(format!(
+            "cannot enumerate Windows interface addresses (GetAdaptersAddresses error {first})"
+        ));
+    }
+    let mut words = vec![0u64; (size as usize).div_ceil(std::mem::size_of::<u64>())];
+    let result = unsafe {
+        GetAdaptersAddresses(
+            0,
+            flags,
+            std::ptr::null(),
+            words.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+            &mut size,
+        )
+    };
+    if result != 0 {
+        return Err(format!(
+            "cannot enumerate Windows interface addresses (GetAdaptersAddresses error {result})"
+        ));
+    }
+    let mut inventory = InterfaceInventory::new();
+    let mut adapter = words.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+    while !adapter.is_null() {
+        let adapter_ref = unsafe { &*adapter };
+        let mut names = Vec::new();
+        if let Some(name) = wide_z_to_string(adapter_ref.FriendlyName) {
+            names.push(name);
+        }
+        if let Some(name) = ansi_z_to_string(adapter_ref.AdapterName) {
+            names.push(name);
+        }
+        names.sort();
+        names.dedup();
+        let mut unicast = adapter_ref.FirstUnicastAddress;
+        while !unicast.is_null() {
+            let unicast_ref = unsafe { &*unicast };
+            if !unicast_ref.Address.lpSockaddr.is_null() {
+                let family = unsafe { (*unicast_ref.Address.lpSockaddr).sa_family };
+                let address = if family == AF_INET {
+                    let socket =
+                        unsafe { &*(unicast_ref.Address.lpSockaddr as *const SOCKADDR_IN) };
+                    let bytes = unsafe { socket.sin_addr.S_un.S_un_b };
+                    Some(IpAddr::V4(std::net::Ipv4Addr::new(
+                        bytes.s_b1, bytes.s_b2, bytes.s_b3, bytes.s_b4,
+                    )))
+                } else if family == AF_INET6 {
+                    let socket =
+                        unsafe { &*(unicast_ref.Address.lpSockaddr as *const SOCKADDR_IN6) };
+                    let bytes = unsafe { socket.sin6_addr.u.Byte };
+                    Some(IpAddr::V6(std::net::Ipv6Addr::from(bytes)))
+                } else {
+                    None
+                };
+                if let Some(address) = address {
+                    for name in &names {
+                        let entry = inventory.entry(name.clone()).or_default();
+                        entry.addresses.insert(address);
+                        if entry.ipv6_scope_id == 0 {
+                            entry.ipv6_scope_id = adapter_ref.Ipv6IfIndex;
+                        }
+                    }
+                }
+            }
+            unicast = unicast_ref.Next;
+        }
+        adapter = adapter_ref.Next;
+    }
+    Ok(inventory)
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
+fn assigned_interface_addresses() -> Result<InterfaceInventory, String> {
+    Err("LAN explicit proxy interface enumeration is not implemented on this platform".into())
+}
+
+fn inventory_entry<'a>(
+    inventory: &'a InterfaceInventory,
+    interface: &str,
+) -> Option<&'a InterfaceInventoryEntry> {
+    inventory.get(interface).or_else(|| {
+        inventory
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(interface))
+            .map(|(_, entry)| entry)
+    })
+}
+
+struct LanListenerHandle {
+    shutdown: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl LanListenerHandle {
+    fn stop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct LanBindingRuntime {
+    binding: snm_core::TlsLanProxyBinding,
+    listener: Option<LanListenerHandle>,
+    endpoint: Option<String>,
+    detail: String,
+}
+
+fn bind_lan_proxy_listener(
+    binding: &snm_core::TlsLanProxyBinding,
+    port: u16,
+    inventory: &InterfaceInventory,
+) -> Result<(TcpListener, SocketAddr), String> {
+    let entry = inventory_entry(inventory, &binding.interface)
+        .ok_or_else(|| format!("interface {:?} is not present", binding.interface))?;
+    let address = binding
+        .address
+        .parse::<IpAddr>()
+        .map_err(|_| format!("binding address {:?} is invalid", binding.address))?;
+    if !entry.addresses.contains(&address) {
+        return Err(format!(
+            "address {address} is not assigned to interface {:?}",
+            binding.interface
+        ));
+    }
+    let socket_addr = match address {
+        IpAddr::V6(address) if address.is_unicast_link_local() => {
+            if entry.ipv6_scope_id == 0 {
+                return Err(format!(
+                    "interface {:?} has no usable IPv6 link-local scope id",
+                    binding.interface
+                ));
+            }
+            SocketAddr::V6(std::net::SocketAddrV6::new(
+                address,
+                port,
+                0,
+                entry.ipv6_scope_id,
+            ))
+        }
+        _ => SocketAddr::new(address, port),
+    };
+    let listener = TcpListener::bind(socket_addr)
+        .map_err(|e| format!("cannot bind {} port {port}: {e}", binding.address))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("cannot configure LAN explicit proxy listener: {e}"))?;
+    let local_addr = listener
+        .local_addr()
+        .map_err(|e| format!("cannot inspect LAN explicit proxy listener: {e}"))?;
+    Ok((listener, local_addr))
+}
+
+fn lan_proxy_accept_loop(
+    listener: TcpListener,
+    config: TlsInspectionConfig,
+    acl: Arc<Vec<ipnet::IpNet>>,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+    filter_runtime: FilterRuntime,
+    shutdown: Arc<AtomicBool>,
+) {
+    while !shutdown.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                let allowed = acl.iter().any(|network| network.contains(&peer.ip()));
+                if !allowed {
+                    stats
+                        .lan_proxy_rejected_total
+                        .fetch_add(1, Ordering::Relaxed);
+                    drop(stream);
+                    continue;
+                }
+                let config = config.clone();
+                let stats = Arc::clone(&stats);
+                let leaf_issuer = leaf_issuer.clone();
+                let filter_runtime = filter_runtime.clone();
+                thread::spawn(move || {
+                    handle_client(
+                        stream,
+                        config,
+                        stats,
+                        leaf_issuer,
+                        filter_runtime,
+                        false,
+                        true,
+                    )
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+fn update_lan_proxy_state(
+    state: &Arc<Mutex<TlsLanProxyRuntimeStatus>>,
+    bindings: &[LanBindingRuntime],
+    global_detail: Option<&str>,
+) {
+    let endpoints = bindings
+        .iter()
+        .filter_map(|binding| binding.endpoint.clone())
+        .collect::<Vec<_>>();
+    let active_bindings = endpoints.len();
+    let total_bindings = bindings.len();
+    let mut parts = Vec::new();
+    if let Some(detail) = global_detail.filter(|detail| !detail.is_empty()) {
+        parts.push(detail.to_string());
+    }
+    for binding in bindings {
+        if binding.endpoint.is_some() {
+            parts.push(format!(
+                "{} {} active",
+                binding.binding.interface, binding.binding.address
+            ));
+        } else {
+            parts.push(format!(
+                "{} {} inactive: {}",
+                binding.binding.interface, binding.binding.address, binding.detail
+            ));
+        }
+    }
+    let mut detail = format!(
+        "LAN explicit proxy: {active_bindings}/{total_bindings} exact-address binding(s) active"
+    );
+    if !parts.is_empty() {
+        detail.push_str("; ");
+        detail.push_str(&parts.join("; "));
+    }
+    if let Ok(mut state) = state.lock() {
+        state.endpoints = endpoints;
+        state.detail = detail;
+        state.active_bindings = active_bindings;
+        state.total_bindings = total_bindings;
+    }
+}
+
+fn stop_lan_binding(binding: &mut LanBindingRuntime) {
+    if let Some(mut listener) = binding.listener.take() {
+        listener.stop();
+    }
+    binding.endpoint = None;
+}
+
+fn lan_proxy_supervisor(
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+    filter_runtime: FilterRuntime,
+    shutdown: Arc<AtomicBool>,
+    state: Arc<Mutex<TlsLanProxyRuntimeStatus>>,
+) {
+    let acl = match config
+        .lan_proxy
+        .allowed_sources
+        .iter()
+        .map(|source| snm_core::parse_tls_lan_proxy_source(source))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(acl) => Arc::new(acl),
+        Err(error) => {
+            if let Ok(mut state) = state.lock() {
+                state.detail =
+                    format!("LAN explicit proxy ACL is invalid and no listener is active: {error}");
+                state.total_bindings = config.lan_proxy.bindings.len();
+            }
+            return;
+        }
+    };
+    let mut bindings = config
+        .lan_proxy
+        .bindings
+        .iter()
+        .cloned()
+        .map(|binding| LanBindingRuntime {
+            binding,
+            listener: None,
+            endpoint: None,
+            detail: "not yet bound".into(),
+        })
+        .collect::<Vec<_>>();
+    while !shutdown.load(Ordering::SeqCst) {
+        let inventory = assigned_interface_addresses();
+        let inventory_error = inventory.as_ref().err().cloned();
+        if let Ok(inventory) = inventory.as_ref() {
+            for runtime in &mut bindings {
+                let assigned =
+                    inventory_entry(inventory, &runtime.binding.interface).is_some_and(|entry| {
+                        runtime
+                            .binding
+                            .address
+                            .parse::<IpAddr>()
+                            .ok()
+                            .is_some_and(|address| entry.addresses.contains(&address))
+                    });
+                if !assigned {
+                    stop_lan_binding(runtime);
+                    runtime.detail = "selected interface/address is not currently assigned".into();
+                    continue;
+                }
+                if runtime.listener.is_some() {
+                    runtime.detail = "active".into();
+                    continue;
+                }
+                match bind_lan_proxy_listener(&runtime.binding, config.lan_proxy.port, inventory) {
+                    Ok((listener, local_addr)) => {
+                        let listener_shutdown = Arc::new(AtomicBool::new(false));
+                        let thread_config = config.clone();
+                        let thread_acl = Arc::clone(&acl);
+                        let thread_stats = Arc::clone(&stats);
+                        let thread_leaf_issuer = leaf_issuer.clone();
+                        let thread_filter_runtime = filter_runtime.clone();
+                        let thread_shutdown = Arc::clone(&listener_shutdown);
+                        let thread = thread::spawn(move || {
+                            lan_proxy_accept_loop(
+                                listener,
+                                thread_config,
+                                thread_acl,
+                                thread_stats,
+                                thread_leaf_issuer,
+                                thread_filter_runtime,
+                                thread_shutdown,
+                            )
+                        });
+                        runtime.endpoint =
+                            Some(format!("{} {}", runtime.binding.interface, local_addr));
+                        runtime.detail = "active".into();
+                        runtime.listener = Some(LanListenerHandle {
+                            shutdown: listener_shutdown,
+                            thread: Some(thread),
+                        });
+                    }
+                    Err(error) => {
+                        runtime.endpoint = None;
+                        runtime.detail = error;
+                    }
+                }
+            }
+        } else {
+            for runtime in &mut bindings {
+                stop_lan_binding(runtime);
+                runtime.detail =
+                    "interface inventory unavailable; listener closed fail-safe".into();
+            }
+        }
+        update_lan_proxy_state(&state, &bindings, inventory_error.as_deref());
+        for _ in 0..10 {
+            if shutdown.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    for runtime in &mut bindings {
+        stop_lan_binding(runtime);
+        runtime.detail = "stopped".into();
+    }
+    update_lan_proxy_state(&state, &bindings, Some("LAN explicit proxy stopped"));
+}
+
+fn start_lan_proxy(
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+    filter_runtime: FilterRuntime,
+) -> Option<TlsLanProxyControl> {
+    if !config.lan_proxy.enabled {
+        return None;
+    }
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let state = Arc::new(Mutex::new(TlsLanProxyRuntimeStatus {
+        total_bindings: config.lan_proxy.bindings.len(),
+        detail: "LAN explicit proxy is starting".into(),
+        ..Default::default()
+    }));
+    let thread_config = config;
+    let thread_shutdown = Arc::clone(&shutdown);
+    let thread_state = Arc::clone(&state);
+    let supervisor = thread::spawn(move || {
+        lan_proxy_supervisor(
+            thread_config,
+            stats,
+            leaf_issuer,
+            filter_runtime,
+            thread_shutdown,
+            thread_state,
+        )
+    });
+    Some(TlsLanProxyControl {
+        shutdown,
+        state,
+        supervisor: Mutex::new(Some(supervisor)),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -326,12 +879,14 @@ pub fn start_listener(
             )
         }));
     }
+    let lan_proxy = start_lan_proxy(config, Arc::clone(&stats), leaf_issuer, filter_runtime);
     Ok(TlsProxyControl {
         endpoint,
         ipv6_endpoint,
         ipv6_bind_error,
         forwarded_proxy_port,
         forwarded_bind_error,
+        lan_proxy,
         shutdown,
         threads: Mutex::new(threads),
     })
@@ -361,6 +916,7 @@ fn proxy_loop(
                         leaf_issuer,
                         filter_runtime,
                         transparent_only,
+                        false,
                     )
                 });
             }
@@ -546,6 +1102,7 @@ fn handle_client(
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
     transparent_only: bool,
+    lan_client: bool,
 ) {
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
@@ -577,7 +1134,14 @@ fn handle_client(
         let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
         return;
     };
-    let application = explicit_proxy_process_identity(&client, &config);
+    let application = if lan_client {
+        // LAN clients are remote device identities. Local socket-table process
+        // attribution would be meaningless and must never make application
+        // scopes match them.
+        None
+    } else {
+        explicit_proxy_process_identity(&client, &config)
+    };
     let action = decision(&config, &host, port, application.as_ref());
     if action == TlsInspectionAction::Block {
         stats.blocked_total.fetch_add(1, Ordering::Relaxed);
@@ -668,7 +1232,11 @@ fn handle_client(
             &host,
             port,
             "inspected",
-            "CONNECT proxy",
+            if lan_client {
+                "LAN explicit CONNECT proxy"
+            } else {
+                "CONNECT proxy"
+            },
         );
         if client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -4569,6 +5137,191 @@ mod tests {
         assert_eq!(&echoed, b"ping");
         control.stop();
     }
+
+    fn spawn_test_lan_accept_loop(
+        config: TlsInspectionConfig,
+        acl: Vec<ipnet::IpNet>,
+        stats: Arc<TlsProxyStats>,
+    ) -> (SocketAddr, Arc<AtomicBool>, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_shutdown = Arc::clone(&shutdown);
+        let thread = thread::spawn(move || {
+            lan_proxy_accept_loop(
+                listener,
+                config,
+                Arc::new(acl),
+                stats,
+                None,
+                FilterRuntime::default(),
+                thread_shutdown,
+            )
+        });
+        (endpoint, shutdown, thread)
+    }
+
+    fn stop_test_lan_accept_loop(shutdown: Arc<AtomicBool>, thread: thread::JoinHandle<()>) {
+        shutdown.store(true, Ordering::SeqCst);
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn lan_proxy_acl_rejects_unauthorized_peer_before_connect_without_oracle() {
+        let stats = Arc::new(TlsProxyStats::default());
+        let acl = vec![ipnet::IpNet::V4(
+            ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
+        )];
+        let (endpoint, shutdown, thread) =
+            spawn_test_lan_accept_loop(TlsInspectionConfig::default(), acl, Arc::clone(&stats));
+        let mut client = TcpStream::connect(endpoint).unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+            .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut response = Vec::new();
+        let _ = client.read_to_end(&mut response);
+        stop_test_lan_accept_loop(shutdown, thread);
+        assert!(
+            response.is_empty(),
+            "unauthorized peer received a proxy oracle response"
+        );
+        assert_eq!(stats.lan_proxy_rejected_total.load(Ordering::Relaxed), 1);
+        assert_eq!(stats.passed_through_total.load(Ordering::Relaxed), 0);
+        assert_eq!(stats.inspected_total.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn lan_proxy_acl_allows_connect_pipeline_but_never_local_application_scope() {
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = echo.accept().unwrap();
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+        let executable = std::env::current_exe()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut config = application_scope_config(&executable);
+        config.scope[0].ports.clear();
+        let stats = Arc::new(TlsProxyStats::default());
+        let acl = vec![ipnet::IpNet::V4(
+            ipnet::Ipv4Net::new(std::net::Ipv4Addr::LOCALHOST, 32).unwrap(),
+        )];
+        let (endpoint, shutdown, thread) =
+            spawn_test_lan_accept_loop(config, acl, Arc::clone(&stats));
+        let mut client = TcpStream::connect(endpoint).unwrap();
+        write!(
+            client,
+            "CONNECT 127.0.0.1:{} HTTP/1.1\r\n\r\n",
+            echo_addr.port()
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut response = Vec::new();
+        let mut byte = [0u8; 1];
+        while !response.ends_with(b"\r\n\r\n") {
+            client.read_exact(&mut byte).unwrap();
+            response.push(byte[0]);
+        }
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        client.write_all(b"ping").unwrap();
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"ping");
+        drop(client);
+        stop_test_lan_accept_loop(shutdown, thread);
+        assert_eq!(stats.lan_proxy_rejected_total.load(Ordering::Relaxed), 0);
+        let flow = stats
+            .recent_flow_entries()
+            .into_iter()
+            .find(|flow| flow.remote == echo_addr.to_string())
+            .expect("allowed LAN CONNECT must reuse the existing pass-through pipeline");
+        assert_eq!(flow.state, "passed-through");
+        assert_eq!(
+            flow.detail, "outside inspection scope",
+            "LAN device traffic must not inherit the test runner's local application identity"
+        );
+    }
+
+    #[test]
+    fn lan_proxy_acl_allows_ipv6_connect_pipeline_when_loopback_ipv6_is_available() {
+        let echo = TcpListener::bind("127.0.0.1:0").unwrap();
+        let echo_addr = echo.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut stream, _) = echo.accept().unwrap();
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+        let listener = match TcpListener::bind("[::1]:0") {
+            Ok(listener) => listener,
+            Err(_) => {
+                eprintln!("skipping: IPv6 loopback is unavailable in this test environment");
+                return;
+            }
+        };
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let stats = Arc::new(TlsProxyStats::default());
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_shutdown = Arc::clone(&shutdown);
+        let thread_stats = Arc::clone(&stats);
+        let thread = thread::spawn(move || {
+            lan_proxy_accept_loop(
+                listener,
+                TlsInspectionConfig::default(),
+                Arc::new(vec![ipnet::IpNet::V6(
+                    ipnet::Ipv6Net::new(std::net::Ipv6Addr::LOCALHOST, 128).unwrap(),
+                )]),
+                thread_stats,
+                None,
+                FilterRuntime::default(),
+                thread_shutdown,
+            )
+        });
+        let mut client = TcpStream::connect(endpoint).unwrap();
+        write!(
+            client,
+            "CONNECT 127.0.0.1:{} HTTP/1.1\r\n\r\n",
+            echo_addr.port()
+        )
+        .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut response = Vec::new();
+        let mut byte = [0u8; 1];
+        while !response.ends_with(b"\r\n\r\n") {
+            client.read_exact(&mut byte).unwrap();
+            response.push(byte[0]);
+        }
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        client.write_all(b"ping").unwrap();
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).unwrap();
+        assert_eq!(&echoed, b"ping");
+        drop(client);
+        stop_test_lan_accept_loop(shutdown, thread);
+        assert_eq!(stats.lan_proxy_rejected_total.load(Ordering::Relaxed), 0);
+        assert!(
+            stats
+                .recent_flow_entries()
+                .iter()
+                .any(|flow| flow.remote == echo_addr.to_string())
+        );
+    }
+
     fn application_scope_config(path: &str) -> TlsInspectionConfig {
         let mut config = TlsInspectionConfig::default();
         config.scope.push(snm_core::TlsInspectionScopeEntry {

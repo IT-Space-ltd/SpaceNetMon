@@ -170,6 +170,13 @@ impl TlsInspectionManager {
             .and_then(|value| serde_json::from_str::<TlsInspectionConfig>(&value).ok())
             .map(|mut config| {
                 normalize_application_scope_paths(&mut config);
+                if config.lan_proxy.canonicalize().is_err() || config.lan_proxy.validate().is_err()
+                {
+                    // A corrupt or hostile stored LAN-proxy section must fail
+                    // closed without discarding unrelated TLS settings and must
+                    // never be interpreted as a wildcard listener.
+                    config.lan_proxy = Default::default();
+                }
                 config
             })
             .filter(|config| config.validate().is_ok())
@@ -220,6 +227,12 @@ impl TlsInspectionManager {
                 )
             })
             .unwrap_or((false, String::new(), 0, 0, 0));
+        let lan_runtime = self
+            .proxy
+            .as_ref()
+            .and_then(|proxy| proxy.lan_proxy.as_ref())
+            .map(|lan_proxy| lan_proxy.status())
+            .unwrap_or_default();
         TlsInspectionStatus {
             config: self.config.clone(),
             implementation_available: true,
@@ -232,6 +245,10 @@ impl TlsInspectionManager {
                 .unwrap_or_default(),
             transparent_active: self.redirect_active,
             forwarded_active: self.forwarded_active,
+            lan_proxy_endpoints: lan_runtime.endpoints,
+            lan_proxy_status: lan_runtime.detail,
+            lan_proxy_rejected_total: self.stats.lan_proxy_rejected_total.load(Ordering::Relaxed),
+            lan_proxy_udp443_fallback_active: tls_redirect::lan_udp443_fallback_active(),
             ca_present,
             ca_subject,
             ca_created_unix_ms: created,
@@ -347,6 +364,44 @@ impl TlsInspectionManager {
                             snm_core::tls_forwarded_device_unenforced_reason(platform)
                         {
                             unenforced.push(reason.to_string());
+                        }
+                    }
+                }
+                if self.config.lan_proxy.enabled {
+                    unenforced.push(
+                        "LAN explicit proxy client identity is source-network scoping only and is not spoof-proof; remote LAN clients never match local application-scoped TLS entries"
+                            .to_string(),
+                    );
+                    if !cfg!(target_os = "linux") {
+                        unenforced.push(
+                            "LAN explicit proxy platform firewall input restrictions are not implemented on this platform; exact interface-address binding and the daemon source ACL are the enforcement boundary"
+                                .to_string(),
+                        );
+                    }
+                    if self.config.lan_proxy.block_udp443_fallback {
+                        if cfg!(target_os = "linux") {
+                            if tls_redirect::lan_udp443_fallback_active() {
+                                unenforced.push(
+                                    "LAN UDP/443 fallback blocking is active only for the configured private proxy source ranges in forwarded traffic; it is not HTTP/3 inspection"
+                                        .to_string(),
+                                );
+                            } else {
+                                unenforced.push(
+                                    "LAN UDP/443 fallback blocking is configured but no nftables fallback rules are currently active; QUIC can still bypass the explicit proxy"
+                                        .to_string(),
+                                );
+                            }
+                        } else {
+                            let platform = if cfg!(target_os = "windows") {
+                                "Windows"
+                            } else if cfg!(target_os = "macos") {
+                                "macOS"
+                            } else {
+                                "this platform"
+                            };
+                            unenforced.push(format!(
+                                "LAN UDP/443 fallback blocking is stored but unenforced on {platform}: SpaceNetMon has no runtime-validated forwarded-packet firewall implementation for exact explicit-proxy source ranges on this platform"
+                            ));
                         }
                     }
                 }
@@ -484,6 +539,7 @@ impl TlsInspectionManager {
         actor: Actor,
     ) -> Result<(), String> {
         normalize_application_scope_paths(&mut config);
+        config.lan_proxy.canonicalize()?;
         config.validate()?;
         let was_enabled = self.config.enabled;
         self.config = config;
@@ -677,7 +733,14 @@ impl TlsInspectionManager {
                 } else {
                     tls_redirect::QuicRule::Disabled
                 };
-                if transparent_effective || quic_block {
+                let lan_udp443_requested = self.config.lan_proxy.enabled
+                    && self.config.lan_proxy.block_udp443_fallback
+                    && !self.config.lan_proxy.allowed_sources.is_empty();
+                let lan_input_requested = self.config.lan_proxy.enabled;
+                if transparent_effective
+                    || quic_block
+                    || (cfg!(target_os = "linux") && lan_input_requested)
+                {
                     let proxy_port = control
                         .endpoint
                         .rsplit_once(':')
@@ -730,12 +793,22 @@ impl TlsInspectionManager {
                                 format!(
                                     "transparent TLS redirection/QUIC controls are unavailable: {e}; explicit CONNECT proxying is still active"
                                 )
-                            } else {
+                            } else if quic_block {
                                 format!(
                                     "QUIC/HTTP3 blocking is unavailable: {e}; explicit CONNECT proxying is still active"
                                 )
+                            } else if lan_udp443_requested {
+                                format!(
+                                    "LAN UDP/443 fallback blocking/input restrictions are unavailable: {e}; explicit CONNECT proxying is still active but QUIC can bypass it"
+                                )
+                            } else {
+                                format!(
+                                    "LAN explicit proxy firewall input restrictions are unavailable: {e}; explicit CONNECT proxying is still active and the daemon ACL remains enforced"
+                                )
                             };
-                            if self.config.fail_closed {
+                            if self.config.fail_closed
+                                && (transparent_effective || quic_block || lan_udp443_requested)
+                            {
                                 control.stop();
                                 self.last_error = message.clone();
                                 return Err(message);
@@ -775,9 +848,11 @@ impl TlsInspectionManager {
         }
         if let Err(e) = clear_result
             && (self.config.transparent_enabled
-                || self.config.quic_mode == snm_core::TlsQuicMode::Block)
+                || self.config.quic_mode == snm_core::TlsQuicMode::Block
+                || self.config.lan_proxy.enabled)
         {
-            self.last_error = format!("could not remove TLS redirection/QUIC controls: {e}");
+            self.last_error =
+                format!("could not remove TLS redirection/QUIC/LAN fallback controls: {e}");
         }
     }
 

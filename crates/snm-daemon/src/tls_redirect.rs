@@ -17,6 +17,8 @@ pub const TLS_REDIRECT_TABLE: &str = "spacenetmon_tls";
 pub const TLS_UPSTREAM_MARK: u32 = 0x534e_544c;
 #[cfg(target_os = "linux")]
 static REDIRECT_ACTIVE: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "linux")]
+static LAN_UDP443_FALLBACK_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// How the QUIC/HTTP3 part of the TLS table should be enforced.
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
@@ -45,6 +47,16 @@ impl QuicRule {
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub fn redirect_active() -> bool {
     REDIRECT_ACTIVE.load(Ordering::SeqCst)
+}
+
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+pub fn lan_udp443_fallback_active() -> bool {
+    LAN_UDP443_FALLBACK_ACTIVE.load(Ordering::SeqCst)
+}
+
+#[cfg(all(not(target_os = "linux"), feature = "tls-inspection"))]
+pub fn lan_udp443_fallback_active() -> bool {
+    false
 }
 
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
@@ -157,6 +169,110 @@ fn forwarded_source_groups(
         .collect())
 }
 
+/// Exact destination/source expressions used for Linux defense-in-depth input
+/// restrictions in front of the opt-in LAN explicit proxy. These rules only
+/// drop unauthorized sources for the exact configured destination addresses
+/// and port; authorized sources fall through to the normal firewall policy and
+/// are still independently ACL-checked by the daemon before CONNECT is read.
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+#[derive(Clone, Debug, Default)]
+struct LanProxyInputRules {
+    port: u16,
+    bindings_ipv4: Vec<String>,
+    bindings_ipv6: Vec<String>,
+    sources_ipv4: Vec<String>,
+    sources_ipv6: Vec<String>,
+}
+
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+impl LanProxyInputRules {
+    fn has_rules(&self) -> bool {
+        self.port != 0 && (!self.bindings_ipv4.is_empty() || !self.bindings_ipv6.is_empty())
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+fn lan_proxy_input_rules(config: &TlsInspectionConfig) -> Result<LanProxyInputRules, String> {
+    let mut rules = LanProxyInputRules::default();
+    if !config.lan_proxy.enabled {
+        return Ok(rules);
+    }
+    rules.port = config.lan_proxy.port;
+    let mut bindings_ipv4 = std::collections::BTreeSet::new();
+    let mut bindings_ipv6 = std::collections::BTreeSet::new();
+    for binding in &config.lan_proxy.bindings {
+        let address = binding
+            .address
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| "invalid LAN explicit proxy binding address".to_string())?;
+        if address.is_ipv4() {
+            bindings_ipv4.insert(address.to_string());
+        } else {
+            bindings_ipv6.insert(address.to_string());
+        }
+    }
+    let mut sources_ipv4 = std::collections::BTreeSet::new();
+    let mut sources_ipv6 = std::collections::BTreeSet::new();
+    for source in &config.lan_proxy.allowed_sources {
+        let network = snm_core::parse_tls_lan_proxy_source(source)?;
+        let expression = if network.prefix_len() == network.max_prefix_len() {
+            network.network().to_string()
+        } else {
+            format!("{}/{}", network.network(), network.prefix_len())
+        };
+        if network.network().is_ipv4() {
+            sources_ipv4.insert(expression);
+        } else {
+            sources_ipv6.insert(expression);
+        }
+    }
+    rules.bindings_ipv4 = bindings_ipv4.into_iter().collect();
+    rules.bindings_ipv6 = bindings_ipv6.into_iter().collect();
+    rules.sources_ipv4 = sources_ipv4.into_iter().collect();
+    rules.sources_ipv6 = sources_ipv6.into_iter().collect();
+    Ok(rules)
+}
+
+/// Exact LAN explicit-proxy source expressions for the independent forwarded
+/// UDP/443 fallback chain, split into IPv4 and IPv6 families.
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+fn lan_udp443_source_expressions(
+    config: &TlsInspectionConfig,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut ipv4 = std::collections::BTreeSet::new();
+    let mut ipv6 = std::collections::BTreeSet::new();
+    if !config.lan_proxy.enabled || !config.lan_proxy.block_udp443_fallback {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    for source in &config.lan_proxy.allowed_sources {
+        let network = snm_core::parse_tls_lan_proxy_source(source)?;
+        let expression = if network.prefix_len() == network.max_prefix_len() {
+            network.network().to_string()
+        } else {
+            format!("{}/{}", network.network(), network.prefix_len())
+        };
+        if network.network().is_ipv4() {
+            ipv4.insert(expression);
+        } else {
+            ipv6.insert(expression);
+        }
+    }
+    Ok((ipv4.into_iter().collect(), ipv6.into_iter().collect()))
+}
+
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+struct LinuxRedirectRenderRequest<'a> {
+    table: &'a str,
+    proxy_port: u16,
+    forwarded_proxy_port: u16,
+    ranges: &'a [PortRange],
+    redirect_tcp: bool,
+    quic: QuicRule,
+    forwarded_groups: &'a [ForwardedSourceGroup],
+    lan_input: &'a LanProxyInputRules,
+    lan_udp443_sources: &'a (Vec<String>, Vec<String>),
+}
+
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 pub fn render_linux_redirect_script(
     table: &str,
@@ -167,6 +283,34 @@ pub fn render_linux_redirect_script(
     quic: QuicRule,
     forwarded_groups: &[ForwardedSourceGroup],
 ) -> Result<String, String> {
+    render_linux_redirect_script_with_lan_udp443(LinuxRedirectRenderRequest {
+        table,
+        proxy_port,
+        forwarded_proxy_port,
+        ranges,
+        redirect_tcp,
+        quic,
+        forwarded_groups,
+        lan_input: &LanProxyInputRules::default(),
+        lan_udp443_sources: &(Vec::new(), Vec::new()),
+    })
+}
+
+#[cfg(all(target_os = "linux", feature = "tls-inspection"))]
+fn render_linux_redirect_script_with_lan_udp443(
+    request: LinuxRedirectRenderRequest<'_>,
+) -> Result<String, String> {
+    let LinuxRedirectRenderRequest {
+        table,
+        proxy_port,
+        forwarded_proxy_port,
+        ranges,
+        redirect_tcp,
+        quic,
+        forwarded_groups,
+        lan_input,
+        lan_udp443_sources,
+    } = request;
     if table.is_empty()
         || table.len() > 64
         || !table
@@ -175,7 +319,9 @@ pub fn render_linux_redirect_script(
     {
         return Err("unsafe nftables table name for TLS redirection".into());
     }
-    if !redirect_tcp && !quic.wants_rules() {
+    let has_lan_udp443_sources =
+        !lan_udp443_sources.0.is_empty() || !lan_udp443_sources.1.is_empty();
+    if !redirect_tcp && !quic.wants_rules() && !lan_input.has_rules() && !has_lan_udp443_sources {
         return Err("TLS redirection table would contain no rules".into());
     }
     if redirect_tcp && (proxy_port == 0 || ranges.is_empty() || ranges.len() > 64) {
@@ -295,6 +441,75 @@ pub fn render_linux_redirect_script(
             }
             let _ = writeln!(out, "  }}");
         }
+    }
+    if lan_input.has_rules() {
+        // Defense in depth in front of the exact-address listeners. The negative
+        // source-set matches drop unauthorized traffic before it reaches the
+        // proxy; authorized sources deliberately fall through without an accept
+        // so the ordinary firewall policy and the daemon-side ACL still apply.
+        let _ = writeln!(out, "  chain lan_proxy_input {{");
+        let _ = writeln!(out, "    type filter hook input priority 0; policy accept;");
+        if !lan_input.bindings_ipv4.is_empty() {
+            let destinations = lan_input.bindings_ipv4.join(", ");
+            if lan_input.sources_ipv4.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 ip daddr {{ {destinations} }} tcp dport {} counter drop",
+                    lan_input.port
+                );
+            } else {
+                let sources = lan_input.sources_ipv4.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv4 ip daddr {{ {destinations} }} ip saddr != {{ {sources} }} tcp dport {} counter drop",
+                    lan_input.port
+                );
+            }
+        }
+        if !lan_input.bindings_ipv6.is_empty() {
+            let destinations = lan_input.bindings_ipv6.join(", ");
+            if lan_input.sources_ipv6.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 ip6 daddr {{ {destinations} }} tcp dport {} counter drop",
+                    lan_input.port
+                );
+            } else {
+                let sources = lan_input.sources_ipv6.join(", ");
+                let _ = writeln!(
+                    out,
+                    "    meta nfproto ipv6 ip6 daddr {{ {destinations} }} ip6 saddr != {{ {sources} }} tcp dport {} counter drop",
+                    lan_input.port
+                );
+            }
+        }
+        let _ = writeln!(out, "  }}");
+    }
+    if has_lan_udp443_sources {
+        // Independent explicit-proxy fallback control: only configured LAN
+        // proxy source ranges have forwarded UDP/443 rejected, forcing QUIC
+        // clients back to TCP where the explicit CONNECT proxy can see them.
+        // This is deliberately not the broad local-output QUIC block.
+        let _ = writeln!(out, "  chain lan_udp443_forward {{");
+        let _ = writeln!(
+            out,
+            "    type filter hook forward priority 0; policy accept;"
+        );
+        if !lan_udp443_sources.0.is_empty() {
+            let sources = lan_udp443_sources.0.join(", ");
+            let _ = writeln!(
+                out,
+                "    meta nfproto ipv4 ip saddr {{ {sources} }} udp dport 443 counter reject"
+            );
+        }
+        if !lan_udp443_sources.1.is_empty() {
+            let sources = lan_udp443_sources.1.join(", ");
+            let _ = writeln!(
+                out,
+                "    meta nfproto ipv6 ip6 saddr {{ {sources} }} udp dport 443 counter reject"
+            );
+        }
+        let _ = writeln!(out, "  }}");
     }
     match quic {
         QuicRule::Disabled => {}
@@ -437,15 +652,32 @@ pub fn install_redirect(
         Vec::new()
     };
     let forwarded_groups = forwarded_source_groups(config)?;
-    let script = render_linux_redirect_script(
-        TLS_REDIRECT_TABLE,
-        proxy_port,
-        forwarded_proxy_port,
-        &ranges,
-        redirect_tcp,
-        quic,
-        &forwarded_groups,
-    )?;
+    let lan_input_rules = lan_proxy_input_rules(config)?;
+    let lan_udp443_sources = lan_udp443_source_expressions(config)?;
+    let lan_udp443_requested = !lan_udp443_sources.0.is_empty() || !lan_udp443_sources.1.is_empty();
+    let script = if lan_input_rules.has_rules() || lan_udp443_requested {
+        render_linux_redirect_script_with_lan_udp443(LinuxRedirectRenderRequest {
+            table: TLS_REDIRECT_TABLE,
+            proxy_port,
+            forwarded_proxy_port,
+            ranges: &ranges,
+            redirect_tcp,
+            quic,
+            forwarded_groups: &forwarded_groups,
+            lan_input: &lan_input_rules,
+            lan_udp443_sources: &lan_udp443_sources,
+        })?
+    } else {
+        render_linux_redirect_script(
+            TLS_REDIRECT_TABLE,
+            proxy_port,
+            forwarded_proxy_port,
+            &ranges,
+            redirect_tcp,
+            quic,
+            &forwarded_groups,
+        )?
+    };
     let path = redirect_script_path();
     std::fs::write(&path, script)
         .map_err(|e| format!("cannot write TLS redirection nftables script: {e}"))?;
@@ -455,6 +687,7 @@ pub fn install_redirect(
         .map(|_| ())
         .map_err(|e| format!("cannot install TLS redirection rules: {e}"))?;
     REDIRECT_ACTIVE.store(redirect_tcp, Ordering::SeqCst);
+    LAN_UDP443_FALLBACK_ACTIVE.store(lan_udp443_requested, Ordering::SeqCst);
     Ok(())
 }
 
@@ -476,6 +709,7 @@ pub fn clear_redirect() -> Result<(), String> {
     };
     if result.is_ok() {
         REDIRECT_ACTIVE.store(false, Ordering::SeqCst);
+        LAN_UDP443_FALLBACK_ACTIVE.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(redirect_script_path());
     }
     result
@@ -592,6 +826,76 @@ mod tests {
         )
         .unwrap();
         assert!(script.contains("queue num 104 bypass"));
+    }
+
+    #[test]
+    fn lan_udp443_fallback_renders_only_exact_private_proxy_sources() {
+        let mut config = TlsInspectionConfig::default();
+        config.lan_proxy.enabled = true;
+        config.lan_proxy.block_udp443_fallback = true;
+        config.lan_proxy.exposure_acknowledged = true;
+        config.lan_proxy.bindings = vec![
+            snm_core::TlsLanProxyBinding {
+                interface: "lan0".into(),
+                address: "192.168.10.1".into(),
+            },
+            snm_core::TlsLanProxyBinding {
+                interface: "lan0".into(),
+                address: "fd00:ab::1".into(),
+            },
+        ];
+        config.lan_proxy.allowed_sources = vec![
+            "192.168.10.0/24".into(),
+            "10.20.30.40".into(),
+            "fd00:ab::/64".into(),
+        ];
+        config.validate().unwrap();
+        let sources = lan_udp443_source_expressions(&config).unwrap();
+        assert_eq!(
+            sources,
+            (
+                vec!["10.20.30.40".to_string(), "192.168.10.0/24".to_string()],
+                vec!["fd00:ab::/64".to_string()]
+            )
+        );
+        let input_rules = lan_proxy_input_rules(&config).unwrap();
+        let script = render_linux_redirect_script_with_lan_udp443(LinuxRedirectRenderRequest {
+            table: TLS_REDIRECT_TABLE,
+            proxy_port: 0,
+            forwarded_proxy_port: 0,
+            ranges: &[],
+            redirect_tcp: false,
+            quic: QuicRule::Disabled,
+            forwarded_groups: &[],
+            lan_input: &input_rules,
+            lan_udp443_sources: &sources,
+        })
+        .unwrap();
+        assert!(script.contains("chain lan_proxy_input"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip daddr { 192.168.10.1 } ip saddr != { 10.20.30.40, 192.168.10.0/24 } tcp dport 18081 counter drop"
+        ));
+        assert!(script.contains(
+            "meta nfproto ipv6 ip6 daddr { fd00:ab::1 } ip6 saddr != { fd00:ab::/64 } tcp dport 18081 counter drop"
+        ));
+        assert!(script.contains("chain lan_udp443_forward"));
+        assert!(script.contains("type filter hook forward priority 0"));
+        assert!(script.contains(
+            "meta nfproto ipv4 ip saddr { 10.20.30.40, 192.168.10.0/24 } udp dport 443 counter reject"
+        ));
+        assert!(
+            script.contains(
+                "meta nfproto ipv6 ip6 saddr { fd00:ab::/64 } udp dport 443 counter reject"
+            )
+        );
+        assert!(!script.contains("meta nfproto ipv4 udp dport 443 counter reject"));
+        assert!(!script.contains("0.0.0.0/0"));
+
+        config.lan_proxy.block_udp443_fallback = false;
+        assert_eq!(
+            lan_udp443_source_expressions(&config).unwrap(),
+            (Vec::new(), Vec::new())
+        );
     }
 
     #[test]

@@ -30,6 +30,7 @@ snm-fw = { path = "../snm-fw" }
 snm-dns = { path = "../snm-dns" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
+ipnet = "2.12.3"
 interprocess = "=2.4.11"
 redb = "=5.0.0"
 signal-hook = "0.3.18"
@@ -54,7 +55,7 @@ sha2 = "0.10.9"
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1.2.1"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 windows-service = "=0.8.1"
 
 [dev-dependencies]

@@ -1253,6 +1253,16 @@ slint::slint! {
         in-out property <string> tls_app_scope_text: "";
         in-out property <string> tls_never_intercept_text: "";
         in-out property <string> tls_forwarded_devices_text: "";
+        in-out property <bool> tls_lan_proxy_enabled: false;
+        in-out property <bool> tls_lan_proxy_acknowledged: false;
+        in-out property <string> tls_lan_proxy_port_text: "18081";
+        in-out property <string> tls_lan_proxy_bindings_text: "";
+        in-out property <string> tls_lan_proxy_sources_text: "";
+        in-out property <bool> tls_lan_proxy_block_udp443: false;
+        in-out property <string> tls_lan_proxy_candidates_text: "No private interface addresses detected";
+        in-out property <[string]> tls_lan_binding_model: ["Select private interface/address…"];
+        in-out property <string> tls_lan_proxy_endpoints_text: "No LAN proxy endpoints active";
+        in-out property <string> tls_lan_proxy_status_text: "LAN explicit proxy off";
         in-out property <string> tls_status_text: "TLS inspection disabled";
         in-out property <string> tls_stats_text: "";
         in-out property <string> tls_recent_text: "";
@@ -1499,6 +1509,8 @@ slint::slint! {
         callback firewall_remove_forwarding_zone(string);
         callback firewall_lan_dns_apply();
         callback tls_apply();
+        callback tls_copy_lan_endpoints();
+        callback tls_lan_binding_selected(int);
         callback tls_export_ca();
         callback tls_rotate_ca();
         callback catalog_sources_requested();
@@ -3338,6 +3350,16 @@ slint::slint! {
                         tls_app_scope_text <=> root.tls_app_scope_text;
                         tls_never_intercept_text <=> root.tls_never_intercept_text;
                         tls_forwarded_devices_text <=> root.tls_forwarded_devices_text;
+                        tls_lan_proxy_enabled <=> root.tls_lan_proxy_enabled;
+                        tls_lan_proxy_acknowledged <=> root.tls_lan_proxy_acknowledged;
+                        tls_lan_proxy_port_text <=> root.tls_lan_proxy_port_text;
+                        tls_lan_proxy_bindings_text <=> root.tls_lan_proxy_bindings_text;
+                        tls_lan_proxy_sources_text <=> root.tls_lan_proxy_sources_text;
+                        tls_lan_proxy_block_udp443 <=> root.tls_lan_proxy_block_udp443;
+                        tls_lan_proxy_candidates_text: root.tls_lan_proxy_candidates_text;
+                        tls_lan_binding_model: root.tls_lan_binding_model;
+                        tls_lan_proxy_endpoints_text: root.tls_lan_proxy_endpoints_text;
+                        tls_lan_proxy_status_text: root.tls_lan_proxy_status_text;
                         tls_status_text: root.tls_status_text;
                         tls_stats_text: root.tls_stats_text;
                         tls_recent_text: root.tls_recent_text;
@@ -3400,6 +3422,8 @@ slint::slint! {
                         remove_forwarding_zone(id) => { root.firewall_remove_forwarding_zone(id); }
                         lan_dns_apply() => { root.firewall_lan_dns_apply(); }
                         tls_apply() => { root.tls_apply(); }
+                        tls_copy_lan_endpoints() => { root.tls_copy_lan_endpoints(); }
+                        tls_lan_binding_selected(index) => { root.tls_lan_binding_selected(index); }
                         tls_export_ca() => { root.tls_export_ca(); }
                         tls_rotate_ca() => { root.tls_rotate_ca(); }
                         refresh() => { root.firewall_refresh(); }

@@ -1358,6 +1358,384 @@ fn netns_transparent_redirect_is_not_partially_installed_without_ipv6_listener()
 
 #[cfg(feature = "tls-inspection")]
 #[test]
+fn netns_lan_explicit_proxy_acl_rebind_and_udp443_fallback() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_in_namespace(pid: u32, args: &[&str]) {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn wait_for_network_namespace(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+    fn client_shell(pid: u32, command: &str) -> std::process::Output {
+        let pid = pid.to_string();
+        Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command])
+            .output()
+            .expect("run client namespace shell command")
+    }
+    fn proxy_round_trip(pid: u32, echo_port: u16, source: Option<&str>) -> String {
+        let source_flag = source
+            .map(|source| format!("-s {source} "))
+            .unwrap_or_default();
+        let command = format!(
+            "printf 'CONNECT 127.0.0.1:{echo_port} HTTP/1.1\\r\\n\\r\\nping' | timeout 4 nc -w 2 {source_flag}192.168.230.1 18081 2>/dev/null || true"
+        );
+        String::from_utf8_lossy(&client_shell(pid, &command).stdout).to_string()
+    }
+    fn udp_round_trip(pid: u32, source: &str) -> String {
+        let command = format!(
+            "printf ping | timeout 3 nc -u -w 1 -s {source} 198.51.100.20 443 2>/dev/null || true"
+        );
+        String::from_utf8_lossy(&client_shell(pid, &command).stdout).to_string()
+    }
+
+    run(&["ip", "link", "set", "lo", "up"]);
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "90"]);
+    let server_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "90"]);
+    wait_for_network_namespace(client_ns.pid());
+    wait_for_network_namespace(server_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let server_pid = server_ns.pid().to_string();
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-xp-rcli",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-xp-cli",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "add",
+        "veth-xp-rsrv",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "veth-xp-srv",
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-xp-cli",
+        "netns",
+        client_pid.as_str(),
+    ]);
+    run(&[
+        "ip",
+        "link",
+        "set",
+        "veth-xp-srv",
+        "netns",
+        server_pid.as_str(),
+    ]);
+    for args in [
+        vec![
+            "ip",
+            "addr",
+            "add",
+            "192.168.230.1/24",
+            "dev",
+            "veth-xp-rcli",
+        ],
+        vec![
+            "ip",
+            "addr",
+            "add",
+            "198.51.100.1/24",
+            "dev",
+            "veth-xp-rsrv",
+        ],
+        vec!["ip", "link", "set", "veth-xp-rcli", "up"],
+        vec!["ip", "link", "set", "veth-xp-rsrv", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    for (pid, commands) in [
+        (
+            client_ns.pid(),
+            vec![
+                vec!["ip", "link", "set", "lo", "up"],
+                vec![
+                    "ip",
+                    "addr",
+                    "add",
+                    "192.168.230.2/24",
+                    "dev",
+                    "veth-xp-cli",
+                ],
+                vec![
+                    "ip",
+                    "addr",
+                    "add",
+                    "192.168.230.9/24",
+                    "dev",
+                    "veth-xp-cli",
+                ],
+                vec!["ip", "link", "set", "veth-xp-cli", "up"],
+                vec!["ip", "route", "add", "default", "via", "192.168.230.1"],
+            ],
+        ),
+        (
+            server_ns.pid(),
+            vec![
+                vec!["ip", "link", "set", "lo", "up"],
+                vec![
+                    "ip",
+                    "addr",
+                    "add",
+                    "198.51.100.20/24",
+                    "dev",
+                    "veth-xp-srv",
+                ],
+                vec!["ip", "link", "set", "veth-xp-srv", "up"],
+                vec!["ip", "route", "add", "default", "via", "198.51.100.1"],
+            ],
+        ),
+    ] {
+        for args in commands {
+            run_in_namespace(pid, &args);
+        }
+    }
+    let _udp_echo = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            server_pid.as_str(),
+            "-n",
+            "socat",
+            "UDP4-LISTEN:443,bind=198.51.100.20,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+
+    let echo = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .expect("bind LAN proxy target echo server");
+    let echo_port = echo.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = echo.accept().expect("accept LAN proxy target connection");
+        let mut buf = [0u8; 4];
+        stream
+            .read_exact(&mut buf)
+            .expect("read LAN proxy echo payload");
+        stream
+            .write_all(&buf)
+            .expect("write LAN proxy echo payload");
+    });
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let mut config = snm_core::TlsInspectionConfig {
+        enabled: true,
+        proxy_port: 0,
+        lan_proxy: snm_core::TlsLanProxyConfig {
+            enabled: true,
+            port: 18081,
+            bindings: vec![snm_core::TlsLanProxyBinding {
+                interface: "veth-xp-rcli".into(),
+                address: "192.168.230.1".into(),
+            }],
+            allowed_sources: vec!["192.168.230.2".into()],
+            block_udp443_fallback: true,
+            exposure_acknowledged: true,
+        },
+        ..Default::default()
+    };
+    let result = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetTlsInspectionConfig {
+            config: config.clone(),
+        },
+    )
+    .expect("set LAN explicit proxy config");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert!(status.proxy_running, "{}", status.last_error);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read LAN explicit proxy status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status
+            .lan_proxy_endpoints
+            .iter()
+            .any(|endpoint| endpoint.contains("192.168.230.1:18081"))
+        {
+            assert_eq!(status.lan_proxy_endpoints.len(), 1, "{status:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LAN explicit proxy exact-address listener did not become active: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let authorized = proxy_round_trip(client_ns.pid(), echo_port, Some("192.168.230.2"));
+    assert!(
+        authorized.contains(" 200") && authorized.ends_with("ping"),
+        "authorized LAN CONNECT did not reach the existing proxy pipeline: {authorized:?}"
+    );
+    let unauthorized = proxy_round_trip(client_ns.pid(), echo_port, Some("192.168.230.9"));
+    assert!(
+        unauthorized.is_empty(),
+        "unauthorized LAN peer received a proxy response oracle: {unauthorized:?}"
+    );
+    let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+        .expect("read LAN ACL rejection status");
+    let IpcResult::TlsInspectionStatus(status) = result else {
+        panic!("unexpected TLS status response: {result:?}")
+    };
+    assert_eq!(
+        status.lan_proxy_rejected_total, 0,
+        "Linux input restrictions should drop the unauthorized peer before the daemon ACL path: {status:?}"
+    );
+
+    assert_eq!(
+        udp_round_trip(client_ns.pid(), "192.168.230.2"),
+        "",
+        "configured LAN proxy source still reached forwarded UDP/443"
+    );
+    assert!(
+        udp_round_trip(client_ns.pid(), "192.168.230.9").contains("ping"),
+        "unconfigured LAN source was broadened into UDP/443 fallback blocking"
+    );
+    let script = std::fs::read_to_string(daemon.state_dir.join("tls-redirect.nft"))
+        .expect("read LAN UDP fallback nft script");
+    assert!(script.contains("chain lan_proxy_input"), "{script}");
+    assert!(
+        script.contains("ip daddr { 192.168.230.1 } ip saddr != { 192.168.230.2 } tcp dport 18081"),
+        "{script}"
+    );
+    assert!(script.contains("chain lan_udp443_forward"), "{script}");
+    assert!(
+        script.contains("ip saddr { 192.168.230.2 } udp dport 443"),
+        "{script}"
+    );
+    assert!(!script.contains("192.168.230.9"), "{script}");
+
+    run(&[
+        "ip",
+        "addr",
+        "del",
+        "192.168.230.1/24",
+        "dev",
+        "veth-xp-rcli",
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read LAN proxy interface-loss status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status.lan_proxy_endpoints.is_empty()
+            && status.lan_proxy_status.contains("not currently assigned")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LAN proxy did not close its listener after interface/address loss: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    run(&[
+        "ip",
+        "addr",
+        "add",
+        "192.168.230.1/24",
+        "dev",
+        "veth-xp-rcli",
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let result = snm_ipc::request_with_namespace(namespace, IpcCommand::TlsInspectionStatus)
+            .expect("read LAN proxy rebind status");
+        let IpcResult::TlsInspectionStatus(status) = result else {
+            panic!("unexpected TLS status response: {result:?}")
+        };
+        if status
+            .lan_proxy_endpoints
+            .iter()
+            .any(|endpoint| endpoint.contains("192.168.230.1:18081"))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "LAN proxy did not rebind after its exact interface/address returned: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    config.enabled = false;
+    let result =
+        snm_ipc::request_with_namespace(namespace, IpcCommand::SetTlsInspectionConfig { config })
+            .expect("disable LAN explicit proxy config");
+    assert!(matches!(result, IpcResult::TlsInspectionStatus(_)));
+    let output = Command::new("nft")
+        .args(["list", "table", "inet", "spacenetmon_tls"])
+        .output()
+        .expect("check LAN TLS nft table cleanup");
+    assert!(
+        !output.status.success(),
+        "LAN UDP/443 fallback nft table was not removed"
+    );
+}
+
+#[cfg(feature = "tls-inspection")]
+#[test]
 fn netns_forwarded_device_transparent_redirect_passes_through_ipv4_and_ipv6() {
     if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
         eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");

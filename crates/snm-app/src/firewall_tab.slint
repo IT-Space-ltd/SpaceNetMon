@@ -225,6 +225,16 @@ export component FirewallTab inherits Rectangle {
     in-out property <string> tls_app_scope_text: "";
     in-out property <string> tls_never_intercept_text: "";
     in-out property <string> tls_forwarded_devices_text: "";
+    in-out property <bool> tls_lan_proxy_enabled: false;
+    in-out property <bool> tls_lan_proxy_acknowledged: false;
+    in-out property <string> tls_lan_proxy_port_text: "18081";
+    in-out property <string> tls_lan_proxy_bindings_text: "";
+    in-out property <string> tls_lan_proxy_sources_text: "";
+    in-out property <bool> tls_lan_proxy_block_udp443: false;
+    in-out property <string> tls_lan_proxy_candidates_text: "No private interface addresses detected";
+    in-out property <[string]> tls_lan_binding_model: ["Select private interface/address…"];
+    in-out property <string> tls_lan_proxy_endpoints_text: "No LAN proxy endpoints active";
+    in-out property <string> tls_lan_proxy_status_text: "LAN explicit proxy off";
     in-out property <string> tls_status_text: "TLS inspection disabled";
     in-out property <string> tls_stats_text: "";
     in-out property <string> tls_recent_text: "";
@@ -290,6 +300,8 @@ export component FirewallTab inherits Rectangle {
     callback remove_forwarding_zone(string);
     callback lan_dns_apply();
     callback tls_apply();
+    callback tls_copy_lan_endpoints();
+    callback tls_lan_binding_selected(int);
     callback tls_export_ca();
     callback tls_rotate_ca();
     callback refresh();
@@ -1119,6 +1131,51 @@ export component FirewallTab inherits Rectangle {
                                 font-size: 10px;
                                 wrap: word-wrap;
                             }
+                        }
+                    }
+                    Rectangle {
+                        height: 326px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 6px;
+                            Text { text: "LAN explicit CONNECT proxy for other devices (opt-in)"; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; }
+                            Text {
+                                text: "Clients must explicitly configure this host as their HTTP/HTTPS CONNECT proxy; this is not transparent interception. Source-network identity is not spoof-proof and remote LAN clients never match local application scopes. Install/trust the exported local CA on a client only if you want TLS inspected there rather than passed through or failed.";
+                                color: ItSpaceTheme.warning-text;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                height: 29px;
+                                spacing: 8px;
+                                CheckBox { width: 150px; enabled: root.tls_available; text: "LAN proxy enabled"; checked <=> root.tls_lan_proxy_enabled; }
+                                CheckBox { width: 342px; enabled: root.tls_available; text: "I understand this exposes a source-restricted proxy on the LAN"; checked <=> root.tls_lan_proxy_acknowledged; }
+                                Text { width: 38px; text: "Port"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { width: 72px; enabled: root.tls_available; text <=> root.tls_lan_proxy_port_text; }
+                            }
+                            Text { text: "Exact interface/address bindings (comma separated, never wildcard)"; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "lan0=192.168.1.2, lan0=fd00::2"; text <=> root.tls_lan_proxy_bindings_text; }
+                            HorizontalLayout {
+                                height: 32px;
+                                spacing: 8px;
+                                Text { width: 118px; text: "Add detected binding"; color: ItSpaceTheme.foreground; font-size: 10px; vertical-alignment: center; }
+                                AppComboBox { width: 248px; enabled: root.tls_available; model: root.tls_lan_binding_model; selected(_) => { root.tls_lan_binding_selected(self.current-index); } }
+                                Text { horizontal-stretch: 1; text: "Selection appends the exact interface/address pair."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; wrap: word-wrap; }
+                            }
+                            Text { text: "Detected private candidates: " + root.tls_lan_proxy_candidates_text; color: ItSpaceTheme.info; font-size: 9.5px; wrap: word-wrap; }
+                            Text { text: "Allowed client sources (private exact IPs or network-base CIDRs)"; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 650; }
+                            LineEdit { horizontal-stretch: 1; enabled: root.tls_available; placeholder-text: "192.168.1.0/24, fd00:1::/64"; text <=> root.tls_lan_proxy_sources_text; }
+                            HorizontalLayout {
+                                height: 29px;
+                                spacing: 8px;
+                                CheckBox { width: 330px; enabled: root.tls_available; text: "Block forwarded UDP/443 for those sources (QUIC fallback)"; checked <=> root.tls_lan_proxy_block_udp443; }
+                                FirewallActionButton { width: 118px; enabled: root.tls_available; text: "Copy endpoints"; clicked => { root.tls_copy_lan_endpoints(); } }
+                                Text { horizontal-stretch: 1; text: "Linux uses owned nftables forward rules; Windows/macOS currently store this fallback unenforced."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; wrap: word-wrap; }
+                            }
+                            Text { text: root.tls_lan_proxy_status_text; color: root.tls_lan_proxy_enabled ? ItSpaceTheme.success : ItSpaceTheme.foreground.transparentize(0.35); font-size: 10px; wrap: word-wrap; }
+                            Text { text: root.tls_lan_proxy_endpoints_text; color: ItSpaceTheme.info; font-size: 10px; wrap: word-wrap; }
                         }
                     }
                     Rectangle {
