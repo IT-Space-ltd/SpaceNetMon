@@ -1,1 +1,1110 @@
+use crate::capture::SharedCaptureState;
+use crate::catalog::Catalog;
+use crate::db::Db;
+use crate::geo::GeoResolver;
+use crate::models::Connection;
+use crate::security::BlacklistMatcher;
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use std::collections::HashMap;
+use std::sync::Arc;
 
+use super::context::{ConnectionObservation, Prefetch, build_item_contexts};
+use super::factors::{FactorHit, factor_title};
+use super::score::{ScoreBand, ScoreResult, band, score_item};
+use super::store;
+use super::{LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
+
+pub const MAX_SCORECARD_ROWS: usize = 1000;
+pub const SCORECARD_TAB_ID: i32 = 10;
+
+#[derive(Clone, Debug)]
+pub struct ScoredItem {
+    pub item_key: String,
+    pub app_key: String,
+    pub host_key: String,
+    pub app_name: String,
+    pub exe: String,
+    pub destination: String,
+    pub remote_ip: String,
+    pub proto: String,
+    pub ports: Vec<u16>,
+    pub country: String,
+    pub asn: String,
+    pub service: String,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub conn: Connection,
+    pub result: ScoreResult,
+}
+
+impl ScoredItem {
+    pub fn band_index(&self) -> i32 {
+        band_index(self.result.band)
+    }
+
+    pub fn main_reason(&self) -> String {
+        self.result
+            .hits
+            .first()
+            .map(|hit| hit.text.clone())
+            .unwrap_or_else(|| "No elevated rule reasons; worth only routine awareness".into())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LiveScorecardConnection {
+    pub conn: Connection,
+    pub first_seen: i64,
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScorecardRunRequest {
+    pub run_id: u64,
+    pub cutoff_unix: i64,
+    pub now_unix: i64,
+    pub live_connections: Vec<LiveScorecardConnection>,
+    pub resort: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScorecardRunResult {
+    pub run_id: u64,
+    pub items: Vec<ScoredItem>,
+    pub low_count: usize,
+    pub review_count: usize,
+    pub high_count: usize,
+    pub learning_enabled: bool,
+    pub learning_status: String,
+    pub generated_at: i64,
+    pub resort: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScoreSort {
+    Score,
+    Name,
+    LastSeen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresentationMode {
+    Applications,
+    Destinations,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScoreRowData {
+    pub item_key: String,
+    pub score: i32,
+    pub band: i32,
+    pub app: String,
+    pub destination: String,
+    pub reason: String,
+    pub unusual: String,
+    pub suggestion: String,
+    pub decided: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScoreDetailRow {
+    pub is_section: bool,
+    pub label: String,
+    pub value: String,
+}
+
+pub fn band_index(band: ScoreBand) -> i32 {
+    match band {
+        ScoreBand::Low => 0,
+        ScoreBand::Review => 1,
+        ScoreBand::HighAttention => 2,
+    }
+}
+
+pub fn item_key_for_connection(conn: &Connection) -> Option<String> {
+    if conn.remote_port == 0 || conn.state.eq_ignore_ascii_case("LISTEN") {
+        return None;
+    }
+    let app_key = store::app_key(conn);
+    let host_key = store::destination_key(conn)?;
+    (!app_key.is_empty()).then(|| format!("{app_key}|{host_key}"))
+}
+
+fn sorted_items(mut items: Vec<ScoredItem>, sort: ScoreSort) -> Vec<ScoredItem> {
+    match sort {
+        ScoreSort::Score => items.sort_by(|a, b| {
+            b.result
+                .attention_score
+                .cmp(&a.result.attention_score)
+                .then_with(|| a.app_name.to_lowercase().cmp(&b.app_name.to_lowercase()))
+                .then_with(|| {
+                    a.destination
+                        .to_lowercase()
+                        .cmp(&b.destination.to_lowercase())
+                })
+                .then_with(|| a.item_key.cmp(&b.item_key))
+        }),
+        ScoreSort::Name => items.sort_by(|a, b| {
+            a.app_name
+                .to_lowercase()
+                .cmp(&b.app_name.to_lowercase())
+                .then_with(|| {
+                    a.destination
+                        .to_lowercase()
+                        .cmp(&b.destination.to_lowercase())
+                })
+                .then_with(|| a.item_key.cmp(&b.item_key))
+        }),
+        ScoreSort::LastSeen => items.sort_by(|a, b| {
+            b.last_seen
+                .cmp(&a.last_seen)
+                .then_with(|| b.result.attention_score.cmp(&a.result.attention_score))
+                .then_with(|| a.item_key.cmp(&b.item_key))
+        }),
+    }
+    items
+}
+
+/// Merge a fresh worker result into the order already on screen. Automatic
+/// refreshes keep existing rows fixed and append genuinely new items in sorted
+/// order; only a manual refresh/sort/history change passes `resort=true`.
+pub fn merge_stable_order(
+    existing: &[ScoredItem],
+    fresh: Vec<ScoredItem>,
+    resort: bool,
+    sort: ScoreSort,
+) -> Vec<ScoredItem> {
+    if resort || existing.is_empty() {
+        return sorted_items(fresh, sort);
+    }
+    let mut remaining = fresh
+        .into_iter()
+        .map(|item| (item.item_key.clone(), item))
+        .collect::<HashMap<_, _>>();
+    let mut output = Vec::with_capacity(remaining.len());
+    for old in existing {
+        if let Some(item) = remaining.remove(&old.item_key) {
+            output.push(item);
+        }
+    }
+    let mut new_items = remaining.into_values().collect::<Vec<_>>();
+    new_items = sorted_items(new_items, sort);
+    output.extend(new_items);
+    output
+}
+
+pub fn item_matches_filter(item: &ScoredItem, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return true;
+    }
+    let haystack = format!(
+        "{} {} {} {} {} {}",
+        item.app_name, item.destination, item.remote_ip, item.proto, item.service, item.asn
+    )
+    .to_lowercase();
+    for token in query.split_whitespace() {
+        let lower = token.to_lowercase();
+        let matched = if let Some(value) = lower.strip_prefix("app:") {
+            item.app_name.to_lowercase().contains(value)
+                || item.app_key.to_lowercase().contains(value)
+        } else if let Some(value) = lower.strip_prefix("host:") {
+            item.destination.to_lowercase().contains(value)
+                || item.host_key.to_lowercase().contains(value)
+                || item.remote_ip.to_lowercase().contains(value)
+        } else if let Some(value) = lower.strip_prefix("port:") {
+            value
+                .parse::<u16>()
+                .ok()
+                .is_some_and(|port| item.ports.contains(&port))
+        } else if let Some(value) = lower.strip_prefix("proto:") {
+            item.proto.eq_ignore_ascii_case(value)
+        } else if let Some(value) = lower.strip_prefix("band:") {
+            match value {
+                "high" | "high-attention" | "attention" => item.band_index() == 2,
+                "review" => item.band_index() == 1,
+                "low" => item.band_index() == 0,
+                _ => false,
+            }
+        } else if let Some(value) = lower.strip_prefix("score:") {
+            parse_score_token(value, item.result.attention_score)
+        } else {
+            haystack.contains(&lower) || item.main_reason().to_lowercase().contains(&lower)
+        };
+        if !matched {
+            return false;
+        }
+    }
+    true
+}
+
+type ScoreComparison = fn(i32, i32) -> bool;
+
+fn parse_score_token(token: &str, score: i32) -> bool {
+    let comparisons: [(&str, ScoreComparison); 5] = [
+        (">=", |score, value| score >= value),
+        ("<=", |score, value| score <= value),
+        (">", |score, value| score > value),
+        ("<", |score, value| score < value),
+        ("=", |score, value| score == value),
+    ];
+    for (prefix, compare) in comparisons {
+        if let Some(number) = token.strip_prefix(prefix) {
+            return number
+                .parse::<i32>()
+                .ok()
+                .is_some_and(|value| compare(score, value));
+        }
+    }
+    token
+        .parse::<i32>()
+        .ok()
+        .is_some_and(|value| score == value)
+}
+
+pub fn control_filter(item: &ScoredItem, band_filter: i32, needs_review_only: bool) -> bool {
+    let band_matches = match band_filter {
+        1 => item.band_index() == 1,
+        2 => item.band_index() == 2,
+        3 => item.band_index() == 0,
+        _ => true,
+    };
+    (!needs_review_only || item.result.attention_score >= 25) && band_matches
+}
+
+pub fn presentation_items(items: &[ScoredItem], mode: PresentationMode) -> Vec<ScoredItem> {
+    if mode == PresentationMode::Destinations {
+        return items.to_vec();
+    }
+    let mut counts = HashMap::<String, usize>::new();
+    let mut order = Vec::<String>::new();
+    let mut best = HashMap::<String, ScoredItem>::new();
+    for item in items {
+        *counts.entry(item.app_key.clone()).or_insert(0) += 1;
+        if !best.contains_key(&item.app_key) {
+            order.push(item.app_key.clone());
+        }
+        best.entry(item.app_key.clone())
+            .and_modify(|current| {
+                if item.result.attention_score > current.result.attention_score
+                    || (item.result.attention_score == current.result.attention_score
+                        && item.destination < current.destination)
+                {
+                    *current = item.clone();
+                }
+            })
+            .or_insert_with(|| item.clone());
+    }
+    let mut output = Vec::with_capacity(order.len());
+    for app_key in order {
+        let Some(mut item) = best.remove(&app_key) else {
+            continue;
+        };
+        let count = counts.get(&app_key).copied().unwrap_or(1);
+        if count > 1 {
+            item.destination = format!("{count} scored destinations");
+        }
+        output.push(item);
+    }
+    output
+}
+
+pub fn build_table_rows(
+    items: &[ScoredItem],
+    query: &str,
+    band_filter: i32,
+    needs_review_only: bool,
+    mode: PresentationMode,
+) -> (Vec<ScoreRowData>, usize) {
+    let presented = presentation_items(items, mode);
+    let matching = presented
+        .iter()
+        .filter(|item| control_filter(item, band_filter, needs_review_only))
+        .filter(|item| item_matches_filter(item, query))
+        .collect::<Vec<_>>();
+    let total = matching.len();
+    let rows = matching
+        .into_iter()
+        .take(MAX_SCORECARD_ROWS)
+        .map(|item| ScoreRowData {
+            item_key: item.item_key.clone(),
+            score: item.result.attention_score,
+            band: item.band_index(),
+            app: item.app_name.clone(),
+            destination: item.destination.clone(),
+            reason: item.main_reason(),
+            unusual: "-".to_string(),
+            suggestion: "-".to_string(),
+            decided: -1,
+        })
+        .collect::<Vec<_>>();
+    (rows, total)
+}
+
+fn detail_row(label: &str, value: impl Into<String>) -> ScoreDetailRow {
+    ScoreDetailRow {
+        is_section: false,
+        label: label.into(),
+        value: value.into(),
+    }
+}
+
+pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> Vec<ScoreDetailRow> {
+    let mut rows = vec![ScoreDetailRow {
+        is_section: true,
+        label: "Why this score".into(),
+        value: String::new(),
+    }];
+    let Some(item) = item else {
+        rows.push(detail_row("Score", "Score not calculated yet"));
+        rows.push(detail_row(
+            "Learning",
+            if learning_enabled {
+                "Needs learning data before baseline reasons can be checked"
+            } else {
+                "Learning is off; rules-only scoring is used when a run finishes"
+            },
+        ));
+        rows.push(detail_row(
+            "Meaning",
+            "The scorecard helps you decide what is worth a look. It does not block anything and can be wrong.",
+        ));
+        return rows;
+    };
+    rows.push(detail_row(
+        "Score",
+        format!(
+            "{} of 100 — {}",
+            item.result.attention_score,
+            item.result.band.label()
+        ),
+    ));
+    rows.push(detail_row("Main reason", item.main_reason()));
+    if !item.result.hits.is_empty() {
+        rows.push(detail_row(
+            "Reasons",
+            item.result
+                .hits
+                .iter()
+                .map(|hit| format!("{} ({:+})", hit.text, hit.points))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+    }
+    if !item.result.not_checked.is_empty() {
+        rows.push(detail_row(
+            "Not checked",
+            item.result
+                .not_checked
+                .iter()
+                .map(|hit| {
+                    hit.text
+                        .strip_prefix("Not checked: ")
+                        .unwrap_or(&hit.text)
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+    }
+    rows.push(detail_row(
+        "Learning",
+        if learning_enabled {
+            "Learning is on. Baseline and unusualness scoring are not available in this version yet."
+        } else {
+            "Learning is off. This run used deterministic rule factors only."
+        },
+    ));
+    rows.push(detail_row(
+        "Meaning",
+        "Advice only: a high score means worth a look, not a verdict. A low score only means fewer attention reasons were found. The scorecard does not block anything.",
+    ));
+    rows
+}
+
+pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<ScoreDetailRow> {
+    let mut rows = vec![ScoreDetailRow {
+        is_section: true,
+        label: "Why this score".into(),
+        value: String::new(),
+    }];
+    if app_items.is_empty() {
+        rows.push(detail_row("Score", "Score not calculated yet"));
+        rows.push(detail_row(
+            "Learning",
+            if learning_enabled {
+                "Needs learning data before baseline reasons can be checked"
+            } else {
+                "Learning is off; rules-only scoring is used when a run finishes"
+            },
+        ));
+        return rows;
+    }
+    let mut items = app_items.to_vec();
+    items.sort_by(|a, b| {
+        b.result
+            .attention_score
+            .cmp(&a.result.attention_score)
+            .then_with(|| a.item_key.cmp(&b.item_key))
+    });
+    let worst = items[0];
+    rows.push(detail_row(
+        "Application score",
+        format!(
+            "{} of 100 — {} ({} scored destination rows)",
+            worst.result.attention_score,
+            worst.result.band.label(),
+            items.len()
+        ),
+    ));
+    rows.push(detail_row(
+        "Top scored destinations",
+        items
+            .iter()
+            .take(5)
+            .map(|item| {
+                format!(
+                    "{} — {} ({})",
+                    item.destination,
+                    item.result.attention_score,
+                    item.main_reason()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    ));
+    rows
+}
+
+pub const SETTINGS_TITLES: [&str; 6] = [
+    "General",
+    "Network",
+    "Threat intelligence",
+    "Adblock lists",
+    "Data & storage",
+    "Scorecard",
+];
+
+pub const SETTINGS_SUBTITLES: [&str; 6] = [
+    "Alerts and application attribution",
+    "Interfaces, capture, and router flow input",
+    "Offline GeoIP, ASN, and local indicator feeds",
+    "Daemon-enforced DNS blocking lists and personal rules",
+    "Retention, backup, and local database cleanup",
+    "Local learning, retention, and advisory scorecard behavior",
+];
+
+pub fn settings_title(index: i32) -> &'static str {
+    SETTINGS_TITLES
+        .get(usize::try_from(index).unwrap_or(usize::MAX))
+        .copied()
+        .unwrap_or("Settings")
+}
+
+pub fn settings_subtitle(index: i32) -> &'static str {
+    SETTINGS_SUBTITLES
+        .get(usize::try_from(index).unwrap_or(usize::MAX))
+        .copied()
+        .unwrap_or("Preferences")
+}
+
+pub fn should_request_run(current_tab: i32, window_visible: bool, details_visible: bool) -> bool {
+    window_visible && (current_tab == SCORECARD_TAB_ID || details_visible)
+}
+
+pub fn is_stale_run(result_run: u64, current_run: u64) -> bool {
+    result_run != current_run
+}
+
+pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
+    vec![
+        ScoreDetailRow {
+            is_section: true,
+            label: "What the score means".into(),
+            value: String::new(),
+        },
+        detail_row(
+            "Advice only",
+            "A high score means worth a look, not a verdict. A low score only means fewer attention reasons were found. The scorecard does not block anything and can be wrong.",
+        ),
+        detail_row(
+            "Rules in this version",
+            "Rows currently use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, unencrypted administrative protocols, listener exposure, and executable location.",
+        ),
+        ScoreDetailRow {
+            is_section: true,
+            label: "Local learning".into(),
+            value: String::new(),
+        },
+        detail_row(
+            "Learning off by default",
+            "When learning is off, Space Net Monitor does not write behavior baseline rows and the table explicitly uses rules-only scoring.",
+        ),
+        detail_row("What is stored when on", text::LEARNING_STORAGE_DISCLOSURE),
+        detail_row(
+            "Learning state",
+            "Baseline factors need at least 7 days and 50 learned connections. In this version the baseline/unusualness calculation is not enabled yet; missing factors are listed as not checked instead of being hidden.",
+        ),
+        ScoreDetailRow {
+            is_section: true,
+            label: "Controls".into(),
+            value: String::new(),
+        },
+        detail_row(
+            "Filter tokens",
+            "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
+        ),
+        detail_row(
+            "Clear learned data",
+            "Settings → Scorecard can clear local learned rows. The control requires a second click so a single accidental click cannot erase them.",
+        ),
+    ]
+}
+
+const BASELINE_RULE_FACTOR_IDS: [&str; 5] = ["S04", "S05", "S06", "S07", "S08"];
+
+fn enforce_rules_only_result(mut result: ScoreResult, learning_enabled: bool) -> ScoreResult {
+    if !learning_enabled {
+        return result;
+    }
+    result
+        .hits
+        .retain(|hit| !BASELINE_RULE_FACTOR_IDS.contains(&hit.id));
+    result
+        .not_checked
+        .retain(|hit| !BASELINE_RULE_FACTOR_IDS.contains(&hit.id));
+    for id in BASELINE_RULE_FACTOR_IDS {
+        result.not_checked.push(FactorHit {
+            id,
+            points: 0,
+            text: format!(
+                "Not checked: {} — baseline scoring is not available in this version yet",
+                factor_title(id)
+            ),
+            link: None,
+            inactive: true,
+        });
+    }
+    result.not_checked.sort_by(|a, b| a.id.cmp(b.id));
+    let rule_score = result
+        .hits
+        .iter()
+        .map(|hit| i64::from(hit.points))
+        .sum::<i64>()
+        .clamp(0, 100) as i32;
+    result.rule_score = rule_score;
+    result.attention_score = rule_score;
+    result.band = band(rule_score);
+    result
+}
+
+fn compile_blacklist(db: &Db) -> BlacklistMatcher {
+    let mut matcher = BlacklistMatcher::default();
+    let mut after_id = 0_i64;
+    let mut ordinal = 0_usize;
+    loop {
+        let entries = db.blacklists_after_id(after_id, 1000);
+        let Some(last) = entries.last() else { break };
+        after_id = last.id;
+        let count = entries.len();
+        for entry in &entries {
+            matcher.add_entry(entry, ordinal);
+            ordinal = ordinal.saturating_add(1);
+        }
+        if count < 1000 {
+            break;
+        }
+    }
+    matcher.finish()
+}
+
+struct WorkerResources {
+    catalog: Catalog,
+    geo: GeoResolver,
+    blacklist_revision: u64,
+    blacklist: BlacklistMatcher,
+}
+
+impl WorkerResources {
+    fn load(db: &Db) -> Self {
+        Self {
+            catalog: Catalog::load(),
+            geo: GeoResolver::load_default(),
+            blacklist_revision: db.blacklist_revision(),
+            blacklist: compile_blacklist(db),
+        }
+    }
+
+    fn refresh_blacklist(&mut self, db: &Db) {
+        let revision = db.blacklist_revision();
+        if revision != self.blacklist_revision {
+            self.blacklist = compile_blacklist(db);
+            self.blacklist_revision = revision;
+        }
+    }
+}
+
+pub fn start_worker(
+    db: Arc<Db>,
+    capture_state: SharedCaptureState,
+) -> (Sender<ScorecardRunRequest>, Receiver<ScorecardRunResult>) {
+    let (request_tx, request_rx) = unbounded::<ScorecardRunRequest>();
+    let (result_tx, result_rx) = unbounded::<ScorecardRunResult>();
+    std::thread::spawn(move || {
+        let mut resources: Option<WorkerResources> = None;
+        while let Ok(first_request) = request_rx.recv() {
+            // Coalesce queued requests before starting expensive work. Results
+            // produced after a newer request are still dropped by the UI run id.
+            let mut request = first_request;
+            while let Ok(newer) = request_rx.try_recv() {
+                request = newer;
+            }
+            let resources = resources.get_or_insert_with(|| WorkerResources::load(&db));
+            resources.refresh_blacklist(&db);
+            let result = run_scoring(&db, &capture_state, resources, &request);
+            if result_tx.send(result).is_err() {
+                break;
+            }
+        }
+    });
+    (request_tx, result_rx)
+}
+
+fn capture_bytes_for(
+    capture_state: &SharedCaptureState,
+    connections: &[Connection],
+) -> HashMap<String, (u64, u64)> {
+    let capture = capture_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    connections
+        .iter()
+        .filter_map(|conn| {
+            capture
+                .conn_bytes
+                .get(&conn.key)
+                .map(|bytes| (conn.key.clone(), (bytes.rx, bytes.tx)))
+        })
+        .collect()
+}
+
+fn run_scoring(
+    db: &Db,
+    capture_state: &SharedCaptureState,
+    resources: &WorkerResources,
+    request: &ScorecardRunRequest,
+) -> ScorecardRunResult {
+    let stored = db.connection_activity_since(request.cutoff_unix);
+    let mut connections = Vec::with_capacity(stored.len() + request.live_connections.len());
+    let mut spans = Vec::with_capacity(stored.len() + request.live_connections.len());
+    for row in stored {
+        connections.push(row.conn);
+        spans.push((row.first_seen, row.last_seen));
+    }
+    for live in &request.live_connections {
+        connections.push(live.conn.clone());
+        spans.push((live.first_seen, live.last_seen));
+    }
+    let bytes = capture_bytes_for(capture_state, &connections);
+    let observations = connections
+        .iter()
+        .zip(spans.iter())
+        .map(|(conn, (first_seen, last_seen))| ConnectionObservation {
+            conn,
+            first_seen: *first_seen,
+            last_seen: *last_seen,
+            bytes: bytes.get(&conn.key).copied(),
+        })
+        .collect::<Vec<_>>();
+    let learning_enabled = store::learning_enabled(db);
+    let baselines = store::load_baselines(db);
+    let feedback = store::load_feedback(db);
+    let prefetch = Prefetch {
+        catalog: Some(&resources.catalog),
+        blacklist: Some(&resources.blacklist),
+        geo: Some(&resources.geo),
+        baselines: &baselines,
+        feedback: &feedback,
+        learning_enabled,
+    };
+
+    let mut newest = HashMap::<String, (i64, Connection)>::new();
+    for observation in &observations {
+        if let Some(key) = item_key_for_connection(observation.conn) {
+            newest
+                .entry(key)
+                .and_modify(|(seen, conn)| {
+                    if observation.last_seen > *seen {
+                        *seen = observation.last_seen;
+                        *conn = observation.conn.clone();
+                    }
+                })
+                .or_insert_with(|| (observation.last_seen, observation.conn.clone()));
+        }
+    }
+
+    let contexts = build_item_contexts(&observations, &prefetch);
+    let mut items = contexts
+        .iter()
+        .map(|context| {
+            let result = enforce_rules_only_result(score_item(context), learning_enabled);
+            let conn = newest
+                .get(&context.item_key)
+                .map(|(_, conn)| conn.clone())
+                .unwrap_or_else(|| Connection {
+                    key: context.item_key.clone(),
+                    app: context.app_name.clone(),
+                    exe: context.exe.clone(),
+                    pid: 0,
+                    proto: context.proto.clone(),
+                    local_ip: String::new(),
+                    local_port: 0,
+                    remote_ip: context.remote_ip.clone(),
+                    remote_port: context
+                        .remote_ports
+                        .first()
+                        .map(|port| port.port)
+                        .unwrap_or(0),
+                    remote_host: context.remote_host.clone(),
+                    state: context
+                        .states
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "stored".into()),
+                    is_local: context.is_local,
+                    service: context.service.clone(),
+                    service_category: context.service_category.clone(),
+                });
+            ScoredItem {
+                item_key: context.item_key.clone(),
+                app_key: context.app_key.clone(),
+                host_key: context.host_key.clone(),
+                app_name: context.app_name.clone(),
+                exe: context.exe.clone(),
+                destination: context.remote_host.clone(),
+                remote_ip: context.remote_ip.clone(),
+                proto: context.proto.clone(),
+                ports: context.remote_ports.iter().map(|port| port.port).collect(),
+                country: context
+                    .geo
+                    .as_ref()
+                    .map(|geo| geo.country_code.clone())
+                    .unwrap_or_default(),
+                asn: context
+                    .geo
+                    .as_ref()
+                    .map(|geo| geo.asn_org.clone())
+                    .unwrap_or_default(),
+                service: context.service.clone(),
+                first_seen: context.first_seen,
+                last_seen: context.last_seen,
+                conn,
+                result,
+            }
+        })
+        .collect::<Vec<_>>();
+    items = sorted_items(items, ScoreSort::Score);
+    let low_count = items
+        .iter()
+        .filter(|item| item.result.band == ScoreBand::Low)
+        .count();
+    let review_count = items
+        .iter()
+        .filter(|item| item.result.band == ScoreBand::Review)
+        .count();
+    let high_count = items
+        .iter()
+        .filter(|item| item.result.band == ScoreBand::HighAttention)
+        .count();
+    let learning_status = if learning_enabled {
+        if let Some(learning) = baselines
+            .values()
+            .filter(|baseline| baseline.is_learning())
+            .max_by_key(|baseline| {
+                (
+                    baseline.days_observed.min(LEARNING_MIN_DAYS),
+                    baseline.total_conns.min(LEARNING_MIN_CONNECTIONS),
+                )
+            })
+        {
+            format!(
+                "{}; baseline scoring is not available in this version yet",
+                learning.learning_summary()
+            )
+        } else if baselines.is_empty() {
+            "Learning: no local baseline rows yet; baseline scoring is not available in this version yet".to_string()
+        } else {
+            "Learning on; baseline scoring is not available in this version yet".to_string()
+        }
+    } else {
+        "Learning off; deterministic rules only".to_string()
+    };
+    ScorecardRunResult {
+        run_id: request.run_id,
+        items,
+        low_count,
+        review_count,
+        high_count,
+        learning_enabled,
+        learning_status,
+        generated_at: request.now_unix,
+        resort: request.resort,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scorecard::ScoreBand;
+
+    fn item(key: &str, app: &str, destination: &str, score: i32) -> ScoredItem {
+        let band = crate::scorecard::band(score);
+        ScoredItem {
+            item_key: key.into(),
+            app_key: app.to_lowercase(),
+            host_key: destination.into(),
+            app_name: app.into(),
+            exe: format!("/usr/bin/{app}"),
+            destination: destination.into(),
+            remote_ip: "192.0.2.10".into(),
+            proto: "tcp".into(),
+            ports: vec![443],
+            country: "DE".into(),
+            asn: "AS64500 Example".into(),
+            service: "https".into(),
+            first_seen: 10,
+            last_seen: 20,
+            conn: Connection {
+                key: key.into(),
+                app: app.into(),
+                exe: format!("/usr/bin/{app}"),
+                pid: 1,
+                proto: "TCP".into(),
+                local_ip: "192.0.2.2".into(),
+                local_port: 40000,
+                remote_ip: "192.0.2.10".into(),
+                remote_port: 443,
+                remote_host: destination.into(),
+                state: "ESTABLISHED".into(),
+                is_local: false,
+                service: "https".into(),
+                service_category: "web".into(),
+            },
+            result: ScoreResult {
+                rule_score: score,
+                attention_score: score,
+                band,
+                hits: vec![FactorHit {
+                    id: "T",
+                    points: score,
+                    text: format!("reason {score}"),
+                    link: None,
+                    inactive: false,
+                }],
+                not_checked: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn filter_tokens_band_and_score_parse() {
+        let high = item("a", "Firefox", "example.com", 60);
+        let low = item("b", "Firefox", "low.example.com", 10);
+        assert!(item_matches_filter(&high, "band:high"));
+        assert!(!item_matches_filter(&low, "band:high"));
+        assert!(item_matches_filter(&high, "score:>=60"));
+        assert!(!item_matches_filter(&high, "score:>60"));
+        assert!(item_matches_filter(&low, "score:<25"));
+        assert!(item_matches_filter(
+            &high,
+            "app:fire host:example port:443 proto:tcp"
+        ));
+    }
+
+    #[test]
+    fn stable_order_survives_refresh_without_resort() {
+        let first = item("first", "One", "one.example", 20);
+        let second = item("second", "Two", "two.example", 80);
+        let initial = merge_stable_order(
+            &[],
+            vec![first.clone(), second.clone()],
+            true,
+            ScoreSort::Score,
+        );
+        assert_eq!(initial[0].item_key, "second");
+        let reordered = merge_stable_order(
+            &initial,
+            vec![
+                item("second", "Two", "two.example", 10),
+                item("first", "One", "one.example", 90),
+                item("third", "Three", "three.example", 100),
+            ],
+            false,
+            ScoreSort::Score,
+        );
+        assert_eq!(
+            reordered
+                .iter()
+                .map(|row| row.item_key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["second", "first", "third"]
+        );
+        assert_eq!(reordered[0].result.attention_score, 10);
+        let resorted = merge_stable_order(&reordered, reordered.clone(), true, ScoreSort::Score);
+        assert_eq!(resorted[0].item_key, "third");
+    }
+
+    #[test]
+    fn rows_are_capped_and_report_total() {
+        let items = (0..1005)
+            .map(|index| item(&format!("k{index}"), "App", &format!("h{index}.example"), 1))
+            .collect::<Vec<_>>();
+        let (rows, total) = build_table_rows(&items, "", 0, false, PresentationMode::Destinations);
+        assert_eq!(rows.len(), MAX_SCORECARD_ROWS);
+        assert_eq!(total, 1005);
+    }
+
+    #[test]
+    fn details_rows_explain_missing_score_and_score() {
+        let missing = score_detail_rows(None, false);
+        assert!(
+            missing
+                .iter()
+                .any(|row| row.value == "Score not calculated yet")
+        );
+        assert!(
+            missing
+                .iter()
+                .any(|row| row.value.contains("Learning is off"))
+        );
+        let scored = score_detail_rows(Some(&item("a", "Firefox", "example.com", 60)), false);
+        assert!(
+            scored
+                .iter()
+                .any(|row| row.label == "Why this score" && row.is_section)
+        );
+        assert!(scored.iter().any(|row| row.value.contains("60 of 100")));
+        assert!(scored.iter().any(|row| row.value.contains("not a verdict")));
+    }
+
+    #[test]
+    fn control_filters_and_application_presentation() {
+        let low = item("app|low", "App", "low.example", 5);
+        let review = item("app|review", "App", "review.example", 30);
+        assert!(control_filter(&review, 0, true));
+        assert!(!control_filter(&low, 0, true));
+        assert!(control_filter(&review, 1, false));
+        assert!(!control_filter(&low, 1, false));
+        assert!(control_filter(&low, 3, false));
+        let presented = presentation_items(&[low, review], PresentationMode::Applications);
+        assert_eq!(presented.len(), 1);
+        assert_eq!(presented[0].destination, "2 scored destinations");
+        assert_eq!(presented[0].result.attention_score, 30);
+    }
+
+    #[test]
+    fn help_rows_cover_meaning_storage_learning_and_clearing() {
+        let rows = scorecard_help_rows();
+        let text = rows
+            .iter()
+            .map(|row| format!("{} {}", row.label, row.value))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("does not block anything"));
+        assert!(text.contains("What is stored when on"));
+        assert!(text.contains("Learning state"));
+        assert!(text.contains("Clear learned data"));
+    }
+
+    #[test]
+    fn settings_lookup_is_correct_for_every_index() {
+        assert_eq!(settings_title(0), "General");
+        assert_eq!(settings_title(1), "Network");
+        assert_eq!(settings_title(2), "Threat intelligence");
+        assert_eq!(settings_title(3), "Adblock lists");
+        assert_eq!(settings_title(4), "Data & storage");
+        assert_eq!(settings_title(5), "Scorecard");
+        assert_eq!(
+            settings_subtitle(5),
+            "Local learning, retention, and advisory scorecard behavior"
+        );
+        assert_eq!(settings_title(99), "Settings");
+    }
+
+    #[test]
+    fn worker_visibility_and_staleness_predicates() {
+        assert!(should_request_run(10, true, false));
+        assert!(!should_request_run(10, false, false));
+        assert!(should_request_run(1, true, true));
+        assert!(is_stale_run(2, 3));
+        assert!(!is_stale_run(3, 3));
+    }
+
+    #[test]
+    fn application_presentation_preserves_input_order_and_uses_worst_score() {
+        let first_low = item("app|low", "App", "alow.example", 5);
+        let first_high = item("app|high", "App", "ahigh.example", 30);
+        let second_app = item("other|host", "Other", "other.example", 10);
+        let presented = presentation_items(
+            &[first_low, first_high, second_app],
+            PresentationMode::Applications,
+        );
+        assert_eq!(presented.len(), 2);
+        assert_eq!(presented[0].app_name, "App");
+        assert_eq!(presented[0].result.attention_score, 30);
+        assert_eq!(presented[0].destination, "2 scored destinations");
+        assert_eq!(presented[1].app_name, "Other");
+    }
+
+    #[test]
+    fn app_score_rows_have_a_section_header() {
+        let scored = item("app|host", "App", "host.example", 30);
+        let rows = app_score_rows(&[&scored], false);
+        assert!(rows[0].is_section);
+        assert_eq!(rows[0].label, "Why this score");
+        assert!(rows.iter().any(
+            |row| row.label == "Top scored destinations" && row.value.contains("host.example")
+        ));
+    }
+
+    #[test]
+    fn rules_only_scoring_defers_baseline_factors_when_learning_is_on() {
+        let mut result = ScoreResult {
+            rule_score: 70,
+            attention_score: 70,
+            band: ScoreBand::HighAttention,
+            hits: vec![
+                FactorHit {
+                    id: "S01",
+                    points: 40,
+                    text: "listed".into(),
+                    link: None,
+                    inactive: false,
+                },
+                FactorHit {
+                    id: "S04",
+                    points: 30,
+                    text: "new learned destination".into(),
+                    link: None,
+                    inactive: false,
+                },
+            ],
+            not_checked: Vec::new(),
+        };
+        result = enforce_rules_only_result(result, true);
+        assert_eq!(result.rule_score, 40);
+        assert_eq!(result.attention_score, 40);
+        assert_eq!(result.band, ScoreBand::Review);
+        assert!(result.hits.iter().all(|hit| hit.id != "S04"));
+        assert!(result.not_checked.iter().any(|hit| hit.id == "S04"
+            && hit.text.contains("New destination for this application")
+            && hit.text.contains("baseline scoring is not available")));
+    }
+
+    #[test]
+    fn band_index_mapping_matches_ui_contract() {
+        assert_eq!(band_index(ScoreBand::Low), 0);
+        assert_eq!(band_index(ScoreBand::Review), 1);
+        assert_eq!(band_index(ScoreBand::HighAttention), 2);
+    }
+}

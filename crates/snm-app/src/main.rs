@@ -28,7 +28,7 @@ mod userdb;
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
 use collector::{collector_loop, fmt_rate};
-use crossbeam_channel::unbounded;
+use crossbeam_channel::{Sender, unbounded};
 use db::Db;
 use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
@@ -51,7 +51,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow,
+    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow, ScoreRow,
     SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
     TrayMenu, TrayPanel,
 };
@@ -67,6 +67,8 @@ static LAST_FIREWALL_LISTEN_SOCKETS: Mutex<Vec<firewall_ui::FirewallListenSocket
     Mutex::new(Vec::new());
 static PENDING_SUGGESTED_ADBLOCK: LazyLock<Mutex<HashSet<usize>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+static SCORECARD_REQUEST_TX: Mutex<Option<Sender<scorecard::ScorecardRunRequest>>> =
+    Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
@@ -2020,6 +2022,17 @@ struct AppState {
     last_history_persist: std::time::Instant,
     scorecard_ingest: scorecard::ScorecardIngestor,
     scorecard_maintain_day: i64,
+    scorecard_items: Vec<scorecard::ScoredItem>,
+    scorecard_display_keys: Vec<String>,
+    scorecard_selected_key: Option<String>,
+    scorecard_run_counter: u64,
+    scorecard_in_flight: bool,
+    scorecard_learning_enabled: bool,
+    scorecard_counts: (usize, usize, usize),
+    scorecard_last_submitted_at: Option<std::time::Instant>,
+    scorecard_clear_clicked_at: Option<std::time::Instant>,
+    scorecard_details_refresh_pending: bool,
+    history_index: i32,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
@@ -2087,6 +2100,17 @@ impl AppState {
                 .unwrap_or_else(std::time::Instant::now),
             scorecard_ingest: scorecard::ScorecardIngestor::new(),
             scorecard_maintain_day: now_unix().div_euclid(86_400),
+            scorecard_items: Vec::new(),
+            scorecard_display_keys: Vec::new(),
+            scorecard_selected_key: None,
+            scorecard_run_counter: 0,
+            scorecard_in_flight: false,
+            scorecard_learning_enabled: false,
+            scorecard_counts: (0, 0, 0),
+            scorecard_last_submitted_at: None,
+            scorecard_clear_clicked_at: None,
+            scorecard_details_refresh_pending: false,
+            history_index: 0,
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
@@ -2280,6 +2304,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
     let (geo_tx, geo_source_rx) = unbounded::<Result<String, String>>();
     let (geo_event_tx, geo_rx) = unbounded::<Result<String, String>>();
+    let (scorecard_tx, scorecard_source_rx) =
+        scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
+    let (scorecard_event_tx, scorecard_rx) = unbounded::<scorecard::ScorecardRunResult>();
+    *SCORECARD_REQUEST_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(scorecard_tx.clone());
     std::thread::spawn({
         let db = Arc::clone(&db);
         let control = Arc::clone(&control);
@@ -2306,6 +2336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
+    start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
     // Match the window to the installed spacenetmon.desktop entry so Linux
     // docks/taskbars show the application icon instead of a generic fallback.
     // This cannot be done earlier in main: the Slint context does not exist
@@ -2372,6 +2403,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_notify_hide_names(notification_pref_enabled(&db, "notify_hide_names"));
     app.set_sound_alerts(notification_pref_enabled(&db, "sound_alerts"));
     app.set_capture_enabled(capture_enabled);
+    let initial_scorecard_learning = scorecard::learning_enabled(&db);
+    app.set_scorecard_learn(initial_scorecard_learning);
+    app.set_scorecard_learning_status(
+        if initial_scorecard_learning {
+            "Learning on; baseline scoring is not available in this version yet"
+        } else {
+            "Learning off; deterministic rules only"
+        }
+        .into(),
+    );
+    app.set_scorecard_days_index(match scorecard::retention_days(&db) {
+        30 => 0,
+        180 => 2,
+        _ => 1,
+    });
+    app.set_scorecard_learning_disclosure(scorecard::LEARNING_STORAGE_DISCLOSURE.into());
+    app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
+    app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
     app.set_tray_backend_visible(cfg!(target_os = "linux"));
     app.set_tray_backend_index(match db.get_setting("tray_backend", "auto").as_str() {
         "modern" => 1,
@@ -2459,6 +2508,48 @@ fn main() -> Result<(), Box<dyn Error>> {
                 as Box<dyn Fn(&AppWindow, f32)>,
         ),
         (
+            "scorecard_col_score",
+            68.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_score(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_band",
+            98.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_band(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_app",
+            165.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_app(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_destination",
+            180.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_destination(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_reason",
+            260.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_reason(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_unusual",
+            62.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_unusual(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
+            "scorecard_col_suggestion",
+            120.0_f32,
+            Box::new(|app: &AppWindow, value| app.set_scorecard_col_suggestion(value))
+                as Box<dyn Fn(&AppWindow, f32)>,
+        ),
+        (
             "event_col_time",
             145.0_f32,
             Box::new(|app: &AppWindow, value| app.set_event_col_time(value))
@@ -2510,6 +2601,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut state = state.borrow_mut();
         state.group_index = group_index;
         state.sort_index = sort_index;
+        state.history_index = history_index;
+        state.scorecard_learning_enabled = scorecard::learning_enabled(&db);
     }
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
@@ -3237,6 +3330,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             &conn.proto,
                         ),
                         state.blacklist_matcher.match_entry(&conn),
+                        score_details_for_conn(
+                            &mut state,
+                            &conn,
+                            app.get_current_tab(),
+                            app.window().is_visible(),
+                        ),
                     );
                 }
                 render(&app, &mut state, &db, &tray, &panel);
@@ -3264,7 +3363,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.selected_app = Some(row.app.clone());
                         let icon = state.icon_cache.icon_for(&row.app, "");
                         if row.group_kind == 0 {
-                            show_app_details(&app, &state, &row.app, icon);
+                            show_app_details(&app, &mut state, &row.app, icon);
                         } else {
                             show_group_details(
                                 &app,
@@ -3302,6 +3401,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 &conn.proto,
                             ),
                             state.blacklist_matcher.match_entry(&conn),
+                            score_details_for_conn(
+                                &mut state,
+                                &conn,
+                                app.get_current_tab(),
+                                app.window().is_visible(),
+                            ),
                         );
                     }
                 }
@@ -3401,6 +3506,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &conn.proto,
                 ),
                 state.blacklist_matcher.match_entry(&conn),
+                score_details_for_conn(
+                    &mut state,
+                    &conn,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                ),
             );
         }
     });
@@ -3448,6 +3559,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 &conn.proto,
                             ),
                             state.blacklist_matcher.match_entry(&conn),
+                            score_details_for_conn(
+                                &mut state,
+                                &conn,
+                                app.get_current_tab(),
+                                app.window().is_visible(),
+                            ),
                         );
                     }
                 } else {
@@ -3458,7 +3575,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         state.expanded_apps.insert(entry.clone());
                     }
                     let icon = state.icon_cache.icon_for(&entry, "");
-                    show_app_details(&app, &state, &entry, icon);
+                    show_app_details(&app, &mut state, &entry, icon);
                 }
                 render(&app, &mut state, &db, &tray, &panel);
             }
@@ -3488,7 +3605,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .map(|conn| conn.exe.clone())
                         .unwrap_or_default();
                     let icon = state.icon_cache.icon_for(&app_name, &exe);
-                    show_app_details(&app, &state, &app_name, icon);
+                    show_app_details(&app, &mut state, &app_name, icon);
                 }
                 "connections" => {
                     queue_jump(&app, &mut state, &db, "app", &app_name, "connections");
@@ -3530,7 +3647,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if kind == "app" {
                     let icon = state.icon_cache.icon_for(&key, "");
                     state.selected_app = Some(key.clone());
-                    show_app_details(&app, &state, &key, icon);
+                    show_app_details(&app, &mut state, &key, icon);
                 } else if let Some(conn) = state
                     .rows
                     .values()
@@ -3562,6 +3679,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             &conn.proto,
                         ),
                         state.blacklist_matcher.match_entry(&conn),
+                        score_details_for_conn(
+                            &mut state,
+                            &conn,
+                            app.get_current_tab(),
+                            app.window().is_visible(),
+                        ),
                     );
                 }
                 render(&app, &mut state, &db, &tray, &panel);
@@ -3969,11 +4092,273 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_history_selected({
         let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
         move |index| {
             let index = index.clamp(0, 3);
             db.set_setting("history_index", &index.to_string());
             db.prune_history(history_retention_secs_for_index(index));
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.history_index = index;
+            if submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                false,
+            ) {
+                app.set_scorecard_status_text("Scoring the new history window…".into());
+            }
         }
+    });
+
+    app.on_tab_changed({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |tab| {
+            if tab != scorecard::SCORECARD_TAB_ID {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                false,
+            ) {
+                app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
+            }
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_refresh_requested({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                true,
+            ) {
+                app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
+            }
+        }
+    });
+
+    app.on_scorecard_sort_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let sort = scorecard_sort_from_index(index);
+            let items = std::mem::take(&mut state.scorecard_items);
+            state.scorecard_items = scorecard::merge_stable_order(&[], items, true, sort);
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_band_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+    app.on_scorecard_mode_selected({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+    app.on_scorecard_review_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |_enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_row_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(item) = scorecard_item_for_index(&state, index) else {
+                return;
+            };
+            state.scorecard_selected_key = Some(item.item_key.clone());
+            refresh_scorecard_table(&app, &mut state);
+            open_scorecard_item_details(&app, &mut state, &item);
+        }
+    });
+
+    app.on_scorecard_row_action({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let adblock_tx = adblock_tx.clone();
+        move |index, action| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(item) = scorecard_item_for_index(&state, index) else {
+                return;
+            };
+            state.scorecard_selected_key = Some(item.item_key.clone());
+            match action.as_str() {
+                "details" => {
+                    refresh_scorecard_table(&app, &mut state);
+                    open_scorecard_item_details(&app, &mut state, &item);
+                }
+                "connections" => {
+                    state.filter = if app.get_scorecard_mode_index() == 0 {
+                        format!("app:{}", item.app_key)
+                    } else {
+                        format!("app:{} host:{}", item.app_key, item.host_key)
+                    };
+                    app.set_filter_text(state.filter.clone().into());
+                    db.set_setting("filter", &state.filter);
+                    app.set_current_tab(1);
+                }
+                "favorite" => {
+                    if app.get_scorecard_mode_index() == 0 {
+                        db.add_favorite("app", &item.app_name, "");
+                        app.set_status_text("Added application to Favorites".into());
+                    } else {
+                        let host = if item.destination != "-" && !item.destination.is_empty() {
+                            item.destination.as_str()
+                        } else {
+                            item.remote_ip.as_str()
+                        };
+                        db.add_favorite("host", host, "");
+                        app.set_status_text("Added destination to Favorites".into());
+                    }
+                }
+                "block-domain" => {
+                    add_connection_domain_to_adblock(&item.conn, adblock_tx.clone());
+                    app.set_status_text("Adding domain to personal blocklist…".into());
+                }
+                _ => {}
+            }
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_scorecard_learn_changed({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            scorecard::set_learning_enabled(&db, enabled);
+            let message = if enabled {
+                "Scorecard learning enabled; behavior data stays on this computer"
+            } else {
+                "Scorecard learning disabled; existing learned rows remain until cleared"
+            };
+            db.log_event("settings", message);
+            if let Some(app) = weak.upgrade() {
+                let mut state = state.borrow_mut();
+                state.scorecard_learning_enabled = enabled;
+                if !enabled {
+                    state.scorecard_ingest.discard_pending();
+                }
+                app.set_status_text(message.into());
+                if submit_scorecard_run_if_possible(
+                    &mut state,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                    app.get_details_visible(),
+                    false,
+                ) {
+                    app.set_scorecard_status_text(
+                        "Rescoring with the updated learning setting…".into(),
+                    );
+                }
+            }
+        }
+    });
+
+    app.on_scorecard_days_selected({
+        let db = Arc::clone(&db);
+        move |index| {
+            let days = match index {
+                0 => 30,
+                2 => 180,
+                _ => 90,
+            };
+            scorecard::set_retention_days(&db, days);
+        }
+    });
+
+    app.on_scorecard_clear_learned({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let now = std::time::Instant::now();
+            let armed = app.get_scorecard_clear_confirm()
+                && state
+                    .scorecard_clear_clicked_at
+                    .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(6));
+            if !armed {
+                state.scorecard_clear_clicked_at = Some(now);
+                app.set_scorecard_clear_confirm(true);
+                app.set_status_text("Click Confirm clear to erase learned scorecard data".into());
+                return;
+            }
+            scorecard::clear_learned(&db, scorecard::ClearLearnedMode::IncludeFeedback);
+            state.scorecard_ingest.discard_pending();
+            state.scorecard_clear_clicked_at = None;
+            app.set_scorecard_clear_confirm(false);
+            db.log_event("settings", "Cleared learned scorecard behavior data");
+            app.set_status_text("Cleared learned scorecard behavior data".into());
+            if submit_scorecard_run_if_possible(
+                &mut state,
+                app.get_current_tab(),
+                app.window().is_visible(),
+                app.get_details_visible(),
+                false,
+            ) {
+                app.set_scorecard_status_text("Rescoring after clearing learned data…".into());
+            }
+        }
+    });
+
+    app.on_scorecard_reset_suggestions({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            scorecard::reset_suggestions(&db);
+            if let Some(app) = weak.upgrade() {
+                app.set_status_text("Reset learned scorecard suggestions".into());
+            }
+        }
+    });
+    app.on_scorecard_tray_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("scorecard_tray", if enabled { "1" } else { "0" })
+    });
+    app.on_scorecard_notify_changed({
+        let db = Arc::clone(&db);
+        move |enabled| db.set_setting("scorecard_notify", if enabled { "1" } else { "0" })
     });
 
     app.on_export_user_catalog({
@@ -4440,6 +4825,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ("app_col_connections", app.get_app_col_connections()),
                 ("app_col_destinations", app.get_app_col_destinations()),
                 ("app_col_captured", app.get_app_col_captured()),
+                ("scorecard_col_score", app.get_scorecard_col_score()),
+                ("scorecard_col_band", app.get_scorecard_col_band()),
+                ("scorecard_col_app", app.get_scorecard_col_app()),
+                (
+                    "scorecard_col_destination",
+                    app.get_scorecard_col_destination(),
+                ),
+                ("scorecard_col_reason", app.get_scorecard_col_reason()),
+                ("scorecard_col_unusual", app.get_scorecard_col_unusual()),
+                (
+                    "scorecard_col_suggestion",
+                    app.get_scorecard_col_suggestion(),
+                ),
                 ("event_col_time", app.get_event_col_time()),
                 ("event_col_type", app.get_event_col_type()),
             ];
@@ -5476,6 +5874,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &conn.proto,
                 ),
                 state.blacklist_matcher.match_entry(&conn),
+                score_details_for_conn(
+                    &mut state,
+                    &conn,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                ),
             );
         }
     });
@@ -5745,6 +6149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut last_firewall_enabled = false;
     let mut last_adblock_enabled = false;
     let mut schedule_checked_at: Option<std::time::Instant> = None;
+    let mut last_scorecard_tab: Option<i32> = None;
     let process_ui_events = {
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -5759,7 +6164,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
         move || {
             let Some(app) = weak.upgrade() else { return };
-            let window_visible = app.window().is_visible() || panel.window().is_visible();
+            let main_window_visible = app.window().is_visible();
+            let window_visible = main_window_visible || panel.window().is_visible();
             control.hidden.store(!window_visible, Ordering::Relaxed);
             // Update schedules work on hour/day granularity and persist their
             // own timestamps, so polling their settings every 150 ms only
@@ -5804,6 +6210,80 @@ fn main() -> Result<(), Box<dyn Error>> {
                     db.log_event("security", &message);
                 }
                 render(&app, &mut state, &db, &tray, &panel);
+            }
+            let mut scorecard_results = Vec::new();
+            while let Ok(result) = scorecard_rx.try_recv() {
+                scorecard_results.push(result);
+            }
+            for result in scorecard_results {
+                let mut state = state.borrow_mut();
+                if scorecard::is_stale_run(result.run_id, state.scorecard_run_counter) {
+                    continue;
+                }
+                state.scorecard_in_flight = false;
+                let sort = scorecard_sort_from_index(app.get_scorecard_sort_index());
+                state.scorecard_items = scorecard::merge_stable_order(
+                    &state.scorecard_items,
+                    result.items,
+                    result.resort,
+                    sort,
+                );
+                state.scorecard_counts = (result.low_count, result.review_count, result.high_count);
+                state.scorecard_learning_enabled = result.learning_enabled;
+                app.set_scorecard_learning_status(result.learning_status.clone().into());
+                app.set_scorecard_status_text(
+                    format!(
+                        "Scored {} item rows at {}",
+                        state.scorecard_items.len(),
+                        format_unix_time(result.generated_at)
+                    )
+                    .into(),
+                );
+                if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible()
+                {
+                    refresh_scorecard_table(&app, &mut state);
+                }
+                if app.window().is_visible() {
+                    refresh_open_details(&app, &mut state);
+                } else if app.get_details_visible() {
+                    state.scorecard_details_refresh_pending = true;
+                }
+            }
+            let current_tab = app.get_current_tab();
+            if main_window_visible && current_tab == scorecard::SCORECARD_TAB_ID {
+                let (opened, due, in_flight) = {
+                    let state = state.borrow();
+                    (
+                        last_scorecard_tab != Some(current_tab),
+                        state
+                            .scorecard_last_submitted_at
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
+                        state.scorecard_in_flight,
+                    )
+                };
+                if (opened || due) && !in_flight {
+                    let mut state = state.borrow_mut();
+                    if submit_scorecard_run_if_possible(
+                        &mut state,
+                        app.get_current_tab(),
+                        main_window_visible,
+                        app.get_details_visible(),
+                        false,
+                    ) {
+                        app.set_scorecard_status_text(
+                            "Scoring connections on the worker thread…".into(),
+                        );
+                    }
+                }
+            }
+            last_scorecard_tab = Some(current_tab);
+            if main_window_visible {
+                let pending = state.borrow().scorecard_details_refresh_pending;
+                if pending {
+                    let mut state = state.borrow_mut();
+                    state.scorecard_details_refresh_pending = false;
+                    refresh_open_details(&app, &mut state);
+                }
             }
             let mut firewall_messages = Vec::new();
             while let Ok(message) = firewall_rx.try_recv() {
@@ -7324,6 +7804,297 @@ fn user_identifiers_from_text(item_key: &str, text: &str) -> Vec<crate::userdb::
         .collect()
 }
 
+fn scorecard_sort_from_index(index: i32) -> scorecard::ScoreSort {
+    match index {
+        1 => scorecard::ScoreSort::Name,
+        2 => scorecard::ScoreSort::LastSeen,
+        _ => scorecard::ScoreSort::Score,
+    }
+}
+
+fn submit_scorecard_run(
+    tx: &Sender<scorecard::ScorecardRunRequest>,
+    state: &mut AppState,
+    current_tab: i32,
+    window_visible: bool,
+    details_visible: bool,
+    resort: bool,
+) -> bool {
+    if !scorecard::should_request_run(current_tab, window_visible, details_visible) {
+        return false;
+    }
+    state.scorecard_run_counter = state.scorecard_run_counter.wrapping_add(1);
+    let now = now_unix();
+    let retention = history_retention_secs_for_index(state.history_index);
+    let live_connections = state
+        .rows
+        .values()
+        .map(|conn| {
+            let (first_seen, last_seen) = state
+                .activity
+                .get(&conn.key)
+                .map(|activity| {
+                    (
+                        instant_to_unix(activity.first_seen),
+                        instant_to_unix(activity.last_seen),
+                    )
+                })
+                .unwrap_or((now, now));
+            scorecard::LiveScorecardConnection {
+                conn: conn.clone(),
+                first_seen,
+                last_seen,
+            }
+        })
+        .collect();
+    let request = scorecard::ScorecardRunRequest {
+        run_id: state.scorecard_run_counter,
+        cutoff_unix: now.saturating_sub(retention),
+        now_unix: now,
+        live_connections,
+        resort,
+    };
+    if tx.send(request).is_ok() {
+        state.scorecard_in_flight = true;
+        state.scorecard_last_submitted_at = Some(std::time::Instant::now());
+        true
+    } else {
+        false
+    }
+}
+
+fn submit_scorecard_run_if_possible(
+    state: &mut AppState,
+    current_tab: i32,
+    window_visible: bool,
+    details_visible: bool,
+    resort: bool,
+) -> bool {
+    let tx = SCORECARD_REQUEST_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let Some(tx) = tx else { return false };
+    submit_scorecard_run(
+        &tx,
+        state,
+        current_tab,
+        window_visible,
+        details_visible,
+        resort,
+    )
+}
+
+fn detail_rows_from_score(rows: Vec<scorecard::ScoreDetailRow>) -> Vec<DetailRow> {
+    rows.into_iter()
+        .map(|row| {
+            if row.is_section {
+                detail_section(&row.label)
+            } else {
+                detail_row(&row.label, &row.value)
+            }
+        })
+        .collect()
+}
+
+struct ScoreDetailsPresentation {
+    rows: Vec<DetailRow>,
+    attention_first: bool,
+}
+
+fn score_details_for_conn(
+    state: &mut AppState,
+    conn: &Connection,
+    current_tab: i32,
+    window_visible: bool,
+) -> ScoreDetailsPresentation {
+    let key = scorecard::item_key_for_connection(conn);
+    let item = key.as_deref().and_then(|key| {
+        state
+            .scorecard_items
+            .iter()
+            .find(|item| item.item_key == key)
+    });
+    let attention_first = item.is_some_and(|item| item.result.attention_score >= 25);
+    let missing = item.is_none();
+    let rows = detail_rows_from_score(scorecard::score_detail_rows(
+        item,
+        state.scorecard_learning_enabled,
+    ));
+    if missing && key.is_some() && !state.scorecard_in_flight {
+        submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);
+    }
+    ScoreDetailsPresentation {
+        rows,
+        attention_first,
+    }
+}
+
+fn score_details_for_app(
+    state: &mut AppState,
+    conns: &[Connection],
+    current_tab: i32,
+    window_visible: bool,
+) -> Vec<DetailRow> {
+    let app_keys = conns
+        .iter()
+        .filter_map(scorecard::item_key_for_connection)
+        .filter_map(|key| key.split_once('|').map(|(app, _)| app.to_string()))
+        .collect::<HashSet<_>>();
+    let items = state
+        .scorecard_items
+        .iter()
+        .filter(|item| app_keys.contains(&item.app_key))
+        .collect::<Vec<_>>();
+    let missing = items.is_empty();
+    let rows = detail_rows_from_score(scorecard::app_score_rows(
+        &items,
+        state.scorecard_learning_enabled,
+    ));
+    if missing && !app_keys.is_empty() && !state.scorecard_in_flight {
+        submit_scorecard_run_if_possible(state, current_tab, window_visible, true, false);
+    }
+    rows
+}
+
+fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
+    let mode = if app.get_scorecard_mode_index() == 0 {
+        scorecard::PresentationMode::Applications
+    } else {
+        scorecard::PresentationMode::Destinations
+    };
+    let (rows, total) = scorecard::build_table_rows(
+        &state.scorecard_items,
+        &state.filter,
+        app.get_scorecard_band_filter(),
+        app.get_scorecard_needs_review_only(),
+        mode,
+    );
+    let keys = rows
+        .iter()
+        .map(|row| row.item_key.clone())
+        .collect::<Vec<_>>();
+    state.scorecard_display_keys = keys;
+    let selected_key = state.scorecard_selected_key.clone();
+    let items_by_key = state
+        .scorecard_items
+        .iter()
+        .map(|item| (item.item_key.as_str(), item))
+        .collect::<HashMap<_, _>>();
+    let mut ui_rows = Vec::with_capacity(rows.len());
+    for row in rows {
+        let item = items_by_key.get(row.item_key.as_str()).copied();
+        let icon = item
+            .map(|item| state.icon_cache.icon_for(&item.app_name, &item.exe))
+            .unwrap_or_default();
+        ui_rows.push(ScoreRow {
+            item_key: row.item_key.clone().into(),
+            score: row.score,
+            band: row.band,
+            app: row.app.into(),
+            destination: row.destination.into(),
+            reason: row.reason.into(),
+            unusual: row.unusual.into(),
+            suggestion: row.suggestion.into(),
+            icon,
+            decided: row.decided,
+            selected: selected_key.as_deref() == Some(row.item_key.as_str()),
+        });
+    }
+    let shown = ui_rows.len();
+    set_model(
+        app,
+        "scorecard_rows",
+        ui_rows,
+        AppWindow::set_scorecard_rows,
+    );
+    app.set_scorecard_more_text(if total > shown {
+        format!("{} more, narrow the filter", total - shown).into()
+    } else {
+        "".into()
+    });
+    let (low, review, high) = state.scorecard_counts;
+    app.set_scorecard_low_count(low.to_string().into());
+    app.set_scorecard_review_count(review.to_string().into());
+    app.set_scorecard_high_count(high.to_string().into());
+}
+
+fn scorecard_item_for_index(state: &AppState, index: i32) -> Option<scorecard::ScoredItem> {
+    let key = state.scorecard_display_keys.get(index as usize)?;
+    state
+        .scorecard_items
+        .iter()
+        .find(|item| &item.item_key == key)
+        .cloned()
+}
+
+fn open_scorecard_item_details(
+    app: &AppWindow,
+    state: &mut AppState,
+    item: &scorecard::ScoredItem,
+) {
+    let conn = item.conn.clone();
+    state.selected_conn_key = Some(conn.key.clone());
+    state.selected_app = Some(conn.app.clone());
+    let icon = state.icon_cache.icon_for(&conn.app, &conn.exe);
+    let geo = state.geo.lookup(&conn.remote_ip);
+    let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
+    let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
+    let capture = state
+        .capture_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let measurement = if capture.conn_bytes.contains_key(&conn.key) {
+        "exact packet capture".to_string()
+    } else if capture.status.starts_with("Capture disabled")
+        || capture.status.starts_with("Capture unavailable")
+        || capture.status.starts_with("Capture permission")
+    {
+        format!("socket table only — {}", capture.status)
+    } else {
+        "packet capture active; no packets attributed to this socket yet".to_string()
+    };
+    let active_minutes = capture
+        .conn_minute_activity
+        .get(&conn.key)
+        .map(|minutes| minutes.len())
+        .unwrap_or(0);
+    drop(capture);
+    let observation = ConnectionObservation {
+        first_seen: format_unix_time(item.first_seen),
+        last_seen: format_unix_time(item.last_seen),
+        active_minutes,
+        measurement,
+    };
+    let score_details = score_details_for_conn(
+        state,
+        &conn,
+        app.get_current_tab(),
+        app.window().is_visible(),
+    );
+    show_connection_details(
+        app,
+        &conn,
+        icon,
+        geo,
+        capture_bytes,
+        capture_metadata,
+        observation,
+        catalog_detail_rows(
+            state,
+            &conn.app,
+            &conn.exe,
+            conn.pid,
+            &conn.remote_host,
+            &observed_hosts_for_conn(state, &conn),
+            conn.remote_port,
+            &conn.proto,
+        ),
+        state.blacklist_matcher.match_entry(&conn),
+        score_details,
+    );
+}
+
 fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
     if !app.get_details_visible() {
         return;
@@ -7359,6 +8130,12 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
                     &conn.proto,
                 ),
                 state.blacklist_matcher.match_entry(&conn),
+                score_details_for_conn(
+                    state,
+                    &conn,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                ),
             );
         }
         "application" => {
@@ -8544,7 +9321,14 @@ fn selected_detail_connection(
     }
     let state = state.borrow();
     let key = state.selected_conn_key.as_ref()?;
-    state.rows.get(key).cloned()
+    state.rows.get(key).cloned().or_else(|| {
+        state
+            .scorecard_items
+            .iter()
+            .map(|item| &item.conn)
+            .find(|conn| &conn.key == key)
+            .cloned()
+    })
 }
 
 fn add_connection_domain_to_adblock(
@@ -10684,6 +11468,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         );
     }
 
+    if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible() {
+        refresh_scorecard_table(app, state);
+    }
     apply_tray_panel_protection(panel, state);
     refresh_tray_protection_state();
     tray.update(&state.history);
@@ -11119,6 +11906,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, numeric threat-indicator outbound blocks, and opt-in DNS-bypass rejects on ports 53/853 are implemented with backend-specific granularity; on macOS pf label hit counters, Once rules, table-based threat enforcement, and per-entry threat-hit attribution are compile-checked but not runtime-validated. Windows classification-drop threat-hit attribution is also compile-checked but not runtime-validated, while Windows rule hit counters, lifetime backends, and DNS-bypass enforcement remain unsupported. Forwarded-device TLS inspection is Linux-only: Windows forwarding-path transparent redirection needs a kernel callout driver that SpaceNetMon does not install, and macOS pf cannot preserve MAC pins or provide a public bounded original-destination lookup for redirected routed TCP. Complete per-application kernel enforcement and hostname correlation for clients still bypassing the daemon resolver (VPN/relay tunnels, unenforced platforms) or using pass-through TLS and direct-IP traffic remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
                 ),
             ],
+        ),
+        10 => (
+            "Scorecard help",
+            "Local advisory scoring for application-destination activity",
+            detail_rows_from_score(scorecard::scorecard_help_rows()),
         ),
         8 => (
             "Events help",
@@ -12703,6 +13495,7 @@ fn show_connection_details(
     observation: ConnectionObservation,
     catalog_rows: CatalogPresentation,
     security_indicator: Option<crate::security::BlacklistMatch>,
+    score_details: ScoreDetailsPresentation,
 ) {
     let scope = if conn.is_local {
         "local/private network"
@@ -12761,6 +13554,18 @@ fn show_connection_details(
         ),
         detail_row("Capture minutes", &observation.active_minutes.to_string()),
     ]);
+    let score_attention_first = score_details.attention_first;
+    let score_row_count = score_details.rows.len();
+    if score_attention_first {
+        rows.splice(0..0, score_details.rows.clone());
+    } else if let Some(position) = rows
+        .iter()
+        .position(|row| row.is_section && row.label.as_str() == "Captured network data")
+    {
+        rows.splice(position..position, score_details.rows.clone());
+    } else {
+        rows.extend(score_details.rows.clone());
+    }
     let protection_rows = connection_protection_rows(conn, security_indicator.as_ref());
     let protection_verdict = protection_rows
         .iter()
@@ -12776,7 +13581,11 @@ fn show_connection_details(
     );
     let protection_first = matches!(protection_verdict.as_str(), "Blocked" | "Listed");
     if protection_first {
-        rows.splice(0..0, protection_rows);
+        if score_attention_first {
+            rows.splice(score_row_count..score_row_count, protection_rows);
+        } else {
+            rows.splice(0..0, protection_rows);
+        }
     } else if let Some(position) = rows
         .iter()
         .position(|row| row.is_section && row.label.as_str() == "Captured network data")
@@ -12820,7 +13629,7 @@ fn compact_middle_text(value: &str, max_chars: usize) -> String {
     )
 }
 
-fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: slint::Image) {
+fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon: slint::Image) {
     let conns = if let Some(keys) = state.cloud_apps.get(app_name) {
         keys.iter()
             .filter_map(|key| state.rows.get(key).cloned())
@@ -12974,6 +13783,12 @@ fn show_app_details(app: &AppWindow, state: &AppState, app_name: &str, icon: sli
         detail_section("Services"),
         detail_row("Names", &services),
     ];
+    rows.extend(score_details_for_app(
+        state,
+        &conns,
+        app.get_current_tab(),
+        app.window().is_visible(),
+    ));
     let (app_protection_rows, app_protection_verdict) = app_protection_rows(&conns);
     if let Some(position) = rows
         .iter()
@@ -13313,6 +14128,22 @@ where
     setter(app, ModelRc::from(model));
 }
 
+fn host_filter_matches(conn: &Connection, value: &str) -> bool {
+    if conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value) {
+        return true;
+    }
+    if !value.contains('/') {
+        return false;
+    }
+    let Ok(network) = value.parse::<ipnet::IpNet>() else {
+        return false;
+    };
+    let Ok(address) = conn.remote_ip.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    network.contains(&address)
+}
+
 fn matches_filter(conn: &Connection, query: &str) -> bool {
     query.split_whitespace().all(|token| {
         let token = token.to_lowercase();
@@ -13331,8 +14162,10 @@ fn matches_filter(conn: &Connection, query: &str) -> bool {
             return true;
         }
         match field {
-            "app" | "process" => conn.app.to_lowercase().contains(value),
-            "host" | "domain" | "server" => conn.remote_host.to_lowercase().contains(value),
+            "app" | "process" => {
+                conn.app.to_lowercase().contains(value) || scorecard::app_key(conn).contains(value)
+            }
+            "host" | "domain" | "server" => host_filter_matches(conn, value),
             "ip" | "address" => conn.remote_ip.contains(value) || conn.local_ip.contains(value),
             "remote" => {
                 conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value)
@@ -13494,6 +14327,21 @@ mod tests {
         ));
         assert!(!matches_filter(&conn, "app:firefox host:other"));
         assert!(matches_filter(&conn, "firefox example.com"));
+        let mut keyed = conn.clone();
+        keyed.app = "Firefox Web".into();
+        keyed.exe = "/usr/lib/firefox/firefox-bin".into();
+        assert!(matches_filter(&keyed, "app:firefox-bin"));
+    }
+
+    #[test]
+    fn host_filter_accepts_scorecard_network_keys() {
+        let mut conn = test_connection();
+        conn.remote_host = "-".into();
+        conn.remote_ip = "203.0.113.44".into();
+        assert!(matches_filter(&conn, "host:203.0.113.0/24"));
+        assert!(!matches_filter(&conn, "host:203.0.114.0/24"));
+        conn.remote_ip = "2001:db8:abcd::44".into();
+        assert!(matches_filter(&conn, "host:2001:db8:abcd::/48"));
     }
 
     #[test]

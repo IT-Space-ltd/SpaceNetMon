@@ -1,3 +1,4 @@
+use super::baseline::Baseline;
 use crate::capture::ByteCounts;
 use crate::db::Db;
 use crate::identify::normalize_exe_name;
@@ -462,6 +463,113 @@ fn prune_starts(tx: &Transaction<'_>, cutoff_ts: i64) -> rusqlite::Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn load_baselines(db: &Db) -> HashMap<String, Baseline> {
+    #[derive(Default)]
+    struct Aggregate {
+        baseline: Baseline,
+        days: HashSet<i64>,
+        tx_by_day: HashMap<i64, u64>,
+    }
+
+    db.with_connection(|conn| {
+        let mut aggregates = HashMap::<String, Aggregate>::new();
+        let scan = (|| -> rusqlite::Result<()> {
+            let mut stmt = conn.prepare(
+                "SELECT app_key,day,host_key,remote_port,country,asn_org,conn_count,tx_bytes FROM behaviour_daily",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)? as u16,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?.max(0) as u32,
+                    row.get::<_, Option<i64>>(7)?.map(|value| value.max(0) as u64),
+                ))
+            })?;
+            for row in rows {
+                let (app_key, day, host_key, port, country, asn_org, count, tx_bytes) = row?;
+                let aggregate = aggregates.entry(app_key).or_default();
+                aggregate.days.insert(day);
+                aggregate.baseline.total_conns = aggregate.baseline.total_conns.saturating_add(count);
+                if !host_key.is_empty() {
+                    add_count(&mut aggregate.baseline.host_counts, host_key, count);
+                }
+                add_count(&mut aggregate.baseline.port_counts, port, count);
+                if !asn_org.is_empty() {
+                    add_count(&mut aggregate.baseline.asn_counts, asn_org, count);
+                }
+                if !country.is_empty() {
+                    add_count(&mut aggregate.baseline.country_counts, country, count);
+                }
+                if let Some(tx_bytes) = tx_bytes {
+                    let day_total = aggregate.tx_by_day.entry(day).or_insert(0);
+                    *day_total = day_total.saturating_add(tx_bytes);
+                }
+            }
+            let mut stmt = conn.prepare("SELECT app_key,hour,count FROM behaviour_app_hour")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.clamp(0, 23) as usize,
+                    row.get::<_, f64>(2)?.max(0.0) as f32,
+                ))
+            })?;
+            for row in rows {
+                let (app_key, hour, count) = row?;
+                aggregates.entry(app_key).or_default().baseline.hour_counts[hour] += count;
+            }
+            Ok(())
+        })();
+        if scan.is_err() {
+            return HashMap::new();
+        }
+        aggregates
+            .into_iter()
+            .map(|(app_key, mut aggregate)| {
+                aggregate.baseline.days_observed = aggregate.days.len().min(u32::MAX as usize) as u32;
+                let mut tx_daily = aggregate
+                    .tx_by_day
+                    .values()
+                    .copied()
+                    .collect::<Vec<_>>();
+                tx_daily.sort_unstable();
+                aggregate.baseline.tx_daily = tx_daily;
+                (app_key, aggregate.baseline)
+            })
+            .collect()
+    })
+}
+
+fn add_count<K>(counts: &mut HashMap<K, u32>, key: K, count: u32)
+where
+    K: std::hash::Hash + Eq,
+{
+    let entry = counts.entry(key).or_insert(0);
+    *entry = entry.saturating_add(count);
+}
+
+pub fn load_feedback(db: &Db) -> HashMap<String, i32> {
+    db.with_connection(|conn| {
+        let result = (|| -> rusqlite::Result<HashMap<String, i32>> {
+            let mut stmt = conn.prepare("SELECT item_key,label FROM score_feedback")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as i32))
+            })?;
+            rows.collect()
+        })();
+        result.unwrap_or_default()
+    })
+}
+
+pub fn reset_suggestions(db: &Db) {
+    let _ = db.with_connection(|conn| {
+        conn.execute("DELETE FROM settings WHERE key=?1", params![SETTING_MODEL])
+    });
 }
 
 pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
@@ -931,6 +1039,28 @@ mod tests {
                 .unwrap()
         });
         assert!((repeated - 98.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn load_baselines_ignores_days_without_captured_tx_bytes() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts,tx_bytes) VALUES (1,'app','one.example',443,'tcp',2,100,200,NULL)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts,tx_bytes) VALUES (2,'app','two.example',443,'tcp',3,300,400,125)",
+                [],
+            )
+            .unwrap();
+        });
+        let baselines = load_baselines(&db);
+        let baseline = baselines.get("app").unwrap();
+        assert_eq!(baseline.days_observed, 2);
+        assert_eq!(baseline.total_conns, 5);
+        assert_eq!(baseline.tx_daily, vec![125]);
     }
 
     #[test]

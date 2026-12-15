@@ -127,11 +127,18 @@ fn hit(id: &'static str, points: i32, text: String) -> FactorHit {
     }
 }
 
+pub(crate) fn factor_title(id: &str) -> &str {
+    FACTORS
+        .iter()
+        .find_map(|factor| (factor.id == id).then_some(factor.title))
+        .unwrap_or(id)
+}
+
 fn inactive(id: &'static str, reason: &str) -> FactorHit {
     FactorHit {
         id,
         points: 0,
-        text: format!("Not checked: {reason}"),
+        text: format!("Not checked: {} — {reason}", factor_title(id)),
         link: None,
         inactive: true,
     }

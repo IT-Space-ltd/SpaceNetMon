@@ -2,7 +2,8 @@ slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
-    import { AppButton, AppComboBox } from "controls.slint";
+    import { ScorecardTab, ScoreRow } from "scorecard_tab.slint";
+    import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
     export struct ConnRow {
@@ -387,40 +388,6 @@ slint::slint! {
         }
     }
 
-
-    component ColumnResizer inherits Rectangle {
-        in-out property <length> target_width;
-        in property <length> floor_width: 44px;
-        callback resized();
-        property <length> drag_start_width;
-        property <length> drag_start_mouse_x;
-        width: 9px;
-        background: transparent;
-        resize_touch := TouchArea {
-            mouse-cursor: col-resize;
-            pointer-event(event) => {
-                if event.kind == PointerEventKind.down {
-                    root.drag_start_width = root.target_width;
-                    root.drag_start_mouse_x = self.absolute-position.x + self.mouse-x;
-                }
-                if event.kind == PointerEventKind.up {
-                    root.resized();
-                }
-            }
-            moved => {
-                if self.pressed {
-                    root.target_width = max(root.floor_width, root.drag_start_width + (self.absolute-position.x + self.mouse-x) - root.drag_start_mouse_x);
-                }
-            }
-        }
-        Rectangle {
-            width: 1px;
-            height: parent.height - 8px;
-            x: 4px;
-            y: 4px;
-            background: resize_touch.has-hover || resize_touch.pressed ? ItSpaceTheme.accent : ItSpaceTheme.foreground.transparentize(0.78);
-        }
-    }
 
     component DetailsPanel inherits Panel {
         background: ItSpaceTheme.surface-opaque;
@@ -1092,6 +1059,8 @@ slint::slint! {
         in-out property <int> sort_index: 0;
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior"];
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -1362,6 +1331,30 @@ slint::slint! {
         in-out property <length> app_col_captured: 105px;
         in-out property <length> event_col_time: 145px;
         in-out property <length> event_col_type: 110px;
+        in-out property <[ScoreRow]> scorecard_rows: [];
+        in-out property <string> scorecard_high_count: "0";
+        in-out property <string> scorecard_review_count: "0";
+        in-out property <string> scorecard_low_count: "0";
+        in-out property <string> scorecard_learning_status: "Learning off; deterministic rules only";
+        in-out property <string> scorecard_status_text: "No scoring run yet";
+        in-out property <string> scorecard_more_text: "";
+        in-out property <int> scorecard_sort_index: 0;
+        in-out property <int> scorecard_band_filter: 0;
+        in-out property <int> scorecard_mode_index: 1;
+        in-out property <bool> scorecard_needs_review_only: false;
+        in-out property <length> scorecard_col_score: 68px;
+        in-out property <length> scorecard_col_band: 98px;
+        in-out property <length> scorecard_col_app: 165px;
+        in-out property <length> scorecard_col_destination: 180px;
+        in-out property <length> scorecard_col_reason: 260px;
+        in-out property <length> scorecard_col_unusual: 62px;
+        in-out property <length> scorecard_col_suggestion: 120px;
+        in-out property <bool> scorecard_learn: false;
+        in-out property <int> scorecard_days_index: 1;
+        in-out property <string> scorecard_learning_disclosure: "";
+        in-out property <bool> scorecard_tray: true;
+        in-out property <bool> scorecard_notify: false;
+        in-out property <bool> scorecard_clear_confirm: false;
 
         callback filter_changed(string);
         callback listening_toggled(bool);
@@ -1548,10 +1541,28 @@ slint::slint! {
         callback interface_select_all();
         callback interface_select_none();
         callback tray_backend_selected(int);
+        callback tab_changed(int);
+        callback scorecard_refresh_requested();
+        callback scorecard_sort_selected(int);
+        callback scorecard_band_selected(int);
+        callback scorecard_mode_selected(int);
+        callback scorecard_review_toggled(bool);
+        callback scorecard_row_clicked(int);
+        callback scorecard_row_action(int, string);
+        callback scorecard_learn_changed(bool);
+        callback scorecard_days_selected(int);
+        callback scorecard_clear_learned();
+        callback scorecard_reset_suggestions();
+        callback scorecard_tray_changed(bool);
+        callback scorecard_notify_changed(bool);
         callback ui_wakeup();
 
         changed ui_wakeup_counter => {
             root.ui_wakeup();
+        }
+
+        changed current_tab => {
+            root.tab_changed(root.current_tab);
         }
 
         public function apply_theme() {
@@ -1696,12 +1707,12 @@ slint::slint! {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                ToolbarPill {
+                if root.current_tab != 10: ToolbarPill {
                     label: "Group";
                     value: root.group_index == 1 ? "Domain" : root.group_index == 2 ? "Country" : "Application";
                     clicked => { root.group_selected(root.group_index == 2 ? 0 : root.group_index + 1); }
                 }
-                ToolbarPill {
+                if root.current_tab != 10: ToolbarPill {
                     label: "Sort";
                     value: root.sort_index == 1 ? "Name" : root.sort_index == 2 ? "Count" : "Activity";
                     clicked => { root.sort_selected(root.sort_index == 2 ? 0 : root.sort_index + 1); }
@@ -1807,6 +1818,12 @@ slint::slint! {
                             icon: @image-url("../assets/tabs/firewall.svg");
                             selected: root.current_tab == 7;
                             clicked => { root.current_tab = 7; }
+                        }
+                        IconTabButton {
+                            title: "Scorecard";
+                            icon: @image-url("../assets/tabs/scorecard.svg");
+                            selected: root.current_tab == 10;
+                            clicked => { root.current_tab = 10; }
                         }
                         IconTabButton {
                             title: "Events";
@@ -3390,6 +3407,38 @@ slint::slint! {
                         disable_all() => { root.firewall_disable_all(); }
                     }
 
+                    if root.current_tab == 10: ScorecardTab {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 1;
+                        rows: root.scorecard_rows;
+                        high_count: root.scorecard_high_count;
+                        review_count: root.scorecard_review_count;
+                        low_count: root.scorecard_low_count;
+                        learning_status: root.scorecard_learning_status;
+                        status_text: root.scorecard_status_text;
+                        more_text: root.scorecard_more_text;
+                        daemon_available: root.adblock_daemon_available;
+                        sort_index <=> root.scorecard_sort_index;
+                        band_filter <=> root.scorecard_band_filter;
+                        mode_index <=> root.scorecard_mode_index;
+                        needs_review_only <=> root.scorecard_needs_review_only;
+                        col_score <=> root.scorecard_col_score;
+                        col_band <=> root.scorecard_col_band;
+                        col_app <=> root.scorecard_col_app;
+                        col_destination <=> root.scorecard_col_destination;
+                        col_reason <=> root.scorecard_col_reason;
+                        col_unusual <=> root.scorecard_col_unusual;
+                        col_suggestion <=> root.scorecard_col_suggestion;
+                        refresh_requested() => { root.scorecard_refresh_requested(); }
+                        sort_selected(index) => { root.scorecard_sort_selected(index); }
+                        band_selected(index) => { root.scorecard_band_selected(index); }
+                        mode_selected(index) => { root.scorecard_mode_selected(index); }
+                        review_toggled(value) => { root.scorecard_review_toggled(value); }
+                        row_clicked(index) => { root.scorecard_row_clicked(index); }
+                        row_action(index, action) => { root.scorecard_row_action(index, action); }
+                        column_layout_changed() => { root.column_layout_changed(); }
+                    }
+
                     if root.current_tab == 8:                     VerticalLayout {
                             vertical-stretch: 1;
                             horizontal-stretch: 1;
@@ -3450,7 +3499,7 @@ slint::slint! {
                                     font-weight: 700;
                                     vertical-alignment: center;
                                 }
-                                for item[index] in ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage"]: SettingsNavButton {
+                                for item[index] in root.settings_titles: SettingsNavButton {
                                     title: item;
                                     selected: root.settings_category == index;
                                     clicked => { root.settings_category = index; }
@@ -3480,13 +3529,13 @@ slint::slint! {
                                         spacing: 2px;
                                         Rectangle { height: 8px; }
                                         Text {
-                                            text: root.settings_category == 0 ? "General" : root.settings_category == 1 ? "Network" : root.settings_category == 2 ? "Threat intelligence" : root.settings_category == 3 ? "Adblock lists" : "Data & storage";
+                                            text: root.settings_titles[root.settings_category];
                                             color: ItSpaceTheme.foreground;
                                             font-size: 15px;
                                             font-weight: 700;
                                         }
                                         Text {
-                                            text: root.settings_category == 0 ? "Alerts and application attribution" : root.settings_category == 1 ? "Interfaces, capture, and router flow input" : root.settings_category == 2 ? "Offline GeoIP, ASN, and local indicator feeds" : root.settings_category == 3 ? "Daemon-enforced DNS blocking lists and personal rules" : "Retention, backup, and local database cleanup";
+                                            text: root.settings_subtitles[root.settings_category];
                                             color: ItSpaceTheme.foreground.transparentize(0.36);
                                             font-size: 13px;
                                             overflow: elide;
@@ -4523,6 +4572,90 @@ slint::slint! {
                                                         AppButton { text: "Import offline catalog"; clicked => { root.import_catalog_file(); } }
                                                         AppButton { text: "Sources & licences"; clicked => { root.catalog_sources_requested(); } }
                                                         Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.settings_category == 5: VerticalLayout {
+                                            spacing: 9px;
+                                            Panel {
+                                                height: 210px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Local learning"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    NotificationSwitch {
+                                                        text: "Learn local application behavior on this computer";
+                                                        checked: root.scorecard_learn;
+                                                        toggled(value) => { root.scorecard_learn = value; root.scorecard_learn_changed(value); }
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Keep learned behavior"; color: ItSpaceTheme.foreground; font-size: 13px; vertical-alignment: center; }
+                                                        AppComboBox {
+                                                            width: 105px;
+                                                            model: ["30 days", "90 days", "180 days"];
+                                                            current-index <=> root.scorecard_days_index;
+                                                            selected(_) => { root.scorecard_days_selected(self.current-index); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        height: 72px;
+                                                        text: root.scorecard_learning_disclosure + " Learning is off by default. Score rows use deterministic rules in this version; baseline scoring is not available yet.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                            Panel {
+                                                height: 150px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 8px;
+                                                    Text { text: "Learned data and suggestions"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 7px;
+                                                        AppButton {
+                                                            text: root.scorecard_clear_confirm ? "Confirm clear" : "Clear learned data";
+                                                            destructive: true;
+                                                            clicked => { root.scorecard_clear_learned(); }
+                                                        }
+                                                        AppButton { text: "Reset suggestions"; clicked => { root.scorecard_reset_suggestions(); } }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows on this computer." : "Clear learned data asks for confirmation. Reset suggestions removes the local learned suggestion model when feedback decisions exist; scoring bands are not changed. Tray and notification preferences are saved now, but those surfaces are connected in a later update.";
+                                                        color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                            Panel {
+                                                height: 132px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Visibility"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    NotificationSwitch {
+                                                        text: "Show review count in tray surfaces when available";
+                                                        checked: root.scorecard_tray;
+                                                        toggled(value) => { root.scorecard_tray = value; root.scorecard_tray_changed(value); }
+                                                    }
+                                                    NotificationSwitch {
+                                                        text: "Notify when a row needs review";
+                                                        checked: root.scorecard_notify;
+                                                        toggled(value) => { root.scorecard_notify = value; root.scorecard_notify_changed(value); }
+                                                    }
+                                                    Text {
+                                                        text: "The scorecard helps you decide. It does not block anything and can be wrong.";
+                                                        color: ItSpaceTheme.warning-text;
+                                                        font-size: 12px;
+                                                        font-weight: 650;
+                                                        wrap: word-wrap;
                                                     }
                                                 }
                                             }

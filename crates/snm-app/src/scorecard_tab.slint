@@ -1,0 +1,381 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { ItSpaceTheme } from "theme.slint";
+import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
+
+export struct ScoreRow {
+    item_key: string,
+    score: int,
+    band: int,
+    app: string,
+    destination: string,
+    reason: string,
+    unusual: string,
+    suggestion: string,
+    icon: image,
+    decided: int,
+    selected: bool,
+}
+
+component ScorePanel inherits Rectangle {
+    background: ItSpaceTheme.surface;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ItSpaceTheme.foreground.transparentize(0.88);
+}
+
+component ScoreHeaderText inherits Text {
+    font-size: 13px;
+    font-weight: 700;
+    color: ItSpaceTheme.foreground;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component ScoreRowText inherits Text {
+    font-size: 13px;
+    color: ItSpaceTheme.foreground;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component ScoreChip inherits Rectangle {
+    in property <string> text;
+    in property <string> symbol: "";
+    in property <bool> selected;
+    callback clicked();
+    width: max(52px, chip_text.preferred-width + chip_symbol.preferred-width + 20px);
+    height: 28px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: root.selected ? ItSpaceTheme.accent : ItSpaceTheme.control-border;
+    background: root.selected ? ItSpaceTheme.accent.transparentize(0.72) : (touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control);
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        chip_symbol := Text {
+            text: root.symbol;
+            color: root.selected ? ItSpaceTheme.info : ItSpaceTheme.foreground.transparentize(0.35);
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        chip_text := Text {
+            text: root.text;
+            color: ItSpaceTheme.foreground;
+            font-size: 11px;
+            font-weight: root.selected ? 700 : 550;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ScoreBandBadge inherits Rectangle {
+    in property <int> band;
+    width: 96px;
+    height: 24px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.band == 2 ? ItSpaceTheme.danger.transparentize(0.3) : root.band == 1 ? ItSpaceTheme.warning.transparentize(0.34) : ItSpaceTheme.success.transparentize(0.38);
+    background: root.band == 2 ? ItSpaceTheme.danger-background : root.band == 1 ? ItSpaceTheme.warning.transparentize(0.82) : ItSpaceTheme.success.transparentize(0.86);
+    HorizontalLayout {
+        padding-left: 7px;
+        spacing: 5px;
+        Text {
+            width: 12px;
+            text: root.band == 2 ? "▲" : root.band == 1 ? "◆" : "●";
+            color: root.band == 2 ? ItSpaceTheme.danger : root.band == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
+            font-size: 9px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.band == 2 ? "High attention" : root.band == 1 ? "Review" : "Low";
+            color: root.band == 2 ? ItSpaceTheme.danger : root.band == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.success;
+            font-size: 10.5px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component ScorecardTab inherits Rectangle {
+    in property <[ScoreRow]> rows: [];
+    in property <string> high_count: "0";
+    in property <string> review_count: "0";
+    in property <string> low_count: "0";
+    in property <string> learning_status: "Learning off; deterministic rules only";
+    in property <string> status_text: "No scoring run yet";
+    in property <string> more_text: "";
+    in property <bool> daemon_available: false;
+    in-out property <int> sort_index: 0;
+    in-out property <int> band_filter: 0;
+    in-out property <int> mode_index: 1;
+    in-out property <bool> needs_review_only: false;
+    in-out property <length> col_score: 68px;
+    in-out property <length> col_band: 98px;
+    in-out property <length> col_app: 165px;
+    in-out property <length> col_destination: 180px;
+    in-out property <length> col_reason: 260px;
+    in-out property <length> col_unusual: 62px;
+    in-out property <length> col_suggestion: 120px;
+    callback refresh_requested();
+    callback sort_selected(int);
+    callback band_selected(int);
+    callback mode_selected(int);
+    callback review_toggled(bool);
+    callback row_clicked(int);
+    callback row_action(int, string);
+    callback column_layout_changed();
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 76px;
+            spacing: 8px;
+            ScorePanel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 3px;
+                    Text { text: "▲ High attention"; color: ItSpaceTheme.danger; font-size: 11px; font-weight: 700; }
+                    Text { text: root.high_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
+                    Text { text: "worth a look first"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                }
+            }
+            ScorePanel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 3px;
+                    Text { text: "◆ Review"; color: ItSpaceTheme.warning-text; font-size: 11px; font-weight: 700; }
+                    Text { text: root.review_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
+                    Text { text: "advice, not a verdict"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                }
+            }
+            ScorePanel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 3px;
+                    Text { text: "● Low"; color: ItSpaceTheme.success; font-size: 11px; font-weight: 700; }
+                    Text { text: root.low_count; color: ItSpaceTheme.foreground; font-size: 21px; font-weight: 700; }
+                    Text { text: "routine awareness"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; }
+                }
+            }
+            ScorePanel {
+                horizontal-stretch: 1.35;
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 3px;
+                    Text { text: "Learning status"; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 11px; font-weight: 700; }
+                    Text { text: root.learning_status; color: ItSpaceTheme.foreground; font-size: 12px; font-weight: 650; overflow: elide; }
+                    Text { text: "Advice only — the scorecard does not block anything."; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 10.5px; overflow: elide; }
+                }
+            }
+        }
+
+        ScorePanel {
+            height: 82px;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 7px;
+                    AppButton { text: "Refresh"; prominent: true; clicked => { root.refresh_requested(); } }
+                    Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_selected(0); } }
+                    ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_selected(1); } }
+                    ScoreChip { text: "Last seen"; symbol: "◷"; selected: root.sort_index == 2; clicked => { root.sort_selected(2); } }
+                    Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    AppComboBox {
+                        width: 132px;
+                        model: ["Applications", "Destinations"];
+                        current-index <=> root.mode_index;
+                        selected(_) => { root.mode_selected(self.current-index); }
+                    }
+                    ScoreChip {
+                        text: "Needs review only";
+                        symbol: "◆";
+                        selected: root.needs_review_only;
+                        clicked => { root.review_toggled(!root.needs_review_only); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        horizontal-stretch: 2;
+                        text: root.status_text;
+                        color: ItSpaceTheme.foreground.transparentize(0.28);
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 6px;
+                    Text { text: "Band"; width: 34px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                    ScoreChip { text: "All"; symbol: "○"; selected: root.band_filter == 0; clicked => { root.band_selected(0); } }
+                    ScoreChip { text: "High"; symbol: "▲"; selected: root.band_filter == 2; clicked => { root.band_selected(2); } }
+                    ScoreChip { text: "Review"; symbol: "◆"; selected: root.band_filter == 1; clicked => { root.band_selected(1); } }
+                    ScoreChip { text: "Low"; symbol: "●"; selected: root.band_filter == 3; clicked => { root.band_selected(3); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: "Score is advice only. Missing inputs are shown as not checked in details.";
+                        color: ItSpaceTheme.foreground.transparentize(0.38);
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        ScorePanel {
+            vertical-stretch: 1;
+            clip: true;
+            VerticalLayout {
+                padding: 0px;
+                spacing: 0px;
+                Rectangle {
+                    height: 28px;
+                    background: ItSpaceTheme.surface;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        ScoreHeaderText { text: "Score"; width: root.col_score; }
+                        ScoreHeaderText { text: "Band"; width: root.col_band; }
+                        ScoreHeaderText { text: "Application"; width: root.col_app; }
+                        ScoreHeaderText { text: "Destination"; width: root.col_destination; }
+                        ScoreHeaderText { text: "Main reason"; width: root.col_reason; }
+                        ScoreHeaderText { text: "Unusual"; width: root.col_unusual; }
+                        ScoreHeaderText { text: "Suggestion"; horizontal-stretch: 1; }
+                    }
+                    ColumnResizer { x: 10px + root.col_score - 4px; target_width <=> root.col_score; floor_width: 52px; resized => { root.column_layout_changed(); } }
+                    ColumnResizer { x: 10px + root.col_score + 6px + root.col_band - 4px; target_width <=> root.col_band; floor_width: 82px; resized => { root.column_layout_changed(); } }
+                    ColumnResizer { x: 10px + root.col_score + root.col_band + 12px + root.col_app - 4px; target_width <=> root.col_app; floor_width: 100px; resized => { root.column_layout_changed(); } }
+                    ColumnResizer { x: 10px + root.col_score + root.col_band + root.col_app + 18px + root.col_destination - 4px; target_width <=> root.col_destination; floor_width: 105px; resized => { root.column_layout_changed(); } }
+                    ColumnResizer { x: 10px + root.col_score + root.col_band + root.col_app + root.col_destination + 24px + root.col_reason - 4px; target_width <=> root.col_reason; floor_width: 130px; resized => { root.column_layout_changed(); } }
+                    ColumnResizer { x: 10px + root.col_score + root.col_band + root.col_app + root.col_destination + root.col_reason + 30px + root.col_unusual - 4px; target_width <=> root.col_unusual; floor_width: 52px; resized => { root.column_layout_changed(); } }
+                }
+                Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
+                if root.rows.length == 0: Rectangle {
+                    height: 110px;
+                    Text {
+                        width: parent.width - 28px;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: "No scored rows yet. Open this tab or press Refresh; rows are calculated on the scorecard worker thread.";
+                        color: ItSpaceTheme.foreground.transparentize(0.4);
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row[i] in root.rows: Rectangle {
+                        height: 37px;
+                        border-radius: 5px;
+                        background: row.selected ? ItSpaceTheme.accent.transparentize(0.72) : transparent;
+                        score_context_menu := ContextMenuArea {
+                            Menu {
+                                MenuItem { title: "Open details"; activated => { score_context_menu.close(); root.row_action(i, "details"); } }
+                                MenuItem { title: "Show connections"; activated => { score_context_menu.close(); root.row_action(i, "connections"); } }
+                                MenuItem { title: "Add to Favorites"; activated => { score_context_menu.close(); root.row_action(i, "favorite"); } }
+                                MenuItem { title: "Block domain"; enabled: root.daemon_available; activated => { score_context_menu.close(); root.row_action(i, "block-domain"); } }
+                            }
+                            Rectangle {
+                                background: transparent;
+                                TouchArea { clicked => { root.row_clicked(i); } }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+                                    Rectangle {
+                                        width: root.col_score;
+                                        background: transparent;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            Text {
+                                                width: 24px;
+                                                text: row.score;
+                                                color: ItSpaceTheme.foreground;
+                                                font-size: 13px;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
+                                            }
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                height: 6px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 3px;
+                                                background: ItSpaceTheme.foreground.transparentize(0.88);
+                                                Rectangle {
+                                                    width: parent.width * row.score / 100;
+                                                    height: parent.height;
+                                                    border-radius: 3px;
+                                                    background: row.band == 2 ? ItSpaceTheme.danger : row.band == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: root.col_band;
+                                        background: transparent;
+                                        ScoreBandBadge { band: row.band; y: (parent.height - self.height) / 2; }
+                                    }
+                                    Rectangle {
+                                        width: root.col_app;
+                                        clip: true;
+                                        background: transparent;
+                                        HorizontalLayout {
+                                            spacing: 5px;
+                                            Rectangle {
+                                                width: 21px;
+                                                background: transparent;
+                                                Image {
+                                                    source: row.icon;
+                                                    width: 18px;
+                                                    height: 18px;
+                                                    x: (parent.width - self.width) / 2;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                            }
+                                            ScoreRowText { text: row.app; horizontal-stretch: 1; font-weight: 650; }
+                                        }
+                                    }
+                                    ScoreRowText { text: row.destination; width: root.col_destination; }
+                                    ScoreRowText { text: row.reason; width: root.col_reason; color: ItSpaceTheme.foreground.transparentize(0.1); font-size: 12px; }
+                                    ScoreRowText { text: row.unusual; width: root.col_unusual; horizontal-alignment: right; }
+                                    ScoreRowText { text: row.suggestion; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 12px; }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.more_text != "": Rectangle {
+                    height: 28px;
+                    background: ItSpaceTheme.surface;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: root.more_text;
+                        color: ItSpaceTheme.warning-text;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
