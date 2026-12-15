@@ -91,6 +91,16 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - CSV report export for traffic samples, connection lifetimes, and events
 - History cleanup and database-size visibility
 
+### Advisory scorecard and local learning
+
+- Explainable Scorecard tab (tab id 10) with deterministic local rule scoring, shaped Low/Review/High-attention bands, stable row ordering, details integration, explicit Looks fine/Suspicious feedback, undo, Favorites integration, and a deterministic local preference suggestion that never changes the score or band
+- Opt-in local learning store for application/destination/port/country/ASN counts, times, bounded recent start times, and exact capture byte totals only when measured; learning is off by default, retention/cap/decay controls are implemented, and clear/reset controls are exposed in Settings
+- Baseline novelty, unusualness, feedback factors, and regular-beaconing detection (S09) use only local data; missing inputs are reported as not checked rather than treated as safe
+- Optional `Review: N` publication (Review plus High-attention rows) after completed scoring runs to the TrayPanel and Linux modern/legacy tray menus, plus a Linux `Open Scorecard tab` command; Windows/macOS native tray menus remain unchanged and use the panel as the only tray count surface
+- Default-off scorecard notifications for rows first appearing in or escalating to Review/High attention, using the item key with a 24-hour cooldown and writing the same advice-only text to Events; notification privacy still hides names when configured, and learned factor-detail lines are not written to Events
+- When notifications are off, no scorecard scoring runs merely because the window is hidden; enabling notifications permits periodic hidden scoring so escalations can be detected
+- S13/S14/R04 remain inactive because current daemon IPC does not expose honest 24-hour per-item evidence: adblock DNS entries are bounded recent memory with best-effort Linux-only client attribution and resolver/application ambiguity, the worker has no exact per-endpoint protection-verdict input, and explicit-user-rule allow attribution is unavailable; the optional Overview card was omitted because it does not fit the current fixed Overview layout without redesign
+
 ### Capture and flow integration now implemented
 
 - Optional packet-capture backend using dynamically loaded operating-system libpcap/Npcap

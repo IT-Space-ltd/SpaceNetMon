@@ -61,6 +61,7 @@ pub struct ItemContext<'a> {
     pub geo_country_available: bool,
     pub geo_asn_available: bool,
     pub baseline: Option<&'a Baseline>,
+    pub recent_starts: Option<&'a [i64]>,
     pub learning_enabled: bool,
     pub bytes_24h: Option<(u64, u64)>,
     pub feedback: Option<i32>,
@@ -80,6 +81,7 @@ pub struct Prefetch<'a> {
     pub blacklist: Option<&'a BlacklistMatcher>,
     pub geo: Option<&'a GeoResolver>,
     pub baselines: &'a HashMap<String, Baseline>,
+    pub start_series: &'a HashMap<String, Vec<i64>>,
     pub feedback: &'a HashMap<String, i32>,
     pub learning_enabled: bool,
 }
@@ -227,6 +229,7 @@ pub fn build_item_contexts<'baseline>(
             .or_insert_with(|| geo_lookup(prefetch.geo, &remote_ip))
             .clone();
         let baseline = prefetch.baselines.get(&app_key);
+        let recent_starts = prefetch.start_series.get(&item_key).map(Vec::as_slice);
         let listen_all_endpoints = listeners
             .get(&app_key)
             .map(|values| values.iter().cloned().collect::<Vec<_>>())
@@ -258,6 +261,7 @@ pub fn build_item_contexts<'baseline>(
             geo_country_available,
             geo_asn_available,
             baseline,
+            recent_starts,
             learning_enabled: prefetch.learning_enabled,
             bytes_24h,
             feedback_checked: true,
@@ -387,12 +391,14 @@ mod tests {
             },
         ];
         let baselines = HashMap::new();
+        let start_series = HashMap::new();
         let feedback = HashMap::new();
         let prefetch = Prefetch {
             catalog: None,
             blacklist: None,
             geo: None,
             baselines: &baselines,
+            start_series: &start_series,
             feedback: &feedback,
             learning_enabled: false,
         };
@@ -434,12 +440,14 @@ mod tests {
             },
         ];
         let baselines = HashMap::new();
+        let start_series = HashMap::new();
         let feedback = HashMap::new();
         let prefetch = Prefetch {
             catalog: None,
             blacklist: None,
             geo: None,
             baselines: &baselines,
+            start_series: &start_series,
             feedback: &feedback,
             learning_enabled: false,
         };

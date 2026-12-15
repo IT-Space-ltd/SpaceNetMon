@@ -570,6 +570,33 @@ where
     *entry = entry.saturating_add(count);
 }
 
+pub fn load_start_series_for_items(
+    db: &Db,
+    items: &HashSet<(String, String)>,
+) -> HashMap<String, Vec<i64>> {
+    db.with_connection(|conn| {
+        let result = (|| -> rusqlite::Result<HashMap<String, Vec<i64>>> {
+            let mut stmt = conn
+                .prepare("SELECT starts FROM behaviour_starts WHERE app_key=?1 AND host_key=?2")?;
+            let mut output = HashMap::new();
+            for (app_key, host_key) in items {
+                let encoded = stmt
+                    .query_row(params![app_key, host_key], |row| row.get::<_, String>(0))
+                    .optional()?;
+                let Some(encoded) = encoded else { continue };
+                let mut starts = parse_starts(&encoded);
+                starts.sort_unstable();
+                starts.dedup();
+                if !starts.is_empty() {
+                    output.insert(format!("{app_key}|{host_key}"), starts);
+                }
+            }
+            Ok(output)
+        })();
+        result.unwrap_or_default()
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreferenceModelState {
     Ready(PreferenceModel),
@@ -1268,6 +1295,36 @@ mod tests {
         assert_eq!(baseline.total_conns, 49);
         assert_eq!(baseline.host_counts.get("old.example"), Some(&49));
         assert!(!baseline.host_counts.contains_key("new.example"));
+    }
+
+    #[test]
+    fn load_start_series_keys_decoded_starts_by_scorecard_item() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO behaviour_starts (app_key,host_key,starts) VALUES ('app','one.example','400,100,200,200')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_starts (app_key,host_key,starts) VALUES ('app','empty.example','')",
+                [],
+            )
+            .unwrap();
+        });
+        let series = load_start_series_for_items(
+            &db,
+            &HashSet::from([
+                ("app".to_string(), "one.example".to_string()),
+                ("app".to_string(), "empty.example".to_string()),
+                ("app".to_string(), "missing.example".to_string()),
+            ]),
+        );
+        assert_eq!(
+            series.get("app|one.example").map(Vec::as_slice),
+            Some(&[100, 200, 400][..])
+        );
+        assert!(!series.contains_key("app|empty.example"));
     }
 
     #[test]

@@ -1128,6 +1128,7 @@ fn current_tray_menu_text_state() -> tray::TrayMenuTextState {
         },
     );
 
+    let (scorecard_review_visible, scorecard_review_count) = tray::tray_scorecard_review_state();
     tray::TrayMenuTextState {
         protection_title,
         adblock_state,
@@ -1140,6 +1141,8 @@ fn current_tray_menu_text_state() -> tray::TrayMenuTextState {
         pending_detail,
         encrypted_dns_state,
         encrypted_dns_detail,
+        scorecard_review_visible,
+        scorecard_review_detail: tray::scorecard_review_label(scorecard_review_count),
     }
 }
 
@@ -1156,6 +1159,19 @@ fn sync_tray_menu_state(menu: &TrayMenu) {
     menu.set_pending_detail(text.pending_detail.into());
     menu.set_encrypted_dns_state(text.encrypted_dns_state.into());
     menu.set_encrypted_dns_detail(text.encrypted_dns_detail.into());
+    menu.set_scorecard_review_visible(text.scorecard_review_visible);
+    menu.set_scorecard_review_text(text.scorecard_review_detail.into());
+}
+
+fn apply_scorecard_tray_review(
+    panel: &TrayPanel,
+    tray: &tray::AppTray,
+    visible: bool,
+    count: usize,
+) {
+    panel.set_scorecard_review_visible(visible);
+    panel.set_scorecard_review_text(tray::scorecard_review_label(count).into());
+    tray.set_scorecard_review(visible, count);
 }
 
 fn open_main_window_at_tab(app: &AppWindow, tab: i32) {
@@ -2002,6 +2018,10 @@ struct AppState {
     scorecard_run_counter: u64,
     scorecard_in_flight: bool,
     scorecard_learning_enabled: bool,
+    scorecard_tray_enabled: bool,
+    scorecard_notifications_enabled: bool,
+    scorecard_notification_baseline_ready: bool,
+    scorecard_review_published: bool,
     scorecard_counts: (usize, usize, usize),
     scorecard_last_submitted_at: Option<std::time::Instant>,
     scorecard_clear_clicked_at: Option<std::time::Instant>,
@@ -2080,6 +2100,10 @@ impl AppState {
             scorecard_run_counter: 0,
             scorecard_in_flight: false,
             scorecard_learning_enabled: false,
+            scorecard_tray_enabled: false,
+            scorecard_notifications_enabled: false,
+            scorecard_notification_baseline_ready: false,
+            scorecard_review_published: false,
             scorecard_counts: (0, 0, 0),
             scorecard_last_submitted_at: None,
             scorecard_clear_clicked_at: None,
@@ -2577,6 +2601,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.sort_index = sort_index;
         state.history_index = history_index;
         state.scorecard_learning_enabled = scorecard::learning_enabled(&db);
+        state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
+        state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
     }
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
@@ -2686,6 +2712,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         app.as_weak(),
         Arc::clone(&db),
     );
+    {
+        let state = state.borrow();
+        apply_scorecard_tray_review(
+            &tray_panel,
+            &tray,
+            state.scorecard_tray_enabled && state.scorecard_review_published,
+            scorecard::needs_review_count(state.scorecard_counts.1, state.scorecard_counts.2),
+        );
+    }
 
     tray_panel.on_close_requested({
         let panel = Rc::clone(&tray_panel);
@@ -2749,6 +2784,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             hide_tray_menu(&menu);
             if let Some(app) = weak.upgrade() {
                 open_main_window_at_tab(&app, 7);
+            }
+        }
+    });
+    tray_menu.on_open_scorecard_tab({
+        let weak = app.as_weak();
+        let menu = Rc::clone(&tray_menu);
+        move || {
+            hide_tray_menu(&menu);
+            if let Some(app) = weak.upgrade() {
+                open_main_window_at_tab(&app, scorecard::SCORECARD_TAB_ID);
             }
         }
     });
@@ -4358,11 +4403,46 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_scorecard_tray_changed({
         let db = Arc::clone(&db);
-        move |enabled| db.set_setting("scorecard_tray", if enabled { "1" } else { "0" })
+        let state = Rc::clone(&state);
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        let menu = Rc::clone(&tray_menu);
+        move |enabled| {
+            db.set_setting("scorecard_tray", if enabled { "1" } else { "0" });
+            let (visible, count) = {
+                let mut state = state.borrow_mut();
+                state.scorecard_tray_enabled = enabled;
+                (
+                    enabled && state.scorecard_review_published,
+                    scorecard::needs_review_count(
+                        state.scorecard_counts.1,
+                        state.scorecard_counts.2,
+                    ),
+                )
+            };
+            apply_scorecard_tray_review(&panel, &tray, visible, count);
+            sync_tray_menu_state(&menu);
+        }
     });
     app.on_scorecard_notify_changed({
         let db = Arc::clone(&db);
-        move |enabled| db.set_setting("scorecard_notify", if enabled { "1" } else { "0" })
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            db.set_setting("scorecard_notify", if enabled { "1" } else { "0" });
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.scorecard_notifications_enabled = enabled;
+            if enabled {
+                submit_scorecard_run_if_possible(
+                    &mut state,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                    app.get_details_visible(),
+                    false,
+                );
+            }
+        }
     });
 
     app.on_export_user_catalog({
@@ -6307,6 +6387,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                     continue;
                 }
                 state.scorecard_in_flight = false;
+                let previous_bands = state
+                    .scorecard_items
+                    .iter()
+                    .map(|item| (item.item_key.clone(), item.result.band))
+                    .collect::<HashMap<_, _>>();
+                let notify_transitions = state.scorecard_notifications_enabled
+                    && state.scorecard_notification_baseline_ready;
+                if notify_transitions {
+                    for item in &result.items {
+                        if !scorecard::attention_escalated(
+                            previous_bands.get(&item.item_key).copied(),
+                            item.result.band,
+                        ) {
+                            continue;
+                        }
+                        let message = scorecard::scorecard_notification_message(item);
+                        let hidden_message = "A scorecard application/destination row needs review; names are hidden by the notification privacy setting";
+                        let body = notification_body(&db, &message, hidden_message);
+                        if notifier.notify_with_cooldown(
+                            &item.item_key,
+                            scorecard::SCORECARD_NOTIFICATION_TITLE,
+                            &body,
+                            Duration::from_secs(24 * 60 * 60),
+                        ) {
+                            db.log_event("scorecard", &body);
+                            if notification_pref_enabled(&db, "sound_alerts") {
+                                play_alert_sound();
+                            }
+                        }
+                    }
+                }
+                state.scorecard_notification_baseline_ready = true;
                 let sort = scorecard_sort_from_index(app.get_scorecard_sort_index());
                 state.scorecard_items = scorecard::merge_stable_order(
                     &state.scorecard_items,
@@ -6316,6 +6428,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 state.scorecard_counts = (result.low_count, result.review_count, result.high_count);
                 state.scorecard_learning_enabled = result.learning_enabled;
+                state.scorecard_review_published = true;
+                apply_scorecard_tray_review(
+                    &panel,
+                    &tray,
+                    state.scorecard_tray_enabled,
+                    scorecard::needs_review_count(result.review_count, result.high_count),
+                );
                 app.set_scorecard_learning_status(result.learning_status.clone().into());
                 app.set_scorecard_status_text(
                     format!(
@@ -6336,8 +6455,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             let current_tab = app.get_current_tab();
-            if main_window_visible && current_tab == scorecard::SCORECARD_TAB_ID {
-                let (opened, due, in_flight) = {
+            {
+                let visible_scorecard =
+                    main_window_visible && current_tab == scorecard::SCORECARD_TAB_ID;
+                let (opened, due, in_flight, notifications_enabled) = {
                     let state = state.borrow();
                     (
                         last_scorecard_tab != Some(current_tab),
@@ -6345,9 +6466,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .scorecard_last_submitted_at
                             .is_none_or(|at| at.elapsed() >= Duration::from_secs(300)),
                         state.scorecard_in_flight,
+                        state.scorecard_notifications_enabled,
                     )
                 };
-                if (opened || due) && !in_flight {
+                let visible_run_due = visible_scorecard && (opened || due);
+                let notification_run_due = notifications_enabled && due;
+                if (visible_run_due || notification_run_due) && !in_flight {
                     let mut state = state.borrow_mut();
                     if submit_scorecard_run_if_possible(
                         &mut state,
@@ -7906,7 +8030,12 @@ fn submit_scorecard_run(
     details_visible: bool,
     resort: bool,
 ) -> bool {
-    if !scorecard::should_request_run(current_tab, window_visible, details_visible) {
+    if !scorecard::should_request_run_with_notifications(
+        current_tab,
+        window_visible,
+        details_visible,
+        state.scorecard_notifications_enabled,
+    ) {
         return false;
     }
     state.scorecard_run_counter = state.scorecard_run_counter.wrapping_add(1);
@@ -10274,6 +10403,7 @@ fn start_tray_command_forwarder(
                 tray::TrayCommand::OpenMain
                 | tray::TrayCommand::OpenAdblockTab
                 | tray::TrayCommand::OpenFirewallTab
+                | tray::TrayCommand::OpenScorecardTab
                 | tray::TrayCommand::ToggleAdblock
                 | tray::TrayCommand::PauseAdblock
                 | tray::TrayCommand::UpdateLists
@@ -10291,6 +10421,9 @@ fn start_tray_command_forwarder(
                                 tray::TrayCommand::OpenAdblockTab => menu.invoke_open_adblock_tab(),
                                 tray::TrayCommand::OpenFirewallTab => {
                                     menu.invoke_open_firewall_tab()
+                                }
+                                tray::TrayCommand::OpenScorecardTab => {
+                                    menu.invoke_open_scorecard_tab()
                                 }
                                 tray::TrayCommand::ToggleAdblock => menu.invoke_toggle_adblock(),
                                 tray::TrayCommand::PauseAdblock => menu.invoke_pause_adblock(),
@@ -10384,14 +10517,18 @@ fn configure_x11_popup(window: &slint::Window, window_type: &str) -> Option<u32>
     }
 }
 
-fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32) {
+fn tray_menu_position(
+    anchor: tray::TrayAnchor,
+    scale_factor: f32,
+    scorecard_review_visible: bool,
+) -> (i32, i32) {
     let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
         scale_factor
     } else {
         1.0
     };
     let width = 292.0 * scale;
-    let height = 486.0 * scale;
+    let height = tray::tray_menu_height(scorecard_review_visible) * scale;
     let margin = 4.0 * scale;
     let icon_half = 8.0 * scale;
     let mut x = anchor.x - width / 2.0;
@@ -10421,7 +10558,11 @@ fn tray_menu_position(anchor: tray::TrayAnchor, scale_factor: f32) -> (i32, i32)
 fn show_tray_menu(menu: &TrayMenu, anchor: tray::TrayAnchor) {
     tray::TRAY_MENU_OPEN.store(true, Ordering::Relaxed);
     sync_tray_menu_state(menu);
-    let (x, y) = tray_menu_position(anchor, menu.window().scale_factor());
+    let (x, y) = tray_menu_position(
+        anchor,
+        menu.window().scale_factor(),
+        menu.get_scorecard_review_visible(),
+    );
     menu.window()
         .set_position(slint::PhysicalPosition::new(x, y));
     let _ = menu.show();

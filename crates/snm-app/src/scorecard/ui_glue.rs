@@ -548,6 +548,44 @@ pub fn should_request_run(current_tab: i32, window_visible: bool, details_visibl
     window_visible && (current_tab == SCORECARD_TAB_ID || details_visible)
 }
 
+pub fn should_request_run_with_notifications(
+    current_tab: i32,
+    window_visible: bool,
+    details_visible: bool,
+    notifications_enabled: bool,
+) -> bool {
+    notifications_enabled || should_request_run(current_tab, window_visible, details_visible)
+}
+
+fn attention_rank(band: ScoreBand) -> u8 {
+    match band {
+        ScoreBand::Low => 0,
+        ScoreBand::Review => 1,
+        ScoreBand::HighAttention => 2,
+    }
+}
+
+pub fn attention_escalated(previous: Option<ScoreBand>, current: ScoreBand) -> bool {
+    attention_rank(current) > 0
+        && previous.is_none_or(|band| attention_rank(band) < attention_rank(current))
+}
+
+pub fn needs_review_count(review_count: usize, high_count: usize) -> usize {
+    review_count.saturating_add(high_count)
+}
+
+pub const SCORECARD_NOTIFICATION_TITLE: &str = "Scorecard review suggested";
+
+pub fn scorecard_notification_message(item: &ScoredItem) -> String {
+    format!(
+        "{} → {}: score {}/100 ({}). Worth a look; the scorecard does not block anything. Open the Scorecard tab for the local reasons.",
+        item.app_name,
+        item.destination,
+        item.result.attention_score,
+        item.result.band.label()
+    )
+}
+
 pub fn is_stale_run(result_run: u64, current_run: u64) -> bool {
     result_run != current_run
 }
@@ -565,7 +603,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Rules in this version",
-            "Rows use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, unencrypted administrative protocols, listener exposure, executable location, and mature local baseline comparisons.",
+            "Rows use deterministic local rule factors such as threat-list matches, malware-associated ports, missing catalog identity, regular recorded start intervals, unencrypted administrative protocols, listener exposure, executable location, and mature local baseline comparisons.",
         ),
         ScoreDetailRow {
             is_section: true,
@@ -602,6 +640,14 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         detail_row(
             "Filter tokens",
             "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
+        ),
+        detail_row(
+            "Tray count",
+            "When the tray setting is on, completed scoring runs publish the count of Review plus High-attention rows to the quick activity panel and Linux tray menu. Windows and macOS keep their native menus unchanged, so the panel is the only tray count surface there. Open Scorecard tab is available from the Linux tray menu.",
+        ),
+        detail_row(
+            "Notifications",
+            "Notifications are off by default. When enabled, scoring can continue in the background while the window is hidden. The first completed run establishes the comparison baseline; after that, a row that first appears in or escalates to Review/High attention can raise advice-only text, repeated for the same item at most once every 24 hours, and the same text is written to Events. Notification privacy still hides application and destination names when configured.",
         ),
         detail_row(
             "Clear learned data",
@@ -791,6 +837,15 @@ fn run_scoring(
         .collect::<Vec<_>>();
     let learning_enabled = store::learning_enabled(db);
     let baselines = store::load_baselines_before_day(db, request.now_unix.div_euclid(86_400));
+    let start_items = connections
+        .iter()
+        .filter_map(|conn| {
+            let app_key = store::app_key(conn);
+            let host_key = store::destination_key(conn)?;
+            (!app_key.is_empty() && !host_key.is_empty()).then_some((app_key, host_key))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let start_series = store::load_start_series_for_items(db, &start_items);
     let feedback = store::load_feedback(db);
     let preference_state = store::load_or_train_preference_model(db, request.now_unix);
     let prefetch = Prefetch {
@@ -798,6 +853,7 @@ fn run_scoring(
         blacklist: Some(&resources.blacklist),
         geo: Some(&resources.geo),
         baselines: &baselines,
+        start_series: &start_series,
         feedback: &feedback,
         learning_enabled,
     };
@@ -1107,8 +1163,65 @@ mod tests {
         assert!(should_request_run(10, true, false));
         assert!(!should_request_run(10, false, false));
         assert!(should_request_run(1, true, true));
+        assert!(should_request_run_with_notifications(1, false, false, true));
+        assert!(!should_request_run_with_notifications(
+            1, false, false, false
+        ));
         assert!(is_stale_run(2, 3));
         assert!(!is_stale_run(3, 3));
+    }
+
+    #[test]
+    fn attention_escalation_requires_review_or_higher_and_progression() {
+        assert!(attention_escalated(None, ScoreBand::Review));
+        assert!(attention_escalated(None, ScoreBand::HighAttention));
+        assert!(!attention_escalated(None, ScoreBand::Low));
+        assert!(!attention_escalated(
+            Some(ScoreBand::Review),
+            ScoreBand::Review
+        ));
+        assert!(attention_escalated(
+            Some(ScoreBand::Review),
+            ScoreBand::HighAttention
+        ));
+        assert!(!attention_escalated(
+            Some(ScoreBand::HighAttention),
+            ScoreBand::Review
+        ));
+        assert!(!attention_escalated(Some(ScoreBand::Low), ScoreBand::Low));
+        assert!(attention_escalated(Some(ScoreBand::Low), ScoreBand::Review));
+    }
+
+    #[test]
+    fn needs_review_count_includes_high_attention_rows() {
+        assert_eq!(needs_review_count(2, 3), 5);
+        assert_eq!(needs_review_count(usize::MAX, 1), usize::MAX);
+    }
+
+    #[test]
+    fn notification_message_is_advice_and_not_a_verdict() {
+        let row = item("app|host", "ExampleApp", "notify.example", 72);
+        let message = scorecard_notification_message(&row);
+        assert!(message.contains("ExampleApp → notify.example"));
+        assert!(message.contains("score 72/100 (High attention)"));
+        assert!(message.contains("Worth a look"));
+        assert!(message.contains("does not block anything"));
+        assert!(message.contains("Open the Scorecard tab"));
+        assert!(!message.contains("reason 72"));
+        assert!(!message.contains("malicious"));
+        assert!(!message.contains("safe"));
+    }
+
+    #[test]
+    fn notification_message_is_written_verbatim_to_events() {
+        let db = crate::db::Db::open_in_memory().expect("in-memory database opens");
+        let row = item("app|host", "ExampleApp", "notify.example", 72);
+        let message = scorecard_notification_message(&row);
+        db.log_event("scorecard", &message);
+        let events = db.events(1);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "scorecard");
+        assert_eq!(events[0].text, message);
     }
 
     #[test]

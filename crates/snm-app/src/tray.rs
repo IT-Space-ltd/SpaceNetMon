@@ -2,7 +2,7 @@ use crossbeam_channel::Sender;
 use std::collections::hash_map::DefaultHasher;
 use std::error::Error;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize};
 
 use crate::chart::{History, make_tray_icon_rgba};
 use crate::collector::fmt_rate;
@@ -35,6 +35,8 @@ pub struct TrayMenuTextState {
     pub pending_detail: String,
     pub encrypted_dns_state: String,
     pub encrypted_dns_detail: String,
+    pub scorecard_review_visible: bool,
+    pub scorecard_review_detail: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +53,7 @@ pub enum TrayCommand {
     OpenMain,
     OpenAdblockTab,
     OpenFirewallTab,
+    OpenScorecardTab,
     ToggleAdblock,
     PauseAdblock,
     UpdateLists,
@@ -461,6 +464,8 @@ impl TrayProtectionState {
 
 static TRAY_PROTECTION_STATE: AtomicU8 = AtomicU8::new(TrayProtectionState::Unknown as u8);
 static TRAY_TLS_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TRAY_SCORECARD_REVIEW_VISIBLE: AtomicBool = AtomicBool::new(false);
+static TRAY_SCORECARD_REVIEW_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn set_tray_protection_state(state: TrayProtectionState) {
     TRAY_PROTECTION_STATE.store(state as u8, std::sync::atomic::Ordering::Relaxed);
@@ -481,6 +486,32 @@ fn tray_tls_active() -> bool {
     TRAY_TLS_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+pub fn tray_scorecard_review_state() -> (bool, usize) {
+    (
+        TRAY_SCORECARD_REVIEW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed),
+        TRAY_SCORECARD_REVIEW_COUNT.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn set_tray_scorecard_review_state(visible: bool, count: usize) -> bool {
+    let ordering = std::sync::atomic::Ordering::Relaxed;
+    let old_visible = TRAY_SCORECARD_REVIEW_VISIBLE.swap(visible, ordering);
+    let old_count = TRAY_SCORECARD_REVIEW_COUNT.swap(count, ordering);
+    old_visible != visible || old_count != count
+}
+
+pub fn scorecard_review_label(count: usize) -> String {
+    format!("Review: {count}")
+}
+
+pub fn tray_menu_height(scorecard_review_visible: bool) -> f32 {
+    if scorecard_review_visible {
+        544.0
+    } else {
+        515.0
+    }
+}
+
 impl TrayBackendPreference {
     pub fn parse(value: &str) -> Self {
         match value {
@@ -496,7 +527,8 @@ mod platform {
     use super::{
         DefaultHasher, Hash, Hasher, History, Sender, TrayAnchor, TrayBackendPreference,
         TrayCommand, add_attention_overlay, add_protection_overlay, add_tls_overlay, fmt_rate,
-        make_tray_icon_rgba, tray_protection_state, tray_tls_active,
+        make_tray_icon_rgba, scorecard_review_label, set_tray_scorecard_review_state,
+        tray_protection_state, tray_scorecard_review_state, tray_tls_active,
     };
     use crate::tray_x11::LegacyTray;
     use ksni::blocking::TrayMethods;
@@ -580,7 +612,7 @@ mod platform {
                 }
                 .into()
             };
-            vec![
+            let mut entries = vec![
                 ksni::menu::StandardItem {
                     label: "Open quick activity".into(),
                     icon_name: "view-statistics".into(),
@@ -597,11 +629,26 @@ mod platform {
                 item("Inbound policy", TrayCommand::CycleInputPolicy),
                 item("Pending connections", TrayCommand::ReviewPending),
                 item("Encrypted DNS on/off", TrayCommand::ToggleEncryptedDns),
+            ];
+            let (scorecard_visible, scorecard_count) = tray_scorecard_review_state();
+            if scorecard_visible {
+                entries.push(
+                    ksni::menu::StandardItem {
+                        label: scorecard_review_label(scorecard_count),
+                        enabled: false,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            entries.extend([
                 item("Open Adblock tab", TrayCommand::OpenAdblockTab),
                 item("Open Firewall tab", TrayCommand::OpenFirewallTab),
+                item("Open Scorecard tab", TrayCommand::OpenScorecardTab),
                 item("Quit (protection keeps running)", TrayCommand::Quit),
                 item("Quit and stop protection", TrayCommand::QuitStopProtection),
-            ]
+            ]);
+            entries
         }
 
         fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
@@ -658,6 +705,15 @@ mod platform {
         pub fn set_attention(&self, attention: bool) {
             if self.attention.replace(attention) != attention {
                 self.last_signature.replace(None);
+            }
+        }
+
+        pub fn set_scorecard_review(&self, visible: bool, count: usize) {
+            if !set_tray_scorecard_review_state(visible, count) {
+                return;
+            }
+            if let Some(LinuxBackend::Modern(handle)) = &self.backend {
+                handle.update(|_| {});
             }
         }
 
@@ -772,8 +828,8 @@ mod platform {
         PROTECTION_MENU_ID, REVIEW_PENDING_MENU_ID, Sender, TOGGLE_ADBLOCK_MENU_ID,
         TOGGLE_ENCRYPTED_DNS_MENU_ID, TOGGLE_FIREWALL_MENU_ID, TrayAnchor, TrayCommand,
         TrayMenuTextState, add_attention_overlay, add_protection_overlay, add_tls_overlay,
-        fmt_rate, make_tray_icon_rgba, native_tray_menu_command, tray_protection_state,
-        tray_tls_active,
+        fmt_rate, make_tray_icon_rgba, native_tray_menu_command, set_tray_scorecard_review_state,
+        tray_protection_state, tray_tls_active,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -900,6 +956,10 @@ mod platform {
             if self.attention.replace(attention) != attention {
                 self.last_signature.replace(None);
             }
+        }
+
+        pub fn set_scorecard_review(&self, visible: bool, count: usize) {
+            let _ = set_tray_scorecard_review_state(visible, count);
         }
 
         pub fn update(&self, history: &History) {
@@ -1143,6 +1203,7 @@ mod tests {
         TrayFirewallCapabilities, TrayProtectionState, UPDATE_LISTS_MENU_ID, add_attention_overlay,
         add_protection_overlay, add_tls_overlay, native_tray_menu_command,
         next_firewall_mode_for_capabilities, next_input_policy_for_capabilities,
+        scorecard_review_label, set_tray_scorecard_review_state, tray_scorecard_review_state,
     };
 
     #[test]
@@ -1215,6 +1276,31 @@ mod tests {
         }
         assert!(native_tray_menu_command(PROTECTION_MENU_ID).is_none());
         assert!(native_tray_menu_command("unknown").is_none());
+    }
+
+    #[test]
+    fn scorecard_review_state_is_bounded_to_visibility_and_count() {
+        assert!(set_tray_scorecard_review_state(true, 3));
+        assert_eq!(tray_scorecard_review_state(), (true, 3));
+        assert!(!set_tray_scorecard_review_state(true, 3));
+        assert!(set_tray_scorecard_review_state(true, 4));
+        assert_eq!(scorecard_review_label(4), "Review: 4");
+        assert!(set_tray_scorecard_review_state(false, 0));
+        assert_eq!(tray_scorecard_review_state(), (false, 0));
+    }
+
+    #[test]
+    fn native_windows_macos_menu_specification_has_no_scorecard_entries() {
+        assert!(
+            !NATIVE_TRAY_MENU_ELEMENTS
+                .iter()
+                .any(|element| match element {
+                    NativeTrayMenuElement::Item { label, .. } => {
+                        label.contains("Scorecard") || label.starts_with("Review:")
+                    }
+                    NativeTrayMenuElement::Separator => false,
+                })
+        );
     }
 
     #[test]

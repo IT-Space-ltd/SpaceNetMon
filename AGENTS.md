@@ -39,6 +39,7 @@
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
 - `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
+- `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
 - `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering
@@ -69,6 +70,8 @@ Enforcement workspace crates:
 - Zoom filtering uses capture-minute activity when available and otherwise observed socket lifetimes.
 - GeoIP/ASN enrichment must remain offline; never send endpoint addresses to a lookup service.
 - Threat feeds are downloaded as indicator lists only; local connection data must never be uploaded. Redistributable default feeds are seeded from compressed snapshots once for offline use, then refreshed upstream by source URL. Do not bundle restricted/redistribution-prohibited feed data.
+- Scorecard output is advisory only and must never block or change firewall/blocklist state. Learning is opt-in and local; notification text/events must not include learned factor-detail lines. Hidden scorecard scoring is permitted only when scorecard notifications are enabled; with notifications off, hidden operation must not score merely in the background.
+- Scorecard tray count publication is update-on-scoring-result only. Linux modern and legacy menus may show disabled `Review: N` plus `Open Scorecard tab`; Windows/macOS native menus must remain unchanged, with the TrayPanel row as the only count surface there.
 
 ## Style and compatibility
 

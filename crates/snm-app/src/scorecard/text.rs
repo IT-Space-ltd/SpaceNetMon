@@ -1,6 +1,6 @@
 pub const LEARNING_STORAGE_DISCLOSURE: &str = "When learning is on, Space Net Monitor stores on this computer only: application name, destination hostname or network, remote port and protocol, country and ASN organisation when offline GeoIP data is available, connection counts, first/last times and recent start times, hourly use counts, and exact byte totals only when packet capture measured them. If you mark an item Looks fine or Suspicious, it also stores that decision, its time, and the local feature snapshot used only for suggestions; a small local suggestion model stores only numeric weights, the decision count, and the training time. Nothing leaves this computer.";
 
-pub const LEARNING_OFF_REASON: &str = "learning is off";
+pub const LEARNING_OFF_REASON: &str = "Learning is off";
 pub const NO_BASELINE_REASON: &str = "no learned baseline is available yet";
 pub const CATALOG_UNAVAILABLE_REASON: &str = "the local catalog is not available";
 pub const NO_APP_IDENTITY_REASON: &str = "no application identity was observed";

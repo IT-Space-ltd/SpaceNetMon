@@ -4696,7 +4696,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows and feedback decisions on this computer." : "Clear learned data asks for confirmation and removes both learned rows and feedback decisions. Reset suggestions removes only the local suggestion model; decisions stay and can train it again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray and notification preferences are saved now, but those surfaces are connected in a later update.";
+                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows and feedback decisions on this computer." : "Clear learned data asks for confirmation and removes both learned rows and feedback decisions. Reset suggestions removes only the local suggestion model; decisions stay and can train it again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
                                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
@@ -4715,7 +4715,7 @@ slint::slint! {
                                                         toggled(value) => { root.scorecard_tray = value; root.scorecard_tray_changed(value); }
                                                     }
                                                     NotificationSwitch {
-                                                        text: "Notify when a row needs review";
+                                                        text: "Notify when a row first needs review or worsens";
                                                         checked: root.scorecard_notify;
                                                         toggled(value) => { root.scorecard_notify = value; root.scorecard_notify_changed(value); }
                                                     }
@@ -5306,6 +5306,8 @@ slint::slint! {
         in-out property <string> insight_volume: "0 B";
         in-out property <string> protection_detail_text: "Protection status unavailable";
         in-out property <string> protection_pending_text: "";
+        in-out property <bool> scorecard_review_visible: false;
+        in-out property <string> scorecard_review_text: "Review: 0";
         in-out property <bool> protection_adblock_enabled: false;
         in-out property <bool> protection_firewall_enabled: false;
         in-out property <[string]> protection_block_rows: [];
@@ -5490,6 +5492,14 @@ slint::slint! {
                         Text { text: root.protection_pending_text; color: root.protection_pending_text == "" ? ItSpaceTheme.foreground.transparentize(0.4) : #f2555a; font-size: 10.5px; font-weight: 700; vertical-alignment: center; }
                     }
                     Text { height: 16px; text: root.protection_detail_text; color: ItSpaceTheme.foreground.transparentize(0.24); font-size: 10.5px; overflow: elide; }
+                    if root.scorecard_review_visible: HorizontalLayout {
+                        height: 16px;
+                        spacing: 5px;
+                        Text { text: "◆"; color: ItSpaceTheme.warning-text; font-size: 10px; font-weight: 800; vertical-alignment: center; }
+                        Text { text: root.scorecard_review_text; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                        Text { text: "scorecard advice"; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
@@ -5616,13 +5626,15 @@ slint::slint! {
         in property <string> detail: "";
         in property <bool> danger: false;
         in property <bool> checked: false;
+        in property <bool> enabled: true;
         callback clicked();
         height: 28px;
         border-radius: 8px;
-        background: touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : ItSpaceTheme.accent.transparentize(0.84)) : transparent;
+        opacity: root.enabled ? 1.0 : 0.58;
+        background: root.enabled && touch.has-hover ? (root.danger ? #f2555a.transparentize(0.82) : ItSpaceTheme.accent.transparentize(0.84)) : transparent;
         touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { if root.enabled { root.clicked(); } }
         }
         HorizontalLayout {
             padding-left: 12px;
@@ -5669,11 +5681,11 @@ slint::slint! {
     export component TrayMenu inherits Window {
         title: "Space Net Monitor Tray Menu";
         preferred-width: 292px;
-        preferred-height: 486px;
+        preferred-height: root.scorecard_review_visible ? 544px : 515px;
         min-width: 292px;
         max-width: 292px;
-        min-height: 486px;
-        max-height: 486px;
+        min-height: root.scorecard_review_visible ? 544px : 515px;
+        max-height: root.scorecard_review_visible ? 544px : 515px;
         always-on-top: true;
         no-frame: true;
         background: transparent;
@@ -5683,6 +5695,7 @@ slint::slint! {
         callback open_main();
         callback open_adblock_tab();
         callback open_firewall_tab();
+        callback open_scorecard_tab();
         callback toggle_adblock();
         callback pause_adblock();
         callback update_lists();
@@ -5705,6 +5718,8 @@ slint::slint! {
         in-out property <string> pending_detail: "";
         in-out property <string> encrypted_dns_state: "Encrypted DNS";
         in-out property <string> encrypted_dns_detail: "";
+        in-out property <bool> scorecard_review_visible: false;
+        in-out property <string> scorecard_review_text: "Review: 0";
 
         public function apply_theme() {
             Palette.color-scheme = root.dark_theme ? ColorScheme.dark : ColorScheme.light;
@@ -5773,8 +5788,10 @@ slint::slint! {
                 TrayMenuRow { title: "Pending connections"; detail: root.pending_detail; clicked => { root.review_pending(); } }
                 TrayMenuSeparator {}
                 TrayMenuRow { title: root.encrypted_dns_state; detail: root.encrypted_dns_detail; clicked => { root.toggle_encrypted_dns(); } }
+                if root.scorecard_review_visible: TrayMenuRow { title: root.scorecard_review_text; enabled: false; clicked => { } }
                 TrayMenuRow { title: "Open Adblock tab"; clicked => { root.open_adblock_tab(); } }
                 TrayMenuRow { title: "Open Firewall tab"; clicked => { root.open_firewall_tab(); } }
+                TrayMenuRow { title: "Open Scorecard tab"; clicked => { root.open_scorecard_tab(); } }
                 TrayMenuSeparator {}
                 TrayMenuRow { title: "Quit (protection keeps running)"; clicked => { root.quit_app(); } }
                 TrayMenuRow { title: "Quit and stop protection"; danger: true; clicked => { root.quit_stop_protection(); } }

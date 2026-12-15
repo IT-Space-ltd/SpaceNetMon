@@ -18,6 +18,7 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 - Opt-in NetFlow v5/v9 and IPFIX UDP collection with persisted router-flow records and CSV export
 - Hourly downsampled long-term traffic statistics retained independently of raw-history retention
 - Tokenized filtering, live connection log, interactive chart hover inspection, clickable country-endpoint map details, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
+- Advisory local Scorecard with explainable rule factors, opt-in behavior baselines, user feedback suggestions, an optional tray Review count, and default-off per-item notifications with a 24-hour cooldown
 - Optional privileged `spacenetmond` daemon: adblock/personal DNS filtering on loopback, encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstreams, and local firewall/TLS enforcement (see below)
 
 ## Privacy and accuracy boundary
@@ -25,6 +26,16 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 All monitoring data is stored locally in SQLite under `~/.spacenetmon/` by default. GeoIP and ASN lookups are offline. Threat-feed downloads retrieve only indicator lists; connection data is never uploaded.
 
 Packet capture is optional and disabled by default. When enabled and permitted by the operating system, it can attribute bytes to processes and observe passive DNS/TLS/plaintext HTTP metadata locally. Without capture permission, the application still accurately reports system-wide rates and socket lifetimes but does not invent per-process byte volumes.
+
+## Scorecard advice, tray count, and notifications
+
+The Scorecard is local advice, not a verdict and never an automatic block. It uses offline catalog/GeoIP/threat data, exact capture byte counts when available, and optional learned behavior stored only in the local database. Its regular-beaconing factor uses the bounded recent start-time rows; no Scorecard component performs network lookups.
+
+When the Scorecard tray setting is enabled, completed scoring runs publish `Review: N`, counting both Review and High-attention rows, to the quick activity panel and to the Linux tray menu. The Linux menu also has `Open Scorecard tab`; the legacy XEmbed menu uses the same Scorecard entries as the modern StatusNotifier menu. Windows and macOS native tray menus are deliberately unchanged, so the quick activity panel is their only Scorecard tray count surface.
+
+Scorecard notifications are off by default. When enabled, scoring may run periodically while the main window is hidden. The first completed run establishes the comparison baseline; after that, a row that first appears in, or escalates to, Review/High attention can produce advice-only notification text using the item key with a 24-hour cooldown. The same text is written to Events. Existing notification privacy still hides application/destination names when configured. Notifications do not include the learned factor-detail lines.
+
+The optional Overview card was not added because the current Overview layout is a fixed traffic panel plus three balanced top-list columns; inserting another card would require redesigning that layout. Daemon-dependent stretch factors S13/S14/R04 remain inactive because the current adblock/firewall IPC does not expose honest 24-hour per-item evidence for them: adblock query entries have only bounded recent-memory retention, best-effort Linux client-process attribution, and resolver/application ambiguity; firewall status does not expose the UI's exact per-endpoint verdict evidence to the scoring worker; and explicit-user-rule allow attribution is not available as clean per-item input.
 
 ## Build and run
 
@@ -79,7 +90,7 @@ TLS inspection is compiled into the default daemon build, including release buil
 
 GeoIP MMDB files are stored beside the database. DB-IP Lite data requires attribution: “IP Geolocation by DB-IP, CC BY 4.0”.
 
-If opt-in Scorecard learning is enabled, its compact local behavior rows are stored in the same SQLite database: application, destination hostname or network, port/protocol, offline country/ASN organisation, counts, times, recent start times, and byte totals only when packet capture measured them. Explicit Looks fine/Suspicious decisions store their item key, label, time, and local feature snapshot; the optional suggestion model stores only numeric weights, the decision count, and the training time. They never leave the computer. Removing `spacenetmon.db` (or the whole `~/.spacenetmon/` data directory) deletes those learned rows, feedback decisions, and model state together with the rest of the local application state.
+If opt-in Scorecard learning is enabled, its compact local behavior rows are stored in the same SQLite database: application, destination hostname or network, port/protocol, offline country/ASN organisation, counts, times, recent start times, and byte totals only when packet capture measured them. Explicit Looks fine/Suspicious decisions store their item key, label, time, and local feature snapshot; the optional suggestion model stores only numeric weights, the decision count, and the training time. They never leave the computer. Settings → Scorecard → Clear learned data removes the learned rows, feedback decisions, and model state. For full cleanup after uninstalling or stopping the application, removing `spacenetmon.db` (or the whole `~/.spacenetmon/` data directory) deletes those learned rows together with the rest of the local application state.
 
 ## Map and icon assets
 

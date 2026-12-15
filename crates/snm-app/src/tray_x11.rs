@@ -13,7 +13,10 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::tray::{TRAY_MENU_OPEN, TRAY_PANEL_OPEN, TrayAnchor, TrayCommand};
+use crate::tray::{
+    TRAY_MENU_OPEN, TRAY_PANEL_OPEN, TrayAnchor, TrayCommand, tray_menu_height,
+    tray_scorecard_review_state,
+};
 
 const ICON_SIZE: u16 = 24;
 const ICON_BACKGROUND: (u8, u8, u8) = (23, 26, 33);
@@ -420,7 +423,9 @@ fn menu_rectangle(
     screen: &x11rb::protocol::xproto::Screen,
 ) -> (i16, i16, u16, u16) {
     let width = 292u16;
-    let height = 486u16;
+    let height = tray_menu_height(tray_scorecard_review_state().0)
+        .round()
+        .max(1.0) as u16;
     let margin = 4i16;
     let icon_half = 8i16;
     let x =

@@ -14,6 +14,7 @@ pub(crate) const WEIGHTS: &[(&str, i32)] = &[
     ("S06", 8),
     ("S07", 6),
     ("S08", 12),
+    ("S09", 10),
     ("S10", 10),
     ("S11", 8),
     ("S12", 10),
@@ -83,6 +84,11 @@ pub static FACTORS: &[FactorDef] = &[
         id: "S08",
         title: "Large upload",
         eval: large_upload,
+    },
+    FactorDef {
+        id: "S09",
+        title: "Regular beaconing",
+        eval: regular_beaconing,
     },
     FactorDef {
         id: "S10",
@@ -394,6 +400,61 @@ fn large_upload(context: &ItemContext<'_>) -> Option<FactorHit> {
     })
 }
 
+fn regular_beaconing(context: &ItemContext<'_>) -> Option<FactorHit> {
+    if !context.learning_enabled {
+        return Some(inactive("S09", text::LEARNING_OFF_REASON));
+    }
+    let starts = context.recent_starts.unwrap_or(&[]);
+    if starts.len() < 6 {
+        return None;
+    }
+    let gaps = starts
+        .windows(2)
+        .map(|window| window[1].saturating_sub(window[0]).max(0) as f64)
+        .collect::<Vec<_>>();
+    if gaps.iter().any(|gap| *gap <= 0.0) {
+        return None;
+    }
+    let mut sorted_gaps = gaps.clone();
+    sorted_gaps.sort_by(|a, b| a.total_cmp(b));
+    let middle = sorted_gaps.len() / 2;
+    let median = if sorted_gaps.len() % 2 == 1 {
+        sorted_gaps[middle]
+    } else {
+        (sorted_gaps[middle - 1] + sorted_gaps[middle]) / 2.0
+    };
+    if !(10.0..=3600.0).contains(&median) {
+        return None;
+    }
+    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+    if mean <= 0.0 {
+        return None;
+    }
+    let variance = gaps
+        .iter()
+        .map(|gap| {
+            let delta = gap - mean;
+            delta * delta
+        })
+        .sum::<f64>()
+        / gaps.len() as f64;
+    let coefficient = variance.sqrt() / mean;
+    if coefficient >= 0.1 {
+        return None;
+    }
+    Some(hit(
+        "S09",
+        weight("S09"),
+        format!(
+            "Connections to `{}` start at a regular interval: median gap {:.0} s, coefficient of variation {:.2}, across {} recorded starts.",
+            context.remote_host,
+            median,
+            coefficient,
+            starts.len()
+        ),
+    ))
+}
+
 fn unencrypted_admin_protocol(context: &ItemContext<'_>) -> Option<FactorHit> {
     if ports_missing(context) {
         return Some(inactive("S10", text::NO_PORT_REASON));
@@ -610,6 +671,7 @@ mod tests {
             geo_country_available: true,
             geo_asn_available: true,
             baseline,
+            recent_starts: None,
             learning_enabled: true,
             bytes_24h: Some((0, 0)),
             feedback: None,
@@ -761,6 +823,47 @@ mod tests {
         assert_eq!(fire("S08", &context).points, 12);
         context.bytes_24h = None;
         assert!(eval_one("S08", &context).is_some_and(|hit| hit.inactive));
+    }
+
+    #[test]
+    fn s09_fires_for_regular_starts_and_not_for_irregular_or_insufficient_starts() {
+        let regular = [0, 100, 200, 300, 400, 500];
+        let mut context = context();
+        context.recent_starts = Some(&regular);
+        let hit = fire("S09", &context);
+        assert_eq!(hit.points, 10);
+        assert!(hit.text.contains("median gap 100 s"));
+        assert!(hit.text.contains("coefficient of variation 0.00"));
+        assert!(hit.text.contains("6 recorded starts"));
+
+        let insufficient = [0, 100, 200, 300, 400];
+        context.recent_starts = Some(&insufficient);
+        assert!(eval_one("S09", &context).is_none());
+
+        let irregular = [0, 10, 30, 430, 440, 640];
+        context.recent_starts = Some(&irregular);
+        assert!(eval_one("S09", &context).is_none());
+
+        let too_fast = [0, 5, 10, 15, 20, 25];
+        context.recent_starts = Some(&too_fast);
+        assert!(eval_one("S09", &context).is_none());
+    }
+
+    #[test]
+    fn s09_is_inactive_when_learning_data_is_unavailable() {
+        let regular = [0, 100, 200, 300, 400, 500];
+        let mut context = context();
+        context.recent_starts = Some(&regular);
+        context.learning_enabled = false;
+        let hit = eval_one("S09", &context).expect("learning off is inactive");
+        assert!(hit.inactive);
+        assert!(hit.text.contains("Learning is off"));
+
+        context.learning_enabled = true;
+        context.baseline = None;
+        assert_eq!(fire("S09", &context).points, 10);
+        context.recent_starts = None;
+        assert!(eval_one("S09", &context).is_none());
     }
 
     #[test]

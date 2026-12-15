@@ -149,6 +149,7 @@ mod tests {
             geo_country_available: true,
             geo_asn_available: true,
             baseline: Some(baseline),
+            recent_starts: None,
             learning_enabled: true,
             bytes_24h: Some((0, 0)),
             feedback: None,
