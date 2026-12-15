@@ -77,6 +77,8 @@ TLS inspection is compiled into the default daemon build, including release buil
 
 GeoIP MMDB files are stored beside the database. DB-IP Lite data requires attribution: “IP Geolocation by DB-IP, CC BY 4.0”.
 
+If opt-in Scorecard learning is enabled, its compact local behavior rows are stored in the same SQLite database: application, destination hostname or network, port/protocol, offline country/ASN organisation, counts, times, recent start times, and byte totals only when packet capture measured them. They never leave the computer. Removing `spacenetmon.db` (or the whole `~/.spacenetmon/` data directory) deletes those learned rows together with the rest of the local application state.
+
 ## Map and icon assets
 
 - `crates/snm-app/assets/ne_110m_land.geojson` and `crates/snm-app/assets/country_centroids.tsv` are derived from public-domain Natural Earth data.

@@ -74,6 +74,38 @@ CREATE TABLE IF NOT EXISTS flows (
     rx INTEGER DEFAULT 0,
     tx INTEGER DEFAULT 0,
     PRIMARY KEY(ts, app, host));
+CREATE TABLE IF NOT EXISTS behaviour_daily (
+    day         INTEGER NOT NULL,
+    app_key     TEXT    NOT NULL,
+    host_key    TEXT    NOT NULL,
+    remote_port INTEGER NOT NULL,
+    proto       TEXT    NOT NULL,
+    country     TEXT    NOT NULL DEFAULT '',
+    asn_org     TEXT    NOT NULL DEFAULT '',
+    conn_count  INTEGER NOT NULL DEFAULT 0,
+    first_ts    INTEGER NOT NULL,
+    last_ts     INTEGER NOT NULL,
+    rx_bytes    INTEGER,
+    tx_bytes    INTEGER,
+    PRIMARY KEY (day, app_key, host_key, remote_port, proto));
+CREATE INDEX IF NOT EXISTS idx_behaviour_app ON behaviour_daily(app_key, day);
+CREATE TABLE IF NOT EXISTS behaviour_app_hour (
+    app_key TEXT NOT NULL,
+    hour    INTEGER NOT NULL,
+    count   REAL    NOT NULL DEFAULT 0,
+    PRIMARY KEY (app_key, hour));
+CREATE TABLE IF NOT EXISTS behaviour_starts (
+    app_key  TEXT NOT NULL,
+    host_key TEXT NOT NULL,
+    starts   TEXT NOT NULL,
+    PRIMARY KEY (app_key, host_key));
+CREATE TABLE IF NOT EXISTS score_feedback (
+    item_key TEXT PRIMARY KEY,
+    app_key  TEXT NOT NULL,
+    host_key TEXT NOT NULL,
+    label    INTEGER NOT NULL,
+    features TEXT NOT NULL,
+    ts       INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS flow_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,
@@ -134,6 +166,11 @@ impl Db {
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().expect("database mutex poisoned")
+    }
+
+    pub(crate) fn with_connection<T>(&self, operation: impl FnOnce(&mut Connection) -> T) -> T {
+        let mut conn = self.lock();
+        operation(&mut conn)
     }
 
     pub fn get_setting(&self, key: &str, default: &str) -> String {

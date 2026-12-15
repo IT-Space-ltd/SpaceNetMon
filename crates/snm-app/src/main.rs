@@ -16,6 +16,7 @@ mod map;
 mod mdns;
 mod models;
 mod notifier;
+pub mod scorecard;
 mod security;
 mod services;
 mod tray;
@@ -2017,6 +2018,8 @@ struct AppState {
     group_index: i32,
     sort_index: i32,
     last_history_persist: std::time::Instant,
+    scorecard_ingest: scorecard::ScorecardIngestor,
+    scorecard_maintain_day: i64,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
@@ -2082,6 +2085,8 @@ impl AppState {
             last_history_persist: std::time::Instant::now()
                 .checked_sub(Duration::from_secs(60))
                 .unwrap_or_else(std::time::Instant::now),
+            scorecard_ingest: scorecard::ScorecardIngestor::new(),
+            scorecard_maintain_day: now_unix().div_euclid(86_400),
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
@@ -2214,6 +2219,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let db = Arc::new(Db::open()?);
     db.seed_services()?;
+    scorecard::maintain(&db, now_unix());
     db.log_event("lifecycle", "Space Net Monitor started");
 
     let filter = db.get_setting("filter", "");
@@ -6961,6 +6967,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     // use it as a reason to keep the event loop alive while every window is hidden.
     slint::run_event_loop_until_quit()?;
     drop(timer);
+    {
+        let mut state = state.borrow_mut();
+        scorecard::flush_on_exit(&mut state.scorecard_ingest, &db);
+    }
     Ok(())
 }
 
@@ -7613,17 +7623,61 @@ fn load_persisted_history(state: &mut AppState, db: &Db) {
     }
 }
 
+fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Connection], ts: i64) {
+    let activity = &state.activity;
+    let geo = &state.geo;
+    let capture_state = &state.capture_state;
+    let ingestor = &mut state.scorecard_ingest;
+    let capture_bytes = {
+        let capture = capture_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        connections
+            .iter()
+            .filter_map(|conn| {
+                capture
+                    .conn_bytes
+                    .get(&conn.key)
+                    .map(|bytes| (conn.key.clone(), bytes.clone()))
+            })
+            .collect::<HashMap<String, crate::capture::ByteCounts>>()
+    };
+    scorecard::ingest(
+        ingestor,
+        db,
+        connections,
+        |key| {
+            activity
+                .get(key)
+                .map(|item| instant_to_unix(item.first_seen))
+        },
+        Some(&capture_bytes),
+        |ip| {
+            let info = geo.lookup(ip);
+            (info.country_code, info.asn_org)
+        },
+        ts,
+    );
+    scorecard::flush_if_due(ingestor, db);
+}
+
 fn persist_history_if_due(state: &mut AppState, db: &Db) {
     if state.last_history_persist.elapsed() < Duration::from_secs(5) {
         return;
     }
     let ts = now_unix();
+    let maintenance_day = ts.div_euclid(86_400);
+    if state.scorecard_maintain_day != maintenance_day {
+        scorecard::maintain(db, ts);
+        state.scorecard_maintain_day = maintenance_day;
+    }
     let retention = history_retention_secs(db);
     if let Some(sample) = state.history.back() {
         db.record_traffic_sample(ts, sample.rx, sample.tx, retention);
     }
     let connections = state.rows.values().cloned().collect::<Vec<_>>();
     db.record_connection_activity(&connections, ts, retention);
+    ingest_scorecard_activity(state, db, &connections, ts);
     state.last_history_persist = std::time::Instant::now();
 }
 

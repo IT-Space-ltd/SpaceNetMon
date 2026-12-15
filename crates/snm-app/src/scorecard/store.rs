@@ -1,0 +1,1152 @@
+use crate::capture::ByteCounts;
+use crate::db::Db;
+use crate::identify::normalize_exe_name;
+use crate::models::Connection;
+use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+const SETTING_LEARN: &str = "scorecard_learn";
+const SETTING_DAYS: &str = "scorecard_days";
+const SETTING_LAST_DECAY_DAY: &str = "scorecard_last_decay_day";
+const SETTING_MODEL: &str = "scorecard_model_v1";
+const DEFAULT_RETENTION_DAYS: i64 = 90;
+const VALID_RETENTION_DAYS: [i64; 3] = [30, 90, 180];
+const MAX_BEHAVIOUR_ROWS: i64 = 300_000;
+const MAX_STARTS: usize = 16;
+const HOUR_DECAY: f64 = 0.98;
+const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearLearnedMode {
+    IncludeFeedback,
+    PreserveFeedback,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct DailyKey {
+    day: i64,
+    app_key: String,
+    host_key: String,
+    remote_port: u16,
+    proto: String,
+}
+
+#[derive(Default)]
+struct PendingDaily {
+    country: String,
+    asn_org: String,
+    conn_count: u64,
+    first_ts: i64,
+    last_ts: i64,
+    rx_bytes: Option<u64>,
+    tx_bytes: Option<u64>,
+}
+
+struct ActiveConnection {
+    key: DailyKey,
+    first_seen: i64,
+    bytes_initialized: bool,
+    rx_seen: u64,
+    tx_seen: u64,
+}
+
+type HourKey = (String, u8);
+type StartKey = (String, String);
+
+#[derive(Default)]
+struct PendingIngest {
+    daily: HashMap<DailyKey, PendingDaily>,
+    hours: HashMap<HourKey, u32>,
+    starts: HashMap<StartKey, Vec<i64>>,
+}
+
+pub struct ScorecardIngestor {
+    pending: PendingIngest,
+    connections: HashMap<String, ActiveConnection>,
+    last_flush: Instant,
+}
+
+impl Default for ScorecardIngestor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ScorecardIngestor {
+    pub fn new() -> Self {
+        Self {
+            pending: PendingIngest::default(),
+            connections: HashMap::new(),
+            last_flush: Instant::now(),
+        }
+    }
+
+    pub fn discard_pending(&mut self) {
+        self.pending = PendingIngest::default();
+        self.connections.clear();
+    }
+
+    fn take_pending(&mut self) -> PendingIngest {
+        std::mem::take(&mut self.pending)
+    }
+
+    fn pending_empty(&self) -> bool {
+        self.pending.daily.is_empty()
+            && self.pending.hours.is_empty()
+            && self.pending.starts.is_empty()
+    }
+}
+
+pub fn learning_enabled(db: &Db) -> bool {
+    db.get_setting(SETTING_LEARN, "0") == "1"
+}
+
+pub fn set_learning_enabled(db: &Db, enabled: bool) {
+    db.set_setting(SETTING_LEARN, if enabled { "1" } else { "0" });
+}
+
+pub fn retention_days(db: &Db) -> i64 {
+    let value = db
+        .get_setting(SETTING_DAYS, &DEFAULT_RETENTION_DAYS.to_string())
+        .parse::<i64>()
+        .unwrap_or(DEFAULT_RETENTION_DAYS);
+    if VALID_RETENTION_DAYS.contains(&value) {
+        value
+    } else {
+        DEFAULT_RETENTION_DAYS
+    }
+}
+
+pub fn set_retention_days(db: &Db, days: i64) -> bool {
+    if !VALID_RETENTION_DAYS.contains(&days) {
+        return false;
+    }
+    db.set_setting(SETTING_DAYS, &days.to_string());
+    true
+}
+
+pub fn ingest<FirstSeen, GeoLookup>(
+    ingestor: &mut ScorecardIngestor,
+    db: &Db,
+    connections: &[Connection],
+    first_seen_unix: FirstSeen,
+    capture_bytes: Option<&HashMap<String, ByteCounts>>,
+    mut geo_lookup: GeoLookup,
+    ts: i64,
+) where
+    FirstSeen: Fn(&str) -> Option<i64>,
+    GeoLookup: FnMut(&str) -> (String, String),
+{
+    if !learning_enabled(db) {
+        ingestor.discard_pending();
+        return;
+    }
+
+    let mut present = HashSet::with_capacity(connections.len());
+    for conn in connections {
+        if conn.remote_port == 0 || conn.state.eq_ignore_ascii_case("LISTEN") {
+            continue;
+        }
+        let Some((app_key, host_key, proto)) = key_parts(conn) else {
+            continue;
+        };
+        present.insert(conn.key.as_str());
+        let first_seen = first_seen_unix(&conn.key).unwrap_or(ts).max(0);
+
+        if !ingestor.connections.contains_key(&conn.key) {
+            let (country, asn_org) = geo_lookup(&conn.remote_ip);
+            let day = unix_day(first_seen);
+            let key = DailyKey {
+                day,
+                app_key: app_key.clone(),
+                host_key: host_key.clone(),
+                remote_port: conn.remote_port,
+                proto,
+            };
+            let hour = local_hour(first_seen);
+            let pending = ingestor
+                .pending
+                .daily
+                .entry(key.clone())
+                .or_insert_with(|| PendingDaily {
+                    country: sanitize_network_name(&country),
+                    asn_org: sanitize_network_name(&asn_org),
+                    first_ts: first_seen,
+                    last_ts: ts.max(first_seen),
+                    ..PendingDaily::default()
+                });
+            pending.conn_count = pending.conn_count.saturating_add(1);
+            pending.first_ts = pending.first_ts.min(first_seen);
+            pending.last_ts = pending.last_ts.max(ts);
+            if !country.is_empty() {
+                pending.country = sanitize_network_name(&country);
+            }
+            if !asn_org.is_empty() {
+                pending.asn_org = sanitize_network_name(&asn_org);
+            }
+            *ingestor
+                .pending
+                .hours
+                .entry((app_key.clone(), hour))
+                .or_insert(0) += 1;
+            ingestor
+                .pending
+                .starts
+                .entry((app_key, host_key))
+                .or_default()
+                .push(first_seen);
+            ingestor.connections.insert(
+                conn.key.clone(),
+                ActiveConnection {
+                    key,
+                    first_seen,
+                    bytes_initialized: false,
+                    rx_seen: 0,
+                    tx_seen: 0,
+                },
+            );
+        }
+
+        if let Some(active) = ingestor.connections.get_mut(&conn.key) {
+            let last_ts = ts.max(active.first_seen);
+            let pending = ingestor
+                .pending
+                .daily
+                .entry(active.key.clone())
+                .or_insert_with(|| PendingDaily {
+                    first_ts: active.first_seen,
+                    last_ts,
+                    ..PendingDaily::default()
+                });
+            pending.last_ts = pending.last_ts.max(last_ts);
+            if let Some(bytes) = capture_bytes.and_then(|values| values.get(&conn.key)) {
+                let (rx_delta, tx_delta, newly_initialized) = if active.bytes_initialized {
+                    (
+                        bytes.rx.saturating_sub(active.rx_seen),
+                        bytes.tx.saturating_sub(active.tx_seen),
+                        false,
+                    )
+                } else {
+                    (bytes.rx, bytes.tx, true)
+                };
+                active.bytes_initialized = true;
+                active.rx_seen = bytes.rx;
+                active.tx_seen = bytes.tx;
+                if newly_initialized || rx_delta > 0 || tx_delta > 0 {
+                    pending.rx_bytes = Some(
+                        pending
+                            .rx_bytes
+                            .unwrap_or_default()
+                            .saturating_add(rx_delta),
+                    );
+                    pending.tx_bytes = Some(
+                        pending
+                            .tx_bytes
+                            .unwrap_or_default()
+                            .saturating_add(tx_delta),
+                    );
+                }
+            }
+        }
+    }
+    ingestor
+        .connections
+        .retain(|key, _| present.contains(key.as_str()));
+}
+
+pub fn flush_if_due(ingestor: &mut ScorecardIngestor, db: &Db) {
+    if ingestor.last_flush.elapsed() >= FLUSH_INTERVAL {
+        flush(ingestor, db);
+    }
+}
+
+pub fn flush_on_exit(ingestor: &mut ScorecardIngestor, db: &Db) {
+    flush(ingestor, db);
+}
+
+fn flush(ingestor: &mut ScorecardIngestor, db: &Db) {
+    ingestor.last_flush = Instant::now();
+    if ingestor.pending_empty() {
+        return;
+    }
+    if !learning_enabled(db) {
+        ingestor.discard_pending();
+        return;
+    }
+    let pending = ingestor.take_pending();
+    let _ = db.with_connection(|conn| flush_transaction(conn, &pending));
+}
+
+fn flush_transaction(conn: &mut SqliteConnection, pending: &PendingIngest) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    for (key, values) in &pending.daily {
+        tx.execute(
+            "INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,country,asn_org,conn_count,first_ts,last_ts,rx_bytes,tx_bytes)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             ON CONFLICT(day,app_key,host_key,remote_port,proto) DO UPDATE SET
+               country=CASE WHEN excluded.country<>'' THEN excluded.country ELSE behaviour_daily.country END,
+               asn_org=CASE WHEN excluded.asn_org<>'' THEN excluded.asn_org ELSE behaviour_daily.asn_org END,
+               conn_count=behaviour_daily.conn_count+excluded.conn_count,
+               first_ts=min(behaviour_daily.first_ts,excluded.first_ts),
+               last_ts=max(behaviour_daily.last_ts,excluded.last_ts),
+               rx_bytes=CASE
+                 WHEN excluded.rx_bytes IS NULL THEN behaviour_daily.rx_bytes
+                 WHEN behaviour_daily.rx_bytes IS NULL THEN excluded.rx_bytes
+                 ELSE behaviour_daily.rx_bytes+excluded.rx_bytes END,
+               tx_bytes=CASE
+                 WHEN excluded.tx_bytes IS NULL THEN behaviour_daily.tx_bytes
+                 WHEN behaviour_daily.tx_bytes IS NULL THEN excluded.tx_bytes
+                 ELSE behaviour_daily.tx_bytes+excluded.tx_bytes END",
+            params![
+                key.day,
+                key.app_key,
+                key.host_key,
+                key.remote_port as i64,
+                key.proto,
+                values.country,
+                values.asn_org,
+                sql_u64(values.conn_count),
+                values.first_ts,
+                values.last_ts,
+                values.rx_bytes.map(sql_u64),
+                values.tx_bytes.map(sql_u64),
+            ],
+        )?;
+    }
+    for ((app_key, hour), count) in &pending.hours {
+        tx.execute(
+            "INSERT INTO behaviour_app_hour (app_key,hour,count) VALUES (?1,?2,?3)
+             ON CONFLICT(app_key,hour) DO UPDATE SET count=behaviour_app_hour.count+excluded.count",
+            params![app_key, i64::from(*hour), f64::from(*count)],
+        )?;
+    }
+    for ((app_key, host_key), new_starts) in &pending.starts {
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT starts FROM behaviour_starts WHERE app_key=?1 AND host_key=?2",
+                params![app_key, host_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let mut starts = parse_starts(existing.as_deref().unwrap_or_default());
+        starts.extend(new_starts.iter().copied());
+        starts.sort_unstable();
+        starts.dedup();
+        if starts.len() > MAX_STARTS {
+            let excess = starts.len() - MAX_STARTS;
+            starts.drain(..excess);
+        }
+        let encoded = encode_starts(&starts);
+        tx.execute(
+            "INSERT OR REPLACE INTO behaviour_starts (app_key,host_key,starts) VALUES (?1,?2,?3)",
+            params![app_key, host_key, encoded],
+        )?;
+    }
+    tx.commit()
+}
+
+pub fn maintain(db: &Db, ts: i64) {
+    let days = retention_days(db);
+    let enabled = learning_enabled(db);
+    let _ = db.with_connection(|conn| maintain_transaction(conn, ts, days, enabled));
+}
+
+fn maintain_transaction(
+    conn: &mut SqliteConnection,
+    ts: i64,
+    retention: i64,
+    enabled: bool,
+) -> rusqlite::Result<()> {
+    let today = unix_day(ts);
+    if learned_store_empty(conn)? {
+        if enabled {
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)",
+                params![SETTING_LAST_DECAY_DAY, today.to_string()],
+            )?;
+        }
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    prune_tables(&tx, ts, retention)?;
+    let last_decay: Option<String> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key=?1",
+            params![SETTING_LAST_DECAY_DAY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if last_decay.and_then(|value| value.parse::<i64>().ok()) != Some(today) {
+        tx.execute(
+            "UPDATE behaviour_app_hour SET count=count*?1",
+            params![HOUR_DECAY],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key,value) VALUES (?1,?2)",
+            params![SETTING_LAST_DECAY_DAY, today.to_string()],
+        )?;
+    }
+    tx.commit()
+}
+
+fn learned_store_empty(conn: &SqliteConnection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM behaviour_daily)+(SELECT COUNT(*) FROM behaviour_app_hour)+(SELECT COUNT(*) FROM behaviour_starts)",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count == 0)
+}
+
+fn prune_tables(tx: &Transaction<'_>, ts: i64, retention: i64) -> rusqlite::Result<()> {
+    let cutoff_day = unix_day(ts).saturating_sub(retention.saturating_sub(1));
+    tx.execute(
+        "DELETE FROM behaviour_daily WHERE day < ?1",
+        params![cutoff_day],
+    )?;
+    let cutoff_ts = cutoff_day.saturating_mul(86_400);
+    prune_starts(tx, cutoff_ts)?;
+
+    let count: i64 = tx.query_row("SELECT COUNT(*) FROM behaviour_daily", [], |row| row.get(0))?;
+    let excess = count.saturating_sub(MAX_BEHAVIOUR_ROWS);
+    if excess > 0 {
+        tx.execute(
+            "DELETE FROM behaviour_daily WHERE rowid IN (SELECT rowid FROM behaviour_daily ORDER BY day ASC, first_ts ASC LIMIT ?1)",
+            params![excess],
+        )?;
+    }
+    Ok(())
+}
+
+fn prune_starts(tx: &Transaction<'_>, cutoff_ts: i64) -> rusqlite::Result<()> {
+    let mut last_rowid = 0_i64;
+    loop {
+        let batch = {
+            let mut stmt = tx.prepare(
+                "SELECT rowid,app_key,host_key,starts FROM behaviour_starts WHERE rowid>?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            stmt.query_map(params![last_rowid, 1024_i64], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if batch.is_empty() {
+            break;
+        }
+        last_rowid = batch.last().map(|row| row.0).unwrap_or(last_rowid);
+        for (_, app_key, host_key, encoded) in batch {
+            let mut starts = parse_starts(&encoded);
+            starts.retain(|start| *start >= cutoff_ts);
+            if starts.len() > MAX_STARTS {
+                let excess = starts.len() - MAX_STARTS;
+                starts.drain(..excess);
+            }
+            if starts.is_empty() {
+                tx.execute(
+                    "DELETE FROM behaviour_starts WHERE app_key=?1 AND host_key=?2",
+                    params![app_key, host_key],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE behaviour_starts SET starts=?3 WHERE app_key=?1 AND host_key=?2",
+                    params![app_key, host_key, encode_starts(&starts)],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
+    let _ = db.with_connection(|conn| -> rusqlite::Result<()> {
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM behaviour_daily", [])?;
+        tx.execute("DELETE FROM behaviour_app_hour", [])?;
+        tx.execute("DELETE FROM behaviour_starts", [])?;
+        if mode == ClearLearnedMode::IncludeFeedback {
+            tx.execute("DELETE FROM score_feedback", [])?;
+        }
+        tx.execute("DELETE FROM settings WHERE key=?1", params![SETTING_MODEL])?;
+        tx.execute(
+            "DELETE FROM settings WHERE key=?1",
+            params![SETTING_LAST_DECAY_DAY],
+        )?;
+        tx.commit()
+    });
+}
+
+fn key_parts(conn: &Connection) -> Option<(String, String, String)> {
+    let app_key = app_key(conn);
+    let host_key = destination_key(conn)?;
+    if app_key.is_empty() {
+        return None;
+    }
+    let proto = sanitize_network_name(&conn.proto.to_lowercase());
+    let proto = if proto.is_empty() {
+        "unknown".to_string()
+    } else {
+        proto
+    };
+    Some((app_key, host_key, proto))
+}
+
+fn app_key(conn: &Connection) -> String {
+    let file_name = conn
+        .exe
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let source = if file_name.is_empty() {
+        conn.app.trim()
+    } else {
+        file_name
+    };
+    truncate_bytes(&normalize_exe_name(source), 253)
+}
+
+fn destination_key(conn: &Connection) -> Option<String> {
+    let host = sanitize_network_name(&conn.remote_host);
+    if !host.is_empty() && host != "-" {
+        let normalized = crate::identify::normalize_domain(&host);
+        return Some(sanitize_network_name(&normalized)).filter(|value| !value.is_empty());
+    }
+    match conn.remote_ip.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) if !address.is_unspecified() => {
+            let octets = address.octets();
+            Some(format!("{}.{}.{}.0/24", octets[0], octets[1], octets[2]))
+        }
+        Ok(IpAddr::V6(address)) if !address.is_unspecified() => {
+            let network = u128::from(address) & (!0_u128 << 80);
+            Some(format!("{}/48", std::net::Ipv6Addr::from(network)))
+        }
+        _ => None,
+    }
+}
+
+fn unix_day(ts: i64) -> i64 {
+    ts.div_euclid(86_400)
+}
+
+fn local_hour(ts: i64) -> u8 {
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    time::OffsetDateTime::from_unix_timestamp(ts)
+        .map(|datetime| datetime.to_offset(offset).hour())
+        .unwrap_or(0)
+}
+
+fn sql_u64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
+}
+
+fn parse_starts(encoded: &str) -> Vec<i64> {
+    encoded
+        .split(',')
+        .filter_map(|part| part.parse::<i64>().ok())
+        .collect()
+}
+
+fn encode_starts(starts: &[i64]) -> String {
+    starts
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn sanitize_network_name(value: &str) -> String {
+    let cleaned = value
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>();
+    truncate_bytes(&cleaned, 253)
+}
+
+fn truncate_bytes(value: &str, max_bytes: usize) -> String {
+    let mut end = 0;
+    for (index, ch) in value.char_indices() {
+        let next = index + ch.len_utf8();
+        if next > max_bytes {
+            break;
+        }
+        end = next;
+    }
+    value[..end].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TS: i64 = 1_800_000_000;
+
+    fn connection(key: &str, host: &str, ip: &str, port: u16) -> Connection {
+        Connection {
+            key: key.to_string(),
+            app: "Firefox".to_string(),
+            exe: "/usr/bin/firefox".to_string(),
+            pid: 42,
+            proto: "TCP".to_string(),
+            local_ip: "192.0.2.10".to_string(),
+            local_port: 51000,
+            remote_ip: ip.to_string(),
+            remote_port: port,
+            remote_host: host.to_string(),
+            state: "ESTABLISHED".to_string(),
+            is_local: false,
+            service: String::new(),
+            service_category: String::new(),
+        }
+    }
+
+    fn enable_learning(db: &Db) {
+        set_learning_enabled(db, true);
+    }
+
+    fn geo(_: &str) -> (String, String) {
+        ("DE".to_string(), "AS64500 Example Net".to_string())
+    }
+
+    fn ingest_one(
+        db: &Db,
+        ingestor: &mut ScorecardIngestor,
+        connections: &[Connection],
+        ts: i64,
+        bytes: Option<&HashMap<String, ByteCounts>>,
+    ) {
+        ingest(ingestor, db, connections, |_| Some(ts), bytes, geo, ts);
+    }
+
+    fn row_count(db: &Db, table: &str) -> i64 {
+        let sql = match table {
+            "behaviour_daily" => "SELECT COUNT(*) FROM behaviour_daily",
+            "behaviour_app_hour" => "SELECT COUNT(*) FROM behaviour_app_hour",
+            "behaviour_starts" => "SELECT COUNT(*) FROM behaviour_starts",
+            "score_feedback" => "SELECT COUNT(*) FROM score_feedback",
+            _ => unreachable!(),
+        };
+        db.with_connection(|conn| conn.query_row(sql, [], |row| row.get(0)).unwrap_or(0))
+    }
+
+    #[test]
+    fn learning_off_writes_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_on_exit(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        assert_eq!(row_count(&db, "behaviour_app_hour"), 0);
+        assert_eq!(row_count(&db, "behaviour_starts"), 0);
+    }
+
+    #[test]
+    fn disabling_learning_before_flush_writes_nothing() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        set_learning_enabled(&db, false);
+        flush_on_exit(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        assert_eq!(row_count(&db, "behaviour_app_hour"), 0);
+        assert_eq!(row_count(&db, "behaviour_starts"), 0);
+    }
+
+    #[test]
+    fn disclosure_names_the_stored_data_and_local_boundary() {
+        let text = crate::scorecard::text::LEARNING_STORAGE_DISCLOSURE;
+        for expected in [
+            "application name",
+            "destination hostname or network",
+            "remote port and protocol",
+            "country and ASN organisation",
+            "connection counts",
+            "first/last times",
+            "recent start times",
+            "hourly use counts",
+            "exact byte totals",
+            "Nothing leaves this computer",
+        ] {
+            assert!(text.contains(expected), "{expected}");
+        }
+    }
+
+    #[test]
+    fn learning_on_rows_appear_after_flush() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "EXAMPLE.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, std::slice::from_ref(&conn), TS, None);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        flush_if_due(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        flush_on_exit(&mut ingestor, &db);
+
+        let row = db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT day,app_key,host_key,remote_port,proto,country,asn_org,conn_count,first_ts,last_ts,rx_bytes,tx_bytes FROM behaviour_daily",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, i64>(7)?,
+                        row.get::<_, i64>(8)?,
+                        row.get::<_, i64>(9)?,
+                        row.get::<_, Option<i64>>(10)?,
+                        row.get::<_, Option<i64>>(11)?,
+                    ))
+                },
+            )
+            .unwrap()
+        });
+        assert_eq!(row.0, unix_day(TS));
+        assert_eq!(row.1, "firefox");
+        assert_eq!(row.2, "example.com");
+        assert_eq!(row.3, 443);
+        assert_eq!(row.4, "tcp");
+        assert_eq!(row.5, "DE");
+        assert_eq!(row.6, "AS64500 Example Net");
+        assert_eq!(row.7, 1);
+        assert_eq!(row.8, TS);
+        assert_eq!(row.9, TS);
+        assert_eq!(row.10, None);
+        assert_eq!(row.11, None);
+        assert_eq!(row_count(&db, "behaviour_app_hour"), 1);
+        let starts: String = db.with_connection(|conn| {
+            conn.query_row("SELECT starts FROM behaviour_starts", [], |row| row.get(0))
+                .unwrap()
+        });
+        assert_eq!(starts, TS.to_string());
+    }
+
+    #[test]
+    fn due_flush_and_exit_flush_write_accumulated_rows() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        ingestor.last_flush = Instant::now()
+            .checked_sub(FLUSH_INTERVAL + Duration::from_secs(1))
+            .unwrap();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_if_due(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 1);
+
+        let mut second = ScorecardIngestor::new();
+        let conn = connection("c2", "exit.example", "203.0.113.11", 443);
+        ingest_one(&db, &mut second, &[conn], TS, None);
+        flush_on_exit(&mut second, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 2);
+    }
+
+    #[test]
+    fn repeated_cycles_count_once_and_add_exact_byte_deltas() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        let mut bytes = HashMap::new();
+        bytes.insert("c1".to_string(), ByteCounts { rx: 10, tx: 20 });
+        ingest_one(
+            &db,
+            &mut ingestor,
+            std::slice::from_ref(&conn),
+            TS,
+            Some(&bytes),
+        );
+        bytes.insert("c1".to_string(), ByteCounts { rx: 15, tx: 55 });
+        ingest_one(
+            &db,
+            &mut ingestor,
+            std::slice::from_ref(&conn),
+            TS + 5,
+            Some(&bytes),
+        );
+        flush_on_exit(&mut ingestor, &db);
+        let row = db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT conn_count,rx_bytes,tx_bytes,last_ts FROM behaviour_daily",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .unwrap()
+        });
+        assert_eq!(row, (1, Some(15), Some(55), TS + 5));
+    }
+
+    #[test]
+    fn bytes_stay_null_without_exact_capture_attribution() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        let empty = HashMap::new();
+        ingest_one(&db, &mut ingestor, &[conn], TS, Some(&empty));
+        flush_on_exit(&mut ingestor, &db);
+        let bytes = db.with_connection(|conn| {
+            conn.query_row("SELECT rx_bytes,tx_bytes FROM behaviour_daily", [], |row| {
+                Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?))
+            })
+            .unwrap()
+        });
+        assert_eq!(bytes, (None, None));
+    }
+
+    #[test]
+    fn starts_are_limited_to_the_newest_sixteen() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let connections = (0..20)
+            .map(|index| connection(&format!("c{index}"), "example.com", "203.0.113.10", 443))
+            .collect::<Vec<_>>();
+        ingest(
+            &mut ingestor,
+            &db,
+            &connections,
+            |key| {
+                key.strip_prefix('c')
+                    .and_then(|index| index.parse::<i64>().ok())
+                    .map(|index| TS + index)
+            },
+            None,
+            geo,
+            TS + 19,
+        );
+        flush_on_exit(&mut ingestor, &db);
+        let encoded: String = db.with_connection(|conn| {
+            conn.query_row("SELECT starts FROM behaviour_starts", [], |row| row.get(0))
+                .unwrap()
+        });
+        let starts = parse_starts(&encoded);
+        assert_eq!(starts.len(), 16);
+        assert_eq!(starts.first(), Some(&(TS + 4)));
+        assert_eq!(starts.last(), Some(&(TS + 19)));
+        let count: i64 = db.with_connection(|conn| {
+            conn.query_row("SELECT conn_count FROM behaviour_daily", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        });
+        assert_eq!(count, 20);
+    }
+
+    #[test]
+    fn pruning_removes_daily_rows_and_starts_outside_retention() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        db.set_setting(SETTING_DAYS, "30");
+        let mut ingestor = ScorecardIngestor::new();
+        let old_ts = TS - 40 * 86_400;
+        let conn = connection("old", "old.example", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], old_ts, None);
+        flush_on_exit(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 1);
+        assert_eq!(row_count(&db, "behaviour_starts"), 1);
+        maintain(&db, TS);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        assert_eq!(row_count(&db, "behaviour_starts"), 0);
+    }
+
+    #[test]
+    fn row_cap_deletes_oldest_days_first() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        db.with_connection(|conn| {
+            conn.execute(
+                "WITH RECURSIVE seq(x) AS (
+                   SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x < 300001
+                 )
+                 INSERT INTO behaviour_daily (day,app_key,host_key,remote_port,proto,conn_count,first_ts,last_ts)
+                 SELECT CASE WHEN x <= 250000 THEN ?1 ELSE ?2 END, 'app', 'h' || x, 443, 'tcp', 1, x, x FROM seq",
+                params![unix_day(TS) - 1, unix_day(TS)],
+            )
+            .unwrap();
+        });
+        assert_eq!(row_count(&db, "behaviour_daily"), 300001);
+        maintain(&db, TS);
+        assert_eq!(row_count(&db, "behaviour_daily"), 300000);
+        let first_remaining: i64 = db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM behaviour_daily WHERE host_key=?1",
+                params!["h1"],
+                |row| row.get(0),
+            )
+            .unwrap()
+        });
+        assert_eq!(first_remaining, 0);
+    }
+
+    #[test]
+    fn hourly_decay_runs_once_per_day() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        maintain(&db, TS);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO behaviour_app_hour (app_key,hour,count) VALUES ('app',12,100.0)",
+                [],
+            )
+            .unwrap();
+        });
+        maintain(&db, TS + 3600);
+        let same_day: f64 = db.with_connection(|conn| {
+            conn.query_row("SELECT count FROM behaviour_app_hour", [], |row| row.get(0))
+                .unwrap()
+        });
+        assert!((same_day - 100.0).abs() < 0.0001);
+        maintain(&db, TS + 86_400);
+        let next_day: f64 = db.with_connection(|conn| {
+            conn.query_row("SELECT count FROM behaviour_app_hour", [], |row| row.get(0))
+                .unwrap()
+        });
+        assert!((next_day - 98.0).abs() < 0.0001);
+        maintain(&db, TS + 86_400 + 3600);
+        let repeated: f64 = db.with_connection(|conn| {
+            conn.query_row("SELECT count FROM behaviour_app_hour", [], |row| row.get(0))
+                .unwrap()
+        });
+        assert!((repeated - 98.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn clear_learned_removes_behavior_feedback_and_model() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_on_exit(&mut ingestor, &db);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO score_feedback (item_key,app_key,host_key,label,features,ts) VALUES (?1,?2,?3,?4,?5,?6)",
+                params!["firefox|example.com", "firefox", "example.com", 1, "[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]", TS],
+            )
+            .unwrap();
+        });
+        db.set_setting(SETTING_MODEL, "{\"version\":1}");
+        clear_learned(&db, ClearLearnedMode::IncludeFeedback);
+        assert_eq!(row_count(&db, "behaviour_daily"), 0);
+        assert_eq!(row_count(&db, "behaviour_app_hour"), 0);
+        assert_eq!(row_count(&db, "behaviour_starts"), 0);
+        assert_eq!(row_count(&db, "score_feedback"), 0);
+        assert_eq!(db.get_setting(SETTING_MODEL, ""), "");
+    }
+
+    #[test]
+    fn clear_learned_can_preserve_feedback() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO score_feedback (item_key,app_key,host_key,label,features,ts) VALUES (?1,?2,?3,?4,?5,?6)",
+                params!["app|host", "app", "host", 0, "[]", TS],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO behaviour_app_hour (app_key,hour,count) VALUES ('app',1,2.0)",
+                [],
+            )
+            .unwrap();
+        });
+        clear_learned(&db, ClearLearnedMode::PreserveFeedback);
+        assert_eq!(row_count(&db, "score_feedback"), 1);
+        assert_eq!(row_count(&db, "behaviour_app_hour"), 0);
+    }
+
+    #[test]
+    fn hostile_sql_like_names_are_bound_parameters_and_sanitized() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let hostile = "evil'; DROP TABLE behaviour_daily;--\ncontrol";
+        let conn = connection("c1", hostile, "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_on_exit(&mut ingestor, &db);
+        assert_eq!(row_count(&db, "behaviour_daily"), 1);
+        let stored: String = db.with_connection(|conn| {
+            conn.query_row("SELECT host_key FROM behaviour_daily", [], |row| row.get(0))
+                .unwrap()
+        });
+        assert!(stored.contains("evil'; drop table behaviour_daily;--"));
+        assert!(!stored.chars().any(char::is_control));
+        assert!(stored.len() <= 253);
+    }
+
+    #[test]
+    fn network_names_are_limited_to_253_bytes() {
+        let long = format!("{}.example", "a".repeat(300));
+        let sanitized = sanitize_network_name(&long);
+        assert!(sanitized.len() <= 253);
+        assert!(sanitized.is_char_boundary(sanitized.len()));
+    }
+
+    #[test]
+    fn write_failure_is_nonfatal_and_does_not_panic() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        db.with_connection(|conn| {
+            conn.execute("DROP TABLE behaviour_daily", []).unwrap();
+        });
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_on_exit(&mut ingestor, &db);
+        assert!(ingestor.pending_empty());
+    }
+
+    #[test]
+    fn learned_rows_are_not_in_history_export() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let conn = connection("c1", "private-scorecard.example", "203.0.113.10", 443);
+        ingest_one(&db, &mut ingestor, &[conn], TS, None);
+        flush_on_exit(&mut ingestor, &db);
+        let exported = db.export_history(30 * 86_400);
+        assert!(!exported.contains("private-scorecard.example"));
+        assert!(!exported.contains("behaviour_daily"));
+    }
+
+    #[test]
+    fn retention_days_setting_is_bounded_to_supported_values() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(retention_days(&db), 90);
+        assert!(set_retention_days(&db, 30));
+        assert_eq!(retention_days(&db), 30);
+        assert!(set_retention_days(&db, 180));
+        assert_eq!(retention_days(&db), 180);
+        assert!(!set_retention_days(&db, 31));
+        assert_eq!(retention_days(&db), 180);
+        db.set_setting(SETTING_DAYS, "31");
+        assert_eq!(retention_days(&db), 90);
+    }
+
+    #[test]
+    fn schema_contains_the_four_scorecard_tables() {
+        let db = Db::open_in_memory().unwrap();
+        for table in [
+            "behaviour_daily",
+            "behaviour_app_hour",
+            "behaviour_starts",
+            "score_feedback",
+        ] {
+            let count: i64 = db.with_connection(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    params![table],
+                    |row| row.get(0),
+                )
+                .unwrap()
+            });
+            assert_eq!(count, 1, "{table}");
+        }
+        let columns = |table: &str| -> Vec<(String, i64)> {
+            let sql = match table {
+                "behaviour_daily" => "PRAGMA table_info(behaviour_daily)",
+                "behaviour_app_hour" => "PRAGMA table_info(behaviour_app_hour)",
+                "behaviour_starts" => "PRAGMA table_info(behaviour_starts)",
+                "score_feedback" => "PRAGMA table_info(score_feedback)",
+                _ => unreachable!(),
+            };
+            db.with_connection(|conn| {
+                let mut stmt = conn.prepare(sql).unwrap();
+                stmt.query_map([], |row| {
+                    Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+            })
+        };
+        let daily = columns("behaviour_daily");
+        assert_eq!(
+            daily
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "day",
+                "app_key",
+                "host_key",
+                "remote_port",
+                "proto",
+                "country",
+                "asn_org",
+                "conn_count",
+                "first_ts",
+                "last_ts",
+                "rx_bytes",
+                "tx_bytes"
+            ]
+        );
+        assert_eq!(
+            daily.iter().take(5).map(|(_, pk)| *pk).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+        assert!(daily.iter().skip(5).all(|(_, pk)| *pk == 0));
+        assert_eq!(
+            columns("behaviour_app_hour"),
+            [
+                ("app_key".to_string(), 1),
+                ("hour".to_string(), 2),
+                ("count".to_string(), 0)
+            ]
+        );
+        assert_eq!(
+            columns("behaviour_starts"),
+            [
+                ("app_key".to_string(), 1),
+                ("host_key".to_string(), 2),
+                ("starts".to_string(), 0)
+            ]
+        );
+        assert_eq!(
+            columns("score_feedback"),
+            [
+                ("item_key".to_string(), 1),
+                ("app_key".to_string(), 0),
+                ("host_key".to_string(), 0),
+                ("label".to_string(), 0),
+                ("features".to_string(), 0),
+                ("ts".to_string(), 0)
+            ]
+        );
+    }
+
+    #[test]
+    fn ip_destinations_use_network_keys() {
+        let ipv4 = connection("v4", "", "203.0.113.10", 443);
+        assert_eq!(destination_key(&ipv4).as_deref(), Some("203.0.113.0/24"));
+        let ipv6 = connection("v6", "", "2001:db8:abcd:1234:5678::1", 443);
+        assert_eq!(
+            destination_key(&ipv6).as_deref(),
+            Some("2001:db8:abcd::/48")
+        );
+        let listener = connection("listen", "", "0.0.0.0", 0);
+        assert_eq!(destination_key(&listener), None);
+    }
+}

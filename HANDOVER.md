@@ -6,7 +6,7 @@
 - Branch: `main`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
-- Release GUI was most recently restarted as PID `3368571` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
+- Release GUI was most recently restarted as PID `3523444` from `./target/release/spacenetmon`; verify `pgrep` before relying on that PID.
 - No running privileged `spacenetmond` process was observed in the last check. The GUI release restart does **not** update or restart an installed privileged daemon.
 
 ## Git/auth workflow
@@ -52,6 +52,14 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. The system still has no installed generic `x86_64-w64-mingw32-gcc`; WM01 type-checked `snm-app` with a temporary user-local Ubuntu MinGW package extraction at `/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix` (do not assume that ephemeral path persists). No Windows/macOS runtime validation is implied.
 
 ## Recently completed work
+
+### Local opt-in scorecard learning storage (SC01)
+
+- `crates/snm-app/src/db.rs` now creates the four scorecard tables from the specification: `behaviour_daily` keyed by UTC day/application/destination/port/protocol, cumulative per-application local-hour histogram rows, bounded recent per-application/destination start-time rows, and `score_feedback` rows reserved for later user decisions. The byte columns remain nullable so unmeasured traffic is never represented as exact volume.
+- `crates/snm-app/src/scorecard/` now contains the specified module layout. SC01 implements `store.rs` and `text.rs`; the other files are intentionally empty placeholders for the later scoring/baseline/UI rows. The storage layer owns the opt-in (`scorecard_learn`, default off), retention (`scorecard_days`, 30/90/180 with 90 default), in-memory accumulation, 60-second/exit batching, retention and 300,000-row pruning, once-per-day 0.98 hourly decay, clear-learned-data primitive with optional feedback preservation, and the exact local-storage disclosure string. Learned rows are separate from history export/import.
+- Ingest is wired beside `record_connection_activity` in `main.rs`. It uses the existing activity map for first-seen times, normalizes executable/application keys and DNS/IP fallback network keys, strips control characters and caps network names at 253 bytes, stores offline GeoIP country/ASN organisation when available, skips listeners/port-zero rows, and copies only exact capture-attributed byte counters out of the capture mutex before ingestion. Byte deltas are added only while capture attribution exists; otherwise the database columns stay `NULL`.
+- Runtime behavior remains deliberately incomplete as a product feature: there is no Scorecard tab, scoring engine, unusualness baseline, feedback UI, tray integration, Settings control, or automatic firewall action yet. Consequently the learning setting and clear operation are storage primitives for SC02/SC03 rather than user-exposed controls. No daemon, network access, dependency, or firewall behavior changed. Hour-of-day conversion uses the host's current local UTC offset; historical DST offset reconstruction was not added in this storage row.
+- Verification on this Linux host: `cargo fmt --check` passed; run-capped `cargo check --workspace` passed; focused `cargo test -p snm-app scorecard::store --no-fail-fast` passed 20/20; run-capped `cargo test --workspace --no-fail-fast` passed with 456 passed, 0 failed, 5 ignored; `.devin/check-static.sh` passed; run-capped `cargo build --release` passed. The real local database was checked read-only after the release GUI restart and contains all four new tables. Release GUI restarted as PID 3523444. `spacenetmon` is 38,689,528 bytes and `spacenetmond` remains 6,355,424 bytes. Windows/macOS runtime validation is not claimed.
 
 ### Windows/macOS native tray-menu parity verification (WM01)
 
