@@ -376,8 +376,9 @@ Priority should be given to reducing silent/major enforcement limitations rather
 
 - pf anchor backend now renders counter-enabled numeric threat tables, a forwarding boundary, routed threat exceptions, per-rule label hit counters, and per-entry threat-hit polling, but remains compile-checked only (`x86_64-apple-darwin`); no real macOS runtime validation, including `pfctl -s labels` / verbose table-counter parsing.
 - Per-application rules and Ask/prompt mode remain unsupported and are rejected via `macos_rule_support`.
-- `UntilAppExits` remains unsupported; `Once` is accepted and expires through pf label counters.
+- `UntilAppExits` remains unsupported. `Once` is intentionally supposed to expire through pf label counters, but current source has a layering inconsistency: `macos_rule_support` accepts it while the lower-level `rule_lines` renderer still rejects it. Treat runtime behavior as unimplemented until that defect is fixed and validated.
 - Anchor installation/activation and real pf state/table lifecycle need validation on macOS.
+- `docs/platform-validation.md` is the manual Windows 11/macOS runtime-validation kit. It is a checklist/oracle only: until a human executes it on real systems and records the required evidence, Windows/macOS enforcement remains compile-checked but not runtime-validated.
 
 ### Linux firewall
 
