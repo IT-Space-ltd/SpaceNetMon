@@ -43,7 +43,7 @@
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
 - `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering
-- `crates/snm-app/src/icons.rs` — cross-platform icon resolution and generated fallbacks
+- `crates/snm-app/src/icons.rs` — cross-platform icon resolution, offline bundled glyph fallback, coverage accounting, and generated fallbacks; `src/iconpack.rs` validates/lazily decodes the embedded offline pack
 - `crates/snm-app/src/chart.rs` — software-rendered smoothed traffic chart and tray icon
 - `crates/snm-app/src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
@@ -51,8 +51,8 @@
 - `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
-- `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`
-- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`)
+- `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them)
+- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`), and the permissive offline icon pack (`icons/`, see its `NOTICES.md`)
 
 Enforcement workspace crates:
 

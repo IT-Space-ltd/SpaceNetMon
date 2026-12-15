@@ -537,6 +537,33 @@ fn catalog_service_port_text(
     }
 }
 
+fn firewall_service_icon(
+    service: &snm_core::InboundService,
+    catalog: &crate::catalog::Catalog,
+) -> slint::Image {
+    let category = service
+        .ports
+        .first()
+        .and_then(|range| {
+            let protocols: &[&str] = match service.protocol.as_str() {
+                "tcp" => &["tcp"],
+                "udp" => &["udp"],
+                "tcp_udp" => &["tcp", "udp"],
+                _ => &[],
+            };
+            protocols
+                .iter()
+                .find_map(|protocol| catalog.lookup_port(range.start, protocol))
+        })
+        .map(|found| found.category)
+        .filter(|category| !category.trim().is_empty())
+        .unwrap_or_else(|| match service.source {
+            snm_core::InboundSource::Lan => "local".into(),
+            _ => "service".into(),
+        });
+    crate::icons::category_icon(&category)
+}
+
 fn firewall_service_detail(
     service: &snm_core::InboundService,
     catalog: &crate::catalog::Catalog,
@@ -2353,6 +2380,7 @@ pub fn apply_status(
             detail: firewall_service_detail(service, catalog).into(),
             enabled: service.enabled,
             is_custom: service.id.starts_with("custom-"),
+            icon: firewall_service_icon(service, catalog),
         })
         .collect::<Vec<_>>();
     app.set_firewall_service_rows(ModelRc::new(VecModel::from(rows)));

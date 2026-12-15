@@ -1894,9 +1894,22 @@ fn apply_adblock_status(
                         .clone()
                         .unwrap_or_else(|| "—".into())
                 });
-            let catalog = state
+            let catalog_match = state
                 .as_deref_mut()
-                .and_then(|s| cached_domain_lookup(s, &query.name))
+                .and_then(|s| cached_domain_lookup(s, &query.name));
+            let list_category = query
+                .list_id
+                .and_then(|list_id| status.lists.iter().find(|list| list.list_id == list_id))
+                .map(|list| list.category.as_str())
+                .filter(|category| !category.trim().is_empty());
+            let catalog_icon = catalog_match
+                .as_ref()
+                .map(|found| icons::category_icon(&found.category));
+            let icon = list_category
+                .map(icons::category_icon)
+                .or(catalog_icon)
+                .unwrap_or_else(|| icons::category_icon("domain"));
+            let catalog = catalog_match
                 .map(|found| {
                     let display = catalog_match_display_name(&found, &query.name);
                     if found.category.is_empty() {
@@ -1919,6 +1932,7 @@ fn apply_adblock_status(
                     .into(),
                 client: client.into(),
                 catalog: catalog.into(),
+                icon,
             }
         })
         .collect::<Vec<_>>();
@@ -2231,8 +2245,55 @@ fn start_ui_event_forwarder<T>(
     });
 }
 
+fn print_icon_report() {
+    let index_ready = icons::prepare_icon_index_blocking(Duration::from_secs(15));
+    let mut cache = IconCache::default();
+    let process_kind = sysinfo::ProcessRefreshKind::nothing()
+        .with_exe(sysinfo::UpdateKind::OnlyIfNotSet)
+        .with_cmd(sysinfo::UpdateKind::OnlyIfNotSet);
+    let mut system = sysinfo::System::new().expect("sysinfo system initialization failed");
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, process_kind);
+    let catalog = catalog::Catalog::load();
+    let mut hint_cache = HashMap::<(String, String), Option<String>>::new();
+    let mut seen = HashSet::new();
+    for (pid, process) in system.processes() {
+        let app = process.name().to_string_lossy().into_owned();
+        let exe = process
+            .exe()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if seen.insert((app.clone(), exe.clone())) {
+            let hint_key = (app.to_lowercase(), exe.clone());
+            let category = hint_cache
+                .entry(hint_key)
+                .or_insert_with(|| {
+                    catalog
+                        .lookup_process(&app, &exe)
+                        .map(|found| found.category)
+                        .filter(|category| !category.trim().is_empty())
+                })
+                .clone();
+            let hints = icons::IconLookupHints {
+                catalog_icon: None,
+                category,
+                service_name: None,
+            };
+            let _ = cache.icon_for_process_with_hints(&app, &exe, pid.as_u32(), &hints);
+        }
+    }
+    print!("{}", icons::format_icon_coverage_report(&cache.coverage()));
+    println!("Platform icon index ready: {index_ready}");
+    println!(
+        "Icon runtime inputs: embedded offline pack and local platform icon files only; no network access"
+    );
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().collect::<Vec<_>>();
+    if args.iter().any(|arg| arg == "--icon-report") {
+        print_icon_report();
+        return Ok(());
+    }
     if args.len() == 4 && args[1] == "--capture-helper" {
         let port = args[2]
             .parse::<u16>()
@@ -3328,9 +3389,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 } else if let Some(conn) = row.conn {
                     state.selected_conn_key = Some(conn.key.clone());
                     state.selected_app = Some(conn.app.clone());
-                    let icon = state
-                        .icon_cache
-                        .icon_for_process(&conn.app, &conn.exe, conn.pid);
+                    let icon =
+                        icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
                     let geo = state.geo.lookup(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
@@ -3400,9 +3460,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else if let Some(conn) = row.conn {
                         state.selected_conn_key = Some(conn.key.clone());
                         state.selected_app = Some(conn.app.clone());
-                        let icon = state
-                            .icon_cache
-                            .icon_for_process(&conn.app, &conn.exe, conn.pid);
+                        let icon =
+                            icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
                         let geo = state.geo.lookup(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
@@ -3508,9 +3567,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             state.selected_conn_key = Some(conn.key.clone());
             state.selected_app = Some(conn.app.clone());
-            let icon = state
-                .icon_cache
-                .icon_for_process(&conn.app, &conn.exe, conn.pid);
+            let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
             let geo = state.geo.lookup(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
@@ -3562,9 +3619,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     {
                         state.selected_conn_key = Some(conn.key.clone());
                         state.selected_app = Some(conn.app.clone());
-                        let icon = state
-                            .icon_cache
-                            .icon_for_process(&conn.app, &conn.exe, conn.pid);
+                        let icon =
+                            icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
                         let geo = state.geo.lookup(&conn.remote_ip);
                         let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                         let capture_metadata =
@@ -3679,9 +3735,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 {
                     state.selected_conn_key = Some(conn.key.clone());
                     state.selected_app = Some(conn.app.clone());
-                    let icon = state
-                        .icon_cache
-                        .icon_for_process(&conn.app, &conn.exe, conn.pid);
+                    let icon =
+                        icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
                     let geo = state.geo.lookup(&conn.remote_ip);
                     let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
                     let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
@@ -6023,9 +6078,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
                 return;
             };
-            let icon = state
-                .icon_cache
-                .icon_for_process(&conn.app, &conn.exe, conn.pid);
+            let icon = icon_for_process_cataloged(&mut state, &conn.app, &conn.exe, conn.pid);
             let geo = state.geo.lookup(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(&state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(&state, &conn.key);
@@ -8316,17 +8369,18 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
     let items_by_key = state
         .scorecard_items
         .iter()
-        .map(|item| (item.item_key.as_str(), item))
+        .map(|item| {
+            (
+                item.item_key.clone(),
+                (item.app_name.clone(), item.exe.clone(), item.conn.pid),
+            )
+        })
         .collect::<HashMap<_, _>>();
     let mut ui_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let item = items_by_key.get(row.item_key.as_str()).copied();
+        let item = items_by_key.get(row.item_key.as_str());
         let icon = item
-            .map(|item| {
-                state
-                    .icon_cache
-                    .icon_for_process(&item.app_name, &item.exe, item.conn.pid)
-            })
+            .map(|(app_name, exe, pid)| icon_for_process_cataloged(state, app_name, exe, *pid))
             .unwrap_or_else(|| icons::letter_tile_icon(&row.item_key));
         ui_rows.push(ScoreRow {
             item_key: row.item_key.clone().into(),
@@ -8377,9 +8431,7 @@ fn open_scorecard_item_details(
     let conn = item.conn.clone();
     state.selected_conn_key = Some(conn.key.clone());
     state.selected_app = Some(conn.app.clone());
-    let icon = state
-        .icon_cache
-        .icon_for_process(&conn.app, &conn.exe, conn.pid);
+    let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
     let geo = state.geo.lookup(&conn.remote_ip);
     let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
     let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
@@ -8450,9 +8502,7 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
             let Some(conn) = state.rows.get(key).cloned() else {
                 return;
             };
-            let icon = state
-                .icon_cache
-                .icon_for_process(&conn.app, &conn.exe, conn.pid);
+            let icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
             let geo = state.geo.lookup(&conn.remote_ip);
             let capture_bytes = lookup_connection_capture_bytes(state, &conn.key);
             let capture_metadata = lookup_connection_capture_metadata(state, &conn.key);
@@ -8494,6 +8544,34 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
     }
 }
 
+fn process_icon_hints(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> icons::IconLookupHints {
+    let found = lookup_process_catalog_match(state, pid, app_name, exe);
+    icons::IconLookupHints {
+        catalog_icon: None,
+        category: found
+            .map(|found| found.category)
+            .filter(|category| !category.trim().is_empty()),
+        service_name: None,
+    }
+}
+
+fn icon_for_process_cataloged(
+    state: &mut AppState,
+    app_name: &str,
+    exe: &str,
+    pid: u32,
+) -> slint::Image {
+    let hints = process_icon_hints(state, pid, app_name, exe);
+    state
+        .icon_cache
+        .icon_for_process_with_hints(app_name, exe, pid, &hints)
+}
+
 fn icon_for_named_app(state: &mut AppState, app_name: &str) -> slint::Image {
     let source = state
         .rows
@@ -8502,7 +8580,7 @@ fn icon_for_named_app(state: &mut AppState, app_name: &str) -> slint::Image {
         .max_by_key(|conn| u8::from(!conn.exe.is_empty()))
         .map(|conn| (conn.exe.clone(), conn.pid));
     let (exe, pid) = source.unwrap_or_default();
-    state.icon_cache.icon_for_process(app_name, &exe, pid)
+    icon_for_process_cataloged(state, app_name, &exe, pid)
 }
 
 fn copy_text_to_clipboard(text: &str) -> bool {
@@ -10859,9 +10937,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         let exe = icon_source.map(|conn| conn.exe.clone()).unwrap_or_default();
         let icon_pid = icon_source.map(|conn| conn.pid).unwrap_or(0);
         let icon = if group_kind == 0 {
-            state
-                .icon_cache
-                .icon_for_process(&group_label, &exe, icon_pid)
+            icon_for_process_cataloged(state, &group_label, &exe, icon_pid)
         } else {
             // Domain/country groups have no desktop identity of their own; use
             // the dominant application's icon so rows are visually identifiable.
@@ -10880,10 +10956,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                 .or_else(|| conns.iter().find(|conn| conn.app == dominant));
             let dominant_exe = dominant_conn.map(|conn| conn.exe.as_str()).unwrap_or("");
             let dominant_pid = dominant_conn.map(|conn| conn.pid).unwrap_or(0);
-            state
-                .icon_cache
-                .icon_for_process(dominant, dominant_exe, dominant_pid)
+            icon_for_process_cataloged(state, dominant, dominant_exe, dominant_pid)
         };
+        let group_category_icon = connection_category_icon(state, &conns[0]);
         let group_selected = state.selected_app.as_deref() == Some(group_label.as_str())
             && state.selected_conn_key.is_none();
         conn_rows.push(ConnRow {
@@ -10905,6 +10980,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             tone: group_tone,
             selected: group_selected,
             icon: icon.clone(),
+            category_icon: group_category_icon,
         });
         visible.push(VisibleConn {
             is_group: true,
@@ -10929,6 +11005,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                 } else {
                     geo.asn_org.clone()
                 };
+                let row_category_icon = connection_category_icon(state, &conn);
+                let row_icon = icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid);
                 let row = ConnRow {
                     key: key.clone().into(),
                     label: conn.endpoint_label().into(),
@@ -10951,9 +11029,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                     count: 0,
                     tone: conn_tone(&conn, &favorites, &blacklist_matcher),
                     selected: state.selected_conn_key.as_deref() == Some(key.as_str()),
-                    icon: state
-                        .icon_cache
-                        .icon_for_process(&conn.app, &conn.exe, conn.pid),
+                    icon: row_icon,
+                    category_icon: row_category_icon,
                 };
                 conn_rows.push(row);
                 visible.push(VisibleConn {
@@ -11123,7 +11200,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .or_else(|| conns.first())
             .map(|conn| conn.pid)
             .unwrap_or(0);
-        let icon = state.icon_cache.icon_for_process(&app_name, &exe, icon_pid);
+        let icon = icon_for_process_cataloged(state, &app_name, &exe, icon_pid);
         let capture_bytes = lookup_app_capture_bytes(state, &app_name);
         let expandable = conn_count > 1;
         let expanded = expandable && state.expanded_apps.contains(&app_name);
@@ -11158,9 +11235,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                     ports: format!("{} {}", conn.service, conn.state).into(),
                     volume: "".into(),
                     selected: state.selected_conn_key.as_deref() == Some(conn.key.as_str()),
-                    icon: state
-                        .icon_cache
-                        .icon_for_process(&conn.app, &conn.exe, conn.pid),
+                    icon: icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid),
                     is_child: true,
                     expandable: false,
                     expanded: false,
@@ -11190,7 +11265,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .find(|conn| conn.app == *name && !conn.exe.is_empty())
             .or_else(|| source_conns.iter().find(|conn| conn.app == *name));
         let exe = icon_conn.map(|conn| conn.exe.clone()).unwrap_or_default();
-        row.icon = state.icon_cache.icon_for_process(
+        row.icon = icon_for_process_cataloged(
+            state,
             name,
             &exe,
             icon_conn.map(|conn| conn.pid).unwrap_or(0),
@@ -11330,7 +11406,8 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             let icon_conn = matches
                 .iter()
                 .max_by_key(|conn| u8::from(!conn.exe.is_empty()));
-            state.icon_cache.icon_for_process(
+            icon_for_process_cataloged(
+                state,
                 &favorite.value,
                 &icon_conn.map(|conn| conn.exe.clone()).unwrap_or_default(),
                 icon_conn.map(|conn| conn.pid).unwrap_or(0),
@@ -11379,9 +11456,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                         )
                         .into()
                     },
-                    icon: state
-                        .icon_cache
-                        .icon_for_process(&conn.app, &conn.exe, conn.pid),
+                    icon: icon_for_process_cataloged(state, &conn.app, &conn.exe, conn.pid),
                 });
             }
         }
@@ -11684,6 +11759,40 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     app.set_history_sample_count(traffic_count.to_string().into());
     app.set_history_connection_count(connection_count.to_string().into());
     app.set_history_size_text(database_size_text().into());
+    let icon_coverage = state.icon_cache.coverage();
+    app.set_icon_coverage_value(
+        format!(
+            "{} platform · {} bundled",
+            icon_coverage.platform, icon_coverage.bundled
+        )
+        .into(),
+    );
+    let fallback_entries = if icon_coverage.fallback_entries.is_empty() {
+        "none".to_string()
+    } else {
+        let shown = icon_coverage
+            .fallback_entries
+            .iter()
+            .take(4)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if icon_coverage.fallback_entries.len() > 4 {
+            format!(
+                "{shown}, +{} more",
+                icon_coverage.fallback_entries.len() - 4
+            )
+        } else {
+            shown
+        }
+    };
+    app.set_icon_coverage_text(
+        format!(
+            "{} letter fallback · {} pending. Fallback entries: {}.",
+            icon_coverage.letter_fallback, icon_coverage.pending, fallback_entries
+        )
+        .into(),
+    );
 
     let mut event_rows = state
         .connection_log
@@ -11980,7 +12089,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_section("What you are seeing"),
                 detail_row(
                     "Rows",
-                    "Applications or groups expand into individual sockets. Red means a blacklist or known malware/worm-port match, yellow a favorite, and green a local/private endpoint.",
+                    "Applications or groups expand into individual sockets. Red means a blacklist or known malware/worm-port match, yellow a favorite, and green a local/private endpoint. The small corner glyph is an offline category hint resolved at display time from the local catalog/domain/port data; it never uses the daemon, DNS path, or network.",
                 ),
                 detail_row(
                     "Grouping",
@@ -12016,7 +12125,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Icons",
-                    "Icons are resolved locally from the operating system, desktop entries, application bundles, or bundled application resources. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. A colored letter tile means no original icon was found.",
+                    "Icons are resolved locally from the operating system, desktop entries, application bundles, or bundled application resources. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. Missing application icons use a bundled offline category glyph when the local catalog knows one, then a type glyph when recognized, and otherwise a colored letter tile. Runtime icon resolution never uses the network; run `spacenetmon --icon-report` or open Settings → Data & storage for coverage and fallback details.",
                 ),
                 detail_section("Actions"),
                 detail_row(
@@ -12163,6 +12272,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution.",
                 ),
                 detail_row(
+                    "Icon coverage",
+                    "The Icon coverage metric counts current platform, bundled, letter-fallback, and pending entries in the bounded icon cache and names a bounded sample of applications that have used letter fallback. `spacenetmon --icon-report` prints the same coverage plus pack size/counts without starting the GUI. Icons come from local platform files or the embedded offline pack; no network access is used at runtime.",
+                ),
+                detail_row(
                     "Clear history",
                     "Deletes retained traffic and connection history. Settings, favorites, services, threat indicators, and user-catalog data are not removed.",
                 ),
@@ -12183,7 +12296,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Query log",
-                    "Rows show the queried name plus its offline catalog name/category when known (\"Known as\") and the asking application (\"Asked by\"): catalog display name when the local catalog knows the process, otherwise the raw process name. Client attribution is best-effort — on Linux the daemon maps the client's loopback socket to a process; other platforms record the loopback address only. Names come only from the bundled offline catalog and your local user database; no catalog lookup uses the network or the DNS path.",
+                    "Rows show the queried name plus its offline catalog name/category when known (\"Known as\") and the asking application (\"Asked by\"): catalog display name when the local catalog knows the process, otherwise the raw process name. The small row glyph is the offline category glyph for the domain. Client attribution is best-effort — on Linux the daemon maps the client's loopback socket to a process; other platforms record the loopback address only. Names come only from the bundled offline catalog and your local user database; no catalog lookup uses the network or the DNS path.",
                 ),
                 detail_row(
                     "Pause",
@@ -12241,7 +12354,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Inbound",
-                    "Controls intentional service exposure: SSH/HTTP/HTTPS/mDNS/SMB/KDE Connect/ping presets, custom services, explicit anyone-exposure confirmation, and the discovered TCP listeners/UDP endpoints that can be converted into LAN-scoped allow entries.",
+                    "Controls intentional service exposure: SSH/HTTP/HTTPS/mDNS/SMB/KDE Connect/ping presets, custom services, explicit anyone-exposure confirmation, and the discovered TCP listeners/UDP endpoints that can be converted into LAN-scoped allow entries. Service row glyphs are offline category icons derived at display time from the local port catalog when possible.",
                 ),
                 detail_row(
                     "Encrypted DNS",
@@ -12456,6 +12569,35 @@ fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch
     }
     state.domain_catalog_cache.insert(normalized, found.clone());
     found
+}
+
+fn connection_category_icon(state: &mut AppState, conn: &Connection) -> slint::Image {
+    let mut category = if conn.remote_host.is_empty() || conn.remote_host == "-" {
+        None
+    } else {
+        cached_domain_lookup(state, &conn.remote_host).map(|found| found.category)
+    }
+    .filter(|category| !category.trim().is_empty());
+    if category.is_none() && conn.remote_port != 0 {
+        category = lookup_port_catalog_match(state, conn.remote_port, &conn.proto)
+            .map(|found| found.category)
+            .filter(|category| !category.trim().is_empty());
+    }
+    if category.is_none() && !conn.service_category.trim().is_empty() {
+        category = Some(conn.service_category.clone());
+    }
+    let category = category.unwrap_or_else(|| {
+        if conn.is_local {
+            "local".into()
+        } else if !conn.remote_host.is_empty() && conn.remote_host != "-" {
+            "domain".into()
+        } else if !conn.service.trim().is_empty() {
+            "service".into()
+        } else {
+            "unknown".into()
+        }
+    });
+    icons::category_icon(&category)
 }
 
 fn lookup_app_capture_bytes(state: &AppState, app_name: &str) -> crate::capture::ByteCounts {

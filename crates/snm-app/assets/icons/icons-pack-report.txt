@@ -1,0 +1,121 @@
+icons.pack compressed bytes: 2431055
+soft budget bytes: 5242880
+icons total: 3397
+@tabler/icons 3.58.0 / MIT: 30
+simple-icons 16.38.1 / Apache-2.0: 49
+simple-icons 16.38.1 / BSD-3-Clause: 5
+simple-icons 16.38.1 / CC-BY-2.5: 1
+simple-icons 16.38.1 / CC-BY-3.0: 4
+simple-icons 16.38.1 / CC-BY-4.0: 19
+simple-icons 16.38.1 / CC0-1.0: 3259
+simple-icons 16.38.1 / MIT: 29
+simple-icons 16.38.1 / Unlicense: 1
+simple-icons entries using upstream package CC0-1.0 because no per-icon license metadata exists: 3247
+license-excluded brands: 105 (non-permissive, copyleft, noncommercial, no-derivatives, or custom terms)
+license-excluded	brand/akaunting	GPL-3.0-only
+license-excluded	brand/anki	AGPL-3.0-only
+license-excluded	brand/appmanager	GPL-3.0-or-later
+license-excluded	brand/bioconductor	CC-BY-SA-4.0
+license-excluded	brand/broadcom	custom
+license-excluded	brand/canonical	CC-BY-SA-3.0
+license-excluded	brand/chianetwork	custom
+license-excluded	brand/cocoapods	CC-BY-NC-4.0
+license-excluded	brand/contentstack	custom
+license-excluded	brand/coreboot	custom
+license-excluded	brand/debian	CC-BY-SA-3.0
+license-excluded	brand/deluge	GPL-3.0-only
+license-excluded	brand/devuan	CC-BY-SA-4.0
+license-excluded	brand/dicebear	CC-BY-SA-4.0
+license-excluded	brand/dify	custom
+license-excluded	brand/dolibarr	CC-BY-SA-4.0
+license-excluded	brand/douban	custom
+license-excluded	brand/doubanread	custom
+license-excluded	brand/effect	custom
+license-excluded	brand/fcc	custom
+license-excluded	brand/fdroid	CC-BY-SA-3.0
+license-excluded	brand/fedora	custom
+license-excluded	brand/fishshell	GPL-2.0-only
+license-excluded	brand/floorp	CC-BY-SA-4.0
+license-excluded	brand/flux	custom
+license-excluded	brand/forgejo	CC-BY-SA-4.0
+license-excluded	brand/freecodecamp	CC-BY-SA-4.0
+license-excluded	brand/freedesktopdotorg	GPL-2.0-or-later
+license-excluded	brand/gamebanana	CC-BY-NC-ND-4.0
+license-excluded	brand/garudalinux	GPL-3.0-only
+license-excluded	brand/gentoo	CC-BY-SA-2.5
+license-excluded	brand/gimp	CC-BY-SA-4.0
+license-excluded	brand/gnu	CC-BY-SA-2.0
+license-excluded	brand/gnuemacs	GPL-2.0-or-later
+license-excluded	brand/gnuprivacyguard	GPL-3.0-or-later
+license-excluded	brand/graphite_editor	custom
+license-excluded	brand/greasyfork	GPL-3.0-only
+license-excluded	brand/gtk	CC-BY-SA-3.0
+license-excluded	brand/harbor	custom
+license-excluded	brand/hedgedoc	AGPL-3.0-or-later
+license-excluded	brand/inkscape	CC-BY-SA-3.0
+license-excluded	brand/iota	CC-BY-SA-4.0
+license-excluded	brand/ipfs	CC-BY-SA-3.0
+license-excluded	brand/jenkins	CC-BY-SA-3.0
+license-excluded	brand/jpeg	CC-BY-ND-4.0
+license-excluded	brand/kedro	custom
+license-excluded	brand/keycloak	custom
+license-excluded	brand/kicad	GPL-3.0-or-later
+license-excluded	brand/kitty	GPL-3.0-only
+license-excluded	brand/kiwix	CC-BY-SA-4.0
+license-excluded	brand/lemmy	custom
+license-excluded	brand/letsencrypt	CC-BY-NC-4.0
+license-excluded	brand/libreofficebase	MPL-2.0
+license-excluded	brand/libreofficecalc	MPL-2.0
+license-excluded	brand/libreofficedraw	MPL-2.0
+license-excluded	brand/libreofficeimpress	MPL-2.0
+license-excluded	brand/libreofficemath	MPL-2.0
+license-excluded	brand/libreofficewriter	MPL-2.0
+license-excluded	brand/luanti	CC-BY-SA-3.0
+license-excluded	brand/maas	CC-BY-SA-3.0
+license-excluded	brand/mercurial	GPL-2.0-or-later
+license-excluded	brand/minds	CC-BY-SA-4.0
+license-excluded	brand/minimax	custom
+license-excluded	brand/misskey	CC-BY-NC-SA-4.0
+license-excluded	brand/monero	CC-BY-SA-4.0
+license-excluded	brand/monkeytype	GPL-3.0-only
+license-excluded	brand/mxlinux	GPL-3.0-only
+license-excluded	brand/neovim	CC-BY-SA-3.0
+license-excluded	brand/niri	CC-BY-SA-4.0
+license-excluded	brand/nodebb	CC-BY-NC-4.0
+license-excluded	brand/openbao	CC-BY-SA-4.0
+license-excluded	brand/opensourcehardware	CC-BY-SA-4.0
+license-excluded	brand/oshkosh	CC-BY-SA-4.0
+license-excluded	brand/pandoc	CC-BY-SA-4.0
+license-excluded	brand/peertube	CC-BY-SA-4.0
+license-excluded	brand/php	CC-BY-SA-4.0
+license-excluded	brand/pleroma	custom
+license-excluded	brand/pycqa	CC-BY-NC-ND-4.0
+license-excluded	brand/qase	custom
+license-excluded	brand/quasar	custom
+license-excluded	brand/quicklook	GPL-3.0-or-later
+license-excluded	brand/r	CC-BY-SA-4.0
+license-excluded	brand/redmine	CC-BY-SA-2.5
+license-excluded	brand/robotframework	CC-BY-NC-SA-4.0
+license-excluded	brand/rockylinux	CC-BY-SA-4.0
+license-excluded	brand/rubocop	CC-BY-NC-4.0
+license-excluded	brand/ruby	CC-BY-SA-2.5
+license-excluded	brand/rust	CC-BY-SA-4.0
+license-excluded	brand/rustfs	custom
+license-excluded	brand/sagemath	CC-BY-SA-4.0
+license-excluded	brand/sass	CC-BY-NC-SA-3.0
+license-excluded	brand/sidekiq	CC-BY-SA-4.0
+license-excluded	brand/slint	CC-BY-ND-4.0
+license-excluded	brand/snapcraft	CC-BY-SA-3.0
+license-excluded	brand/softcatala	CC-BY-SA-4.0
+license-excluded	brand/spacemacs	CC-BY-SA-4.0
+license-excluded	brand/spidermonkey	MPL-2.0
+license-excluded	brand/svg	CC-BY-SA-4.0
+license-excluded	brand/tauri	CC-BY-NC-ND-4.0
+license-excluded	brand/vuedotjs	CC-BY-NC-SA-4.0
+license-excluded	brand/webex	custom
+license-excluded	brand/weblate	GPL-3.0-only
+license-excluded	brand/webpack	custom
+license-excluded	brand/zig	CC-BY-SA-4.0
+license-excluded	brand/zola	CC-BY-SA-4.0
+dropped brands: none
+drop rule: preserve the curated COMMON_BRAND_PRIORITY operating-system/browser/network-service ids first; all other brands are considered less common and removed in reverse lexicographic order until the soft budget fits.

@@ -62,3 +62,7 @@ tray-icon = { version = "=0.27.0", default-features = false }
 
 [build-dependencies]
 embed-resource = "=3.0.12"
+
+[[bin]]
+name = "icon-pack-builder"
+path = "src/bin/icon-pack-builder.rs"

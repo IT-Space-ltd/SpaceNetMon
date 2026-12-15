@@ -14,8 +14,29 @@ const PENDING_CACHE_TTL: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CacheState {
     Positive,
+    Bundled,
     Negative,
     Pending,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IconCoverage {
+    pub platform: usize,
+    pub bundled: usize,
+    pub letter_fallback: usize,
+    pub pending: usize,
+    pub fallback_entries: Vec<String>,
+    pub cache_entries: usize,
+    pub cache_bytes: usize,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IconPackInfo {
+    pub available: bool,
+    pub error: String,
+    pub compressed_bytes: usize,
+    pub entries: usize,
+    pub source_license_counts: Vec<(String, String, usize)>,
 }
 
 struct CachedIcon {
@@ -38,6 +59,7 @@ pub struct IconCache {
     icons: HashMap<String, CachedIcon>,
     total_bytes: usize,
     access_clock: u64,
+    coverage: IconCoverage,
     #[cfg(target_os = "windows")]
     resolved_process_paths: HashMap<u32, (Option<String>, Instant)>,
 }
@@ -63,10 +85,14 @@ impl IconCache {
         hints: &IconLookupHints,
     ) -> Image {
         if is_system_service_name(app) {
-            return self.cached_generated("system-pc", system_pc_icon);
+            return self.cached_generated(
+                "glyph/system-service",
+                || bundled_or_generated_icon("glyph/system-service", system_pc_icon),
+                CacheState::Bundled,
+            );
         }
         let resolved_exe = self.resolved_executable(exe, pid);
-        let key = cache_key_with_service(app, &resolved_exe, hints.service_name.as_deref());
+        let key = cache_key_with_hints(app, &resolved_exe, hints);
         if let Some(icon) = self.cached_valid(&key) {
             return icon;
         }
@@ -78,9 +104,10 @@ impl IconCache {
         let (image, state) = match load_app_icon(app, &resolved_exe) {
             IconResolution::Ready(Some(image)) => (image, CacheState::Positive),
             IconResolution::Ready(None) => {
-                if let Some(image) = bundled_hint_icon(hints) {
-                    (image, CacheState::Positive)
+                if let Some(image) = bundled_hint_icon(hints, app, &resolved_exe) {
+                    (image, CacheState::Bundled)
                 } else {
+                    self.record_fallback_entry(fallback_seed);
                     (letter_tile_icon(fallback_seed), CacheState::Negative)
                 }
             }
@@ -89,11 +116,37 @@ impl IconCache {
         self.insert(key, image, state)
     }
 
-    fn cached_generated(&mut self, key: &str, make: fn() -> Image) -> Image {
+    fn cached_generated(
+        &mut self,
+        key: &str,
+        make: impl FnOnce() -> Image,
+        state: CacheState,
+    ) -> Image {
         if let Some(icon) = self.cached_valid(key) {
             return icon;
         }
-        self.insert(key.to_string(), make(), CacheState::Positive)
+        self.insert(key.to_string(), make(), state)
+    }
+
+    fn record_fallback_entry(&mut self, label: &str) {
+        let label = if label.trim().is_empty() {
+            "unknown".to_string()
+        } else {
+            label.trim().to_string()
+        };
+        if !self.coverage.fallback_entries.contains(&label) {
+            if self.coverage.fallback_entries.len() >= 128 {
+                self.coverage.fallback_entries.remove(0);
+            }
+            self.coverage.fallback_entries.push(label);
+        }
+    }
+
+    pub fn coverage(&self) -> IconCoverage {
+        let mut coverage = self.coverage.clone();
+        coverage.cache_entries = self.icons.len();
+        coverage.cache_bytes = self.total_bytes;
+        coverage
     }
 
     fn cached_valid(&mut self, key: &str) -> Option<Image> {
@@ -101,7 +154,7 @@ impl IconCache {
         let mut remove = false;
         let result = if let Some(entry) = self.icons.get_mut(key) {
             let expired = match entry.state {
-                CacheState::Positive => false,
+                CacheState::Positive | CacheState::Bundled => false,
                 CacheState::Negative => now.duration_since(entry.inserted) >= NEGATIVE_CACHE_TTL,
                 CacheState::Pending => {
                     now.duration_since(entry.inserted) >= PENDING_CACHE_TTL || linux_index_ready()
@@ -127,9 +180,8 @@ impl IconCache {
     fn insert(&mut self, key: String, image: Image, state: CacheState) -> Image {
         let bytes = estimated_image_bytes(&image);
         self.access_clock = self.access_clock.wrapping_add(1);
-        if let Some(old) = self.icons.remove(&key) {
-            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
-        }
+        self.remove_entry(&key);
+        self.coverage_increment(state);
         self.icons.insert(
             key,
             CachedIcon {
@@ -145,8 +197,31 @@ impl IconCache {
         image
     }
 
+    fn coverage_increment(&mut self, state: CacheState) {
+        match state {
+            CacheState::Positive => self.coverage.platform += 1,
+            CacheState::Bundled => self.coverage.bundled += 1,
+            CacheState::Negative => self.coverage.letter_fallback += 1,
+            CacheState::Pending => self.coverage.pending += 1,
+        }
+    }
+
+    fn coverage_decrement(&mut self, state: CacheState) {
+        match state {
+            CacheState::Positive => {
+                self.coverage.platform = self.coverage.platform.saturating_sub(1)
+            }
+            CacheState::Bundled => self.coverage.bundled = self.coverage.bundled.saturating_sub(1),
+            CacheState::Negative => {
+                self.coverage.letter_fallback = self.coverage.letter_fallback.saturating_sub(1)
+            }
+            CacheState::Pending => self.coverage.pending = self.coverage.pending.saturating_sub(1),
+        }
+    }
+
     fn remove_entry(&mut self, key: &str) {
         if let Some(entry) = self.icons.remove(key) {
+            self.coverage_decrement(entry.state);
             self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
         }
     }
@@ -222,6 +297,27 @@ fn cache_key(app: &str, exe: &str) -> String {
     cache_key_with_service(app, exe, None)
 }
 
+fn cache_key_with_hints(app: &str, exe: &str, hints: &IconLookupHints) -> String {
+    let mut key = cache_key_with_service(app, exe, hints.service_name.as_deref());
+    if let Some(icon) = hints.catalog_icon.as_deref()
+        && !icon.trim().is_empty()
+    {
+        let icon = normalize_pack_icon_id(icon);
+        if !icon.is_empty() {
+            key.push_str("|pack=");
+            key.push_str(&icon);
+        }
+    }
+    if let Some(category) = hints.category.as_deref() {
+        let category = canonical_name(category);
+        if !category.is_empty() {
+            key.push_str("|category=");
+            key.push_str(&category);
+        }
+    }
+    key
+}
+
 fn cache_key_with_service(app: &str, exe: &str, service_hint: Option<&str>) -> String {
     let exe = exe.trim();
     let bundle_path = enclosing_app_bundle(exe);
@@ -291,9 +387,303 @@ fn load_app_icon(app: &str, exe: &str) -> IconResolution {
     }
 }
 
-fn bundled_hint_icon(hints: &IconLookupHints) -> Option<Image> {
-    let _ = (&hints.catalog_icon, &hints.category);
-    None
+static ICON_PACK_DATA: &[u8] = include_bytes!("../assets/icons/icons.pack");
+static ICON_PACK_MANIFEST: &str = include_str!("../assets/icons/icons-manifest.tsv");
+
+fn embedded_icon_pack() -> Result<&'static crate::iconpack::IconPack<'static>, String> {
+    static PACK: std::sync::OnceLock<Result<crate::iconpack::IconPack<'static>, String>> =
+        std::sync::OnceLock::new();
+    PACK.get_or_init(|| crate::iconpack::IconPack::parse(ICON_PACK_DATA))
+        .as_ref()
+        .map_err(|err| err.clone())
+}
+
+fn load_bundled_icon(id: &str) -> Option<Image> {
+    let pack = embedded_icon_pack().ok()?;
+    let svg = pack.svg(id).ok()??;
+    Image::load_from_data(&svg, Some("svg"))
+        .ok()
+        .and_then(non_empty_image)
+}
+
+fn bundled_or_generated_icon(id: &str, generated: impl FnOnce() -> Image) -> Image {
+    load_bundled_icon(id).unwrap_or_else(generated)
+}
+
+fn normalize_pack_icon_id(id: &str) -> String {
+    let id = id
+        .trim()
+        .trim_start_matches("simple-icons:")
+        .trim_start_matches("tabler:")
+        .trim_matches('/');
+    if id.starts_with("brand/")
+        || id.starts_with("glyph/")
+        || id.starts_with("category/")
+        || id.starts_with("device/")
+    {
+        id.to_string()
+    } else {
+        format!("brand/{}", canonical_name(id))
+    }
+}
+
+fn bundled_hint_icon(hints: &IconLookupHints, app: &str, exe: &str) -> Option<Image> {
+    if let Some(id) = hints.catalog_icon.as_deref() {
+        let id = normalize_pack_icon_id(id);
+        if let Some(image) = load_bundled_icon(&id) {
+            return Some(image);
+        }
+    }
+    if let Some(category) = hints.category.as_deref()
+        && let Some(id) = category_icon_id(category)
+        && let Some(image) = load_bundled_icon(id)
+    {
+        return Some(image);
+    }
+    process_type_glyph_id(app, exe).and_then(load_bundled_icon)
+}
+
+fn category_has_token(category: &str, token: &str) -> bool {
+    category
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|part| part == token)
+}
+
+pub fn category_icon_id(category: &str) -> Option<&'static str> {
+    let category = category.trim().to_lowercase();
+    if category.is_empty() {
+        return None;
+    }
+    if category.contains("advert")
+        || category_has_token(&category, "ad")
+        || category_has_token(&category, "ads")
+        || category.contains("annoyance")
+        || category.contains("adblock")
+    {
+        Some("category/ads")
+    } else if category.contains("tracker") || category.contains("tracking") {
+        Some("category/tracker")
+    } else if category.contains("time") || category.contains("ntp") {
+        Some("category/time")
+    } else if category.contains("update") || category.contains("upgrade") {
+        Some("category/update")
+    } else if category.contains("cloud") {
+        Some("category/cloud")
+    } else if category.contains("web-browser") || category == "browser" {
+        Some("glyph/browser")
+    } else if category.contains("terminal") || category.contains("shell") {
+        Some("glyph/terminal")
+    } else if category.contains("container") || category.contains("virtualization") {
+        Some("glyph/container")
+    } else if category.contains("software-management") || category.contains("package") {
+        Some("glyph/package-manager")
+    } else if category.contains("kernel") || category.contains("driver") {
+        Some("glyph/kernel")
+    } else if category.contains("server") || category.contains("service") {
+        Some("category/service")
+    } else if category.contains("local")
+        || category.contains("network")
+        || category.contains("dns")
+        || category.contains("connectivity")
+    {
+        Some("category/local")
+    } else if category.contains("domain") || category.contains("web") {
+        Some("category/domain")
+    } else {
+        None
+    }
+}
+
+fn process_type_glyph_id(app: &str, exe: &str) -> Option<&'static str> {
+    let exe_name = Path::new(exe)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or(exe);
+    let name = canonical_name(if exe_name.trim().is_empty() {
+        app
+    } else {
+        exe_name
+    });
+    if name.is_empty() {
+        return None;
+    }
+    if matches!(
+        name.as_str(),
+        "firefox" | "chrome" | "chromium" | "brave" | "edge" | "safari" | "opera"
+    ) || name.contains("browser")
+    {
+        Some("glyph/browser")
+    } else if matches!(
+        name.as_str(),
+        "bash"
+            | "sh"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "terminal"
+            | "xterm"
+            | "konsole"
+            | "gnome-terminal"
+    ) || name.contains("terminal")
+    {
+        Some("glyph/terminal")
+    } else if matches!(
+        name.as_str(),
+        "python" | "python3" | "perl" | "ruby" | "node" | "php" | "lua" | "script"
+    ) {
+        Some("glyph/script")
+    } else if name.contains("docker")
+        || name.contains("podman")
+        || name.contains("containerd")
+        || name.contains("container")
+    {
+        Some("glyph/container")
+    } else if name.contains("kernel") || name.starts_with("kthread") {
+        Some("glyph/kernel")
+    } else if matches!(
+        name.as_str(),
+        "apt" | "apt-get" | "dpkg" | "rpm" | "dnf" | "yum" | "pacman" | "zypper" | "packagekitd"
+    ) || name.contains("package-manager")
+    {
+        Some("glyph/package-manager")
+    } else if name.ends_with('d') || name.contains("daemon") || name.contains("service") {
+        Some("glyph/daemon")
+    } else {
+        None
+    }
+}
+
+pub fn category_icon(category: &str) -> Image {
+    let Some(id) = category_icon_id(category) else {
+        return category_icon_by_id("glyph/unknown");
+    };
+    category_icon_by_id(id)
+}
+
+pub fn category_icon_by_id(id: &str) -> Image {
+    thread_local! {
+        static CATEGORY_CACHE: std::cell::RefCell<HashMap<String, Image>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    CATEGORY_CACHE.with(|cache| {
+        if let Some(image) = cache.borrow().get(id) {
+            return image.clone();
+        }
+        let image = load_bundled_icon(id).unwrap_or_else(|| letter_tile_icon(id));
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 64
+            && let Some(oldest) = cache.keys().next().cloned()
+        {
+            cache.remove(&oldest);
+        }
+        cache.insert(id.to_string(), image.clone());
+        image
+    })
+}
+
+pub fn icon_pack_info() -> IconPackInfo {
+    static INFO: std::sync::OnceLock<IconPackInfo> = std::sync::OnceLock::new();
+    INFO.get_or_init(|| {
+        let mut counts = std::collections::BTreeMap::<(String, String), usize>::new();
+        let mut manifest_entries = 0usize;
+        for line in ICON_PACK_MANIFEST.lines().skip(1) {
+            let mut columns = line.split('\t');
+            let Some(_id) = columns.next() else { continue };
+            let Some(source) = columns.next() else {
+                continue;
+            };
+            let Some(_upstream) = columns.next() else {
+                continue;
+            };
+            let Some(license) = columns.next() else {
+                continue;
+            };
+            manifest_entries += 1;
+            *counts
+                .entry((source.to_string(), license.to_string()))
+                .or_default() += 1;
+        }
+        let (available, error, entries) = match embedded_icon_pack() {
+            Ok(pack) => {
+                if pack.len() == manifest_entries {
+                    (true, String::new(), pack.len())
+                } else {
+                    (
+                        false,
+                        format!(
+                            "pack has {} entries but manifest has {manifest_entries}",
+                            pack.len()
+                        ),
+                        pack.len(),
+                    )
+                }
+            }
+            Err(err) => (false, err, 0),
+        };
+        IconPackInfo {
+            available,
+            error,
+            compressed_bytes: ICON_PACK_DATA.len(),
+            entries,
+            source_license_counts: counts
+                .into_iter()
+                .map(|((source, license), count)| (source, license, count))
+                .collect(),
+        }
+    })
+    .clone()
+}
+
+pub fn format_icon_coverage_report(coverage: &IconCoverage) -> String {
+    let pack = icon_pack_info();
+    let mut text = String::new();
+    if pack.available {
+        text.push_str(&format!(
+            "Icon pack: {} icons, {:.1} MiB compressed",
+            pack.entries,
+            pack.compressed_bytes as f64 / 1_048_576.0
+        ));
+    } else {
+        text.push_str(&format!(
+            "Icon pack unavailable: {}",
+            if pack.error.is_empty() {
+                "unknown error"
+            } else {
+                &pack.error
+            }
+        ));
+    }
+    for (source, license, count) in &pack.source_license_counts {
+        text.push_str(&format!("\nPack contents: {source} / {license}: {count}"));
+    }
+    text.push('\n');
+    text.push_str(&format!(
+        "Resolution stages: platform {} · bundled {} · letter fallback {} · pending {}",
+        coverage.platform, coverage.bundled, coverage.letter_fallback, coverage.pending
+    ));
+    text.push('\n');
+    text.push_str(&format!(
+        "Icon cache: {} entries, {:.1} MiB bound 5.0 MiB",
+        coverage.cache_entries,
+        coverage.cache_bytes as f64 / 1_048_576.0
+    ));
+    if coverage.fallback_entries.is_empty() {
+        text.push_str("\nLetter-fallback entries: none\n");
+    } else {
+        text.push_str("\nLetter-fallback entries:\n");
+        for entry in coverage.fallback_entries.iter().take(64) {
+            text.push_str("- ");
+            text.push_str(entry);
+            text.push('\n');
+        }
+        if coverage.fallback_entries.len() > 64 {
+            text.push_str(&format!(
+                "… {} more\n",
+                coverage.fallback_entries.len() - 64
+            ));
+        }
+    }
+    text
 }
 
 #[cfg(target_os = "windows")]
@@ -938,6 +1328,24 @@ fn linux_index_ready() -> bool {
 
 #[cfg(not(target_os = "linux"))]
 pub fn background_icons_ready() -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+pub fn prepare_icon_index_blocking(timeout: Duration) -> bool {
+    let start = Instant::now();
+    let _ = linux_icon_index();
+    while start.elapsed() < timeout {
+        if linux_index_ready() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    linux_index_ready()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn prepare_icon_index_blocking(_timeout: Duration) -> bool {
     true
 }
 
@@ -2223,6 +2631,17 @@ mod tests {
         assert_eq!(service_key, "service=sshd");
         let hinted = cache_key_with_service("Service host", "", Some("CDPUserSvc_1a2b3c"));
         assert_eq!(hinted, "service=cdpusersvc");
+        let category_hinted = cache_key_with_hints(
+            "Example",
+            "/opt/example/bin/example",
+            &IconLookupHints {
+                catalog_icon: None,
+                category: Some("web-browser".into()),
+                service_name: None,
+            },
+        );
+        assert_ne!(category_hinted, exe_key);
+        assert!(category_hinted.contains("category=web-browser"));
     }
 
     #[test]
@@ -2270,6 +2689,33 @@ mod tests {
             .unwrap_or_else(Instant::now);
         assert!(cache.cached_valid("pending").is_none());
         assert!(!cache.icons.contains_key("pending"));
+    }
+
+    #[test]
+    fn coverage_counts_current_cache_stages_without_double_counting() {
+        let mut cache = IconCache::default();
+        let image = letter_tile_icon("coverage");
+        cache.insert("same-key".into(), image.clone(), CacheState::Positive);
+        assert_eq!(cache.coverage().platform, 1);
+        cache.insert("same-key".into(), image.clone(), CacheState::Negative);
+        let coverage = cache.coverage();
+        assert_eq!(coverage.platform, 0);
+        assert_eq!(coverage.letter_fallback, 1);
+        let entry = cache.icons.get_mut("same-key").expect("coverage entry");
+        entry.inserted = Instant::now()
+            .checked_sub(NEGATIVE_CACHE_TTL + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        assert!(cache.cached_valid("same-key").is_none());
+        assert_eq!(cache.coverage().letter_fallback, 0);
+        for index in 0..700 {
+            cache.insert(
+                format!("evict-{index}"),
+                image.clone(),
+                CacheState::Positive,
+            );
+        }
+        let coverage = cache.coverage();
+        assert_eq!(coverage.platform, coverage.cache_entries);
     }
 
     #[cfg(target_os = "linux")]
@@ -2583,6 +3029,163 @@ mod tests {
         }
         assert!(letter_tile_icon("row-test").size().width > 0);
         assert!(globe_icon().size().width > 0);
+    }
+
+    #[test]
+    fn embedded_pack_manifest_is_complete_permissive_and_indexed() {
+        let pack = embedded_icon_pack().expect("embedded icon pack must parse");
+        assert!(ICON_PACK_DATA.len() <= crate::iconpack::PACK_SOFT_BUDGET_BYTES);
+        assert!(pack.len() > 3_000);
+        let permitted = [
+            "CC0-1.0",
+            "Unlicense",
+            "MIT",
+            "ISC",
+            "BSD-3-Clause",
+            "Apache-2.0",
+            "CC-BY-2.5",
+            "CC-BY-3.0",
+            "CC-BY-4.0",
+        ];
+        let mut manifest_ids = std::collections::HashSet::new();
+        let mut manifest_count = 0usize;
+        for (line_number, line) in ICON_PACK_MANIFEST.lines().enumerate().skip(1) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            manifest_count += 1;
+            let columns = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(
+                columns.len(),
+                4,
+                "manifest line {line_number} must have id/source/upstream/license columns"
+            );
+            assert!(manifest_ids.insert(columns[0].to_string()));
+            assert!(
+                pack.contains(columns[0]),
+                "manifest id {} missing from pack",
+                columns[0]
+            );
+            assert!(
+                permitted.contains(&columns[3]),
+                "manifest id {} uses non-permitted license {}",
+                columns[0],
+                columns[3]
+            );
+        }
+        assert_eq!(manifest_count, pack.len());
+        for entry in pack.entries() {
+            assert!(manifest_ids.contains(entry.id.as_str()));
+            assert!(permitted.contains(&entry.license.as_str()));
+        }
+        let info = icon_pack_info();
+        assert!(info.available, "icon pack info error: {}", info.error);
+        assert_eq!(info.entries, pack.len());
+        assert_eq!(info.compressed_bytes, ICON_PACK_DATA.len());
+        assert!(!info.source_license_counts.is_empty());
+    }
+
+    #[test]
+    fn required_pack_glyphs_decode_lazily_to_non_empty_images() {
+        let pack = embedded_icon_pack().expect("embedded icon pack must parse");
+        assert!(pack.svg("missing/icon").expect("missing lookup").is_none());
+        for id in [
+            "glyph/system-service",
+            "glyph/daemon",
+            "glyph/browser",
+            "glyph/terminal",
+            "glyph/script",
+            "glyph/container",
+            "glyph/kernel",
+            "glyph/package-manager",
+            "glyph/unknown",
+            "category/ads",
+            "category/tracker",
+            "category/update",
+            "category/time",
+            "category/cloud",
+            "category/local",
+            "category/domain",
+            "category/service",
+        ] {
+            let svg = pack
+                .svg(id)
+                .unwrap_or_else(|err| panic!("{id} must decode: {err}"))
+                .unwrap_or_else(|| panic!("{id} must exist"));
+            assert!(svg.starts_with(b"<svg") || svg.starts_with(b"<?xml"));
+            let image =
+                load_bundled_icon(id).unwrap_or_else(|| panic!("{id} must load as an image"));
+            assert!(non_empty_image(image).is_some(), "{id} must not be empty");
+        }
+    }
+
+    #[test]
+    fn runtime_icon_modules_have_no_network_client_use() {
+        for file in ["src/icons.rs", "src/iconpack.rs"] {
+            let source = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR")))
+                .expect("runtime icon source must be readable");
+            let runtime_source = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(source.as_str());
+            for forbidden in ["ureq::", "reqwest", "TcpStream", "UdpSocket", "lookup_host"] {
+                assert!(
+                    !runtime_source.contains(forbidden),
+                    "{file} must not contain runtime network client use {forbidden}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn category_icon_ids_cover_required_catalog_and_list_categories() {
+        for (category, expected) in [
+            ("Ads & trackers", "category/ads"),
+            ("tracker", "category/tracker"),
+            ("update", "category/update"),
+            ("time-synchronization", "category/time"),
+            ("cloud-sync", "category/cloud"),
+            ("networking", "category/local"),
+            ("dns", "category/local"),
+            ("server", "category/service"),
+            ("web-browser", "glyph/browser"),
+            ("software-management", "glyph/package-manager"),
+            ("containers", "glyph/container"),
+            ("virtualization", "glyph/container"),
+        ] {
+            assert_eq!(category_icon_id(category), Some(expected), "{category}");
+        }
+        assert_eq!(category_icon_id("loads"), None);
+    }
+
+    #[test]
+    fn category_glyph_rows_are_wired_in_ui_and_builders() {
+        let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
+            .expect("main.rs must be readable");
+        let compact = main
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>();
+        for required in [
+            "category_icon:group_category_icon",
+            "category_icon:row_category_icon",
+            "icons::category_icon(&found.category)",
+            ".map(icons::category_icon)",
+        ] {
+            assert!(
+                compact.contains(required),
+                "missing row category wiring {required}"
+            );
+        }
+        let firewall =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/firewall_ui.rs"))
+                .expect("firewall_ui.rs must be readable");
+        assert!(firewall.contains("icon: firewall_service_icon(service, catalog)"));
+        let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui.rs"))
+            .expect("ui.rs must be readable");
+        for required in ["row.category_icon", "row.icon", "icon_coverage_text"] {
+            assert!(ui.contains(required), "missing UI icon surface {required}");
+        }
     }
 
     #[test]

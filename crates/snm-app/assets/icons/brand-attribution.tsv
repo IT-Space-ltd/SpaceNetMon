@@ -1,0 +1,121 @@
+icon_id	title	upstream_source	license
+brand/30secondsofcode	30 seconds of code	https://github.com/Chalarangelo/30-seconds-of-code/blob/44c0ba94857a7796026c6795c47e964126876d5a/logo/logo-resources/logo.svg	CC-BY-4.0
+brand/abdownloadmanager	AB Download Manager	https://abdownloadmanager.com	Apache-2.0
+brand/activitypub	ActivityPub	https://activitypub.rocks	CC0-1.0
+brand/ada	Ada	https://ada-lang-io.github.io/ada-logo-editor/	CC0-1.0
+brand/aiohttp	AIOHTTP	https://github.com/aio-libs/aiohttp/blob/fb5fe72b1bca3b899af579d376f5fe45745410e4/docs/aiohttp-plain.svg	Apache-2.0
+brand/airbrake	Airbrake	https://github.com/airbrake/slate/blob/c116f2968bcf4dfda126511de0a2d0f0dc8b6a8e/source/images/logo.svg	Apache-2.0
+brand/ajv	Ajv	https://github.com/ajv-validator/ajv/blob/95b15b683dfb60f63c5129b0426629b968d53af8/docs/.vuepress/public/img/ajv.svg	MIT
+brand/alacritty	Alacritty	https://github.com/alacritty/alacritty/blob/6d8db6b9dfadd6164c4be7a053f25db8ef6b7998/extra/logo/alacritty-simple.svg	Apache-2.0
+brand/android	Android	https://partnermarketinghub.withgoogle.com/brands/android/visual-identity/visual-identity/logo-lock-ups	CC-BY-3.0
+brand/angular	Angular	https://angular.dev/press-kit	CC-BY-4.0
+brand/apache	Apache	https://www.apache.org/foundation/press/kit	Apache-2.0
+brand/apacheairflow	Apache Airflow	https://apache.org/logos	Apache-2.0
+brand/apacheant	Apache Ant	https://apache.org/logos	Apache-2.0
+brand/apachearrow	Apache Arrow	https://arrow.apache.org/visual_identity	Apache-2.0
+brand/apacheavro	Apache Avro	https://apache.org/logos	Apache-2.0
+brand/apachecassandra	Apache Cassandra	https://www.apache.org/logos	Apache-2.0
+brand/apachecloudstack	Apache CloudStack	https://apache.org/logos	Apache-2.0
+brand/apachecordova	Apache Cordova	https://cordova.apache.org/artwork	Apache-2.0
+brand/apachecouchdb	Apache CouchDB	https://apache.org/logos	Apache-2.0
+brand/apachedolphinscheduler	Apache DolphinScheduler	https://apache.org/logos	Apache-2.0
+brand/apachedoris	Apache Doris	https://apache.org/logos	Apache-2.0
+brand/apachedruid	Apache Druid	https://apache.org/logos	Apache-2.0
+brand/apacheecharts	Apache ECharts	https://apache.org/logos	Apache-2.0
+brand/apacheflink	Apache Flink	https://apache.org/logos	Apache-2.0
+brand/apachefreemarker	Apache FreeMarker	https://www.apache.org/logos	Apache-2.0
+brand/apachegroovy	Apache Groovy	https://apache.org/logos	Apache-2.0
+brand/apacheguacamole	Apache Guacamole	https://apache.org/logos	Apache-2.0
+brand/apachehadoop	Apache Hadoop	https://apache.org/logos	Apache-2.0
+brand/apachehbase	Apache HBase	https://apache.org/logos	Apache-2.0
+brand/apachehive	Apache Hive	https://apache.org/logos	Apache-2.0
+brand/apachejmeter	Apache JMeter	https://apache.org/logos	Apache-2.0
+brand/apachekafka	Apache Kafka	https://apache.org/logos	Apache-2.0
+brand/apachekylin	Apache Kylin	https://apache.org/logos	Apache-2.0
+brand/apachelucene	Apache Lucene	https://apache.org/logos	Apache-2.0
+brand/apachemaven	Apache Maven	https://apache.org/logos	Apache-2.0
+brand/apachenetbeanside	Apache NetBeans IDE	https://apache.org/logos	Apache-2.0
+brand/apachenifi	Apache NiFi	https://apache.org/logos	Apache-2.0
+brand/apacheopenoffice	Apache OpenOffice	https://apache.org/logos	Apache-2.0
+brand/apacheparquet	Apache Parquet	https://apache.org/logos	Apache-2.0
+brand/apachepdfbox	Apache PDFBox	https://apache.org/logos	Apache-2.0
+brand/apachepulsar	Apache Pulsar	https://apache.org/logos	Apache-2.0
+brand/apacherocketmq	Apache RocketMQ	https://apache.org/logos	Apache-2.0
+brand/apachesolr	Apache Solr	https://apache.org/logos	Apache-2.0
+brand/apachespark	Apache Spark	https://apache.org/logos	Apache-2.0
+brand/apachestorm	Apache Storm	https://apache.org/logos	Apache-2.0
+brand/apachesuperset	Apache Superset	https://apache.org/logos	Apache-2.0
+brand/apachetomcat	Apache Tomcat	https://apache.org/logos	Apache-2.0
+brand/aspire	Aspire	https://github.com/microsoft/aspire-brand/blob/f9eb464dec47870de23d55dd7b3c00d39122813d/logo/developer-tools/aspire-plain.svg	CC0-1.0
+brand/authelia	Authelia	https://github.com/authelia/authelia/blob/8316cd4eb7a6f0778c8f480c61ad76a88416fc3a/docs/static/images/branding/logo.svg	Apache-2.0
+brand/backbonedotjs	Backbone.js	https://commons.wikimedia.org/wiki/File:Backbone.js_logo.svg	MIT
+brand/bootstrap	Bootstrap	https://getbootstrap.com/docs/5.3/about/brand	MIT
+brand/cheerio	Cheerio	https://github.com/cheeriojs/cheerio/blob/60b538772c34f2dd93e9c62e410b2751d0a69ff3/website/static/img/orange-c.svg	MIT
+brand/codeberg	Codeberg	https://codeberg.org/Codeberg/Design/src/commit/ac514aa9aaa2457d4af3c3e13df3ab136d22a49a/logo/special/codeberg-logo_special_fake-transaprency.svg	CC0-1.0
+brand/conventionalcommits	Conventional Commits	https://www.conventionalcommits.org	MIT
+brand/deno	Deno	https://github.com/denoland/docs/blob/5dee713844c7447f80acd4093caa9d350d80bf36/static/img/logo.svg	MIT
+brand/dependencycheck	OWASP Dependency-Check	https://github.com/jeremylong/DependencyCheck/blob/8ee82149179c6faeca78727e57039e987c387e26/src/site/resources/images/logo.svg	Apache-2.0
+brand/developmentcontainers	Development Containers	https://github.com/microsoft/fluentui-system-icons/blob/3e1e525f4499a22d46039ef54e9b9a86b809bc66/assets/Cube/SVG/ic_fluent_cube_24_regular.svg	CC-BY-4.0
+brand/dotnet	.NET	https://github.com/dotnet/brand/blob/c7d0f51b8ec59531332d05fb27a5b758a7a3d689/logo/dotnet-logo.svg	CC0-1.0
+brand/exercism	Exercism	https://github.com/exercism/website-icons/blob/2ad12baa465acfaa74efc5da27a6a12f8b05e3d0/exercism/logo-icon.svg	CC-BY-3.0
+brand/flatpak	Flatpak	https://flatpak.org/press	CC-BY-3.0
+brand/fluentd	Fluentd	https://docs.fluentd.org/quickstart/logo	Apache-2.0
+brand/gin	Gin	https://github.com/gin-gonic/logo/blob/eecb3150aa7ce5a77b97fd834276b2b6958eaa9d/wb.svg	CC-BY-4.0
+brand/git	Git	https://git-scm.com/community/logos	CC-BY-3.0
+brand/githubcopilot	GitHub Copilot	https://primer.style/foundations/icons/copilot-24	MIT
+brand/gleam	Gleam	https://gleam.run	Apache-2.0
+brand/gnubash	GNU Bash	https://github.com/odb/official-bash-logo/tree/61eff022f2dad3c7468f5deb4f06652d15f2c143	MIT
+brand/gnusocial	GNU social	https://www.gnu.org/graphics/social.html	CC0-1.0
+brand/godotengine	Godot Engine	https://godotengine.org/press	CC-BY-4.0
+brand/gradleplaypublisher	Gradle Play Publisher	https://github.com/Triple-T/gradle-play-publisher/blob/df4eadf1ca6b5bad50e21be0b21816722ed50342/assets/logo.svg	MIT
+brand/gulp	gulp	https://github.com/gulpjs/artwork/blob/4e14158817ac88e9a5c02b3b307e6f630fe222fb/gulp-white-text.svg	CC0-1.0
+brand/hashcat	Hashcat	https://hashcat.net/s/i/hashcat-icon.png	CC0-1.0
+brand/haveibeenpwned	Have I Been Pwned	https://github.com/HaveIBeenPwned/Branding/blob/d5a5d3c252a461c6c7e2ae60942fc80e50d2755d/Logos/Icon/Icon.svg	BSD-3-Clause
+brand/iconify	Iconify	https://iconify.design	MIT
+brand/jabber	Jabber	https://commons.wikimedia.org/wiki/File:Jabber-bulb.svg	CC-BY-2.5
+brand/javascript	JavaScript	https://github.com/voodootikigod/logo.js/blob/1544bdeed6d618a6cfe4f0650d04ab8d9cfa76d9/js.svg	MIT
+brand/jekyll	Jekyll	https://github.com/jekyll/brand/blob/8302ad3ecf045054a095020729a8d2cc7005faf8/jekyll-logo-black.svg	CC-BY-4.0
+brand/jhipster	JHipster	https://github.com/jhipster/jhipster-artwork/blob/1085d85ab6d819b9ef7f6cc710ec8a4977b95e90/logos/JHipster%20bowtie.svg	Apache-2.0
+brand/kando	Kando	https://github.com/kando-menu/design/blob/6506e2656f791b710b49a4774e7ebeaf419a1236/icons/source/blossom_tiny.svg	CC-BY-4.0
+brand/liberapay	Liberapay	https://en.liberapay.com/about/logos	CC0-1.0
+brand/lobsters	Lobsters	https://github.com/lobsters/lobsters/blob/dcd56c1d3f7190e33a73b86b77e7feb2665ddc50/app/assets/images/logo-color.svg	BSD-3-Clause
+brand/mantine	Mantine	https://github.com/mantinedev/mantine/blob/f2da0287bfcda19dcf7866f4d03a05d1ee7b49f7/docs/src/images/logo.svg	MIT
+brand/markdown	Markdown	https://github.com/dcurtis/markdown-mark/tree/360a3657fef7f6ad0b303296a95ad52985caa0d3	CC0-1.0
+brand/materialdesignicons	Material Design Icons	https://materialdesignicons.com/icon/vector-square	Apache-2.0
+brand/nanostores	Nano Stores	https://github.com/nanostores/nanostores/blob/7fb5cd871fa00f484ebc866fdf330b56cab2aa20/img/logo-auto.svg	MIT
+brand/ngrx	NgRx	https://ngrx.io	CC-BY-4.0
+brand/nixos	NixOS	https://brand.nixos.org/logos/nixos-logomark-black-flat-minimal.svg	CC-BY-4.0
+brand/ocaml	OCaml	https://ocaml.org/logo	Unlicense
+brand/omarchy	Omarchy	https://omarchy.org	MIT
+brand/openjdk	OpenJDK	https://hg.openjdk.java.net/duke/duke/file/ca00f100dafc/vector/Agent.svg	BSD-3-Clause
+brand/opentelemetry	OpenTelemetry	https://cncf-branding.netlify.app/projects/opentelemetry/	CC-BY-4.0
+brand/packagist	Packagist	https://github.com/composer/packagist/issues/1147#issuecomment-747951608	MIT
+brand/pelican	Pelican	https://blog.getpelican.com/pages/gratitude.html	CC-BY-4.0
+brand/phosphoricons	Phosphor Icons	https://phosphoricons.com	MIT
+brand/purescript	PureScript	https://github.com/purescript/logo/tree/1e7a57affdaeaf88ff594c08bd2b5a78fe2ed13c	CC-BY-4.0
+brand/radiantearth	Radiant Earth	https://radiant.earth	CC-BY-4.0
+brand/rocksdb	RocksDB	https://github.com/facebook/rocksdb/blob/9ed96703d11a1cf4af0e1c1db0e4a6057a8e5d42/docs/static/logo.svg	CC-BY-4.0
+brand/rook	Rook	https://github.com/rook/artwork/blob/d252db9f43753e6abf64db0ce12d38916a5de464/logo/Rook_Icon.svg	Apache-2.0
+brand/root	ROOT	https://root.cern/assets/images/logos/svg/ROOT.svg	CC-BY-4.0
+brand/saltproject	Salt Project	https://saltproject.io	Apache-2.0
+brand/sanity	Sanity	https://github.com/sanity-io/logos/blob/e298a1ac2757c83910fe08b496a115bc9aef06bd/src/sanityMonogram.tsx	MIT
+brand/setuptools	Setuptools	https://github.com/pypa/setuptools/blob/c3f486f0f7ebf8fa141dfd7314cbcaba7370db0b/docs/images/logo.svg	MIT
+brand/simpleicons	Simple Icons	https://simpleicons.org	CC0-1.0
+brand/solidity	Solidity	https://docs.soliditylang.org/en/v0.8.6/brand-guide.html	CC-BY-4.0
+brand/sourcehut	SourceHut	https://sourcehut.org/logo/	CC0-1.0
+brand/sphinx	Sphinx	https://github.com/sphinx-doc/sphinx/blob/ed84d63e6f2c4fd43b97fc43ee8be4156a13af9e/doc/_static/favicon.svg	BSD-3-Clause
+brand/sqlalchemy	SQLAlchemy	https://commons.wikimedia.org/wiki/File:SQLAlchemy.svg	MIT
+brand/stopstalk	StopStalk	https://github.com/stopstalk/media-resources/blob/265b728c26ba597b957e72134a3b49a10dc0c91d/stopstalk-small-black.svg	MIT
+brand/storybook	Storybook	https://github.com/storybookjs/brand/tree/6f4d67f65f8275c53c310a73a8da6c6e96c8488c	MIT
+brand/textual	Textual	https://github.com/Textualize/textual/blob/e66c098588360515864ce88982de494c64d2c097/docs/images/icons/logo%20light%20transparent.svg	MIT
+brand/typeorm	TypeORM	https://github.com/typeorm/typeorm/blob/e7649d2746f907ff36b1efb600402dedd5f5a499/resources/logo_big.png	MIT
+brand/umami	Umami	https://github.com/umami-software/umami/blob/3572df0a09503f357a06fe7f816295ba2c878325/assets/logo.svg	MIT
+brand/v	V	https://github.com/vlang/v-logo/blob/eec050c901ed3afefce8cbe56092d55ed6770706/dist/v-logo.svg	MIT
+brand/vala	Vala	https://commons.wikimedia.org/wiki/File:Vala_Logo.svg	MIT
+brand/vega	Vega	https://github.com/vega/logos/blob/af32bc29f0c09c8de826aaafb037935fb69e960a/assets/VG_Black.svg	BSD-3-Clause
+brand/vivaldi	Vivaldi	https://vivaldi.com/press	CC-BY-4.0
+brand/vuetify	Vuetify	https://vuetifyjs.com/resources/brand-kit	MIT
+brand/wayland	Wayland	https://gitlab.freedesktop.org/wayland/weston/-/blob/77ede00a938b8137bd638ce67b6f58cb52b1d1b0/data/wayland.svg	MIT
+brand/webgpu	WebGPU	https://www.w3.org/2023/02/webgpu-logos.html	CC-BY-4.0
+brand/yarn	Yarn	https://github.com/yarnpkg/assets/blob/76d30ca2aebed5b73ea8131d972218fb860bd32d/yarn-kitten-circle.svg	CC-BY-4.0
+brand/zod	Zod	https://github.com/colinhacks/zod/blob/ff89187172ac6aa4a6264592980d1628ee785242/logo/Logo%20White.ai	MIT

@@ -8,6 +8,7 @@ export struct FirewallServiceRow {
     detail: string,
     enabled: bool,
     is_custom: bool,
+    icon: image,
 }
 
 export struct FirewallListenRow {
@@ -646,8 +647,13 @@ export component FirewallTab inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 10px;
+                            Rectangle {
+                                width: 20px;
+                                background: transparent;
+                                Image { source: row.icon; width: 18px; height: 18px; x: 0; y: (parent.height - self.height) / 2; image-fit: contain; }
+                            }
                             CheckBox {
-                                width: 188px;
+                                width: 168px;
                                 text: row.name;
                                 checked: row.enabled;
                                 toggled => { root.service_toggled(row.id, self.checked); }

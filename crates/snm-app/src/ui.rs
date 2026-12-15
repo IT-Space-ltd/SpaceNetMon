@@ -25,6 +25,7 @@ slint::slint! {
         tone: int,
         selected: bool,
         icon: image,
+        category_icon: image,
     }
 
     export struct AppRow {
@@ -171,6 +172,7 @@ slint::slint! {
         pattern: string,
         client: string,
         catalog: string,
+        icon: image,
     }
 
     export struct AdblockListRow {
@@ -1331,6 +1333,8 @@ slint::slint! {
         in-out property <string> history_sample_count: "0";
         in-out property <string> history_connection_count: "0";
         in-out property <string> history_size_text: "0 B";
+        in-out property <string> icon_coverage_value: "0 platform · 0 bundled";
+        in-out property <string> icon_coverage_text: "Icon coverage has not run yet";
         in-out property <string> history_hourly_count: "0";
         in-out property <string> longterm_stats_text: "";
         in-out property <image> map_image;
@@ -2175,6 +2179,14 @@ slint::slint! {
                                                                 background: #f2555a;
                                                                 border-width: 1px;
                                                                 border-color: ItSpaceTheme.background;
+                                                            }
+                                                            Image {
+                                                                source: row.category_icon;
+                                                                width: 9px;
+                                                                height: 9px;
+                                                                x: parent.width - 10px;
+                                                                y: parent.height - 11px;
+                                                                image-fit: contain;
                                                             }
                                                         }
                                                         Text {
@@ -3244,6 +3256,7 @@ slint::slint! {
                                     HorizontalLayout {
                                         padding-left: 10px; padding-right: 10px; spacing: 8px;
                                         HeaderText { text: "Time"; width: 86px; }
+                                        Rectangle { width: 18px; }
                                         HeaderText { text: "Domain"; horizontal-stretch: 1; }
                                         HeaderText { text: "Known as"; width: 168px; }
                                         HeaderText { text: "Asked by"; width: 200px; }
@@ -3261,6 +3274,11 @@ slint::slint! {
                                         HorizontalLayout {
                                             padding-left: 10px; padding-right: 10px; spacing: 8px;
                                             RowText { text: row.time; width: 86px; font-size: 12px; color: ItSpaceTheme.foreground.transparentize(0.3); }
+                                            Rectangle {
+                                                width: 18px;
+                                                background: transparent;
+                                                Image { source: row.icon; width: 16px; height: 16px; x: 0; y: (parent.height - self.height) / 2; image-fit: contain; }
+                                            }
                                             SelectableText { text: row.name; horizontal-stretch: 1; font-size: 12.5px; single-line: true; wrap: no-wrap; }
                                             SelectableText { text: row.catalog; width: 168px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.info; }
                                             SelectableText { text: row.client; width: 200px; font-size: 12px; single-line: true; wrap: no-wrap; color: ItSpaceTheme.foreground.transparentize(0.15); }
@@ -4579,6 +4597,11 @@ slint::slint! {
                                                     title: "Long-term hours";
                                                     value: root.history_hourly_count;
                                                     explanation: "Hourly traffic retained for about 400 days.";
+                                                }
+                                                SettingsMetric {
+                                                    title: "Icon coverage";
+                                                    value: root.icon_coverage_value;
+                                                    explanation: root.icon_coverage_text;
                                                 }
                                             }
 
