@@ -58,7 +58,8 @@ Rules for the agent working this file:
 | WM02 | Produce Windows/macOS manual runtime-validation kit | blocked-manual | 1 | Manual validation kit complete in docs/platform-validation.md plus HANDOVER accuracy updates; it covers Windows/macOS service, firewall, unsupported-rule, safe-apply/disable-all, DNS/adblock/encrypted-DNS, threat, TLS, tray, notification, update-list, upgrade/downgrade, uninstall evidence and audited static watch items. Verified cargo fmt --check and cargo check --workspace through run-capped; docs-only change, no runtime tests applicable. blocked-manual because real Windows 11/macOS systems are unavailable from this Linux host; a human must execute the checklists before runtime support can be claimed. |
 | SC01 | Add local opt-in scorecard learning storage | done | 1 | Implemented opt-in local scorecard storage foundation: four exact schema tables, sanitized app/destination keys, in-memory 60s/exit batched ingest beside connection-history persistence, capture-only nullable byte deltas, retention/prune/300k cap/hourly decay/clear primitives, disclosure text/README privacy note, and 20 focused DB-rule tests. No Scorecard UI, scoring, baseline model, feedback workflow, tray integration, daemon change, network use, dependency, or firewall action. Verified cargo fmt --check, run-capped workspace check, focused 20/20 tests, workspace tests 456 pass/0 fail/5 ignored, static clippy gate PASS, release build PASS; live database schema observed read-only and release GUI restarted PID 3523444. Linux only; no Windows/macOS runtime validation. Hour-of-day uses current local UTC offset rather than historical DST reconstruction. |
 | SC02 | Implement deterministic advisory scorecard engine | done | 1 | Implemented deterministic pure scorecard rule engine: ItemContext/prefetch aggregation, catalog availability distinction, factors S01-S08/S10-S12/R01/R03 with weights/inactive reasons, exact S08 threshold, local halving, stable ordering/clamping/bands, baseline representation/learning gate/text helpers. No UI/worker/unusualness/R02/S09/S13/S14/R04/network/daemon/firewall/runtime wiring. Verified fmt, run-capped workspace check, focused 45 pass/1 ignored, workspace tests 481 pass/0 fail/6 ignored, clippy static PASS, release benchmark 10k in 17.852ms (<200ms), release build PASS; Linux only, no Windows/macOS runtime validation; GUI not restarted because engine is unused and no runtime behavior changed. |
-| SC03 | Add Scorecard tab and operator workflow | pending | 0 |  |
+| SC03 | Add Scorecard tab and operator workflow | in_progress | 14 |  |
+| XP01 | Implement opt-in cross-platform LAN explicit CONNECT proxy | pending | 0 |  |
 | SC04 | Add local baseline unusualness model | pending | 0 |  |
 | SC05 | Add scorecard feedback and preference suggestions | pending | 0 |  |
 | SC06 | Integrate scorecard with tray notifications and docs | pending | 0 |  |
@@ -485,6 +486,34 @@ Scope:
 
 Verification: UI pure-function tests for row building/filter/settings/help/order; worker stale-result/hidden-tab tests; reduced-width light/dark smoke; score rows visible from live data; details visible from Scorecard/Connections/Apps as specified; `.devin/check-cpu.sh` remains clean; standard fmt/check/test/static sequence. Commit body must report layout verification and binary/runtime resource impact.
 
+### XP01
+
+Implement the user-requested opt-in cross-platform LAN explicit CONNECT proxy as the practical alternative to transparent forwarded-device TLS inspection. This row is intentionally queued immediately after SC03 because the user explicitly prioritized it. It must not weaken or contradict the PL03 boundary: transparent forwarded-device interception remains Linux-only; this feature is explicit proxying and must always be described that way.
+
+Required behavior:
+
+- Off by default. The existing loopback-only explicit proxy endpoint remains unchanged. Add separate LAN-facing CONNECT listener support inside the TLS-inspection daemon path; if TLS inspection itself is disabled, the LAN proxy is inactive.
+- Persist a backward-compatible configuration in the daemon policy database/core IPC types: enablement, explicit port, selected interface/address bindings, allowed source entries, and UDP/443 fallback blocking. Unknown/old fields must migrate safely; invalid stored configuration must fail closed for the LAN listener, never fall back to wildcard exposure.
+- Bind only exact selected private LAN interface addresses (RFC 1918, ULA, or link-local where supported). Never bind `0.0.0.0` or `::` for this feature. Refuse public interface addresses for the LAN proxy. Handle dynamic interface/address loss by explicit rebind/inactive status, not wildcard fallback. Keep binding count bounded.
+- Allowed sources are exact IPv4/IPv6 addresses or network-base CIDRs, bounded in count, canonicalized, and private-range-only. Reject wildcard/unrestricted ACLs, hostnames, public ranges, invalid prefixes, and duplicates. Enabling the feature requires at least one valid allowed source plus an explicit UI confirmation explaining the exposure.
+- Enforce the source ACL in the daemon before honoring CONNECT. Unauthorized peers must never be proxied; close or reject them without useful oracle behavior and expose only aggregate bounded rejection statistics. Binding to an exact interface address is required defense, not a substitute for ACL checks. Where practical, add platform firewall input restrictions as defense in depth, but do not make the feature depend on them.
+- Reuse the existing CONNECT pipeline for allowed clients: destination parsing, domain scopes, never-intercept/pass-through/block decisions, adblock/threat blocking, CA generation/leaf signing, metadata, statistics, and bounded flow records. Do not create a second proxy implementation.
+- LAN clients are forwarded devices, not local processes. Application-scoped TLS entries must not match them; domain scopes still apply. UI/help must state that device identity is only source-network scoping and is not spoof-proof.
+- Optional UDP/443 fallback blocking is off by default and independently switchable. When enabled, block only forwarded UDP/443 traffic from the configured private proxy source ranges so clients fall back to TCP instead of silently bypassing the explicit proxy with QUIC. Linux must use bounded owned nftables rules with recovery through disable-all. Windows/macOS may implement compile-checked user-mode firewall/pf rendering only where a supported API truly exists; otherwise report stored-but-unenforced with exact platform reasoning. Never broaden this into blocking all LAN UDP/443 unless the user-selected sources actually cover that traffic.
+- Firewall/TLS UI: shared controls only; off-by-default switch, explicit confirmation, interface/address selection, port validation, ACL editor, UDP/443 fallback control, endpoint display/copy affordance, listener status, unauthorized-rejection count, missing-interface/public-address errors, and concise client setup help. Warn that clients must explicitly configure the proxy and install/trust the local CA only if they want inspected rather than passed-through/failed TLS.
+- Settings/help/README/REQUIREMENTS/HANDOVER must clearly distinguish explicit LAN proxying from transparent forwarded-device interception, document CA/proxy client setup at a high level, state that no cloud service is used, and document exact platform limitations.
+- Security posture: no open proxy, no public binding, no unauthenticated wide subnet by default, no DNS/hostname identity, no remote/cloud management, no privileged system software modification beyond the existing daemon/firewall artifacts, and complete cleanup through disable-all/uninstall paths.
+
+Verification:
+
+- Core validation/canonicalization tests for private/public/wildcard/duplicate/malformed addresses, interface-binding validation, config migration/default serde behavior, and bounded counts.
+- Proxy ACL tests proving authorized CONNECT reaches the existing pipeline and unauthorized peers are not proxied; include IPv4 and IPv6 where practical.
+- Focused firewall renderer tests for exact-source UDP/443 fallback rules and cleanup. Linux namespace integration test for listener/ACL behavior and UDP fallback where practical.
+- Sequential `cargo fmt --check`, run-capped `cargo check --workspace`, focused tests, run-capped `cargo test --workspace --no-fail-fast`, `.devin/check-static.sh`, relevant Windows/macOS cross-target checks, run-capped release build, and release GUI smoke.
+- No Windows/macOS runtime validation may be claimed from this Linux host. Compile-only support and stored-unenforced UDP-fallback limitations must be explicit.
+
+The commit body must describe the security model, exact listener binding/ACL behavior, UI/setup changes, UDP/443 fallback enforcement by platform, test counts, namespace evidence, resource impact, and all remaining caveats.
+
 ### SC04
 
 Implement the local baseline and unusualness model. Read `.devin/task-inputs/testmon/03-SPEC-SCORECARD-ML.md` sections 6.1-6.3, 7, 10 and 11. This row corresponds exactly to SC04.
@@ -702,7 +731,7 @@ The commit body must list the warning categories found, the fixes applied, exact
 
 ### QL06
 
-Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, SC01-SC06, IC01-NG05, ME01, and SL01. This repeats and extends the original QL05 final gate for the TestMon continuation. ME01 memory optimization and the SL01 SonarLint-equivalent static-analysis pass are mandatory prerequisite rows, not optional subsets of this final gate.
+Final continuation quality gate and release handover after LC01-WM02, the supplemental FW07/DNS02/AV01/PL01-PL03 rows, SC01-SC06 plus the prioritized XP01 LAN explicit-proxy row, IC01-NG05, ME01, and SL01. This repeats and extends the original QL05 final gate for the TestMon continuation. ME01 memory optimization and the SL01 SonarLint-equivalent static-analysis pass are mandatory prerequisite rows, not optional subsets of this final gate.
 
 Before starting, inspect the queue. Do not mark this row done while any requirement row remains `pending` or `in_progress`. `blocked-manual` is acceptable only for WM02 because real Windows/macOS hardware is unavailable; its notes must contain exact evidence that the manual kit was committed.
 
