@@ -14,6 +14,7 @@
 - Test: `cargo test --workspace`
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
+- Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
 - `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
@@ -37,8 +38,9 @@
 - `crates/snm-app/src/collector.rs` — socket/process/network collection, DNS validation/cache, process normalization
 - `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata with bounded per-flow TCP stream reconstruction, anomalies
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
-- `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
-- `crates/snm-app/src/network/` — passive local network-device model/inventory, bounded userdb-backed evidence, Linux neighbour/route readers, and Windows/macOS neighbour/gateway reader abstractions; no active probing or cloud lookup belongs here
+- `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname/model enrichment
+- `crates/snm-app/src/network/` — passive local network-device model/inventory, deterministic kind classification, bounded userdb-backed evidence, Linux neighbour/route readers, and Windows/macOS neighbour/gateway reader abstractions; no active probing or cloud lookup belongs here
+- `crates/snm-app/src/oui.rs` — validated embedded IEEE MA-L/MA-M/MA-S/IAB vendor lookup with private/randomized-MAC handling; runtime lookup is offline only
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
@@ -52,8 +54,8 @@
 - `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
-- `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them)
-- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`), and the permissive offline icon pack (`icons/`, see its `NOTICES.md`)
+- `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them); `src/bin/oui-builder.rs` rebuilds/checks the pinned IEEE registry pack from exact CSV bytes in `oui-sources/`
+- `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`), the permissive offline icon pack (`icons/`, see its `NOTICES.md`), and the compact IEEE OUI registry pack (`oui/`, see its `NOTICES.md`)
 
 Enforcement workspace crates:
 

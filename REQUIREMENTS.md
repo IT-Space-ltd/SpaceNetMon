@@ -41,6 +41,9 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Group by application/domain/country
 - Sort by activity/name/count
 - Overview top apps/destinations/services
+- Passive local network-device inventory from neighbour-table, gateway, interface, and mDNS evidence, with durable bounded local persistence
+- Offline IEEE OUI/MA-M/MA-S/IAB vendor lookup embedded in the application; locally administered/randomised MACs are labeled `Private address`, multicast or malformed addresses receive no vendor guess, and lookup performs no network access
+- Deterministic local device-kind guesses with percentage confidence and an evidence reason, using gateway, mDNS service/model, hostname, and meaningful vendor evidence; stored user kind/name overrides remain authoritative over automatic guesses
 - Right-click contextual actions and cross-tab jump/filter behavior
 - Details inspector overlay usable at reduced window sizes
 - Small-resolution support through horizontal/vertical scrolling of the toolbar, tab strip, and tab canvas

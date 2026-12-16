@@ -2058,6 +2058,7 @@ struct AppState {
     mdns_inventory: crate::mdns::SharedMdnsInventory,
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
+    network_devices: Vec<network::NetworkDevice>,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
 }
@@ -2144,6 +2145,7 @@ impl AppState {
             mdns_inventory: crate::mdns::start_mdns_discovery(),
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
+            network_devices: Vec::new(),
             capture_state,
             flow_state,
         }
@@ -7695,6 +7697,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &prior_devices,
                         now,
                     );
+                    state.network_devices = inventory.devices.clone();
                     let persist_devices = inventory
                         .devices
                         .iter()
@@ -8833,9 +8836,10 @@ fn network_inventory_signature(
     for evidence in mdns_evidence {
         let _ = write!(
             signature,
-            "m:{}:{}:{};",
+            "m:{}:{}:{}:{};",
             evidence.ip,
             evidence.name,
+            evidence.model,
             evidence.services.join(",")
         );
     }
@@ -9864,6 +9868,8 @@ fn render_signature(state: &AppState) -> u64 {
     state.sort_index.hash(&mut hasher);
     state.interfaces.len().hash(&mut hasher);
     state.lan_devices.len().hash(&mut hasher);
+    state.network_devices.len().hash(&mut hasher);
+    state.network_inventory_signature.hash(&mut hasher);
     state.geo.country_available().hash(&mut hasher);
     state.geo.asn_available().hash(&mut hasher);
     state.selected_conn_key.hash(&mut hasher);
@@ -11806,29 +11812,57 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         .collect::<Vec<_>>();
     set_model(app, "lan_rows", lan_rows, AppWindow::set_lan_rows);
     let lan_device_rows = state
-        .lan_devices
+        .network_devices
         .iter()
-        .map(|device| NetworkRow {
-            name: if device.hostname.is_empty() {
-                device.ip.clone().into()
+        .filter(|device| device.online && device.id != network::THIS_COMPUTER_ID)
+        .map(|device| {
+            let addresses = device
+                .ipv4_addresses
+                .iter()
+                .chain(device.ipv6_addresses.iter())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let kind_label = device.effective_kind().as_str().replace('_', " ");
+            let kind_text = if device.user_kind.is_some() {
+                format!("{kind_label} (user override)")
+            } else if matches!(device.kind, network::DeviceKind::Unknown) {
+                "type unknown".to_string()
             } else {
-                device.hostname.clone().into()
-            },
-            addresses: device.ip.clone().into(),
-            mac: if device.mac.is_empty() {
-                "unknown".into()
+                format!("{kind_label} ({}% confidence)", device.confidence)
+            };
+            let vendor_text = if device.vendor.is_empty() {
+                "vendor unknown"
             } else {
-                device.mac.clone().into()
-            },
-            mtu: device.interface.clone().into(),
-            speed: device.state.clone().into(),
-            rate: match (device.interface.is_empty(), device.state.is_empty()) {
-                (true, true) => "".into(),
-                (false, true) => device.interface.clone().into(),
-                (true, false) => device.state.clone().into(),
-                (false, false) => format!("{} · {}", device.interface, device.state).into(),
-            },
-            selected: false,
+                device.vendor.as_str()
+            };
+            let mut facts = vec![vendor_text.to_string(), kind_text];
+            if device.gateway {
+                facts.push("gateway".into());
+            }
+            if !device.interface.is_empty() {
+                facts.push(device.interface.clone());
+            }
+            if device.user_kind.is_none() && !device.kind_reason.is_empty() {
+                facts.push(device.kind_reason.clone());
+            }
+            NetworkRow {
+                name: device.display_name().into(),
+                addresses: if addresses.is_empty() {
+                    "no address".into()
+                } else {
+                    addresses.into()
+                },
+                mac: if device.mac.is_empty() {
+                    "unknown".into()
+                } else {
+                    device.mac.clone().into()
+                },
+                mtu: device.interface.clone().into(),
+                speed: device.kind.as_str().into(),
+                rate: facts.join(" · ").into(),
+                selected: false,
+            }
         })
         .collect::<Vec<_>>();
     set_model(
@@ -12364,6 +12398,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Names",
                     "Without packet capture, hostnames come from validated reverse DNS. Passive DNS accuracy requires capture mode.",
+                ),
+                detail_section("Local devices"),
+                detail_row(
+                    "Passive inventory",
+                    "LAN device evidence comes only from the operating-system neighbour table, local interfaces/routes, and passively received mDNS. The embedded IEEE registry can label a unicast MAC vendor offline; locally administered or randomized MACs are shown as private addresses rather than assigned to a vendor. Device-type guesses use local gateway/mDNS/hostname/vendor evidence, carry confidence and a reason, and are advisory rather than proof of identity. No MAC address, hostname, or device evidence is sent to a cloud lookup.",
                 ),
             ],
         ),

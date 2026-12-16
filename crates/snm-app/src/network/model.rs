@@ -1,11 +1,13 @@
+use super::classify_device;
 use crate::models::NetworkInterfaceInfo;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 pub const THIS_COMPUTER_ID: &str = "this-computer";
 pub const MAX_DEVICE_ADDRESSES: usize = 64;
 pub const MAX_MDNS_SERVICES: usize = 32;
+pub const MAX_INVENTORY_DEVICES: usize = 512;
 
 #[derive(
     Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash,
@@ -85,17 +87,20 @@ pub struct NetworkDevice {
     pub ipv4_addresses: Vec<String>,
     pub ipv6_addresses: Vec<String>,
     pub mac: String,
-    /// Placeholder for the offline OUI vendor lookup added by NG02. NG01
-    /// deliberately leaves this empty rather than using a cloud lookup.
+    /// Offline IEEE registry vendor label, `Private address` for locally
+    /// administered/randomised MACs, or empty when no local evidence exists.
     pub vendor: String,
     pub hostname: String,
     pub mdns_name: String,
+    pub mdns_model: String,
     pub mdns_services: Vec<String>,
     pub interface: String,
     pub kind: DeviceKind,
     /// Confidence in the automatic kind guess, as a percentage. User-selected
     /// kinds are authoritative and do not use this value.
     pub confidence: u8,
+    /// Short local-evidence explanation for the automatic kind guess.
+    pub kind_reason: String,
     pub first_seen: i64,
     pub last_seen: i64,
     pub online: bool,
@@ -158,6 +163,7 @@ pub struct NetworkInventory {
 pub struct MdnsEvidence {
     pub ip: IpAddr,
     pub name: String,
+    pub model: String,
     pub services: Vec<String>,
     pub last_seen: i64,
 }
@@ -167,6 +173,7 @@ impl Default for MdnsEvidence {
         Self {
             ip: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             name: String::new(),
+            model: String::new(),
             services: Vec::new(),
             last_seen: 0,
         }
@@ -356,45 +363,41 @@ fn same_device_evidence(current: &NetworkDevice, stored: &NetworkDevice) -> bool
     stored_mac.is_empty() && overlapping_addresses(current, stored)
 }
 
-fn inferred_mdns_kind(device: &NetworkDevice) -> Option<(DeviceKind, u8)> {
-    let mut text = device.mdns_name.to_ascii_lowercase();
-    for service in &device.mdns_services {
-        text.push(' ');
-        text.push_str(&service.to_ascii_lowercase());
+fn apply_oui_vendor(device: &mut NetworkDevice) {
+    if device.mac.is_empty() {
+        return;
     }
-    let has = |needle: &str| text.contains(needle);
-    if has("printer") || has("ipp") || has("ipps") || has("pdl") {
-        return Some((DeviceKind::Printer, 85));
+    if let Some(vendor) = crate::oui::vendor_label(&device.mac) {
+        device.vendor = vendor;
     }
-    if has("scanner") {
-        return Some((DeviceKind::Printer, 70));
-    }
-    if has("googlecast") || has("androidtv") || has("tv") {
-        return Some((DeviceKind::Tv, 75));
-    }
-    if has("airplay") || has("raop") || has("spotify") || has("speaker") {
-        return Some((DeviceKind::Speaker, 75));
-    }
-    if has("homekit") || has("matter") {
-        return Some((DeviceKind::SmartHome, 75));
-    }
-    if has("smb") || has("nas") {
-        return Some((DeviceKind::Nas, 70));
-    }
-    if has("workstation") {
-        return Some((DeviceKind::Desktop, 60));
-    }
-    None
 }
 
 fn apply_inferred_kind(device: &mut NetworkDevice) {
-    if !matches!(device.kind, DeviceKind::Unknown) {
-        return;
+    let hostname = if device.hostname.trim() == device.mdns_name.trim() {
+        ""
+    } else {
+        device.hostname.as_str()
+    };
+    let mdns_name = device.mdns_name.trim();
+    let mdns_model = device.mdns_model.trim();
+    let mut mdns_text = mdns_name.to_string();
+    if !mdns_model.is_empty() && mdns_model != mdns_name {
+        if !mdns_text.is_empty() {
+            mdns_text.push(' ');
+        }
+        mdns_text.push_str(mdns_model);
     }
-    if let Some((kind, confidence)) = inferred_mdns_kind(device) {
-        device.kind = kind;
-        device.confidence = confidence;
-    }
+    let guess = classify_device(
+        &device.vendor,
+        hostname,
+        &mdns_text,
+        &device.mdns_services,
+        device.gateway,
+        device.id == THIS_COMPUTER_ID,
+    );
+    device.kind = guess.kind;
+    device.confidence = guess.confidence;
+    device.kind_reason = guess.reason;
 }
 
 fn apply_stored_identity(device: &mut NetworkDevice, stored: &[NetworkDevice]) {
@@ -521,6 +524,9 @@ pub fn build_inventory(
                 device.hostname = evidence.name.trim().to_string();
             }
         }
+        if !evidence.model.trim().is_empty() {
+            device.mdns_model = evidence.model.trim().to_string();
+        }
         for service in &evidence.services {
             push_bounded(
                 &mut device.mdns_services,
@@ -552,10 +558,6 @@ pub fn build_inventory(
             .or_insert_with(|| observed_device(id.clone(), now));
         push_ip(device, gateway.address);
         device.gateway = true;
-        if matches!(device.kind, DeviceKind::Unknown) {
-            device.kind = DeviceKind::Router;
-            device.confidence = device.confidence.max(90);
-        }
         if device.interface.is_empty() {
             device.interface = gateway.interface.clone();
         }
@@ -567,6 +569,7 @@ pub fn build_inventory(
     }
 
     for device in devices.values_mut() {
+        apply_oui_vendor(device);
         apply_inferred_kind(device);
         apply_stored_identity(device, stored);
     }
@@ -593,14 +596,22 @@ pub fn build_inventory(
                 0
             } else if device.gateway {
                 1
-            } else {
+            } else if device.online {
                 2
+            } else {
+                3
             }
         };
         rank(left)
             .cmp(&rank(right))
             .then_with(|| left.id.cmp(&right.id))
     });
+    devices.truncate(MAX_INVENTORY_DEVICES);
+    let retained_ids = devices
+        .iter()
+        .map(|device| device.id.as_str())
+        .collect::<BTreeSet<_>>();
+    observed_ids.retain(|id| retained_ids.contains(id.as_str()));
 
     let mut gateways = gateways.to_vec();
     gateways.sort_by(|left, right| {
@@ -622,6 +633,7 @@ pub fn build_inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
@@ -684,6 +696,7 @@ mod tests {
         let mdns = vec![MdnsEvidence {
             ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
             name: "Router".into(),
+            model: String::new(),
             services: vec!["http".into()],
             last_seen: now,
         }];
@@ -714,11 +727,111 @@ mod tests {
     }
 
     #[test]
+    fn inventory_is_bounded_for_the_session_cache() {
+        let now = 100;
+        let neighbors = (0..600usize)
+            .map(|index| NeighborEntry {
+                ip: IpAddr::V4(Ipv4Addr::new(
+                    10,
+                    0,
+                    (index / 256) as u8,
+                    (index % 256) as u8,
+                )),
+                mac: format!(
+                    "20:00:00:{:02x}:{:02x}:{:02x}",
+                    (index >> 16) & 0xff,
+                    (index >> 8) & 0xff,
+                    index & 0xff
+                ),
+                interface: "enp3s0".into(),
+                state: "reachable".into(),
+            })
+            .collect::<Vec<_>>();
+        let inventory = build_inventory(&neighbors, &[], &[], &[], &[], now);
+        assert_eq!(inventory.devices.len(), MAX_INVENTORY_DEVICES);
+        assert_eq!(inventory.devices[0].id, THIS_COMPUTER_ID);
+        let retained_ids = inventory
+            .devices
+            .iter()
+            .map(|device| device.id.as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(
+            inventory
+                .observed_ids
+                .iter()
+                .all(|id| retained_ids.contains(id.as_str()))
+        );
+    }
+
+    #[test]
+    fn oui_vendor_and_private_randomized_macs_are_integrated() {
+        let now = 100;
+        let neighbor = vec![
+            NeighborEntry {
+                ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 60)),
+                mac: "e8:0a:b9:00:00:01".into(),
+                interface: "enp3s0".into(),
+                state: "reachable".into(),
+            },
+            NeighborEntry {
+                ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 61)),
+                mac: "02:11:22:33:44:55".into(),
+                interface: "enp3s0".into(),
+                state: "reachable".into(),
+            },
+        ];
+        let inventory = build_inventory(&neighbor, &[], &[], &[], &[], now);
+        let cisco = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "mac:e8:0a:b9:00:00:01")
+            .expect("Cisco OUI device");
+        assert_eq!(cisco.vendor, "Cisco Systems, Inc");
+        assert_eq!(cisco.kind, DeviceKind::Router);
+        assert!(cisco.confidence >= 52);
+        assert!(cisco.kind_reason.contains("vendor"));
+        let private = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "mac:02:11:22:33:44:55")
+            .expect("private randomised device");
+        assert_eq!(private.vendor, "Private address");
+        assert_eq!(private.kind, DeviceKind::Unknown);
+        assert_eq!(private.confidence, 0);
+    }
+
+    #[test]
+    fn user_kind_override_wins_over_automatic_guess() {
+        let now = 100;
+        let mdns = vec![MdnsEvidence {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
+            name: "Office printer".into(),
+            model: String::new(),
+            services: vec!["ipp".into()],
+            last_seen: now,
+        }];
+        let stored = vec![NetworkDevice {
+            id: "ip:192.168.1.50".into(),
+            user_kind: Some(DeviceKind::SmartHome),
+            ..Default::default()
+        }];
+        let inventory = build_inventory(&[], &[], &[], &mdns, &stored, now);
+        let device = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.50")
+            .expect("overridden device");
+        assert_eq!(device.kind, DeviceKind::Printer);
+        assert_eq!(device.effective_kind(), DeviceKind::SmartHome);
+    }
+
+    #[test]
     fn mdns_services_infer_bounded_device_kind() {
         let now = 100;
         let mdns = vec![MdnsEvidence {
             ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)),
             name: "Office printer".into(),
+            model: String::new(),
             services: vec!["ipp".into()],
             last_seen: now,
         }];
@@ -729,8 +842,31 @@ mod tests {
             .find(|device| device.id == "ip:192.168.1.50")
             .expect("printer device");
         assert_eq!(printer.kind, DeviceKind::Printer);
-        assert_eq!(printer.confidence, 85);
+        assert_eq!(printer.confidence, 90);
+        assert!(printer.kind_reason.contains("printer"));
         assert_eq!(printer.mdns_services, ["ipp"]);
+    }
+
+    #[test]
+    fn distinct_mdns_model_informs_kind_even_with_airplay_service() {
+        let now = 100;
+        let mdns = vec![MdnsEvidence {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 60)),
+            name: "Living Room".into(),
+            model: "AppleTV3,2".into(),
+            services: vec!["airplay".into()],
+            last_seen: now,
+        }];
+        let inventory = build_inventory(&[], &[], &[], &mdns, &[], now);
+        let device = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.60")
+            .expect("Apple TV device");
+        assert_eq!(device.mdns_model, "AppleTV3,2");
+        assert_eq!(device.kind, DeviceKind::Tv);
+        assert!(device.confidence >= 90);
+        assert!(device.kind_reason.contains("Apple TV"));
     }
 
     #[test]

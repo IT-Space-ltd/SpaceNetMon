@@ -12,7 +12,7 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 - Offline GeoIP/ASN enrichment using DB-IP Lite or compatible MMDB databases
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
 - Recommended threat feeds (only permissively licensed sources load automatically; restricted feeds are manual user-added URLs after terms review), manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
-- Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and neighbor-table inventory
+- Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and passive neighbor/mDNS device inventory with offline IEEE OUI vendor labels plus confidence-scored kind guesses
 - Optional packet capture through the operating-system libpcap/Npcap runtime, with explicit enablement, permission/status reporting, per-process byte attribution, passive DNS, plaintext HTTP metadata, TLS SNI hostname correlation, and protocol anomaly detection
 - mDNS local device enrichment, configurable process aliases/interpreter/helper attribution, and system-service endpoint splitting
 - Opt-in NetFlow v5/v9 and IPFIX UDP collection with persisted router-flow records and CSV export
@@ -104,3 +104,4 @@ The bundled catalog is schema version 2, adding validated bundled-icon ids to en
 - `crates/snm-app/assets/tabs/*.svg` are original project-generated vector icons and are covered by the repository MIT license.
 - `crates/snm-app/assets/app-icon/` contains the original Space Net Monitor application icon as SVG/PNG plus Windows `.ico` and macOS `.icns` variants. `packaging/` contains the Linux desktop entry, macOS bundle metadata, and Windows resource script for installers or bundles.
 - `crates/snm-app/assets/icons/icons.pack` is the reproducible permissive offline icon pack built from pinned Simple Icons/Tabler archives; see `crates/snm-app/assets/icons/NOTICES.md` for exact versions, licenses, attribution and the trademark boundary.
+- `crates/snm-app/assets/oui/oui.pack` is the reproducible compact IEEE MA-L/MA-M/MA-S/IAB registry lookup pack used only for offline vendor labels; see `crates/snm-app/assets/oui/NOTICES.md` for snapshot hashes and the redistribution-terms review.

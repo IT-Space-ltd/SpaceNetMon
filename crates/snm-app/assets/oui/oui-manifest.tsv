@@ -1,0 +1,12 @@
+field	value
+format	SNMOUI01
+source	IEEE Registration Authority public MAC registry CSV listings
+terms	IEEE does not assert copyright in the OUI Public Listing or restrict distribution; see NOTICES.md
+input	oui.csv	https://standards-oui.ieee.org/oui/oui.csv	sha256:ed0027146d6a2711ef3a9e8f89d609f11d8b7823e6cd6d2c2e1505d1885ebbe4	rows:40709
+input	mam.csv	https://standards-oui.ieee.org/oui28/mam.csv	sha256:b8cc5aed9315a8d2cc4a903733ec4a21803502d651e99163dd75579651ab2010	rows:6740
+input	oui36.csv	https://standards-oui.ieee.org/oui36/oui36.csv	sha256:1f20aeb887410936369a33be512cbc1696a32b81f29b05d735b8dd95707b7c79	rows:7349
+input	iab.csv	https://standards-oui.ieee.org/iab/iab.csv	sha256:6e71aa3d47f00f19d09cb3b31ce1038de1834703420f0ce4ce111da586f1a533	rows:4575
+input-rows	59373
+entries	59370
+compressed-bytes	635782
+sha256	fe5d1281820aa240211a35481d3a7710f553ff559de93bd8df05a65590f049e9

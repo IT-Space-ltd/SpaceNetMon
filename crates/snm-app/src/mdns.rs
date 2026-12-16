@@ -30,6 +30,7 @@ const MDNS_RETENTION_SECS: u64 = 15 * 60;
 #[derive(Clone, Debug, Default)]
 pub struct MdnsDevice {
     pub name: String,
+    pub model: String,
     pub services: BTreeSet<String>,
     pub last_seen: u64,
 }
@@ -81,6 +82,7 @@ fn mdns_worker(inventory: SharedMdnsInventory) {
 
 fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
     let name = friendly_service_name(info);
+    let model = model_name(info);
     let service = short_service_type(info.get_type());
     let now = now_unix();
     let mut guard = inventory
@@ -96,6 +98,9 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
         if !name.is_empty() {
             entry.name = name.clone();
         }
+        if entry.model.is_empty() && !model.is_empty() {
+            entry.model = model.clone();
+        }
         if !service.is_empty() {
             entry.services.insert(service.clone());
         }
@@ -103,8 +108,20 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
     }
 }
 
+fn model_name(info: &ServiceInfo) -> String {
+    for key in ["md", "model", "modelname", "model-name"] {
+        if let Some(value) = info.get_property_val_str(key) {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.chars().take(256).collect();
+            }
+        }
+    }
+    String::new()
+}
+
 fn friendly_service_name(info: &ServiceInfo) -> String {
-    for key in ["fn", "name", "md"] {
+    for key in ["fn", "name"] {
         if let Some(value) = info.get_property_val_str(key) {
             let value = value.trim();
             if !value.is_empty() {
@@ -126,11 +143,15 @@ fn friendly_service_name(info: &ServiceInfo) -> String {
         return instance;
     }
 
-    info.get_hostname()
+    let hostname = info
+        .get_hostname()
         .trim_end_matches(".local.")
         .trim_end_matches(".local")
-        .trim_end_matches('.')
-        .to_string()
+        .trim_end_matches('.');
+    if !hostname.is_empty() {
+        return hostname.to_string();
+    }
+    model_name(info)
 }
 
 fn short_service_type(service_type: &str) -> String {
@@ -243,12 +264,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_txt_property_is_recorded() {
+        let properties = HashMap::from([("md".to_string(), "AppleTV3,2".to_string())]);
+        let info = ServiceInfo::new(
+            "_device-info._tcp.local.",
+            "Living Room",
+            "appletv.local.",
+            "192.168.1.60",
+            7000,
+            properties,
+        )
+        .expect("service info");
+        assert_eq!(model_name(&info), "AppleTV3,2");
+        assert_eq!(friendly_service_name(&info), "Living Room");
+        let inventory: SharedMdnsInventory = Arc::new(Mutex::new(HashMap::new()));
+        record_service(&inventory, &info);
+        let guard = inventory.lock().unwrap();
+        assert_eq!(guard["192.168.1.60"].model, "AppleTV3,2");
+    }
+
+    #[test]
     fn merge_adds_mdns_only_device() {
         let inventory: SharedMdnsInventory = Arc::new(Mutex::new(HashMap::new()));
         inventory.lock().unwrap().insert(
             "192.168.1.20".into(),
             MdnsDevice {
                 name: "Living Room Speaker".into(),
+                model: String::new(),
                 services: ["airplay".to_string()].into_iter().collect(),
                 last_seen: now_unix(),
             },

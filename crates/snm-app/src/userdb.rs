@@ -58,10 +58,12 @@ CREATE TABLE IF NOT EXISTS network_device (
     vendor TEXT NOT NULL DEFAULT '',
     hostname TEXT NOT NULL DEFAULT '',
     mdns_name TEXT NOT NULL DEFAULT '',
+    mdns_model TEXT NOT NULL DEFAULT '',
     mdns_services TEXT NOT NULL DEFAULT '[]',
     interface_name TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'unknown',
     confidence INTEGER NOT NULL DEFAULT 0,
+    kind_reason TEXT NOT NULL DEFAULT '',
     first_seen INTEGER NOT NULL DEFAULT 0,
     last_seen INTEGER NOT NULL DEFAULT 0,
     online INTEGER NOT NULL DEFAULT 0,
@@ -203,6 +205,11 @@ impl UserDb {
             ),
             (
                 "network_device",
+                "mdns_model",
+                "ALTER TABLE network_device ADD COLUMN mdns_model TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
                 "mdns_services",
                 "ALTER TABLE network_device ADD COLUMN mdns_services TEXT NOT NULL DEFAULT '[]'",
             ),
@@ -220,6 +227,11 @@ impl UserDb {
                 "network_device",
                 "confidence",
                 "ALTER TABLE network_device ADD COLUMN confidence INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "kind_reason",
+                "ALTER TABLE network_device ADD COLUMN kind_reason TEXT NOT NULL DEFAULT ''",
             ),
             (
                 "network_device",
@@ -435,10 +447,10 @@ impl UserDb {
             let user_kind = device.user_kind.map(DeviceKind::as_str).unwrap_or("");
             let _ = tx.execute(
                 "INSERT INTO network_device (
-                    id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_services,
-                    interface_name,kind,confidence,first_seen,last_seen,online,user_label,user_kind,
+                    id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
+                    interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
                     gateway,cluster_key,updated_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
                  ON CONFLICT(id) DO UPDATE SET
                     ipv4_addresses=excluded.ipv4_addresses,
                     ipv6_addresses=excluded.ipv6_addresses,
@@ -446,10 +458,12 @@ impl UserDb {
                     vendor=excluded.vendor,
                     hostname=excluded.hostname,
                     mdns_name=excluded.mdns_name,
+                    mdns_model=excluded.mdns_model,
                     mdns_services=excluded.mdns_services,
                     interface_name=excluded.interface_name,
                     kind=excluded.kind,
                     confidence=excluded.confidence,
+                    kind_reason=excluded.kind_reason,
                     first_seen=MIN(first_seen, excluded.first_seen),
                     last_seen=excluded.last_seen,
                     online=excluded.online,
@@ -464,10 +478,12 @@ impl UserDb {
                     bounded_text(&device.vendor, 256),
                     bounded_text(&device.hostname, 256),
                     bounded_text(&device.mdns_name, 256),
+                    bounded_text(&device.mdns_model, 256),
                     services,
                     bounded_text(&device.interface, 128),
                     device.kind.as_str(),
                     i64::from(device.confidence),
+                    bounded_text(&device.kind_reason, 256),
                     device.first_seen,
                     device.last_seen,
                     i64::from(device.online),
@@ -635,9 +651,9 @@ fn network_devices_share_address(left: &NetworkDevice, right: &NetworkDevice) ->
 fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkDevice> {
     let ipv4: String = row.get(1)?;
     let ipv6: String = row.get(2)?;
-    let services: String = row.get(7)?;
-    let kind: String = row.get(9)?;
-    let user_kind: String = row.get(15)?;
+    let services: String = row.get(8)?;
+    let kind: String = row.get(10)?;
+    let user_kind: String = row.get(17)?;
     Ok(NetworkDevice {
         id: row.get(0)?,
         ipv4_addresses: decode_string_list(&ipv4),
@@ -646,31 +662,33 @@ fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkD
         vendor: row.get(4)?,
         hostname: row.get(5)?,
         mdns_name: row.get(6)?,
+        mdns_model: row.get(7)?,
         mdns_services: decode_string_list(&services)
             .into_iter()
             .take(MAX_NETWORK_DEVICE_SERVICES)
             .collect(),
-        interface: row.get(8)?,
+        interface: row.get(9)?,
         kind: DeviceKind::parse(&kind).unwrap_or_default(),
-        confidence: row.get::<_, i64>(10)?.clamp(0, 100) as u8,
-        first_seen: row.get(11)?,
-        last_seen: row.get(12)?,
-        online: row.get::<_, i64>(13)? != 0,
-        user_label: row.get(14)?,
+        confidence: row.get::<_, i64>(11)?.clamp(0, 100) as u8,
+        kind_reason: row.get(12)?,
+        first_seen: row.get(13)?,
+        last_seen: row.get(14)?,
+        online: row.get::<_, i64>(15)? != 0,
+        user_label: row.get(16)?,
         user_kind: if user_kind.is_empty() {
             None
         } else {
             DeviceKind::parse(&user_kind)
         },
-        gateway: row.get::<_, i64>(16)? != 0,
-        cluster: row.get(17)?,
+        gateway: row.get::<_, i64>(18)? != 0,
+        cluster: row.get(19)?,
     })
 }
 
 fn network_devices_locked(conn: &Connection) -> Vec<NetworkDevice> {
     let mut stmt = match conn.prepare(
-        "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_services,
-                interface_name,kind,confidence,first_seen,last_seen,online,user_label,user_kind,
+        "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
+                interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
                 gateway,cluster_key
          FROM network_device ORDER BY last_seen DESC, id LIMIT 1024",
     ) {
@@ -793,12 +811,16 @@ mod tests {
 
         let mut updated = network_device(&id, "192.168.1.20", mac, 200);
         updated.hostname = "laptop.local".into();
+        updated.mdns_model = "MacBookPro18,3".into();
+        updated.kind_reason = "mDNS workstation evidence".into();
         updated.last_seen = 300;
         db.upsert_network_devices(&[updated]);
 
         let devices = db.network_devices();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].hostname, "laptop.local");
+        assert_eq!(devices[0].mdns_model, "MacBookPro18,3");
+        assert_eq!(devices[0].kind_reason, "mDNS workstation evidence");
         assert_eq!(devices[0].first_seen, 100);
         assert_eq!(devices[0].last_seen, 300);
         assert_eq!(devices[0].user_label, "Laptop");
@@ -860,10 +882,12 @@ mod tests {
             "vendor",
             "hostname",
             "mdns_name",
+            "mdns_model",
             "mdns_services",
             "interface_name",
             "kind",
             "confidence",
+            "kind_reason",
             "first_seen",
             "last_seen",
             "online",

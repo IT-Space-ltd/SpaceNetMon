@@ -1,3 +1,4 @@
+mod classify;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(any(target_os = "macos", test))]
@@ -6,6 +7,7 @@ mod model;
 #[cfg(target_os = "windows")]
 mod windows;
 
+pub use classify::{DeviceKindGuess, classify_device};
 pub use model::{
     DeviceKind, GatewayInfo, MdnsEvidence, NeighborEntry, NetworkDevice, NetworkInventory,
     THIS_COMPUTER_ID, build_inventory, interface_cluster_key, interface_cluster_kind,
@@ -77,6 +79,7 @@ pub fn mdns_evidence(inventory: &crate::mdns::SharedMdnsInventory) -> Vec<MdnsEv
             Some(MdnsEvidence {
                 ip,
                 name: device.name.clone(),
+                model: device.model.clone(),
                 services: device.services.iter().cloned().collect(),
                 last_seen: device.last_seen as i64,
             })
