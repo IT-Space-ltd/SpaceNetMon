@@ -11,8 +11,16 @@ members = [
 default-members = ["crates/snm-app", "crates/snm-daemon"]
 resolver = "3"
 
+[profile.dev.package.snm-app-ui]
+debug = 0
+incremental = false
+
 [profile.test]
 debug = 0
+
+[profile.test.package.snm-app-ui]
+debug = 0
+incremental = false
 
 [profile.release]
 opt-level = "z"

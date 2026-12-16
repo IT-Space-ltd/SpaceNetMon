@@ -2720,6 +2720,13 @@ pub fn prepare_forwarded_device_rule_form(
     app.set_firewall_device_rule_note("".into());
     app.set_firewall_device_rule_enabled(true);
     app.set_firewall_device_rule_preview("".into());
+    if let Some(status) = LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+    {
+        update_forwarded_device_rule_preview(app, &status);
+    }
 }
 
 fn clear_forwarded_device_rule_form(app: &AppWindow) {
@@ -4360,6 +4367,21 @@ pub fn allow_inbound_listener_key(key: &str, tx: crossbeam_channel::Sender<Firew
     );
 }
 
+fn update_forwarded_device_rule_preview(app: &AppWindow, status: &snm_core::FirewallDaemonStatus) {
+    match forwarded_device_form_rule(app, status) {
+        Ok(rule) => {
+            app.set_firewall_error_text("".into());
+            app.set_firewall_device_rule_preview(
+                forwarded_device_rule_preview(&rule, status).into(),
+            );
+        }
+        Err(error) => {
+            app.set_firewall_error_text(error.clone().into());
+            app.set_firewall_device_rule_preview(format!("Cannot render preview: {error}").into());
+        }
+    }
+}
+
 pub fn wire(
     app: &AppWindow,
     firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>,
@@ -4828,20 +4850,7 @@ pub fn wire(
                 app.set_firewall_error_text("Firewall daemon is not connected".into());
                 return;
             };
-            match forwarded_device_form_rule(&app, &status) {
-                Ok(rule) => {
-                    app.set_firewall_error_text("".into());
-                    app.set_firewall_device_rule_preview(
-                        forwarded_device_rule_preview(&rule, &status).into(),
-                    );
-                }
-                Err(error) => {
-                    app.set_firewall_error_text(error.clone().into());
-                    app.set_firewall_device_rule_preview(
-                        format!("Cannot render preview: {error}").into(),
-                    );
-                }
-            }
+            update_forwarded_device_rule_preview(&app, &status);
         }
     });
 
@@ -5127,11 +5136,8 @@ pub fn wire(
                 .lock()
                 .ok()
                 .and_then(|cached| cached.clone())
-                && let Ok(rule) = forwarded_device_form_rule(&app, &status)
             {
-                app.set_firewall_device_rule_preview(
-                    forwarded_device_rule_preview(&rule, &status).into(),
-                );
+                update_forwarded_device_rule_preview(&app, &status);
             }
         }
     });
@@ -5225,6 +5231,7 @@ pub fn wire(
             app.set_firewall_device_rule_note(
                 format!("Prepared from blocked forwarded flow {} at {}", event.id, short_unix_time(event.time_unix_ms)).into(),
             );
+            update_forwarded_device_rule_preview(&app, &status);
             app.set_status_text(
                 "Device-rule editor prefilled from the blocked forwarded flow; review the exact preview before saving".into(),
             );

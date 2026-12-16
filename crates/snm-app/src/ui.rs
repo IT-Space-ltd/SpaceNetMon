@@ -267,16 +267,22 @@ slint::slint! {
         in property <string> label;
         in property <color> action_background: ItSpaceTheme.accent.transparentize(0.78);
         in property <color> action_color: ItSpaceTheme.foreground;
+        in property <bool> enabled: true;
         callback clicked();
         width: max(66px, action_text.preferred-width + 18px);
         height: 27px;
         border-radius: 7px;
-        background: action_touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control;
+        background: !root.enabled ? ItSpaceTheme.control-disabled : (action_touch.has-hover ? ItSpaceTheme.control-hover : ItSpaceTheme.control);
         border-width: 1px;
-        border-color: root.action_color.transparentize(0.72);
+        border-color: root.enabled ? root.action_color.transparentize(0.72) : ItSpaceTheme.control-border.transparentize(0.45);
+        opacity: root.enabled ? 1 : 0.62;
         action_touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.clicked(); }
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => {
+                if root.enabled {
+                    root.clicked();
+                }
+            }
         }
         action_text := Text {
             text: root.label;
@@ -284,7 +290,7 @@ slint::slint! {
             height: parent.height;
             horizontal-alignment: center;
             vertical-alignment: center;
-            color: root.action_color;
+            color: root.enabled ? root.action_color : ItSpaceTheme.foreground.transparentize(0.52);
             font-size: 11px;
             font-weight: 700;
         }
@@ -671,12 +677,14 @@ slint::slint! {
                 HorizontalLayout {
                     height: 29px;
                     spacing: 6px;
-                    if root.network_forwarding_available && root.detail_item_key != "this-computer": DetailActionButton {
+                    if root.detail_item_key != "this-computer": DetailActionButton {
                         label: "Create device rule";
+                        enabled: root.network_forwarding_available;
                         clicked => { root.network_device_forwarding_rule(); }
                     }
-                    if root.network_forwarding_available && root.detail_item_key != "this-computer": DetailActionButton {
+                    if root.detail_item_key != "this-computer": DetailActionButton {
                         label: "Quarantine";
+                        enabled: root.network_forwarding_available;
                         action_background: #d94d5a.transparentize(0.82);
                         action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
                         clicked => { root.network_device_quarantine(); }
@@ -688,14 +696,12 @@ slint::slint! {
                         clicked => { root.network_device_forget(); }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Text {
-                        text: root.network_forwarding_available ? "Forwarding device rules use the addresses observed for this device; identities are not spoof-proof" : "Forwarding is off or unavailable";
-                        color: ItSpaceTheme.foreground.transparentize(0.42);
-                        font-size: 10px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 2;
-                        overflow: elide;
-                    }
+                }
+                Text {
+                    text: root.detail_item_key == "this-computer" ? "This computer is governed by normal host rules, not forwarded-device rules" : (root.network_forwarding_available ? "Forwarding device rules use the addresses observed for this device; identities are not spoof-proof" : "Forwarding is off or unavailable; enable Firewall → Forwarding to create device rules");
+                    color: ItSpaceTheme.foreground.transparentize(0.42);
+                    font-size: 10px;
+                    wrap: word-wrap;
                 }
                 if root.network_forwarding_available: VerticalLayout {
                     spacing: 4px;

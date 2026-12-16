@@ -748,4 +748,19 @@ mod tests {
         assert!(ui_source.contains("selected: root.current_tab == 11"));
         assert!(ui_source.contains("if root.current_tab == 11: NetworkGraphTab"));
     }
+
+    #[test]
+    fn forwarding_off_device_rule_actions_are_visible_but_disabled() {
+        // NG-13/FD03 integration is declarative Slint UI. Keep this pure source
+        // regression check in the non-UI library so the implementation phase can
+        // prove the action cannot silently vanish when forwarding is disabled.
+        let ui_source = include_str!("../ui.rs");
+        assert!(
+            ui_source.contains("if root.detail_item_key != \"this-computer\": DetailActionButton")
+        );
+        assert!(ui_source.contains("enabled: root.network_forwarding_available"));
+        assert!(ui_source.contains(
+            "Forwarding is off or unavailable; enable Firewall → Forwarding to create device rules"
+        ));
+    }
 }

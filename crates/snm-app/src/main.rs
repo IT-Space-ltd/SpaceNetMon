@@ -14164,7 +14164,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Node details",
-                    "Click a device for addresses, vendor, host/mDNS evidence, type confidence and actions to rename, override type, copy IP/MAC, show matching connections, prepare a forwarding-zone rule when forwarding is enabled, or forget the local record.",
+                    "Click a device for addresses, vendor, host/mDNS evidence, type confidence and actions to rename, override type, copy IP/MAC, show matching connections, open the forwarded-device rule editor with device/interface/direction prefilled when forwarding is enabled, or forget the local record. When forwarding is off the rule actions remain visible but disabled next to a direct hint.",
                 ),
                 detail_section("Honest limits"),
                 detail_row(
