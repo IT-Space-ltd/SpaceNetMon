@@ -6,8 +6,11 @@ mod linux;
 #[cfg(any(target_os = "macos", test))]
 mod macos;
 mod model;
+pub mod notifications;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(any(target_os = "windows", test))]
+mod windows_shape;
 
 pub use classify::{DeviceKindGuess, classify_device, classify_device_with_ports};
 pub use model::{

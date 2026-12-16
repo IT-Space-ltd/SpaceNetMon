@@ -16,6 +16,8 @@ Validate these areas on each platform:
 - tray icon/menu/quick-panel behavior, update-lists behavior, and desktop notifications;
 - upgrade, downgrade, reboot, crash, and uninstall recovery.
 
+Desktop uninstall/service recovery intentionally does **not** delete the ordinary user application database. Network-graph device inventory rows, labels/overrides, scan evidence, retention state, and graph positions are local rows/settings in `~/.spacenetmon/spacenetmon.db` (or `SPACENETMON_DATA_DIR`); validate full user-data cleanup by using Settings → Network graph export/clear as applicable and then removing that database/data directory after the application and daemon have stopped. Never treat daemon artifact removal as removal of those retained device rows.
+
 Do not treat these as valid substitutes for runtime evidence:
 
 - `cargo check` or cross-compilation;

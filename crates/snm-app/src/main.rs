@@ -2061,6 +2061,7 @@ struct AppState {
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
     network_devices: Vec<network::NetworkDevice>,
+    network_device_joins: network::notifications::NetworkDeviceJoinTracker,
     network_graph_manual_positions: BTreeMap<String, network::graph::GraphPosition>,
     network_graph_layout: Option<network::graph::GraphLayoutResult>,
     network_graph_layout_applied_signature: u64,
@@ -2155,6 +2156,7 @@ impl AppState {
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
             network_devices: Vec::new(),
+            network_device_joins: network::notifications::NetworkDeviceJoinTracker::default(),
             network_graph_manual_positions: BTreeMap::new(),
             network_graph_layout: None,
             network_graph_layout_applied_signature: 0,
@@ -2509,10 +2511,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_network_graph_overlay_enabled(
         db.get_setting(network::graph::GRAPH_OVERLAY_SETTING, "1") != "0",
     );
-    app.set_network_graph_notify(notification_pref_enabled(
-        &db,
-        network::graph::GRAPH_NOTIFY_SETTING,
-    ));
+    let initial_network_device_notifications = network_device_notifications_enabled(&db);
+    app.set_network_graph_notify(initial_network_device_notifications);
     app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
     app.set_notify_malware(notification_pref_enabled(&db, "notify_malware"));
     app.set_notify_blacklist(notification_pref_enabled(&db, "notify_blacklist"));
@@ -2548,7 +2548,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ));
     app.set_notify_program_changed(notification_pref_enabled(&db, "notify_program_changed"));
     app.set_notify_firewall_rollback(notification_pref_enabled(&db, "notify_firewall_rollback"));
-    app.set_notify_forwarded_device(notification_pref_enabled(&db, "notify_forwarded_device"));
+    app.set_notify_forwarded_device(initial_network_device_notifications);
     app.set_notify_connection_waiting(notification_pref_enabled(&db, "notify_connection_waiting"));
     app.set_notify_inbound_blocked(notification_pref_enabled(&db, "notify_inbound_blocked"));
     app.set_notify_list_update_failed(notification_pref_enabled(&db, "notify_list_update_failed"));
@@ -4924,6 +4924,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             db.set_setting("dns_bypass_exceptions", text.trim());
         }
     });
+    let notification_switch_weak = app.as_weak();
     for (set_callback, key) in [
         (
             Box::new(|app: &AppWindow, f: Box<dyn Fn(bool)>| app.on_notify_adblock_changed(f))
@@ -5004,9 +5005,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     ] {
         let db = Arc::clone(&db);
+        let weak = notification_switch_weak.clone();
         set_callback(
             &app,
-            Box::new(move |enabled| db.set_setting(key, if enabled { "1" } else { "0" })),
+            Box::new(move |enabled| {
+                if key == "notify_forwarded_device" {
+                    set_network_device_notifications_enabled(&db, enabled);
+                    if let Some(app) = weak.upgrade() {
+                        app.set_network_graph_notify(enabled);
+                    }
+                } else {
+                    db.set_setting(key, if enabled { "1" } else { "0" });
+                }
+            }),
         );
     }
 
@@ -5418,11 +5429,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_network_graph_notify_changed({
         let db = Arc::clone(&db);
+        let weak = app.as_weak();
         move |enabled| {
-            db.set_setting(
-                network::graph::GRAPH_NOTIFY_SETTING,
-                if enabled { "1" } else { "0" },
-            );
+            set_network_device_notifications_enabled(&db, enabled);
+            if let Some(app) = weak.upgrade() {
+                app.set_notify_forwarded_device(enabled);
+            }
         }
     });
 
@@ -7469,42 +7481,51 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             db.record_blacklist_indicator_uses(&uses);
                         }
-                        for device in &status.new_forwarded_devices {
-                            let label = {
-                                let state = state.borrow();
-                                let known = state
-                                    .lan_devices
-                                    .iter()
-                                    .find(|candidate| candidate.ip == device.address);
-                                match known {
-                                    Some(known) if !known.hostname.trim().is_empty() => {
-                                        format!("{} ({})", known.hostname.trim(), device.address)
-                                    }
-                                    Some(known) if !known.mac.trim().is_empty() => format!(
-                                        "{} (link MAC {})",
-                                        device.address,
-                                        known.mac.trim()
-                                    ),
-                                    _ => device.address.clone(),
+                        let device_notifications_enabled =
+                            network_device_notifications_enabled(&db);
+                        if device_notifications_enabled && !status.new_forwarded_devices.is_empty()
+                        {
+                            let network_devices_snapshot = state.borrow().network_devices.clone();
+                            for device in &status.new_forwarded_devices {
+                                let assessment = {
+                                    let mut state = state.borrow_mut();
+                                    state.network_device_joins.observe_forwarded(
+                                        &device.address,
+                                        &device.family,
+                                        &network_devices_snapshot,
+                                    )
+                                };
+                                let Some(assessment) = assessment else {
+                                    db.log_event(
+                                        "firewall",
+                                        &format!(
+                                            "Ignored a forwarded-device observation with invalid address `{}`",
+                                            device.address
+                                        ),
+                                    );
+                                    continue;
+                                };
+                                if !assessment.first_forwarded {
+                                    continue;
                                 }
-                            };
-                            let message = format!(
-                                "New forwarded device observed on a zone: {label} [{}]. This is only a network-layer identifier; IP/MAC addresses can be spoofed and are not proof of physical device identity",
-                                device.family
-                            );
-                            db.log_event("firewall", &message);
-                            if notification_pref_enabled(&db, "notify_forwarded_device") {
-                                notify_private(
-                                    &db,
-                                    &notifier,
-                                    &format!(
-                                        "forwarded-device:{}:{}",
-                                        device.family, device.address
-                                    ),
-                                    "Space Net Monitor new LAN device",
-                                    &message,
-                                    "A new forwarded network address was observed",
-                                );
+                                let message =
+                                    network::notifications::forwarded_join_event_text(&assessment);
+                                db.log_event("firewall", &message);
+                                if assessment.notification_candidate
+                                    && notify_private(
+                                        &db,
+                                        &notifier,
+                                        &assessment.key,
+                                        "Space Net Monitor new LAN device",
+                                        &message,
+                                        network::notifications::FORWARDED_DEVICE_JOIN_HIDDEN_MESSAGE,
+                                    )
+                                {
+                                    state
+                                        .borrow_mut()
+                                        .network_device_joins
+                                        .mark_notification_sent(&assessment.key);
+                                }
                             }
                         }
                         for message in status.forwarded_device_rule_events.drain(..) {
@@ -8484,6 +8505,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                         now,
                     );
                     state.network_devices = inventory.devices.clone();
+                    if network_device_notifications_enabled(&db) {
+                        let join_events = state.network_device_joins.observe_inventory(&inventory);
+                        for event in join_events {
+                            let message =
+                                network::notifications::inventory_join_event_text(&event.device);
+                            db.log_event("intelligence", &message);
+                            if event.notification_candidate
+                                && notify_private(
+                                    &db,
+                                    &notifier,
+                                    &event.key,
+                                    "Space Net Monitor new LAN device",
+                                    &message,
+                                    network::notifications::NETWORK_DEVICE_JOIN_HIDDEN_MESSAGE,
+                                )
+                            {
+                                state
+                                    .network_device_joins
+                                    .mark_notification_sent(&event.key);
+                            }
+                        }
+                    }
                     let persist_devices = inventory
                         .devices
                         .iter()
@@ -8677,6 +8720,17 @@ fn notification_pref_enabled(db: &Db, key: &str) -> bool {
     };
     let value = db.get_setting(key, if default { "1" } else { "0" });
     if default { value != "0" } else { value == "1" }
+}
+
+fn network_device_notifications_enabled(db: &Db) -> bool {
+    notification_pref_enabled(db, network::graph::GRAPH_NOTIFY_SETTING)
+        || notification_pref_enabled(db, "notify_forwarded_device")
+}
+
+fn set_network_device_notifications_enabled(db: &Db, enabled: bool) {
+    let value = if enabled { "1" } else { "0" };
+    db.set_setting(network::graph::GRAPH_NOTIFY_SETTING, value);
+    db.set_setting("notify_forwarded_device", value);
 }
 
 fn strip_notification_urls(text: &str) -> String {
@@ -14175,6 +14229,14 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Resource use",
                     "Automatic row data refreshes are collector-driven at most once per second while the tab is visible. There is no continuous animation and hidden tabs do not run graph layout/update timers. Interactive drags update the existing Slint elements directly and persist positions only when released.",
                 ),
+                detail_row(
+                    "Device notifications",
+                    "New-device notifications are optional and off by default. When enabled, the first inventory observed while it is on establishes a baseline; later first sightings create a local Events row. Passive graph and Linux forwarded-path observations share one cooldown-deduplicated notification, so one device does not produce duplicate noise.",
+                ),
+                detail_row(
+                    "Privacy and retention",
+                    "Vendor lookup, icons, type inference, positions, labels, and scan evidence are local-only; no cloud lookup or network access is used for device identity or icons. Offline devices are removed after the configured retention period, with local JSON export and clear controls. Clearing application data removes these retained rows.",
+                ),
             ],
         ),
         10 => (
@@ -17124,6 +17186,32 @@ mod tests {
             assert!(notification_pref_enabled(&db, key));
         }
         assert!(!notification_pref_enabled(&db, "notify_unknown_future_key"));
+    }
+
+    #[test]
+    fn network_device_notification_switches_are_default_off_compatible_aliases() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!network_device_notifications_enabled(&db));
+        db.set_setting("notify_forwarded_device", "1");
+        assert!(network_device_notifications_enabled(&db));
+        db.set_setting("notify_forwarded_device", "0");
+        db.set_setting(network::graph::GRAPH_NOTIFY_SETTING, "1");
+        assert!(network_device_notifications_enabled(&db));
+
+        set_network_device_notifications_enabled(&db, false);
+        assert!(!network_device_notifications_enabled(&db));
+        assert_eq!(db.get_setting("notify_forwarded_device", "missing"), "0");
+        assert_eq!(
+            db.get_setting(network::graph::GRAPH_NOTIFY_SETTING, "missing"),
+            "0"
+        );
+        set_network_device_notifications_enabled(&db, true);
+        assert!(network_device_notifications_enabled(&db));
+        assert_eq!(db.get_setting("notify_forwarded_device", "missing"), "1");
+        assert_eq!(
+            db.get_setting(network::graph::GRAPH_NOTIFY_SETTING, "missing"),
+            "1"
+        );
     }
 
     #[test]

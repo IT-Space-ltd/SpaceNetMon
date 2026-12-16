@@ -1,4 +1,7 @@
 use super::model::{GatewayInfo, NeighborEntry};
+use super::windows_shape::{
+    WindowsGatewayRowShape, WindowsNeighborRowShape, gateway_from_shape, neighbor_entry_from_shape,
+};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -7,10 +10,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetIpNetTable2, MIB_IPFORWARD_TABLE2, MIB_IPNET_TABLE2,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::{IF_MAX_STRING_SIZE, NET_LUID_LH};
-use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, NlnsDelay, NlnsIncomplete, NlnsPermanent, NlnsProbe,
-    NlnsReachable, NlnsStale, NlnsUnreachable, SOCKADDR_INET,
-};
+use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET};
 
 unsafe fn sockaddr_inet_to_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
     let family = unsafe { address.si_family };
@@ -26,37 +26,6 @@ unsafe fn sockaddr_inet_to_ip(address: &SOCKADDR_INET) -> Option<IpAddr> {
         Some(IpAddr::V6(Ipv6Addr::from(bytes)))
     } else {
         None
-    }
-}
-
-fn physical_address(bytes: &[u8; 32], len: u32) -> String {
-    let len = len.min(32) as usize;
-    if len < 6 {
-        return String::new();
-    }
-    format!(
-        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
-    )
-}
-
-fn neighbor_state_name(state: i32) -> &'static str {
-    if state == NlnsReachable {
-        "reachable"
-    } else if state == NlnsStale {
-        "stale"
-    } else if state == NlnsDelay {
-        "delay"
-    } else if state == NlnsProbe {
-        "probe"
-    } else if state == NlnsPermanent {
-        "permanent"
-    } else if state == NlnsIncomplete {
-        "incomplete"
-    } else if state == NlnsUnreachable {
-        "unreachable"
-    } else {
-        "unknown"
     }
 }
 
@@ -97,16 +66,14 @@ pub(crate) fn read_neighbor_entries() -> Vec<NeighborEntry> {
         let entries = rows
             .iter()
             .filter_map(|row| {
-                let ip = sockaddr_inet_to_ip(&row.Address)?;
-                if ip.is_unspecified() || ip.is_multicast() {
-                    return None;
-                }
-                Some(NeighborEntry {
-                    ip,
-                    mac: physical_address(&row.PhysicalAddress, row.PhysicalAddressLength),
-                    interface: interface_name(row.InterfaceIndex, &mut interfaces),
-                    state: neighbor_state_name(row.State).into(),
-                })
+                let shape = WindowsNeighborRowShape {
+                    ip: sockaddr_inet_to_ip(&row.Address),
+                    physical_address: row.PhysicalAddress,
+                    physical_address_len: row.PhysicalAddressLength,
+                    interface_index: row.InterfaceIndex,
+                    state: row.State,
+                };
+                neighbor_entry_from_shape(&shape, |index| interface_name(index, &mut interfaces))
             })
             .collect::<Vec<_>>();
         FreeMibTable(table.cast());
@@ -126,18 +93,13 @@ pub(crate) fn read_gateways() -> Vec<GatewayInfo> {
         let mut gateways = rows
             .iter()
             .filter_map(|row| {
-                if row.DestinationPrefix.PrefixLength != 0 {
-                    return None;
-                }
-                let next_hop = sockaddr_inet_to_ip(&row.NextHop)?;
-                if next_hop.is_unspecified() || next_hop.is_multicast() || next_hop.is_loopback() {
-                    return None;
-                }
-                Some(GatewayInfo {
-                    address: next_hop,
-                    interface: interface_name(row.InterfaceIndex, &mut interfaces),
+                let shape = WindowsGatewayRowShape {
+                    prefix_len: row.DestinationPrefix.PrefixLength,
+                    next_hop: sockaddr_inet_to_ip(&row.NextHop),
+                    interface_index: row.InterfaceIndex,
                     metric: row.Metric,
-                })
+                };
+                gateway_from_shape(&shape, |index| interface_name(index, &mut interfaces))
             })
             .collect::<Vec<_>>();
         FreeMibTable(table.cast());

@@ -4111,7 +4111,7 @@ slint::slint! {
                                                                 checked: root.notify_forwarded_device;
                                                                 toggled(value) => { root.notify_forwarded_device = value; root.notify_forwarded_device_changed(value); }
                                                             }
-                                                            Text { horizontal-stretch: 1; text: "Uses IP/MAC network identifiers only; not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                                            Text { horizontal-stretch: 1; text: "Shared by graph and forwarded-path detection with cooldown deduplication. IP/MAC identifiers are not proof of device identity."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; overflow: elide; }
                                                         }
                                                     }
 
@@ -4402,7 +4402,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 196px;
+                                                height: 218px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4415,7 +4415,7 @@ slint::slint! {
                                                             toggled(value) => { root.network_graph_overlay_enabled = value; root.network_graph_overlay_toggled(value); }
                                                         }
                                                         NotificationSwitch {
-                                                            text: "Newly discovered device";
+                                                            text: "New device joined";
                                                             checked: root.network_graph_notify;
                                                             toggled(value) => { root.network_graph_notify = value; root.network_graph_notify_changed(value); }
                                                         }
@@ -4428,7 +4428,7 @@ slint::slint! {
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Device notification is optional and uses local inventory evidence only. IP/MAC addresses are network identifiers, never proof of physical identity.";
+                                                        text: "Device-joined notification is optional and off by default. When enabled, the first inventory observed while it is on is a baseline; later first sightings create a local Events row, and graph plus forwarded-path observations share one cooldown-deduplicated desktop notification. IP/MAC addresses are network identifiers, never proof of physical identity.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.32);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
