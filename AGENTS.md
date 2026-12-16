@@ -39,7 +39,7 @@
 - `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata with bounded per-flow TCP stream reconstruction, anomalies
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
 - `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname/model enrichment
-- `crates/snm-app/src/network/` — passive local network-device model/inventory, deterministic kind classification, bounded userdb-backed evidence, Linux neighbour/route readers, and Windows/macOS neighbour/gateway reader abstractions; no active probing or cloud lookup belongs here
+- `crates/snm-app/src/network/` — passive local network-device model/inventory, deterministic kind classification, bounded userdb-backed evidence, Linux neighbour/route readers, Windows/macOS neighbour/gateway reader abstractions, and `discovery.rs` opt-in bounded unprivileged active LAN probing; passive discovery remains the default, active scanning must refuse public/non-local ranges, and no cloud lookup belongs here
 - `crates/snm-app/src/oui.rs` — validated embedded IEEE MA-L/MA-M/MA-S/IAB vendor lookup with private/randomized-MAC handling; runtime lookup is offline only
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
@@ -69,6 +69,7 @@ Enforcement workspace crates:
 
 - DNS-bypass protection is opt-in and gated: the port-53/853 rejects render only while the daemon resolver is bound on loopback AND system DNS is verified to point at it (`system_dns_points_to_loopback`); an enabled-but-unverified setting must stay stored-but-unenforced so client DNS can never be locked out. The daemon exempts its own upstream sockets via `DNS_BYPASS_UPSTREAM_MARK` (SO_MARK, armed when the opt-in is stored enabled) and keeps essential-upstream accepts on non-blocked ports. The bundled well-known DoH endpoint/domain lists are deliberately bounded — never claim comprehensive DoH blocking; VPNs/relays/non-standard ports still bypass. `--disable-all` must remove every artifact.
 - Packet capture is optional and user-enabled. Unprivileged socket-table monitoring cannot provide exact per-process byte volumes; do not present estimates as exact.
+- Active LAN discovery is opt-in, consent-gated, off by default, and independent of the privileged daemon. It may use only unprivileged ICMP-echo mechanisms, short TCP connects to the bounded common-port list, and SSDP M-SEARCH against directly attached RFC1918/ULA/link-local targets; never widen it to public ranges, raw sockets, privileged scanning, or cloud/device-identity lookups. Offline device retention/export/clear are local userdb operations.
 - Reverse DNS is forward-confirmed and TTL-cached. Capture adds passive-DNS and exact TLS SNI/HTTP-host correlation.
 - Zoom filtering uses capture-minute activity when available and otherwise observed socket lifetimes.
 - GeoIP/ASN enrichment must remain offline; never send endpoint addresses to a lookup service.

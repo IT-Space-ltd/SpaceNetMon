@@ -32,7 +32,7 @@ use snm_core::{
     cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -2059,6 +2059,7 @@ struct AppState {
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
     network_devices: Vec<network::NetworkDevice>,
+    lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
 }
@@ -2066,6 +2067,7 @@ struct AppState {
 impl AppState {
     fn new(
         filter: String,
+        lan_discovery: network::discovery::SharedLanDiscoveryState,
         capture_state: crate::capture::SharedCaptureState,
         flow_state: crate::flow::SharedFlowCollectorState,
     ) -> Self {
@@ -2146,6 +2148,7 @@ impl AppState {
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
             network_devices: Vec::new(),
+            lan_discovery,
             capture_state,
             flow_state,
         }
@@ -2382,6 +2385,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     crate::capture::start_capture_worker(Arc::clone(&control), Arc::clone(&capture_state));
     let flow_state = crate::flow::new_shared_state();
     crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
+    let lan_discovery_state = network::discovery::start_lan_discovery_worker(Arc::clone(&db));
     let (snapshot_tx, snapshot_source_rx) = unbounded::<Snapshot>();
     let (snapshot_event_tx, snapshot_rx) = unbounded::<Snapshot>();
     let (security_tx, security_source_rx) = unbounded::<(String, Result<String, String>)>();
@@ -2452,6 +2456,32 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_helper_processes_text(db.get_setting("helper_processes", "").into());
     app.set_flow_collector_enabled(db.get_setting("flow_collector_enabled", "0") == "1");
     app.set_flow_collector_port(db.get_setting("flow_collector_port", "2055").into());
+    app.set_lan_discovery_active(
+        db.get_setting("lan_discovery_enabled", "0") == "1"
+            && db.get_setting("lan_discovery_consent", "0") == "1",
+    );
+    app.set_lan_discovery_interval_index(
+        match db
+            .get_setting("lan_discovery_interval_minutes", "0")
+            .as_str()
+        {
+            "5" => 1,
+            "15" => 2,
+            "30" => 3,
+            "60" => 4,
+            _ => 0,
+        },
+    );
+    app.set_lan_discovery_retention_index(match network::discovery::retention_days(&db) {
+        7 => 0,
+        90 => 2,
+        0 => 3,
+        _ => 1,
+    });
+    app.set_lan_discovery_status_text(
+        "Active LAN discovery off; passive neighbour table and mDNS only".into(),
+    );
+    app.set_lan_discovery_progress_text("No active scan running".into());
     app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
     app.set_notify_malware(notification_pref_enabled(&db, "notify_malware"));
     app.set_notify_blacklist(notification_pref_enabled(&db, "notify_blacklist"));
@@ -2689,6 +2719,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let state = Rc::new(RefCell::new(AppState::new(
         filter,
+        Arc::clone(&lan_discovery_state),
         Arc::clone(&capture_state),
         Arc::clone(&flow_state),
     )));
@@ -4998,6 +5029,205 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_flow_collector_port_changed({
         let db = Arc::clone(&db);
         move |text| db.set_setting("flow_collector_port", &text)
+    });
+
+    app.on_lan_discovery_toggled({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            if enabled && db.get_setting("lan_discovery_consent", "0") != "1" {
+                app.set_lan_discovery_active(false);
+                app.set_lan_discovery_consent_visible(true);
+                return;
+            }
+            db.set_setting("lan_discovery_enabled", if enabled { "1" } else { "0" });
+            app.set_lan_discovery_active(enabled);
+            if enabled {
+                state.borrow().lan_discovery.request_scan();
+            } else {
+                state.borrow().lan_discovery.stop_scan();
+            }
+            db.log_event(
+                "settings",
+                &format!(
+                    "active LAN discovery {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+            );
+        }
+    });
+    app.on_lan_discovery_consent_accepted({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            db.set_setting("lan_discovery_consent", "1");
+            db.set_setting("lan_discovery_enabled", "1");
+            app.set_lan_discovery_consent_visible(false);
+            app.set_lan_discovery_active(true);
+            state.borrow().lan_discovery.request_scan();
+            db.log_event(
+                "settings",
+                "active LAN discovery consent accepted; scan limited to directly attached private ranges",
+            );
+        }
+    });
+    app.on_lan_discovery_consent_cancelled({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            db.set_setting("lan_discovery_enabled", "0");
+            state.borrow().lan_discovery.notify_settings_changed();
+            if let Some(app) = weak.upgrade() {
+                app.set_lan_discovery_consent_visible(false);
+                app.set_lan_discovery_active(false);
+            }
+        }
+    });
+    app.on_lan_discovery_interface_toggled({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |index, enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let all_names = state
+                .interfaces
+                .iter()
+                .map(|interface| interface.name.clone())
+                .collect::<Vec<_>>();
+            let Some(name) = all_names.get(index as usize).cloned() else {
+                return;
+            };
+            let raw = db.get_setting("lan_discovery_interfaces", "");
+            let mut selected = if raw.trim().is_empty() || raw.trim() == "*" {
+                all_names.iter().cloned().collect::<BTreeSet<_>>()
+            } else if raw.trim() == "<none>" {
+                BTreeSet::new()
+            } else {
+                raw.lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(str::to_string)
+                    .collect::<BTreeSet<_>>()
+            };
+            if enabled {
+                selected.insert(name);
+            } else {
+                selected.remove(&name);
+            }
+            let encoded =
+                network::discovery::encode_scan_interface_selection(&selected, all_names.len());
+            db.set_setting("lan_discovery_interfaces", &encoded);
+            state.lan_discovery.notify_settings_changed();
+            db.log_event(
+                "settings",
+                &format!(
+                    "active LAN discovery interfaces: {}",
+                    encoded.replace('\n', ", ")
+                ),
+            );
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+    app.on_lan_discovery_scan_now({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if db.get_setting("lan_discovery_consent", "0") != "1" {
+                app.set_lan_discovery_consent_visible(true);
+                return;
+            }
+            if db.get_setting("lan_discovery_enabled", "0") != "1" {
+                app.set_status_text("Enable active LAN discovery before scanning".into());
+                return;
+            }
+            state.borrow().lan_discovery.request_scan();
+            app.set_status_text("Active LAN scan requested".into());
+        }
+    });
+    app.on_lan_discovery_stop_scan({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        move || {
+            state.borrow().lan_discovery.stop_scan();
+            db.log_event("settings", "active LAN scan stop requested");
+        }
+    });
+    app.on_lan_discovery_interval_selected({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        move |index| {
+            let minutes = match index {
+                1 => "5",
+                2 => "15",
+                3 => "30",
+                4 => "60",
+                _ => "0",
+            };
+            db.set_setting("lan_discovery_interval_minutes", minutes);
+            state.borrow().lan_discovery.notify_settings_changed();
+        }
+    });
+    app.on_lan_discovery_retention_selected({
+        let db = Arc::clone(&db);
+        move |index| {
+            let days = match index {
+                0 => "7",
+                2 => "90",
+                3 => "0",
+                _ => "30",
+            };
+            db.set_setting("lan_device_retention_days", days);
+        }
+    });
+    app.on_lan_discovery_export_devices({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Space Net Monitor LAN devices", &["json"])
+                .set_file_name("spacenetmon-lan-devices.json")
+                .save_file()
+            else {
+                return;
+            };
+            let text = state.borrow().userdb.export_network_devices_json();
+            let message = match std::fs::write(&path, text) {
+                Ok(()) => format!("Exported local LAN device inventory to {}", path.display()),
+                Err(err) => format!("Could not export LAN device inventory: {err}"),
+            };
+            app.set_status_text(message.into());
+        }
+    });
+    app.on_lan_discovery_clear_devices({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let removed = state.userdb.clear_network_devices();
+            state.lan_discovery.clear_evidence();
+            state.network_devices.clear();
+            state.network_inventory_signature.clear();
+            db.log_event(
+                "settings",
+                &format!("cleared {removed} local LAN device records"),
+            );
+            app.set_status_text(format!("Cleared {removed} local LAN device records").into());
+            render(&app, &mut state, &db, &tray, &panel);
+        }
     });
 
     app.on_interface_row_clicked({
@@ -7678,22 +7908,27 @@ fn main() -> Result<(), Box<dyn Error>> {
                 crate::capture::apply_capture_hostnames(&mut rows, &state.capture_state);
                 crate::mdns::apply_mdns_connection_names(&mut rows, &mdns_inventory);
                 let mdns_evidence = network::mdns_evidence(&mdns_inventory);
+                let active_evidence = state.lan_discovery.evidence_snapshot();
                 let inventory_signature = network_inventory_signature(
                     &snapshot.neighbor_entries,
                     &snapshot.gateways,
                     &snapshot.interfaces,
                     &mdns_evidence,
+                    active_evidence.as_slice(),
                 );
                 let now = now_unix();
                 if inventory_signature != state.network_inventory_signature
                     || now.saturating_sub(state.network_inventory_persisted_at) >= 60
                 {
+                    let retention = network::discovery::retention_days(&db);
+                    state.userdb.prune_offline_network_devices(retention, now);
                     let prior_devices = state.userdb.network_devices();
-                    let inventory = network::build_inventory(
+                    let inventory = network::build_inventory_with_active(
                         &snapshot.neighbor_entries,
                         &snapshot.gateways,
                         &snapshot.interfaces,
                         &mdns_evidence,
+                        active_evidence.as_slice(),
                         &prior_devices,
                         now,
                     );
@@ -8809,6 +9044,7 @@ fn network_inventory_signature(
     gateways: &[network::GatewayInfo],
     interfaces: &[models::NetworkInterfaceInfo],
     mdns_evidence: &[network::MdnsEvidence],
+    active_evidence: &[network::discovery::ActiveEvidence],
 ) -> String {
     use std::fmt::Write;
     let mut signature = String::new();
@@ -8841,6 +9077,25 @@ fn network_inventory_signature(
             evidence.name,
             evidence.model,
             evidence.services.join(",")
+        );
+    }
+    for evidence in active_evidence {
+        let ports = evidence
+            .open_ports
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let _ = write!(
+            signature,
+            "a:{}:{}:{}:{}:{}:{}:{};",
+            evidence.ip,
+            evidence.interface,
+            ports,
+            evidence.tcp_reachable,
+            evidence.icmp_reachable,
+            evidence.ssdp_server,
+            evidence.ssdp_type
         );
     }
     signature
@@ -9853,6 +10108,49 @@ fn interface_selection_text(raw: &str) -> String {
     }
 }
 
+fn lan_scan_target_summary(interface: &models::NetworkInterfaceInfo) -> (usize, String) {
+    let mut targets = BTreeSet::new();
+    let mut rejections = Vec::new();
+    for part in interface.addresses.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (address_text, prefix_text) = part.split_once('/').unwrap_or((part, ""));
+        let Ok(address) = address_text.trim().parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let prefix = prefix_text.trim().parse::<u8>().unwrap_or(match address {
+            std::net::IpAddr::V4(_) => 24,
+            std::net::IpAddr::V6(_) => 64,
+        });
+        match network::discovery::targets_for_network(&interface.name, address, prefix, 0) {
+            Ok(found) => targets.extend(found.into_iter().map(|target| target.ip)),
+            Err(rejection) => rejections.push(rejection.explanation()),
+        }
+    }
+    let count = targets
+        .len()
+        .min(network::discovery::MAX_TARGETS_PER_INTERFACE);
+    if count == 0 {
+        (
+            0,
+            rejections
+                .first()
+                .copied()
+                .unwrap_or("no directly attached private scan target range")
+                .to_string(),
+        )
+    } else {
+        (
+            count,
+            format!(
+                "{count} bounded target(s); RFC1918/ULA/link-local only, public ranges refused"
+            ),
+        )
+    }
+}
+
 fn render_signature(state: &AppState) -> u64 {
     // Cheap structural hash of everything that can affect the rendered frame.
     // Rates are quantized so sub-pixel jitter does not force repaints.
@@ -9870,6 +10168,13 @@ fn render_signature(state: &AppState) -> u64 {
     state.lan_devices.len().hash(&mut hasher);
     state.network_devices.len().hash(&mut hasher);
     state.network_inventory_signature.hash(&mut hasher);
+    let discovery = state.lan_discovery.status();
+    discovery.running.hash(&mut hasher);
+    discovery.probes_done.hash(&mut hasher);
+    discovery.probes_total.hash(&mut hasher);
+    discovery.probes_in_flight.hash(&mut hasher);
+    discovery.last_finished_at.hash(&mut hasher);
+    discovery.text.hash(&mut hasher);
     state.geo.country_available().hash(&mut hasher);
     state.geo.asn_available().hash(&mut hasher);
     state.selected_conn_key.hash(&mut hasher);
@@ -11846,6 +12151,21 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             if device.user_kind.is_none() && !device.kind_reason.is_empty() {
                 facts.push(device.kind_reason.clone());
             }
+            if !device.open_ports.is_empty() {
+                facts.push(format!(
+                    "open TCP {}",
+                    device
+                        .open_ports
+                        .iter()
+                        .take(6)
+                        .map(u16::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ));
+            }
+            if !device.ssdp_server.is_empty() {
+                facts.push(format!("SSDP {}", device.ssdp_server));
+            }
             NetworkRow {
                 name: device.display_name().into(),
                 addresses: if addresses.is_empty() {
@@ -11900,6 +12220,44 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         "network_rows",
         network_rows,
         AppWindow::set_network_rows,
+    );
+    let scan_selection = db.get_setting("lan_discovery_interfaces", "");
+    let lan_discovery_interface_rows = state
+        .interfaces
+        .iter()
+        .map(|interface| {
+            let (target_count, target_detail) = lan_scan_target_summary(interface);
+            NetworkRow {
+                name: interface.name.clone().into(),
+                addresses: if interface.addresses.is_empty() {
+                    "no address".into()
+                } else {
+                    interface.addresses.clone().into()
+                },
+                mac: interface.mac.clone().into(),
+                mtu: network::interface_cluster_kind(&interface.name).into(),
+                speed: if target_count == 0 {
+                    "not eligible".into()
+                } else {
+                    format!(
+                        "≤ {} targets",
+                        network::discovery::MAX_TARGETS_PER_INTERFACE
+                    )
+                    .into()
+                },
+                rate: target_detail.into(),
+                selected: network::discovery::scan_interface_enabled(
+                    &scan_selection,
+                    &interface.name,
+                ),
+            }
+        })
+        .collect::<Vec<_>>();
+    set_model(
+        app,
+        "lan_discovery_interface_rows",
+        lan_discovery_interface_rows,
+        AppWindow::set_lan_discovery_interface_rows,
     );
     let mut security_match_rows = Vec::new();
     state.security_match_keys.clear();
@@ -12155,6 +12513,33 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .into(),
         );
     }
+    {
+        let discovery = state.lan_discovery.status();
+        app.set_lan_discovery_status_text(discovery.text.clone().into());
+        app.set_lan_discovery_progress_text(
+            if discovery.running {
+                format!(
+                    "running · {}/{} probes · {} in flight · {} targets · caps {} in flight/{} per second",
+                    discovery.probes_done,
+                    discovery.probes_total,
+                    discovery.probes_in_flight,
+                    discovery.targets,
+                    network::discovery::MAX_PROBES_IN_FLIGHT,
+                    network::discovery::MAX_PROBES_PER_SECOND
+                )
+            } else if discovery.last_finished_at > 0 {
+                format!(
+                    "not running · last scan {} · {} targets · {} probes",
+                    format_ts(discovery.last_finished_at),
+                    discovery.targets,
+                    discovery.probes_total
+                )
+            } else {
+                "not running · passive neighbour table and mDNS remain the default".to_string()
+            }
+            .into(),
+        );
+    }
     let status = format!(
         "{} connections · {} apps · {} destinations",
         total_connections,
@@ -12402,7 +12787,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Local devices"),
                 detail_row(
                     "Passive inventory",
-                    "LAN device evidence comes only from the operating-system neighbour table, local interfaces/routes, and passively received mDNS. The embedded IEEE registry can label a unicast MAC vendor offline; locally administered or randomized MACs are shown as private addresses rather than assigned to a vendor. Device-type guesses use local gateway/mDNS/hostname/vendor evidence, carry confidence and a reason, and are advisory rather than proof of identity. No MAC address, hostname, or device evidence is sent to a cloud lookup.",
+                    "Passive LAN device evidence comes from the operating-system neighbour table, local interfaces/routes, and passively received mDNS. Optional consent-gated active discovery can add local ICMP/TCP/SSDP evidence from private directly attached ranges. The embedded IEEE registry can label a unicast MAC vendor offline; locally administered or randomized MACs are shown as private addresses rather than assigned to a vendor. Device-type guesses use local gateway/mDNS/hostname/vendor/open-port evidence, carry confidence and a reason, and are advisory rather than proof of identity. No MAC address, hostname, open-port, or device evidence is sent to a cloud lookup.",
                 ),
             ],
         ),
@@ -12468,6 +12853,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Packet capture",
                     "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal.",
+                ),
+                detail_row(
+                    "LAN device discovery",
+                    "Passive neighbour-table and mDNS discovery is the default. Active discovery is off until you accept the first-use consent warning, never targets public ranges, is limited to directly attached private /24-equivalent ranges, and can be controlled per interface with Scan now and Stop. ICMP evidence is IPv4-only and depends on OS support; TCP and SSDP evidence remain local. Offline-device retention, export, and clear controls are in the same panel.",
                 ),
                 detail_row(
                     "Flow collector",

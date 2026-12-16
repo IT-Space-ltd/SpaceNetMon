@@ -1,4 +1,5 @@
 mod classify;
+pub mod discovery;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(any(target_os = "macos", test))]
@@ -7,11 +8,12 @@ mod model;
 #[cfg(target_os = "windows")]
 mod windows;
 
-pub use classify::{DeviceKindGuess, classify_device};
+pub use classify::{DeviceKindGuess, classify_device, classify_device_with_ports};
 pub use model::{
     DeviceKind, GatewayInfo, MdnsEvidence, NeighborEntry, NetworkDevice, NetworkInventory,
-    THIS_COMPUTER_ID, build_inventory, interface_cluster_key, interface_cluster_kind,
-    mac_is_usable, neighbor_state_is_online, normalize_mac, stable_device_id,
+    THIS_COMPUTER_ID, build_inventory, build_inventory_with_active, interface_cluster_key,
+    interface_cluster_kind, mac_is_usable, neighbor_state_is_online, normalize_mac,
+    stable_device_id,
 };
 
 pub(crate) fn dedupe_gateways(gateways: &mut Vec<GatewayInfo>) {

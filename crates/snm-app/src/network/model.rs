@@ -1,4 +1,5 @@
-use super::classify_device;
+use super::classify_device_with_ports;
+use super::discovery::ActiveEvidence;
 use crate::models::NetworkInterfaceInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,6 +95,10 @@ pub struct NetworkDevice {
     pub mdns_name: String,
     pub mdns_model: String,
     pub mdns_services: Vec<String>,
+    /// Open TCP ports observed only by explicit opt-in active discovery.
+    pub open_ports: Vec<u16>,
+    pub ssdp_server: String,
+    pub ssdp_type: String,
     pub interface: String,
     pub kind: DeviceKind,
     /// Confidence in the automatic kind guess, as a percentage. User-selected
@@ -387,11 +392,12 @@ fn apply_inferred_kind(device: &mut NetworkDevice) {
         }
         mdns_text.push_str(mdns_model);
     }
-    let guess = classify_device(
+    let guess = classify_device_with_ports(
         &device.vendor,
         hostname,
         &mdns_text,
         &device.mdns_services,
+        &device.open_ports,
         device.gateway,
         device.id == THIS_COMPUTER_ID,
     );
@@ -400,7 +406,11 @@ fn apply_inferred_kind(device: &mut NetworkDevice) {
     device.kind_reason = guess.reason;
 }
 
-fn apply_stored_identity(device: &mut NetworkDevice, stored: &[NetworkDevice]) {
+fn apply_stored_identity(
+    device: &mut NetworkDevice,
+    stored: &[NetworkDevice],
+    has_current_active_evidence: bool,
+) {
     let Some(previous) = stored
         .iter()
         .find(|candidate| same_device_evidence(device, candidate))
@@ -416,6 +426,17 @@ fn apply_stored_identity(device: &mut NetworkDevice, stored: &[NetworkDevice]) {
     }
     if device.vendor.is_empty() {
         device.vendor = previous.vendor.clone();
+    }
+    if !has_current_active_evidence {
+        if device.open_ports.is_empty() {
+            device.open_ports = previous.open_ports.clone();
+        }
+        if device.ssdp_server.is_empty() {
+            device.ssdp_server = previous.ssdp_server.clone();
+        }
+        if device.ssdp_type.is_empty() {
+            device.ssdp_type = previous.ssdp_type.clone();
+        }
     }
     device.user_label = previous.user_label.clone();
     device.user_kind = previous.user_kind;
@@ -477,6 +498,29 @@ pub fn build_inventory(
     gateways: &[GatewayInfo],
     interfaces: &[NetworkInterfaceInfo],
     mdns_evidence: &[MdnsEvidence],
+    stored: &[NetworkDevice],
+    now: i64,
+) -> NetworkInventory {
+    build_inventory_with_active(
+        neighbor_entries,
+        gateways,
+        interfaces,
+        mdns_evidence,
+        &[],
+        stored,
+        now,
+    )
+}
+
+/// Active evidence is optional and must originate from the explicit opt-in
+/// local scanner. It is merged before classification so open-port evidence can
+/// inform the deterministic guess without changing passive-mode behavior.
+pub fn build_inventory_with_active(
+    neighbor_entries: &[NeighborEntry],
+    gateways: &[GatewayInfo],
+    interfaces: &[NetworkInterfaceInfo],
+    mdns_evidence: &[MdnsEvidence],
+    active_evidence: &[ActiveEvidence],
     stored: &[NetworkDevice],
     now: i64,
 ) -> NetworkInventory {
@@ -568,10 +612,49 @@ pub fn build_inventory(
         device.last_seen = now;
     }
 
+    for evidence in active_evidence {
+        if evidence.ip.is_unspecified() || evidence.ip.is_multicast() || !evidence.responsive() {
+            continue;
+        }
+        let id = find_device_id_for_ip(&devices, evidence.ip)
+            .unwrap_or_else(|| stable_device_id("", evidence.ip));
+        let device = devices
+            .entry(id.clone())
+            .or_insert_with(|| observed_device(id.clone(), now));
+        push_ip(device, evidence.ip);
+        if device.interface.is_empty() {
+            device.interface = evidence.interface.clone();
+        }
+        if device.cluster.is_empty() || device.cluster == "unknown" {
+            device.cluster = interface_cluster_key(&evidence.interface);
+        }
+        for port in &evidence.open_ports {
+            if !device.open_ports.contains(port) && device.open_ports.len() < 32 {
+                device.open_ports.push(*port);
+            }
+        }
+        device.open_ports.sort_unstable();
+        if !evidence.ssdp_server.trim().is_empty() {
+            device.ssdp_server = evidence.ssdp_server.trim().chars().take(160).collect();
+        }
+        if !evidence.ssdp_type.trim().is_empty() {
+            device.ssdp_type = evidence.ssdp_type.trim().chars().take(160).collect();
+        }
+        device.online = true;
+        device.last_seen = if evidence.last_seen > 0 {
+            device.last_seen.max(evidence.last_seen)
+        } else {
+            now
+        };
+    }
+
     for device in devices.values_mut() {
         apply_oui_vendor(device);
+        let has_current_active_evidence = active_evidence
+            .iter()
+            .any(|evidence| evidence.responsive() && device_has_ip(device, evidence.ip));
+        apply_stored_identity(device, stored, has_current_active_evidence);
         apply_inferred_kind(device);
-        apply_stored_identity(device, stored);
     }
 
     let mut observed_ids = devices.keys().cloned().collect::<Vec<_>>();
@@ -900,5 +983,90 @@ mod tests {
                 .iter()
                 .any(|id| id == THIS_COMPUTER_ID)
         );
+    }
+
+    #[test]
+    fn active_scan_evidence_updates_online_ports_and_kind() {
+        let now = 1_800_000_000;
+        let active = vec![ActiveEvidence {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 44)),
+            interface: "eth0".into(),
+            open_ports: vec![9100],
+            tcp_reachable: true,
+            icmp_reachable: false,
+            ssdp_server: "Example printer UPnP".into(),
+            ssdp_type: "urn:example:printer".into(),
+            last_seen: now,
+        }];
+        let inventory = build_inventory_with_active(&[], &[], &[], &[], &active, &[], now);
+        let device = inventory
+            .devices
+            .iter()
+            .find(|device| device.ipv4_addresses.contains(&"192.168.1.44".to_string()))
+            .expect("active evidence device");
+        assert!(device.online);
+        assert_eq!(device.open_ports, [9100]);
+        assert_eq!(device.kind, DeviceKind::Printer);
+        assert!(device.confidence >= 82);
+        assert!(device.kind_reason.contains("active scan"));
+        assert_eq!(device.ssdp_server, "Example printer UPnP");
+    }
+
+    #[test]
+    fn current_active_evidence_replaces_stale_stored_scan_metadata() {
+        let now = 1_800_000_000;
+        let ip = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 45));
+        let stored = vec![NetworkDevice {
+            id: "ip:192.168.1.45".into(),
+            ipv4_addresses: vec!["192.168.1.45".into()],
+            open_ports: vec![9100],
+            ssdp_server: "old printer".into(),
+            ssdp_type: "urn:old".into(),
+            ..Default::default()
+        }];
+        let active = vec![ActiveEvidence {
+            ip,
+            interface: "eth0".into(),
+            tcp_reachable: true,
+            last_seen: now,
+            ..Default::default()
+        }];
+        let inventory = build_inventory_with_active(&[], &[], &[], &[], &active, &stored, now);
+        let device = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.45")
+            .expect("active device");
+        assert!(device.online);
+        assert!(device.open_ports.is_empty());
+        assert!(device.ssdp_server.is_empty());
+        assert!(device.ssdp_type.is_empty());
+    }
+
+    #[test]
+    fn stored_scan_metadata_is_retained_when_no_current_scan_covers_device() {
+        let now = 1_800_000_000;
+        let neighbors = vec![NeighborEntry {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 46)),
+            mac: String::new(),
+            interface: "eth0".into(),
+            state: "stale".into(),
+        }];
+        let stored = vec![NetworkDevice {
+            id: "ip:192.168.1.46".into(),
+            ipv4_addresses: vec!["192.168.1.46".into()],
+            open_ports: vec![9100],
+            ssdp_server: "printer server".into(),
+            ..Default::default()
+        }];
+        let inventory = build_inventory_with_active(&neighbors, &[], &[], &[], &[], &stored, now);
+        let device = inventory
+            .devices
+            .iter()
+            .find(|device| device.id == "ip:192.168.1.46")
+            .expect("passive device");
+        assert_eq!(device.open_ports, [9100]);
+        assert_eq!(device.ssdp_server, "printer server");
+        assert_eq!(device.kind, DeviceKind::Printer);
     }
 }

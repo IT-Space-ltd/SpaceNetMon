@@ -1102,7 +1102,7 @@ slint::slint! {
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
         private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, LAN discovery, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior"];
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -1314,6 +1314,13 @@ slint::slint! {
         in-out property <[NetworkRow]> network_rows: [];
         in-out property <[SimpleRow]> lan_rows: [];
         in-out property <[NetworkRow]> lan_device_rows: [];
+        in-out property <bool> lan_discovery_active: false;
+        in-out property <bool> lan_discovery_consent_visible: false;
+        in-out property <string> lan_discovery_status_text: "Active LAN discovery off";
+        in-out property <string> lan_discovery_progress_text: "No active scan running";
+        in-out property <[NetworkRow]> lan_discovery_interface_rows: [];
+        in-out property <int> lan_discovery_interval_index: 0;
+        in-out property <int> lan_discovery_retention_index: 1;
         in-out property <string> blacklist_url_text: "";
         in-out property <bool> threat_firewall_enabled: false;
         in-out property <string> threat_firewall_status: "Threat enforcement: off";
@@ -1602,6 +1609,16 @@ slint::slint! {
         callback helper_processes_changed(string);
         callback flow_collector_toggled(bool);
         callback flow_collector_port_changed(string);
+        callback lan_discovery_toggled(bool);
+        callback lan_discovery_consent_accepted();
+        callback lan_discovery_consent_cancelled();
+        callback lan_discovery_interface_toggled(int, bool);
+        callback lan_discovery_scan_now();
+        callback lan_discovery_stop_scan();
+        callback lan_discovery_interval_selected(int);
+        callback lan_discovery_retention_selected(int);
+        callback lan_discovery_export_devices();
+        callback lan_discovery_clear_devices();
         callback interface_row_clicked(int);
         callback column_layout_changed();
         callback interface_select_all();
@@ -3956,6 +3973,103 @@ slint::slint! {
                                             }
 
                                             Panel {
+                                                height: 438px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "LAN device discovery"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                                        ToolbarSwitch {
+                                                            text: "Active";
+                                                            checked: root.lan_discovery_active;
+                                                            toggled(value) => { root.lan_discovery_toggled(value); }
+                                                        }
+                                                        AppButton { text: "Scan now"; clicked => { root.lan_discovery_scan_now(); } }
+                                                        AppButton { text: "Stop"; clicked => { root.lan_discovery_stop_scan(); } }
+                                                    }
+                                                    SelectableText { text: root.lan_discovery_status_text; color: ItSpaceTheme.accent; font-size: 12.5px; font-weight: 700; height: 21px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.lan_discovery_progress_text; color: ItSpaceTheme.foreground.transparentize(0.2); font-size: 11.5px; height: 20px; single-line: true; wrap: no-wrap; }
+                                                    Text {
+                                                        text: "Passive discovery is the default and uses only the neighbour table plus mDNS. Active mode is opt-in, never scans public ranges, and is limited to directly attached RFC1918, ULA, or link-local networks (at most one /24-equivalent per interface). Probes are unprivileged ICMP echo where the OS permits it, short TCP connects to common ports, and SSDP/UPnP M-SEARCH. Scan only networks you own or administer. Results, hostnames, and MAC addresses stay local.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text { text: "Automatic scan"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                                        AppComboBox {
+                                                            width: 100px;
+                                                            model: ["Off", "5 min", "15 min", "30 min", "60 min"];
+                                                            current-index <=> root.lan_discovery_interval_index;
+                                                            selected(_) => { root.lan_discovery_interval_selected(self.current-index); }
+                                                        }
+                                                        Text { text: "Offline retention"; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                                        AppComboBox {
+                                                            width: 104px;
+                                                            model: ["7 days", "30 days", "90 days", "Keep"];
+                                                            current-index <=> root.lan_discovery_retention_index;
+                                                            selected(_) => { root.lan_discovery_retention_selected(self.current-index); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                        AppButton { text: "Export devices"; clicked => { root.lan_discovery_export_devices(); } }
+                                                        AppButton { text: "Clear devices"; clicked => { root.lan_discovery_clear_devices(); } }
+                                                    }
+                                                    Text { text: "Per-interface scan switches"; color: ItSpaceTheme.foreground.transparentize(0.22); font-size: 11px; font-weight: 700; }
+                                                    Rectangle {
+                                                        height: 116px;
+                                                        border-radius: 7px;
+                                                        border-width: 1px;
+                                                        border-color: ItSpaceTheme.control-border;
+                                                        background: ItSpaceTheme.foreground.transparentize(0.975);
+                                                        clip: true;
+                                                        ListView {
+                                                            width: parent.width;
+                                                            height: parent.height;
+                                                            for row[index] in root.lan_discovery_interface_rows: Rectangle {
+                                                                height: 38px;
+                                                                background: scan_row_touch.has-hover ? ItSpaceTheme.foreground.transparentize(0.95) : transparent;
+                                                                scan_row_touch := TouchArea { mouse-cursor: pointer; }
+                                                                HorizontalLayout {
+                                                                    padding-left: 7px;
+                                                                    padding-right: 7px;
+                                                                    spacing: 7px;
+                                                                    ToolbarSwitch {
+                                                                        text: "scan";
+                                                                        checked: row.selected;
+                                                                        toggled(value) => { root.lan_discovery_interface_toggled(index, value); }
+                                                                    }
+                                                                    Rectangle {
+                                                                        width: 128px;
+                                                                        background: transparent;
+                                                                        clip: true;
+                                                                        Text { text: row.name; width: parent.width; height: parent.height; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                                                    }
+                                                                    Text {
+                                                                        text: row.addresses;
+                                                                        horizontal-stretch: 1;
+                                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                                        font-size: 10px;
+                                                                        vertical-alignment: center;
+                                                                        overflow: elide;
+                                                                    }
+                                                                    Text {
+                                                                        text: row.rate;
+                                                                        width: 205px;
+                                                                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                                                                        font-size: 9.5px;
+                                                                        vertical-alignment: center;
+                                                                        overflow: elide;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
                                                 height: 216px;
                                                 VerticalLayout {
                                                     padding: 11px;
@@ -4898,6 +5012,50 @@ slint::slint! {
                     text: "The list stays open while selecting multiple adapters.";
                     color: ItSpaceTheme.foreground.transparentize(0.48);
                     font-size: 8px;
+                }
+            }
+        }
+
+        if root.lan_discovery_consent_visible: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: ItSpaceTheme.background.transparentize(0.18);
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+            }
+        }
+
+        if root.lan_discovery_consent_visible: Panel {
+            x: max(12px, (root.width - self.width) / 2);
+            y: max(36px, (root.height - self.height) / 2);
+            width: min(560px, max(300px, root.width - 24px));
+            height: 300px;
+            border-color: ItSpaceTheme.accent.transparentize(0.2);
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "Enable active LAN discovery?"; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
+                Text {
+                    text: "Active discovery sends local network probes. Use it only on networks you own or administer. SpaceNetMon refuses public ranges and scans at most one /24-equivalent directly attached private range per interface.";
+                    color: ItSpaceTheme.foreground;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Probes are unprivileged ICMP echo where available without raw sockets, short TCP connects to a few common ports, and SSDP/UPnP M-SEARCH. No privileged daemon is required. Hostnames, MAC addresses, open ports, and SSDP descriptions remain on this computer; offline device rows are retained for the configured period and can be exported or cleared locally.";
+                    color: ItSpaceTheme.foreground.transparentize(0.18);
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    AppButton { text: "I administer this network — enable"; clicked => { root.lan_discovery_consent_accepted(); } }
+                    AppButton { text: "Cancel"; clicked => { root.lan_discovery_consent_cancelled(); } }
+                    Rectangle { horizontal-stretch: 1; }
                 }
             }
         }

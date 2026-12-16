@@ -12,7 +12,7 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 - Offline GeoIP/ASN enrichment using DB-IP Lite or compatible MMDB databases
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
 - Recommended threat feeds (only permissively licensed sources load automatically; restricted feeds are manual user-added URLs after terms review), manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
-- Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and passive neighbor/mDNS device inventory with offline IEEE OUI vendor labels plus confidence-scored kind guesses
+- Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and passive neighbor/mDNS device inventory with offline IEEE OUI vendor labels plus confidence-scored kind guesses; optional consent-gated active LAN discovery uses bounded unprivileged probes only inside directly attached private ranges
 - Optional packet capture through the operating-system libpcap/Npcap runtime, with explicit enablement, permission/status reporting, per-process byte attribution, passive DNS, plaintext HTTP metadata, TLS SNI hostname correlation, and protocol anomaly detection
 - mDNS local device enrichment, configurable process aliases/interpreter/helper attribution, and system-service endpoint splitting
 - Opt-in NetFlow v5/v9 and IPFIX UDP collection with persisted router-flow records and CSV export
@@ -25,7 +25,7 @@ Space Net Monitor is a local-first, cross-platform network visibility and opt-in
 
 All monitoring data is stored locally in SQLite under `~/.spacenetmon/` by default. GeoIP and ASN lookups are offline. Threat-feed downloads retrieve only indicator lists; connection data is never uploaded.
 
-Packet capture is optional and disabled by default. When enabled and permitted by the operating system, it can attribute bytes to processes and observe passive DNS/TLS/plaintext HTTP metadata locally. Without capture permission, the application still accurately reports system-wide rates and socket lifetimes but does not invent per-process byte volumes.
+Packet capture is optional and disabled by default. When enabled and permitted by the operating system, it can attribute bytes to processes and observe passive DNS/TLS/plaintext HTTP metadata locally. Without capture permission, the application still accurately reports system-wide rates and socket lifetimes but does not invent per-process byte volumes. Active LAN discovery is also off by default, requires first-use consent, refuses public/non-local targets, and keeps scan evidence in the local database with configurable offline-device retention plus export/clear controls.
 
 ## Scorecard advice, tray count, and notifications
 

@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS network_device (
     mdns_name TEXT NOT NULL DEFAULT '',
     mdns_model TEXT NOT NULL DEFAULT '',
     mdns_services TEXT NOT NULL DEFAULT '[]',
+    open_ports TEXT NOT NULL DEFAULT '[]',
+    ssdp_server TEXT NOT NULL DEFAULT '',
+    ssdp_type TEXT NOT NULL DEFAULT '',
     interface_name TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'unknown',
     confidence INTEGER NOT NULL DEFAULT 0,
@@ -212,6 +215,21 @@ impl UserDb {
                 "network_device",
                 "mdns_services",
                 "ALTER TABLE network_device ADD COLUMN mdns_services TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "network_device",
+                "open_ports",
+                "ALTER TABLE network_device ADD COLUMN open_ports TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "network_device",
+                "ssdp_server",
+                "ALTER TABLE network_device ADD COLUMN ssdp_server TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "ssdp_type",
+                "ALTER TABLE network_device ADD COLUMN ssdp_type TEXT NOT NULL DEFAULT ''",
             ),
             (
                 "network_device",
@@ -444,13 +462,22 @@ impl UserDb {
             let ipv4 = encode_string_list(&device.ipv4_addresses, MAX_NETWORK_DEVICE_ADDRESSES);
             let ipv6 = encode_string_list(&device.ipv6_addresses, MAX_NETWORK_DEVICE_ADDRESSES);
             let services = encode_string_list(&device.mdns_services, MAX_NETWORK_DEVICE_SERVICES);
+            let open_ports = serde_json::to_string(
+                &device
+                    .open_ports
+                    .iter()
+                    .take(MAX_NETWORK_DEVICE_OPEN_PORTS)
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or_else(|_| "[]".into());
             let user_kind = device.user_kind.map(DeviceKind::as_str).unwrap_or("");
             let _ = tx.execute(
                 "INSERT INTO network_device (
                     id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
-                    interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
+                    open_ports,ssdp_server,ssdp_type,interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
                     gateway,cluster_key,updated_at
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
                  ON CONFLICT(id) DO UPDATE SET
                     ipv4_addresses=excluded.ipv4_addresses,
                     ipv6_addresses=excluded.ipv6_addresses,
@@ -460,11 +487,17 @@ impl UserDb {
                     mdns_name=excluded.mdns_name,
                     mdns_model=excluded.mdns_model,
                     mdns_services=excluded.mdns_services,
+                    open_ports=excluded.open_ports,
+                    ssdp_server=excluded.ssdp_server,
+                    ssdp_type=excluded.ssdp_type,
                     interface_name=excluded.interface_name,
                     kind=excluded.kind,
                     confidence=excluded.confidence,
                     kind_reason=excluded.kind_reason,
-                    first_seen=MIN(first_seen, excluded.first_seen),
+                    first_seen=CASE
+                        WHEN network_device.first_seen<=0 THEN excluded.first_seen
+                        ELSE MIN(network_device.first_seen, excluded.first_seen)
+                    END,
                     last_seen=excluded.last_seen,
                     online=excluded.online,
                     gateway=excluded.gateway,
@@ -480,6 +513,9 @@ impl UserDb {
                     bounded_text(&device.mdns_name, 256),
                     bounded_text(&device.mdns_model, 256),
                     services,
+                    open_ports,
+                    bounded_text(&device.ssdp_server, 160),
+                    bounded_text(&device.ssdp_type, 160),
                     bounded_text(&device.interface, 128),
                     device.kind.as_str(),
                     i64::from(device.confidence),
@@ -538,6 +574,43 @@ impl UserDb {
         let _ = self
             .lock()
             .execute("DELETE FROM network_device WHERE id=?1", [id]);
+    }
+
+    /// Removes offline LAN device rows older than the configured retention.
+    /// A zero retention means keep forever; positive values are days. This is
+    /// deliberately local deletion only and never transmits device identity.
+    pub fn prune_offline_network_devices(&self, retention: u32, now_ts: i64) -> usize {
+        if retention == 0 {
+            return 0;
+        }
+        let cutoff = now_ts.saturating_sub(i64::from(retention) * 86_400);
+        self.lock()
+            .execute(
+                "DELETE FROM network_device WHERE online=0 AND last_seen<?1",
+                [cutoff],
+            )
+            .unwrap_or(0)
+    }
+
+    pub fn clear_network_devices(&self) -> usize {
+        self.lock()
+            .execute("DELETE FROM network_device", [])
+            .unwrap_or(0)
+    }
+
+    pub fn export_network_devices_json(&self) -> String {
+        #[derive(Serialize)]
+        struct Export {
+            version: u32,
+            exported_at: i64,
+            devices: Vec<NetworkDevice>,
+        }
+        serde_json::to_string_pretty(&Export {
+            version: 1,
+            exported_at: now(),
+            devices: self.network_devices(),
+        })
+        .unwrap_or_else(|_| "{}".into())
     }
 
     pub fn export_json(&self) -> String {
@@ -618,6 +691,7 @@ impl UserDb {
 const MAX_NETWORK_DEVICES: usize = 512;
 const MAX_NETWORK_DEVICE_ADDRESSES: usize = 64;
 const MAX_NETWORK_DEVICE_SERVICES: usize = 32;
+const MAX_NETWORK_DEVICE_OPEN_PORTS: usize = 32;
 const MAX_NETWORK_DEVICE_STRING_CHARS: usize = 256;
 
 fn bounded_text(value: &str, max_chars: usize) -> String {
@@ -652,6 +726,7 @@ fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkD
     let ipv4: String = row.get(1)?;
     let ipv6: String = row.get(2)?;
     let services: String = row.get(8)?;
+    let open_ports: String = row.get(20)?;
     let kind: String = row.get(10)?;
     let user_kind: String = row.get(17)?;
     Ok(NetworkDevice {
@@ -667,6 +742,13 @@ fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkD
             .into_iter()
             .take(MAX_NETWORK_DEVICE_SERVICES)
             .collect(),
+        open_ports: serde_json::from_str::<Vec<u16>>(&open_ports)
+            .unwrap_or_default()
+            .into_iter()
+            .take(MAX_NETWORK_DEVICE_OPEN_PORTS)
+            .collect(),
+        ssdp_server: row.get(21)?,
+        ssdp_type: row.get(22)?,
         interface: row.get(9)?,
         kind: DeviceKind::parse(&kind).unwrap_or_default(),
         confidence: row.get::<_, i64>(11)?.clamp(0, 100) as u8,
@@ -689,7 +771,7 @@ fn network_devices_locked(conn: &Connection) -> Vec<NetworkDevice> {
     let mut stmt = match conn.prepare(
         "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_model,mdns_services,
                 interface_name,kind,confidence,kind_reason,first_seen,last_seen,online,user_label,user_kind,
-                gateway,cluster_key
+                gateway,cluster_key,open_ports,ssdp_server,ssdp_type
          FROM network_device ORDER BY last_seen DESC, id LIMIT 1024",
     ) {
         Ok(stmt) => stmt,
@@ -884,6 +966,9 @@ mod tests {
             "mdns_name",
             "mdns_model",
             "mdns_services",
+            "open_ports",
+            "ssdp_server",
+            "ssdp_type",
             "interface_name",
             "kind",
             "confidence",
@@ -902,5 +987,37 @@ mod tests {
                 "missing {column}"
             );
         }
+    }
+
+    #[test]
+    fn network_device_retention_export_and_clear_stay_local() {
+        let db = UserDb::open_in_memory().expect("memory userdb");
+        let mut old = network_device(
+            "mac:aa:bb:cc:00:00:40",
+            "192.168.1.40",
+            "aa:bb:cc:00:00:40",
+            100,
+        );
+        old.online = false;
+        old.last_seen = 1_000;
+        old.open_ports = vec![9100];
+        old.ssdp_server = "printer".into();
+        let mut recent = network_device(
+            "mac:aa:bb:cc:00:00:41",
+            "192.168.1.41",
+            "aa:bb:cc:00:00:41",
+            100,
+        );
+        recent.online = false;
+        recent.last_seen = 90_000;
+        db.upsert_network_devices(&[old, recent]);
+        assert_eq!(db.prune_offline_network_devices(1, 100_000), 1);
+        let devices = db.network_devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].ipv4_addresses, ["192.168.1.41"]);
+        assert!(db.export_network_devices_json().contains("192.168.1.41"));
+        assert_eq!(db.clear_network_devices(), 1);
+        assert!(db.network_devices().is_empty());
+        assert_eq!(db.prune_offline_network_devices(0, 100_000), 0);
     }
 }

@@ -26,6 +26,30 @@ pub fn classify_device(
     gateway: bool,
     this_computer: bool,
 ) -> DeviceKindGuess {
+    classify_device_with_ports(
+        vendor,
+        hostname,
+        mdns_name,
+        mdns_services,
+        &[],
+        gateway,
+        this_computer,
+    )
+}
+
+/// Port-augmented local inference used only after explicit opt-in active LAN
+/// discovery. Open TCP ports are weak evidence on their own; strong mDNS,
+/// gateway, hostname, and vendor evidence still dominates through the same
+/// deterministic candidate merge.
+pub fn classify_device_with_ports(
+    vendor: &str,
+    hostname: &str,
+    mdns_name: &str,
+    mdns_services: &[String],
+    open_ports: &[u16],
+    gateway: bool,
+    this_computer: bool,
+) -> DeviceKindGuess {
     if this_computer {
         return DeviceKindGuess {
             kind: DeviceKind::ThisComputer,
@@ -668,6 +692,50 @@ pub fn classify_device(
         );
     }
 
+    if open_ports.contains(&9100) {
+        add(
+            &mut candidates,
+            DeviceKind::Printer,
+            82,
+            "active-port",
+            "active scan observed the raw printer TCP port 9100",
+        );
+    } else if open_ports.contains(&631) {
+        add(
+            &mut candidates,
+            DeviceKind::Printer,
+            62,
+            "active-port",
+            "active scan observed the IPP printing TCP port 631",
+        );
+    }
+    if open_ports.contains(&548) {
+        add(
+            &mut candidates,
+            DeviceKind::Nas,
+            64,
+            "active-port",
+            "active scan observed the AFP file-sharing TCP port 548",
+        );
+    } else if open_ports.contains(&445) {
+        add(
+            &mut candidates,
+            DeviceKind::Nas,
+            32,
+            "active-port",
+            "active scan observed SMB file sharing, which is weak NAS evidence",
+        );
+    }
+    if open_ports.contains(&554) {
+        add(
+            &mut candidates,
+            DeviceKind::Camera,
+            58,
+            "active-port",
+            "active scan observed the RTSP camera streaming TCP port 554",
+        );
+    }
+
     if gateway {
         add(
             &mut candidates,
@@ -747,7 +815,7 @@ fn tokens(input: &str) -> Vec<&str> {
 }
 
 fn has_token(tokens: &[&str], needle: &str) -> bool {
-    tokens.iter().any(|token| *token == needle)
+    tokens.contains(&needle)
 }
 
 fn has_service(services: &[String], needles: &[&str]) -> bool {
@@ -884,5 +952,25 @@ mod tests {
         let guess = classify_device("", "", "", &services(&["smb"]), false, false);
         assert_eq!(guess.kind, DeviceKind::Nas);
         assert_eq!(guess.confidence, 35);
+    }
+
+    #[test]
+    fn active_open_ports_add_bounded_printer_nas_and_camera_evidence() {
+        let printer = classify_device_with_ports("", "", "", &[], &[9100], false, false);
+        assert_eq!(printer.kind, DeviceKind::Printer);
+        assert!(printer.confidence >= 82);
+        assert!(printer.reason.contains("active scan"));
+
+        let nas = classify_device_with_ports("", "", "", &[], &[548], false, false);
+        assert_eq!(nas.kind, DeviceKind::Nas);
+        assert!(nas.confidence >= 64);
+
+        let camera = classify_device_with_ports("", "", "", &[], &[554], false, false);
+        assert_eq!(camera.kind, DeviceKind::Camera);
+        assert!(camera.confidence >= 58);
+
+        let weak_smb = classify_device_with_ports("", "", "", &[], &[445], false, false);
+        assert_eq!(weak_smb.kind, DeviceKind::Nas);
+        assert!(weak_smb.confidence < 50);
     }
 }

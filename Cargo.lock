@@ -5285,6 +5285,7 @@ dependencies = [
  "snm-core",
  "snm-fw",
  "snm-ipc",
+ "socket2 0.5.10",
  "sysinfo",
  "systemicons",
  "time",

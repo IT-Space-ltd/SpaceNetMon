@@ -3120,6 +3120,37 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    static STATE_DIR_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct StateDirTestGuard {
+        previous: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl StateDirTestGuard {
+        fn set(dir: &std::path::Path) -> Self {
+            let lock = STATE_DIR_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let previous = std::env::var_os("SNM_DAEMON_STATE_DIR");
+            unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", dir) };
+            Self {
+                previous,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for StateDirTestGuard {
+        fn drop(&mut self) {
+            if let Some(previous) = &self.previous {
+                unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", previous) };
+            } else {
+                unsafe { std::env::remove_var("SNM_DAEMON_STATE_DIR") };
+            }
+        }
+    }
+
     struct FakeExecutor {
         calls: Arc<Mutex<Vec<String>>>,
         answer_snapshots: Arc<Mutex<Vec<snm_core::DnsAnswerSnapshot>>>,
@@ -3166,7 +3197,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
@@ -3252,7 +3283,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
@@ -3293,7 +3324,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
@@ -3358,7 +3389,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
                 calls: Arc::new(Mutex::new(Vec::new())),
@@ -3751,7 +3782,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {
@@ -3924,7 +3955,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let snapshots = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
@@ -4048,7 +4079,7 @@ mod tests {
             std::process::id(),
             state::now_unix_ms()
         ));
-        unsafe { std::env::set_var("SNM_DAEMON_STATE_DIR", &dir) };
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mut manager = FirewallManager::load_with_executor_and_engine_support(
             Box::new(FakeExecutor {

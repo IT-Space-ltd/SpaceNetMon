@@ -42,8 +42,9 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Sort by activity/name/count
 - Overview top apps/destinations/services
 - Passive local network-device inventory from neighbour-table, gateway, interface, and mDNS evidence, with durable bounded local persistence
+- Opt-in active LAN discovery gated by first-use consent, off by default, with per-interface scan switches, Scan now/Stop controls, bounded automatic intervals, unprivileged ICMP echo where the operating system permits it without raw sockets, short TCP connects to a bounded common-port list, and SSDP/UPnP M-SEARCH; targets are limited to directly attached RFC1918/ULA/link-local ranges at one /24-equivalent or less per interface, public/non-local ranges are refused, probe concurrency/rate are capped, and scan evidence remains local
 - Offline IEEE OUI/MA-M/MA-S/IAB vendor lookup embedded in the application; locally administered/randomised MACs are labeled `Private address`, multicast or malformed addresses receive no vendor guess, and lookup performs no network access
-- Deterministic local device-kind guesses with percentage confidence and an evidence reason, using gateway, mDNS service/model, hostname, and meaningful vendor evidence; stored user kind/name overrides remain authoritative over automatic guesses
+- Deterministic local device-kind guesses with percentage confidence and an evidence reason, using gateway, mDNS service/model, hostname, meaningful vendor evidence, and opt-in active open-port observations; stored user kind/name overrides remain authoritative over automatic guesses
 - Right-click contextual actions and cross-tab jump/filter behavior
 - Details inspector overlay usable at reduced window sizes
 - Small-resolution support through horizontal/vertical scrolling of the toolbar, tab strip, and tab canvas
@@ -89,6 +90,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Interactive chart hover inspection showing time, download, and upload rates
 - Interface inventory and multi-select monitored adapters (all/none/custom union) for bandwidth sampling
 - LAN endpoint identification and operating-system neighbor/ARP table inventory
+- Local-only LAN device privacy controls: offline-device retention defaults to 30 days with 7/30/90-day or keep-forever settings, plus JSON export and clear controls
 - Five-second throttled persistence of traffic-rate samples and connection lifetimes
 - Retention limits: 2 hours, 24 hours, 7 days, or 30 days
 - JSON history export/import
@@ -187,6 +189,8 @@ Enforced on Linux today:
 - Opt-in DNS-bypass protection, installed only while the daemon resolver is bound on loopback and system DNS is verified (resolvectl/resolv.conf) to point at it: unmarked local TCP/UDP to remote ports 53/853 is rejected, bounded user destination exceptions (≤32 canonical IP/CIDR entries) accept ports 53/853 first, TCP/UDP 443 to a bounded bundled set of well-known public DoH endpoints is refused, and the resolver additionally blocks those providers' bootstrap hostnames. The daemon exempts its own upstream sockets through a packet mark and keeps configured upstream accepts on non-blocked ports; enabled-but-unverified states stay stored-but-unenforced so the feature can never lock out client DNS, and `--disable-all`/table cleanup removes every artifact. Windows/macOS store the setting unenforced
 
 Partial or path-scoped behavior, stated honestly:
+
+- Active LAN discovery is a best-effort unprivileged scanner rather than a complete network census: firewalled/sleeping devices can miss every probe, ICMP evidence is IPv4-only and depends on operating-system ping-socket permission or the Windows ICMP helper API, TCP evidence covers only the bounded common-port list, SSDP depends on device advertisements, and type/open-port evidence is weak inference rather than identity proof. Scans never target public ranges, but RFC1918/ULA/link-local scope itself does not prove ownership; the consent UI requires the user to confirm that they administer the network
 
 - Threat domain enforcement applies only on daemon-controlled paths: the filtering resolver when it is active for adblock/encrypted DNS, and TLS inspection for inspected SNI/HTTP host names. Direct-IP traffic, clients using other resolvers, uninspected protocols, and routed devices whose DNS does not pass through the daemon remain outside domain enforcement
 - LAN DNS adblock content follows the adblock filtering switch and threat-domain answers follow the firewall master switch, exactly like the loopback resolver path. LAN clients that use their own encrypted DNS or another resolver bypass DNS filtering; the service's subnet ACL is source-address network control, not spoof-proof device authentication

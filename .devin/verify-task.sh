@@ -77,6 +77,10 @@ else
     echo "skipping release build: no Rust/Cargo source change"
 fi
 
+if [ "$ID" = "NG03" ] && has_changed '^crates/snm-app/(src/network/discovery\.rs|tests/lan_discovery_netns\.rs)$'; then
+    run_step ./.devin/test-lan-discovery-netns.sh || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1
