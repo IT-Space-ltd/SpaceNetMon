@@ -16,6 +16,7 @@ pub mod identify;
 pub mod map;
 pub mod mdns;
 pub mod models;
+pub mod network;
 pub mod notifier;
 pub mod scorecard;
 pub mod security;

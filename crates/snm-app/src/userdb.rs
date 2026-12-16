@@ -1,3 +1,4 @@
+use crate::network::{DeviceKind, NetworkDevice, normalize_mac};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -49,6 +50,26 @@ CREATE TABLE IF NOT EXISTS local_cache (
     systemd_description TEXT,
     man_summary TEXT,
     collected_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS network_device (
+    id TEXT PRIMARY KEY,
+    ipv4_addresses TEXT NOT NULL DEFAULT '[]',
+    ipv6_addresses TEXT NOT NULL DEFAULT '[]',
+    mac TEXT NOT NULL DEFAULT '',
+    vendor TEXT NOT NULL DEFAULT '',
+    hostname TEXT NOT NULL DEFAULT '',
+    mdns_name TEXT NOT NULL DEFAULT '',
+    mdns_services TEXT NOT NULL DEFAULT '[]',
+    interface_name TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'unknown',
+    confidence INTEGER NOT NULL DEFAULT 0,
+    first_seen INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    online INTEGER NOT NULL DEFAULT 0,
+    user_label TEXT NOT NULL DEFAULT '',
+    user_kind TEXT NOT NULL DEFAULT '',
+    gateway INTEGER NOT NULL DEFAULT 0,
+    cluster_key TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL DEFAULT 0);
 "#;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -124,35 +145,134 @@ impl UserDb {
 
     fn initialize(conn: Connection) -> rusqlite::Result<Self> {
         conn.execute_batch(SCHEMA)?;
-        for (column, definition) in [
+        for (table, column, definition) in [
             (
+                "user_entry",
                 "source_id",
                 "ALTER TABLE user_entry ADD COLUMN source_id TEXT NOT NULL DEFAULT 'user'",
             ),
             (
+                "user_entry",
                 "source_url",
                 "ALTER TABLE user_entry ADD COLUMN source_url TEXT NOT NULL DEFAULT 'local:user'",
             ),
             (
+                "user_entry",
                 "source_version",
                 "ALTER TABLE user_entry ADD COLUMN source_version TEXT NOT NULL DEFAULT ''",
             ),
             (
+                "user_entry",
                 "licence",
                 "ALTER TABLE user_entry ADD COLUMN licence TEXT NOT NULL DEFAULT 'user data'",
             ),
             (
+                "user_entry",
                 "attribution",
                 "ALTER TABLE user_entry ADD COLUMN attribution TEXT NOT NULL DEFAULT 'User-provided information'",
             ),
+            (
+                "network_device",
+                "ipv4_addresses",
+                "ALTER TABLE network_device ADD COLUMN ipv4_addresses TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "network_device",
+                "ipv6_addresses",
+                "ALTER TABLE network_device ADD COLUMN ipv6_addresses TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "network_device",
+                "mac",
+                "ALTER TABLE network_device ADD COLUMN mac TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "vendor",
+                "ALTER TABLE network_device ADD COLUMN vendor TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "hostname",
+                "ALTER TABLE network_device ADD COLUMN hostname TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "mdns_name",
+                "ALTER TABLE network_device ADD COLUMN mdns_name TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "mdns_services",
+                "ALTER TABLE network_device ADD COLUMN mdns_services TEXT NOT NULL DEFAULT '[]'",
+            ),
+            (
+                "network_device",
+                "interface_name",
+                "ALTER TABLE network_device ADD COLUMN interface_name TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "kind",
+                "ALTER TABLE network_device ADD COLUMN kind TEXT NOT NULL DEFAULT 'unknown'",
+            ),
+            (
+                "network_device",
+                "confidence",
+                "ALTER TABLE network_device ADD COLUMN confidence INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "first_seen",
+                "ALTER TABLE network_device ADD COLUMN first_seen INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "last_seen",
+                "ALTER TABLE network_device ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "online",
+                "ALTER TABLE network_device ADD COLUMN online INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "user_label",
+                "ALTER TABLE network_device ADD COLUMN user_label TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "user_kind",
+                "ALTER TABLE network_device ADD COLUMN user_kind TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "gateway",
+                "ALTER TABLE network_device ADD COLUMN gateway INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "network_device",
+                "cluster_key",
+                "ALTER TABLE network_device ADD COLUMN cluster_key TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "network_device",
+                "updated_at",
+                "ALTER TABLE network_device ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0",
+            ),
         ] {
             let exists = conn
-                .prepare("SELECT 1 FROM pragma_table_info('user_entry') WHERE name=?1")?
-                .exists([column])?;
+                .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name=?2")?
+                .exists(params![table, column])?;
             if !exists {
                 conn.execute(definition, [])?;
             }
         }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_network_device_seen ON network_device(last_seen)",
+            [],
+        )?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -280,6 +400,130 @@ impl UserDb {
             .flatten()
     }
 
+    /// Batch-upserts currently observed network devices. Automatic evidence
+    /// is refreshed, while user labels/kinds and the earliest first-seen time
+    /// are preserved by the upsert. Calls are intentionally batched so LAN
+    /// discovery cannot turn into per-row UI database traffic.
+    pub fn upsert_network_devices(&self, devices: &[NetworkDevice]) {
+        if devices.is_empty() {
+            return;
+        }
+        let mut conn = self.lock();
+        let Ok(tx) = conn.transaction() else { return };
+        let existing = network_devices_locked(&tx);
+        for device in devices.iter().take(MAX_NETWORK_DEVICES) {
+            let id = bounded_text(&device.id, 160);
+            if id.is_empty() {
+                continue;
+            }
+            for previous in &existing {
+                let user_preserved = (previous.user_label.is_empty()
+                    || previous.user_label == device.user_label)
+                    && (previous.user_kind.is_none() || previous.user_kind == device.user_kind);
+                if previous.id != id
+                    && id.starts_with("mac:")
+                    && normalize_mac(&previous.mac).is_empty()
+                    && user_preserved
+                    && network_devices_share_address(device, previous)
+                {
+                    let _ = tx.execute("DELETE FROM network_device WHERE id=?1", [&previous.id]);
+                }
+            }
+            let ipv4 = encode_string_list(&device.ipv4_addresses, MAX_NETWORK_DEVICE_ADDRESSES);
+            let ipv6 = encode_string_list(&device.ipv6_addresses, MAX_NETWORK_DEVICE_ADDRESSES);
+            let services = encode_string_list(&device.mdns_services, MAX_NETWORK_DEVICE_SERVICES);
+            let user_kind = device.user_kind.map(DeviceKind::as_str).unwrap_or("");
+            let _ = tx.execute(
+                "INSERT INTO network_device (
+                    id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_services,
+                    interface_name,kind,confidence,first_seen,last_seen,online,user_label,user_kind,
+                    gateway,cluster_key,updated_at
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+                 ON CONFLICT(id) DO UPDATE SET
+                    ipv4_addresses=excluded.ipv4_addresses,
+                    ipv6_addresses=excluded.ipv6_addresses,
+                    mac=excluded.mac,
+                    vendor=excluded.vendor,
+                    hostname=excluded.hostname,
+                    mdns_name=excluded.mdns_name,
+                    mdns_services=excluded.mdns_services,
+                    interface_name=excluded.interface_name,
+                    kind=excluded.kind,
+                    confidence=excluded.confidence,
+                    first_seen=MIN(first_seen, excluded.first_seen),
+                    last_seen=excluded.last_seen,
+                    online=excluded.online,
+                    gateway=excluded.gateway,
+                    cluster_key=excluded.cluster_key,
+                    updated_at=excluded.updated_at",
+                params![
+                    id,
+                    ipv4,
+                    ipv6,
+                    normalize_mac(&device.mac),
+                    bounded_text(&device.vendor, 256),
+                    bounded_text(&device.hostname, 256),
+                    bounded_text(&device.mdns_name, 256),
+                    services,
+                    bounded_text(&device.interface, 128),
+                    device.kind.as_str(),
+                    i64::from(device.confidence),
+                    device.first_seen,
+                    device.last_seen,
+                    i64::from(device.online),
+                    bounded_text(&device.user_label, 256),
+                    user_kind,
+                    i64::from(device.gateway),
+                    bounded_text(&device.cluster, 256),
+                    now(),
+                ],
+            );
+        }
+        let _ = tx.execute(
+            "DELETE FROM network_device WHERE id NOT IN (
+                SELECT id FROM network_device
+                ORDER BY online DESC,
+                    CASE WHEN user_label <> '' OR user_kind <> '' THEN 0 ELSE 1 END,
+                    last_seen DESC, id
+                LIMIT ?1
+            )",
+            [MAX_NETWORK_DEVICES as i64],
+        );
+        let _ = tx.commit();
+    }
+
+    pub fn network_devices(&self) -> Vec<NetworkDevice> {
+        network_devices_locked(&self.lock())
+    }
+
+    pub fn set_network_device_user_label(&self, id: &str, label: &str) {
+        let _ = self.lock().execute(
+            "UPDATE network_device SET user_label=?2, updated_at=?3 WHERE id=?1",
+            params![id, bounded_text(label, 256), now()],
+        );
+    }
+
+    pub fn set_network_device_user_kind(&self, id: &str, kind: &str) {
+        let kind = kind.trim();
+        let canonical = if kind.is_empty() {
+            ""
+        } else if let Some(parsed) = DeviceKind::parse(kind) {
+            parsed.as_str()
+        } else {
+            return;
+        };
+        let _ = self.lock().execute(
+            "UPDATE network_device SET user_kind=?2, updated_at=?3 WHERE id=?1",
+            params![id, canonical, now()],
+        );
+    }
+
+    pub fn forget_network_device(&self, id: &str) {
+        let _ = self
+            .lock()
+            .execute("DELETE FROM network_device WHERE id=?1", [id]);
+    }
+
     pub fn export_json(&self) -> String {
         let data = self.export_data();
         serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into())
@@ -353,6 +597,89 @@ impl UserDb {
             identifiers,
         }
     }
+}
+
+const MAX_NETWORK_DEVICES: usize = 512;
+const MAX_NETWORK_DEVICE_ADDRESSES: usize = 64;
+const MAX_NETWORK_DEVICE_SERVICES: usize = 32;
+const MAX_NETWORK_DEVICE_STRING_CHARS: usize = 256;
+
+fn bounded_text(value: &str, max_chars: usize) -> String {
+    value.trim().chars().take(max_chars).collect()
+}
+
+fn encode_string_list(values: &[String], max_items: usize) -> String {
+    let bounded = values
+        .iter()
+        .take(max_items)
+        .map(|value| bounded_text(value, MAX_NETWORK_DEVICE_STRING_CHARS))
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>();
+    serde_json::to_string(&bounded).unwrap_or_else(|_| "[]".into())
+}
+
+fn decode_string_list(text: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(text).unwrap_or_default()
+}
+
+fn network_devices_share_address(left: &NetworkDevice, right: &NetworkDevice) -> bool {
+    left.ipv4_addresses
+        .iter()
+        .any(|address| right.ipv4_addresses.contains(address))
+        || left
+            .ipv6_addresses
+            .iter()
+            .any(|address| right.ipv6_addresses.contains(address))
+}
+
+fn network_device_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NetworkDevice> {
+    let ipv4: String = row.get(1)?;
+    let ipv6: String = row.get(2)?;
+    let services: String = row.get(7)?;
+    let kind: String = row.get(9)?;
+    let user_kind: String = row.get(15)?;
+    Ok(NetworkDevice {
+        id: row.get(0)?,
+        ipv4_addresses: decode_string_list(&ipv4),
+        ipv6_addresses: decode_string_list(&ipv6),
+        mac: row.get(3)?,
+        vendor: row.get(4)?,
+        hostname: row.get(5)?,
+        mdns_name: row.get(6)?,
+        mdns_services: decode_string_list(&services)
+            .into_iter()
+            .take(MAX_NETWORK_DEVICE_SERVICES)
+            .collect(),
+        interface: row.get(8)?,
+        kind: DeviceKind::parse(&kind).unwrap_or_default(),
+        confidence: row.get::<_, i64>(10)?.clamp(0, 100) as u8,
+        first_seen: row.get(11)?,
+        last_seen: row.get(12)?,
+        online: row.get::<_, i64>(13)? != 0,
+        user_label: row.get(14)?,
+        user_kind: if user_kind.is_empty() {
+            None
+        } else {
+            DeviceKind::parse(&user_kind)
+        },
+        gateway: row.get::<_, i64>(16)? != 0,
+        cluster: row.get(17)?,
+    })
+}
+
+fn network_devices_locked(conn: &Connection) -> Vec<NetworkDevice> {
+    let mut stmt = match conn.prepare(
+        "SELECT id,ipv4_addresses,ipv6_addresses,mac,vendor,hostname,mdns_name,mdns_services,
+                interface_name,kind,confidence,first_seen,last_seen,online,user_label,user_kind,
+                gateway,cluster_key
+         FROM network_device ORDER BY last_seen DESC, id LIMIT 1024",
+    ) {
+        Ok(stmt) => stmt,
+        Err(_) => return Vec::new(),
+    };
+    stmt.query_map([], network_device_from_row)
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
 fn user_entry_from_row(row: &rusqlite::Row<'_>, offset: usize) -> UserEntry {
@@ -441,5 +768,115 @@ mod tests {
                 .map(|entry| entry.summary),
             Some("mine".into())
         );
+    }
+
+    fn network_device(id: &str, ip: &str, mac: &str, first_seen: i64) -> NetworkDevice {
+        NetworkDevice {
+            id: id.into(),
+            ipv4_addresses: vec![ip.into()],
+            mac: mac.into(),
+            first_seen,
+            last_seen: first_seen,
+            online: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn network_devices_round_trip_preserves_user_metadata() {
+        let db = UserDb::open_in_memory().expect("open user db");
+        let mac = "aa:bb:cc:00:00:20";
+        let id = format!("mac:{mac}");
+        db.upsert_network_devices(&[network_device(&id, "192.168.1.20", mac, 100)]);
+        db.set_network_device_user_label(&id, "Laptop");
+        db.set_network_device_user_kind(&id, "laptop");
+
+        let mut updated = network_device(&id, "192.168.1.20", mac, 200);
+        updated.hostname = "laptop.local".into();
+        updated.last_seen = 300;
+        db.upsert_network_devices(&[updated]);
+
+        let devices = db.network_devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].hostname, "laptop.local");
+        assert_eq!(devices[0].first_seen, 100);
+        assert_eq!(devices[0].last_seen, 300);
+        assert_eq!(devices[0].user_label, "Laptop");
+        assert_eq!(devices[0].user_kind, Some(DeviceKind::Laptop));
+        assert!(devices[0].online);
+    }
+
+    #[test]
+    fn ip_identity_rekeys_to_mac_identity() {
+        let db = UserDb::open_in_memory().expect("open user db");
+        db.upsert_network_devices(&[network_device("ip:192.168.1.30", "192.168.1.30", "", 100)]);
+        let mac = "aa:bb:cc:00:00:30";
+        let mut rekeyed = network_device("mac:aa:bb:cc:00:00:30", "192.168.1.30", mac, 100);
+        rekeyed.last_seen = 200;
+        db.upsert_network_devices(&[rekeyed]);
+        let devices = db.network_devices();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].id, "mac:aa:bb:cc:00:00:30");
+        assert_eq!(devices[0].mac, mac);
+    }
+
+    #[test]
+    fn network_device_rows_are_bounded() {
+        let db = UserDb::open_in_memory().expect("open user db");
+        let devices = (0..(MAX_NETWORK_DEVICES + 8))
+            .map(|index| {
+                network_device(
+                    &format!("ip:192.168.2.{index}"),
+                    &format!("192.168.2.{index}"),
+                    "",
+                    100 + index as i64,
+                )
+            })
+            .collect::<Vec<_>>();
+        for chunk in devices.chunks(300) {
+            db.upsert_network_devices(chunk);
+        }
+        assert_eq!(db.network_devices().len(), MAX_NETWORK_DEVICES);
+    }
+
+    #[test]
+    fn network_device_schema_is_migrated_additively() {
+        let conn = Connection::open_in_memory().expect("memory connection");
+        conn.execute("CREATE TABLE network_device (id TEXT PRIMARY KEY)", [])
+            .expect("legacy table");
+        let db = UserDb::initialize(conn).expect("migrate user db");
+        let columns = db
+            .lock()
+            .prepare("SELECT name FROM pragma_table_info('network_device')")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| row.get::<_, String>(0))
+                    .map(|rows| rows.flatten().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        for column in [
+            "ipv4_addresses",
+            "ipv6_addresses",
+            "mac",
+            "vendor",
+            "hostname",
+            "mdns_name",
+            "mdns_services",
+            "interface_name",
+            "kind",
+            "confidence",
+            "first_seen",
+            "last_seen",
+            "online",
+            "user_label",
+            "user_kind",
+            "gateway",
+            "cluster_key",
+            "updated_at",
+        ] {
+            assert!(
+                columns.iter().any(|name| name == column),
+                "missing {column}"
+            );
+        }
     }
 }

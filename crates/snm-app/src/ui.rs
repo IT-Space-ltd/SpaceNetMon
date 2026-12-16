@@ -2690,7 +2690,7 @@ slint::slint! {
                                         height: 24px;
                                         Text { text: "LAN devices"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
                                         Rectangle { horizontal-stretch: 1; }
-                                        Text { text: "private endpoints and discovered neighbors"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
+                                        Text { text: "passively discovered neighbor and mDNS devices"; color: ItSpaceTheme.foreground.transparentize(0.35); font-size: 11px; vertical-alignment: center; }
                                     }
                                     HorizontalLayout {
                                         vertical-stretch: 1;

@@ -58,6 +58,8 @@ pub struct Snapshot {
     pub tx_rate: f64,
     pub interfaces: Vec<NetworkInterfaceInfo>,
     pub lan_devices: Vec<LanDeviceInfo>,
+    pub neighbor_entries: Vec<crate::network::NeighborEntry>,
+    pub gateways: Vec<crate::network::GatewayInfo>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

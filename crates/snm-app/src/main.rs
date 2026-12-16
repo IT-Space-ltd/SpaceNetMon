@@ -4,8 +4,8 @@ mod tray;
 mod tray_x11;
 use snm_app::{
     ControlState, adblock_client, attention, capture, catalog, chart, collector, db,
-    firewall_client, flags, flow, geo, icons, identify, map, mdns, models, notifier, scorecard,
-    security, userdb,
+    firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
+    scorecard, security, userdb,
 };
 
 use crate::catalog::CatalogMatch;
@@ -2056,6 +2056,8 @@ struct AppState {
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
+    network_inventory_signature: String,
+    network_inventory_persisted_at: i64,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
 }
@@ -2140,6 +2142,8 @@ impl AppState {
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
+            network_inventory_signature: String::new(),
+            network_inventory_persisted_at: 0,
             capture_state,
             flow_state,
         }
@@ -7671,6 +7675,42 @@ fn main() -> Result<(), Box<dyn Error>> {
                 crate::capture::apply_passive_dns_names(&mut rows, &state.capture_state);
                 crate::capture::apply_capture_hostnames(&mut rows, &state.capture_state);
                 crate::mdns::apply_mdns_connection_names(&mut rows, &mdns_inventory);
+                let mdns_evidence = network::mdns_evidence(&mdns_inventory);
+                let inventory_signature = network_inventory_signature(
+                    &snapshot.neighbor_entries,
+                    &snapshot.gateways,
+                    &snapshot.interfaces,
+                    &mdns_evidence,
+                );
+                let now = now_unix();
+                if inventory_signature != state.network_inventory_signature
+                    || now.saturating_sub(state.network_inventory_persisted_at) >= 60
+                {
+                    let prior_devices = state.userdb.network_devices();
+                    let inventory = network::build_inventory(
+                        &snapshot.neighbor_entries,
+                        &snapshot.gateways,
+                        &snapshot.interfaces,
+                        &mdns_evidence,
+                        &prior_devices,
+                        now,
+                    );
+                    let persist_devices = inventory
+                        .devices
+                        .iter()
+                        .filter(|device| {
+                            inventory.observed_ids.binary_search(&device.id).is_ok()
+                                || (!device.online
+                                    && prior_devices
+                                        .iter()
+                                        .any(|prior| prior.id == device.id && prior.online))
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    state.userdb.upsert_network_devices(&persist_devices);
+                    state.network_inventory_signature = inventory_signature;
+                    state.network_inventory_persisted_at = now;
+                }
                 detect_events(&mut state, &rows, &db, &notifier);
                 for anomaly in crate::capture::drain_anomalies(&state.capture_state) {
                     db.log_event("anomaly", &anomaly);
@@ -8759,6 +8799,47 @@ fn clamp_zoom_resolution(
 fn clear_chart_selection(app: &AppWindow) {
     app.set_chart_select_start(0.0);
     app.set_chart_select_end(-1.0);
+}
+
+fn network_inventory_signature(
+    neighbor_entries: &[network::NeighborEntry],
+    gateways: &[network::GatewayInfo],
+    interfaces: &[models::NetworkInterfaceInfo],
+    mdns_evidence: &[network::MdnsEvidence],
+) -> String {
+    use std::fmt::Write;
+    let mut signature = String::new();
+    for neighbor in neighbor_entries {
+        let _ = write!(
+            signature,
+            "n:{}:{}:{}:{};",
+            neighbor.ip, neighbor.mac, neighbor.interface, neighbor.state
+        );
+    }
+    for gateway in gateways {
+        let _ = write!(
+            signature,
+            "g:{}:{}:{};",
+            gateway.address, gateway.interface, gateway.metric
+        );
+    }
+    for interface in interfaces {
+        let _ = write!(
+            signature,
+            "i:{}:{}:{};",
+            interface.name, interface.mac, interface.addresses
+        );
+    }
+    for evidence in mdns_evidence {
+        let _ = write!(
+            signature,
+            "m:{}:{}:{};",
+            evidence.ip,
+            evidence.name,
+            evidence.services.join(",")
+        );
+    }
+    signature
 }
 
 fn update_connection_activity(state: &mut AppState, rows: &HashMap<String, Connection>) {

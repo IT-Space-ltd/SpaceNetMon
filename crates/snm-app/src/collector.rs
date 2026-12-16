@@ -147,6 +147,8 @@ pub struct Collector {
     system: System,
     networks: Networks,
     lan_devices: Vec<LanDeviceInfo>,
+    neighbor_entries: Vec<crate::network::NeighborEntry>,
+    gateways: Vec<crate::network::GatewayInfo>,
     last_network_refresh: Instant,
     last_process_refresh: Instant,
     last_lan_refresh: Instant,
@@ -189,6 +191,8 @@ impl Collector {
             system: System::new().expect("sysinfo system initialization failed"),
             networks,
             lan_devices: Vec::new(),
+            neighbor_entries: Vec::new(),
+            gateways: Vec::new(),
             last_network_refresh: Instant::now(),
             last_process_refresh: Instant::now()
                 .checked_sub(Duration::from_secs(3600))
@@ -484,7 +488,9 @@ impl Collector {
             })
             .collect::<Vec<_>>();
         if self.last_lan_refresh.elapsed() >= Duration::from_secs(30) {
-            self.lan_devices = read_lan_devices();
+            self.neighbor_entries = crate::network::read_neighbor_entries();
+            self.lan_devices = crate::network::legacy_lan_devices(&self.neighbor_entries);
+            self.gateways = crate::network::read_gateways();
             self.last_lan_refresh = Instant::now();
         }
         Snapshot {
@@ -493,6 +499,8 @@ impl Collector {
             tx_rate: tx as f64 / elapsed,
             interfaces,
             lan_devices: self.lan_devices.clone(),
+            neighbor_entries: self.neighbor_entries.clone(),
+            gateways: self.gateways.clone(),
         }
     }
 }
@@ -763,79 +771,7 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
 }
 
 pub fn read_lan_devices() -> Vec<LanDeviceInfo> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(text) = std::fs::read_to_string("/proc/net/arp") {
-            return text
-                .lines()
-                .skip(1)
-                .filter_map(|line| {
-                    let parts = line.split_whitespace().collect::<Vec<_>>();
-                    if parts.len() < 6 || parts[3] == "00:00:00:00:00:00" {
-                        return None;
-                    }
-                    Some(LanDeviceInfo {
-                        ip: parts[0].to_string(),
-                        mac: parts[3].to_string(),
-                        interface: parts[5].to_string(),
-                        state: if parts[2].eq_ignore_ascii_case("0x2") {
-                            "complete".into()
-                        } else {
-                            parts[2].into()
-                        },
-                        hostname: String::new(),
-                    })
-                })
-                .collect();
-        }
-    }
-
-    let Ok(output) = std::process::Command::new("arp").arg("-a").output() else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().filter_map(parse_arp_line).collect()
-}
-
-fn parse_arp_line(line: &str) -> Option<LanDeviceInfo> {
-    let parts = line.split_whitespace().collect::<Vec<_>>();
-    if parts.len() >= 4 && parts[0].parse::<IpAddr>().is_ok() {
-        let mac = parts[1].to_string();
-        if mac == "(incomplete)" {
-            return None;
-        }
-        return Some(LanDeviceInfo {
-            ip: parts[0].into(),
-            mac,
-            interface: parts.get(3).unwrap_or(&"").to_string(),
-            state: parts.last().unwrap_or(&"").to_string(),
-            hostname: String::new(),
-        });
-    }
-    if parts.len() >= 5 && line.contains('(') && line.contains(" at ") {
-        let ip = line.split('(').nth(1)?.split(')').next()?.to_string();
-        let mac = line
-            .split(" at ")
-            .nth(1)?
-            .split_whitespace()
-            .next()?
-            .to_string();
-        let interface = line
-            .split(" on ")
-            .nth(1)
-            .and_then(|rest| rest.split_whitespace().next())
-            .unwrap_or("")
-            .to_string();
-        let hostname = parts[0].trim_end_matches('.').to_string();
-        return Some(LanDeviceInfo {
-            ip,
-            mac,
-            interface,
-            state: "complete".into(),
-            hostname,
-        });
-    }
-    None
+    crate::network::legacy_lan_devices(&crate::network::read_neighbor_entries())
 }
 
 pub fn is_private_or_local(ip: IpAddr) -> bool {

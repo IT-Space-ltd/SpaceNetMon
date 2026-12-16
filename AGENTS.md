@@ -38,6 +38,7 @@
 - `crates/snm-app/src/capture.rs` — optional dynamic libpcap/Npcap capture, byte attribution, passive DNS, TLS SNI/HTTP metadata with bounded per-flow TCP stream reconstruction, anomalies
 - `crates/snm-app/src/flow.rs` — opt-in NetFlow v5/v9/IPFIX UDP collector
 - `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname enrichment
+- `crates/snm-app/src/network/` — passive local network-device model/inventory, bounded userdb-backed evidence, Linux neighbour/route readers, and Windows/macOS neighbour/gateway reader abstractions; no active probing or cloud lookup belongs here
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
