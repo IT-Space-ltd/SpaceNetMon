@@ -1858,6 +1858,10 @@ fn apply_adblock_status(
     refresh_suggested_adblock_rows(app);
 
     let filter = app.get_adblock_query_filter().trim().to_lowercase();
+    let icon_preferences = state
+        .as_deref()
+        .map(|state| state.icon_preferences)
+        .unwrap_or_default();
     let mut state = state;
     let queries = status
         .recent_queries
@@ -1902,11 +1906,17 @@ fn apply_adblock_status(
                 .and_then(|list_id| status.lists.iter().find(|list| list.list_id == list_id))
                 .map(|list| list.category.as_str())
                 .filter(|category| !category.trim().is_empty());
+            let catalog_brand_icon = catalog_match
+                .as_ref()
+                .filter(|found| icon_preferences.show_brand_logos && !found.icon.trim().is_empty())
+                .map(|found| {
+                    icons::catalog_or_category_icon(&found.icon, &found.category, icon_preferences)
+                });
             let catalog_icon = catalog_match
                 .as_ref()
                 .map(|found| icons::category_icon(&found.category));
-            let icon = list_category
-                .map(icons::category_icon)
+            let icon = catalog_brand_icon
+                .or_else(|| list_category.map(icons::category_icon))
                 .or(catalog_icon)
                 .unwrap_or_else(|| icons::category_icon("domain"));
             let catalog = catalog_match
@@ -2012,6 +2022,7 @@ struct AppState {
     filter: String,
     history: History,
     icon_cache: IconCache,
+    icon_preferences: icons::IconPreferences,
     geo: GeoResolver,
     catalog: crate::catalog::Catalog,
     userdb: crate::userdb::UserDb,
@@ -2093,6 +2104,7 @@ impl AppState {
             filter,
             history: History::new(),
             icon_cache: IconCache::default(),
+            icon_preferences: icons::IconPreferences::default(),
             geo: GeoResolver::load_default(),
             catalog: crate::catalog::Catalog::load(),
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
@@ -2245,6 +2257,13 @@ fn start_ui_event_forwarder<T>(
     });
 }
 
+fn icon_preferences_from_db(db: &Db) -> icons::IconPreferences {
+    icons::IconPreferences {
+        prefer_builtin: db.get_setting("prefer_builtin_icons", "0") == "1",
+        show_brand_logos: db.get_setting("show_brand_logos", "1") != "0",
+    }
+}
+
 fn print_icon_report() {
     let index_ready = icons::prepare_icon_index_blocking(Duration::from_secs(15));
     let mut cache = IconCache::default();
@@ -2254,7 +2273,7 @@ fn print_icon_report() {
     let mut system = sysinfo::System::new().expect("sysinfo system initialization failed");
     system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, process_kind);
     let catalog = catalog::Catalog::load();
-    let mut hint_cache = HashMap::<(String, String), Option<String>>::new();
+    let mut hint_cache = HashMap::<(String, String), (Option<String>, Option<String>)>::new();
     let mut seen = HashSet::new();
     for (pid, process) in system.processes() {
         let app = process.name().to_string_lossy().into_owned();
@@ -2264,19 +2283,25 @@ fn print_icon_report() {
             .unwrap_or_default();
         if seen.insert((app.clone(), exe.clone())) {
             let hint_key = (app.to_lowercase(), exe.clone());
-            let category = hint_cache
+            let (catalog_icon, category) = hint_cache
                 .entry(hint_key)
                 .or_insert_with(|| {
                     catalog
                         .lookup_process(&app, &exe)
-                        .map(|found| found.category)
-                        .filter(|category| !category.trim().is_empty())
+                        .map(|found| {
+                            (
+                                Some(found.icon).filter(|icon| !icon.trim().is_empty()),
+                                Some(found.category).filter(|category| !category.trim().is_empty()),
+                            )
+                        })
+                        .unwrap_or((None, None))
                 })
                 .clone();
             let hints = icons::IconLookupHints {
-                catalog_icon: None,
+                catalog_icon,
                 category,
                 service_name: None,
+                preferences: icons::IconPreferences::default(),
             };
             let _ = cache.icon_for_process_with_hints(&app, &exe, pid.as_u32(), &hints);
         }
@@ -2482,6 +2507,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_scorecard_learning_disclosure(scorecard::LEARNING_STORAGE_DISCLOSURE.into());
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
+    let initial_icon_preferences = icon_preferences_from_db(&db);
+    app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
+    app.set_show_brand_logos(initial_icon_preferences.show_brand_logos);
     app.set_tray_backend_visible(cfg!(target_os = "linux"));
     app.set_tray_backend_index(match db.get_setting("tray_backend", "auto").as_str() {
         "modern" => 1,
@@ -2666,6 +2694,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_learning_enabled = scorecard::learning_enabled(&db);
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
+        state.icon_preferences = initial_icon_preferences;
     }
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
@@ -4190,6 +4219,60 @@ fn main() -> Result<(), Box<dyn Error>> {
             ) {
                 app.set_scorecard_status_text("Scoring the new history window…".into());
             }
+        }
+    });
+
+    app.on_prefer_builtin_icons_changed({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            db.set_setting("prefer_builtin_icons", if enabled { "1" } else { "0" });
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut state = state.borrow_mut();
+                state.icon_preferences.prefer_builtin = enabled;
+                state.icon_cache.clear_for_preference_change();
+                state.force_render = true;
+            }
+            app.set_status_text(
+                if enabled {
+                    "Built-in icons are preferred; icon rows refresh immediately."
+                } else {
+                    "Installed application icons are preferred; icon rows refresh immediately."
+                }
+                .into(),
+            );
+            app.invoke_refresh_ui();
+            app.invoke_firewall_refresh();
+            app.invoke_adblock_refresh();
+        }
+    });
+
+    app.on_show_brand_logos_changed({
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |enabled| {
+            db.set_setting("show_brand_logos", if enabled { "1" } else { "0" });
+            let Some(app) = weak.upgrade() else { return };
+            {
+                let mut state = state.borrow_mut();
+                state.icon_preferences.show_brand_logos = enabled;
+                state.icon_cache.clear_for_preference_change();
+                state.force_render = true;
+            }
+            app.set_status_text(
+                if enabled {
+                    "Catalog brand logos enabled; icon rows refresh immediately."
+                } else {
+                    "Brand logos hidden; category and process glyphs refresh immediately."
+                }
+                .into(),
+            );
+            app.invoke_refresh_ui();
+            app.invoke_firewall_refresh();
+            app.invoke_adblock_refresh();
         }
     });
 
@@ -6585,6 +6668,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 &status,
                                 &state.catalog,
                                 &state.threat_indicator_sources,
+                                state.icon_preferences,
                             );
                         }
                         app.set_threat_firewall_status(
@@ -8551,12 +8635,19 @@ fn process_icon_hints(
     exe: &str,
 ) -> icons::IconLookupHints {
     let found = lookup_process_catalog_match(state, pid, app_name, exe);
+    let (catalog_icon, category) = found
+        .map(|found| {
+            (
+                Some(found.icon).filter(|icon| !icon.trim().is_empty()),
+                Some(found.category).filter(|category| !category.trim().is_empty()),
+            )
+        })
+        .unwrap_or((None, None));
     icons::IconLookupHints {
-        catalog_icon: None,
-        category: found
-            .map(|found| found.category)
-            .filter(|category| !category.trim().is_empty()),
+        catalog_icon,
+        category,
         service_name: None,
+        preferences: state.icon_preferences,
     }
 }
 
@@ -11413,7 +11504,20 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
                 icon_conn.map(|conn| conn.pid).unwrap_or(0),
             )
         } else {
-            state.icon_cache.icon_for(&favorite.value, "")
+            let catalog_match = cached_domain_lookup(state, &favorite.value);
+            let category = catalog_match
+                .as_ref()
+                .map(|found| found.category.clone())
+                .filter(|category| !category.trim().is_empty())
+                .unwrap_or_else(|| "domain".into());
+            if let Some(found) = catalog_match
+                && state.icon_preferences.show_brand_logos
+                && !found.icon.trim().is_empty()
+            {
+                icons::catalog_or_category_icon(&found.icon, &category, state.icon_preferences)
+            } else {
+                icons::category_icon(&category)
+            }
         };
         let selected = state.selected_favorite_id == Some(favorite.id);
         if selected {
@@ -12125,7 +12229,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Icons",
-                    "Icons are resolved locally from the operating system, desktop entries, application bundles, or bundled application resources. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. Missing application icons use a bundled offline category glyph when the local catalog knows one, then a type glyph when recognized, and otherwise a colored letter tile. Runtime icon resolution never uses the network; run `spacenetmon --icon-report` or open Settings → Data & storage for coverage and fallback details.",
+                    "Icons are resolved locally in this order: the installed operating-system/desktop-entry/bundle icon, a bundled catalog brand mark when one exists and brand logos are enabled, a category or process-type glyph, then a colored letter tile. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. Settings → Data & storage can prefer built-in icons for a uniform look or hide third-party brand logos. Runtime icon resolution never uses the network; run `spacenetmon --icon-report` or open Settings → Data & storage for coverage and fallback details. Brand marks remain trademarks of their owners and only identify the software being run.",
                 ),
                 detail_section("Actions"),
                 detail_row(
@@ -12273,7 +12377,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Icon coverage",
-                    "The Icon coverage metric counts current platform, bundled, letter-fallback, and pending entries in the bounded icon cache and names a bounded sample of applications that have used letter fallback. `spacenetmon --icon-report` prints the same coverage plus pack size/counts without starting the GUI. Icons come from local platform files or the embedded offline pack; no network access is used at runtime.",
+                    "The Icon coverage metric counts current platform, bundled, letter-fallback, and pending entries in the bounded icon cache and names a bounded sample of applications that have used letter fallback. `spacenetmon --icon-report` prints the same coverage plus pack size/counts without starting the GUI. Icons come from local platform files or the embedded offline pack; no network access is used at runtime. The adjacent icon settings are stored locally: Prefer built-in icons tries bundled catalog/category artwork first for a uniform look, while turning Show brand logos off skips third-party brand marks and uses glyphs only. Either change clears the decoded-icon cache and refreshes rows immediately.",
                 ),
                 detail_row(
                     "Clear history",
@@ -12572,15 +12676,20 @@ fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch
 }
 
 fn connection_category_icon(state: &mut AppState, conn: &Connection) -> slint::Image {
-    let mut category = if conn.remote_host.is_empty() || conn.remote_host == "-" {
+    let mut catalog_match = if conn.remote_host.is_empty() || conn.remote_host == "-" {
         None
     } else {
-        cached_domain_lookup(state, &conn.remote_host).map(|found| found.category)
-    }
-    .filter(|category| !category.trim().is_empty());
+        cached_domain_lookup(state, &conn.remote_host)
+    };
+    let mut category = catalog_match
+        .as_ref()
+        .map(|found| found.category.clone())
+        .filter(|category| !category.trim().is_empty());
     if category.is_none() && conn.remote_port != 0 {
-        category = lookup_port_catalog_match(state, conn.remote_port, &conn.proto)
-            .map(|found| found.category)
+        catalog_match = lookup_port_catalog_match(state, conn.remote_port, &conn.proto);
+        category = catalog_match
+            .as_ref()
+            .map(|found| found.category.clone())
             .filter(|category| !category.trim().is_empty());
     }
     if category.is_none() && !conn.service_category.trim().is_empty() {
@@ -12597,6 +12706,12 @@ fn connection_category_icon(state: &mut AppState, conn: &Connection) -> slint::I
             "unknown".into()
         }
     });
+    if let Some(found) = catalog_match
+        && state.icon_preferences.show_brand_logos
+        && !found.icon.trim().is_empty()
+    {
+        return icons::catalog_or_category_icon(&found.icon, &category, state.icon_preferences);
+    }
     icons::category_icon(&category)
 }
 
@@ -13026,6 +13141,7 @@ fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
         source_url: entry.homepage_url.clone(),
         attribution: "User-provided information".into(),
         licence: "User data".into(),
+        icon: String::new(),
         confidence: "exact".into(),
         alternative_descriptions: 0,
         alternative_text: String::new(),
@@ -14874,6 +14990,26 @@ mod tests {
     }
 
     #[test]
+    fn icon_settings_have_safe_defaults_and_persisted_values() {
+        let db = Db::open_in_memory().expect("in-memory settings db");
+        let defaults = icon_preferences_from_db(&db);
+        assert!(!defaults.prefer_builtin);
+        assert!(defaults.show_brand_logos);
+
+        db.set_setting("prefer_builtin_icons", "1");
+        db.set_setting("show_brand_logos", "0");
+        let stored = icon_preferences_from_db(&db);
+        assert!(stored.prefer_builtin);
+        assert!(!stored.show_brand_logos);
+
+        db.set_setting("prefer_builtin_icons", "0");
+        db.set_setting("show_brand_logos", "1");
+        let restored = icon_preferences_from_db(&db);
+        assert!(!restored.prefer_builtin);
+        assert!(restored.show_brand_logos);
+    }
+
+    #[test]
     fn search_tokens_are_specific_and_composable() {
         let conn = test_connection();
         assert!(matches_filter(
@@ -15146,6 +15282,7 @@ mod tests {
             source_url: String::new(),
             attribution: String::new(),
             licence: "CC0".into(),
+            icon: String::new(),
             confidence: confidence.into(),
             alternative_descriptions: 0,
             alternative_text: String::new(),

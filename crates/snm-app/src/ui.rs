@@ -1335,6 +1335,8 @@ slint::slint! {
         in-out property <string> history_size_text: "0 B";
         in-out property <string> icon_coverage_value: "0 platform · 0 bundled";
         in-out property <string> icon_coverage_text: "Icon coverage has not run yet";
+        in-out property <bool> prefer_builtin_icons: false;
+        in-out property <bool> show_brand_logos: true;
         in-out property <string> history_hourly_count: "0";
         in-out property <string> longterm_stats_text: "";
         in-out property <image> map_image;
@@ -1568,6 +1570,8 @@ slint::slint! {
         callback import_user_catalog();
         callback import_catalog_file();
         callback history_selected(int);
+        callback prefer_builtin_icons_changed(bool);
+        callback show_brand_logos_changed(bool);
         callback export_history();
         callback import_history();
         callback clear_history();
@@ -4602,6 +4606,35 @@ slint::slint! {
                                                     title: "Icon coverage";
                                                     value: root.icon_coverage_value;
                                                     explanation: root.icon_coverage_text;
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 174px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Application icons"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        NotificationSwitch {
+                                                            text: "Prefer built-in icons";
+                                                            checked: root.prefer_builtin_icons;
+                                                            toggled(value) => { root.prefer_builtin_icons = value; root.prefer_builtin_icons_changed(value); }
+                                                        }
+                                                        NotificationSwitch {
+                                                            text: "Show brand logos";
+                                                            checked: root.show_brand_logos;
+                                                            toggled(value) => { root.show_brand_logos = value; root.show_brand_logos_changed(value); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: "Default order: installed application icon, bundled catalog brand mark, category or process glyph, then letter tile. Prefer built-in icons tries bundled icons first for a uniform look but still uses an installed icon when no bundled match exists. Show brand logos off uses glyphs only. Changes clear the decoded-icon cache and refresh rows immediately; both settings are stored locally. Logos are trademarks of their owners and are shown only to identify the software being run.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
                                                 }
                                             }
 

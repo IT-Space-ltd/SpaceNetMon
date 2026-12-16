@@ -33,6 +33,9 @@ struct EntrySpec {
     source_version: String,
     licence: String,
     attribution: String,
+    /// Optional bundled offline brand icon id (`brand/<simple-icons-id>`).
+    /// Empty means the display chain falls back to a category/type glyph.
+    icon: String,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -50,13 +53,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let icon_ids = load_pack_icon_ids(manifest_dir)?;
+
     let mut conn = Connection::open(&main_output)?;
     create_schema(&conn)?;
     let mut report = Vec::new();
     {
         let tx = conn.transaction()?;
-        let core_count = import_core_entries(&tx, &sources)?;
-        report.push(format!("SRC-PROJECT core entries: {core_count}"));
+        let core_stats = import_core_entries(&tx, &sources, &icon_ids)?;
+        report.push(format!("SRC-PROJECT core entries: {}", core_stats.entries));
+        report.push(format!(
+            "SRC-PROJECT icon-mapped core entries: {}",
+            core_stats.icon_mapped
+        ));
+        report.push(format!(
+            "SRC-PROJECT bounded process aliases: {}",
+            core_stats.aliases
+        ));
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
@@ -71,7 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         report.push(format!(
             "SRC-MAC-LOCAL collected launchd entries: {mac_local_count}"
         ));
-        let v2fly_count = import_v2fly(&tx, &sources)?;
+        let v2fly_count = import_v2fly(&tx, &sources, &icon_ids)?;
         report.push(format!("SRC-V2FLY cloud entries: {v2fly_count}"));
         add_known_relations(&tx)?;
         validate_sources(&tx)?;
@@ -128,7 +141,8 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            source_url TEXT NOT NULL,
            source_version TEXT NOT NULL,
            licence TEXT NOT NULL,
-           attribution TEXT NOT NULL
+           attribution TEXT NOT NULL,
+           icon TEXT NOT NULL DEFAULT ''
          );
          CREATE TABLE identifier (
            entry_id INTEGER NOT NULL REFERENCES entry(id),
@@ -164,13 +178,13 @@ fn insert_entry(
         ));
     }
     conn.execute(
-        "INSERT INTO entry (kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        "INSERT INTO entry (kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,icon)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
         params![
             entry.kind, entry.platform, normalize(entry.name.as_str()), entry.display_name, entry.summary,
             entry.description, entry.publisher, entry.category, entry.homepage_url, entry.os_versions,
             entry.default_startup, entry.recommendation, entry.source_id, entry.source_url,
-            entry.source_version, entry.licence, entry.attribution
+            entry.source_version, entry.licence, entry.attribution, entry.icon
         ],
     )?;
     let entry_id = conn.last_insert_rowid();
@@ -205,6 +219,15 @@ fn entry_template(
     }
 }
 
+const MAX_PROCESS_ALIASES: usize = 256;
+
+#[derive(Default, Debug)]
+struct CoreImportStats {
+    entries: usize,
+    icon_mapped: usize,
+    aliases: usize,
+}
+
 #[derive(Debug)]
 struct CoreIdentifierSpec {
     entry_name: String,
@@ -231,9 +254,9 @@ fn parse_core_entries(
             return Err(format!("core-entries.tsv line {line_number}: use LF line endings").into());
         }
         let c = line.split('\t').collect::<Vec<_>>();
-        if c.len() != 12 {
+        if c.len() != 13 {
             return Err(format!(
-                "core-entries.tsv line {line_number}: expected 12 columns, found {}",
+                "core-entries.tsv line {line_number}: expected 13 columns, found {}",
                 c.len()
             )
             .into());
@@ -278,6 +301,14 @@ fn parse_core_entries(
         entry.publisher = c[6].into();
         entry.category = c[7].into();
         entry.homepage_url = c[8].into();
+        let icon = c[12].trim();
+        if !icon.is_empty() && !valid_icon_id(icon) {
+            return Err(format!(
+                "core-entries.tsv line {line_number}: invalid bundled icon id {icon}"
+            )
+            .into());
+        }
+        entry.icon = icon.into();
         entries.push(entry);
     }
     Ok((entries, names))
@@ -360,20 +391,161 @@ fn parse_core_identifiers(
     Ok(identifiers)
 }
 
-fn load_core_catalog(
-    sources: &Path,
-) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>), Box<dyn Error>> {
-    let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
-    let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
-    let (entries, names) =
-        parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
-    let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
-    Ok((entries, identifiers))
+fn valid_icon_id(id: &str) -> bool {
+    id.starts_with("brand/")
+        && id.len() <= 160
+        && id.chars().all(|ch| {
+            ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '/' | '-' | '_' | '.')
+        })
 }
 
-fn import_core_entries(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
-    let (entries, identifiers) = load_core_catalog(sources)?;
-    let count = entries.len();
+fn load_pack_icon_ids(manifest_dir: &Path) -> Result<HashSet<String>, Box<dyn Error>> {
+    let text = fs::read_to_string(
+        manifest_dir
+            .join("assets")
+            .join("icons")
+            .join("icons-manifest.tsv"),
+    )?;
+    let mut ids = HashSet::new();
+    for (line_number, line) in text.lines().enumerate().skip(1) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(id) = line.split('\t').next() else {
+            return Err(format!("icons-manifest.tsv line {} is empty", line_number + 1).into());
+        };
+        ids.insert(id.to_string());
+    }
+    if ids.is_empty() {
+        return Err("icons-manifest.tsv contains no icon ids".into());
+    }
+    Ok(ids)
+}
+
+fn validate_entry_icons(
+    entries: &[EntrySpec],
+    pack_icon_ids: &HashSet<String>,
+) -> Result<(), Box<dyn Error>> {
+    for entry in entries {
+        if entry.icon.is_empty() {
+            continue;
+        }
+        if !pack_icon_ids.contains(&entry.icon) {
+            return Err(format!(
+                "catalog entry {} references missing bundled icon {}",
+                entry.name, entry.icon
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct CoreAliasSpec {
+    alias: String,
+    entry_name: String,
+    platform: String,
+}
+
+fn parse_core_aliases(
+    text: &str,
+    entry_names: &HashSet<String>,
+) -> Result<Vec<CoreAliasSpec>, Box<dyn Error>> {
+    let mut aliases = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_index, line) in text
+        .lines()
+        .enumerate()
+        .skip(1)
+        .filter(|(_, line)| !line.trim().is_empty())
+    {
+        let line_number = line_index + 1;
+        if line.contains('\r') {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: use LF line endings"
+            )
+            .into());
+        }
+        let c = line.split('\t').collect::<Vec<_>>();
+        if c.len() != 3 {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: expected 3 columns, found {}",
+                c.len()
+            )
+            .into());
+        }
+        let alias = c[0].trim().to_lowercase();
+        let entry_name = normalize(c[1]);
+        let platform = c[2].trim().to_lowercase();
+        if alias.is_empty() || alias.len() > 120 || alias.chars().any(|ch| ch.is_control()) {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: invalid process alias"
+            )
+            .into());
+        }
+        if !entry_names.contains(&entry_name) {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: alias references missing entry {entry_name}"
+            )
+            .into());
+        }
+        if !matches!(platform.as_str(), "any" | "linux" | "windows" | "macos") {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: unsupported platform {platform}"
+            )
+            .into());
+        }
+        if !seen.insert(alias.clone()) {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: duplicate process alias {alias}"
+            )
+            .into());
+        }
+        aliases.push(CoreAliasSpec {
+            alias,
+            entry_name,
+            platform,
+        });
+        if aliases.len() > MAX_PROCESS_ALIASES {
+            return Err(format!(
+                "core-process-aliases.tsv exceeds the bounded {MAX_PROCESS_ALIASES}-alias table"
+            )
+            .into());
+        }
+    }
+    Ok(aliases)
+}
+
+fn load_core_catalog(
+    sources: &Path,
+    pack_icon_ids: &HashSet<String>,
+) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>, Vec<CoreAliasSpec>), Box<dyn Error>> {
+    let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
+    let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
+    let aliases_text = fs::read_to_string(sources.join("core-process-aliases.tsv"))?;
+    let (entries, names) =
+        parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
+    validate_entry_icons(&entries, pack_icon_ids)?;
+    let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
+    let aliases = parse_core_aliases(&aliases_text, &names)?;
+    Ok((entries, identifiers, aliases))
+}
+
+fn import_core_entries(
+    conn: &Connection,
+    sources: &Path,
+    pack_icon_ids: &HashSet<String>,
+) -> Result<CoreImportStats, Box<dyn Error>> {
+    let (entries, identifiers, aliases) = load_core_catalog(sources, pack_icon_ids)?;
+    let stats = CoreImportStats {
+        entries: entries.len(),
+        icon_mapped: entries
+            .iter()
+            .filter(|entry| !entry.icon.is_empty())
+            .count(),
+        aliases: aliases.len(),
+    };
     let mut entry_ids = HashMap::new();
     for entry in &entries {
         insert_entry(conn, entry, &[])?;
@@ -391,7 +563,19 @@ fn import_core_entries(conn: &Connection, sources: &Path) -> Result<usize, Box<d
             params![entry_id, identifier.id_type, identifier.value, identifier.protocol, identifier.platform],
         )?;
     }
-    Ok(count)
+    for alias in aliases {
+        let entry_id = *entry_ids.get(&alias.entry_name).ok_or_else(|| {
+            format!(
+                "internal catalog error: missing inserted entry {}",
+                alias.entry_name
+            )
+        })?;
+        conn.execute(
+            "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,'process_alias',?2,'',?3)",
+            params![entry_id, alias.alias, alias.platform],
+        )?;
+    }
+    Ok(stats)
 }
 
 fn import_iana(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
@@ -704,7 +888,11 @@ fn import_macos_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usi
     Ok(count)
 }
 
-fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Error>> {
+fn import_v2fly(
+    conn: &Connection,
+    sources: &Path,
+    pack_icon_ids: &HashSet<String>,
+) -> Result<usize, Box<dyn Error>> {
     let file = fs::File::open(sources.join("v2fly-domain-list-community-master.zip"))?;
     let mut archive = zip::ZipArchive::new(file)?;
     let mut files: HashMap<String, String> = HashMap::new();
@@ -758,6 +946,15 @@ fn import_v2fly(conn: &Connection, sources: &Path) -> Result<usize, Box<dyn Erro
         }
         .into();
         entry.homepage_url = format!("{V2FLY_URL}/blob/master/data/{key}");
+        let brand_key = key
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_lowercase();
+        let brand_icon = format!("brand/{brand_key}");
+        if pack_icon_ids.contains(&brand_icon) {
+            entry.icon = brand_icon;
+        }
         let identifiers = domains
             .into_iter()
             .take(500)
@@ -900,7 +1097,10 @@ fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
 fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
     let checksum = catalog_content_checksum(conn)?;
     for (key, value) in [
-        ("schema_version", "1".to_string()),
+        // Schema 2 adds entry.icon. Schema-1 catalogs remain readable as
+        // legacy assets with empty icon ids; see snm-app::catalog for the
+        // read-side compatibility view and checksum rule.
+        ("schema_version", "2".to_string()),
         (
             "catalog_version",
             time::OffsetDateTime::now_utc().date().to_string(),
@@ -922,9 +1122,16 @@ fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
+    let entry_sql = if entry_table_has_icon(conn)? {
+        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,COALESCE(icon,'') FROM entry ORDER BY id"
+    } else {
+        // Legacy schema 1 has no icon column. Keep its checksum tuple unchanged
+        // so already-imported valid catalogs remain accepted read-only.
+        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id"
+    };
     let mut hasher = Sha256::new();
     for sql in [
-        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id",
+        entry_sql,
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
     ] {
@@ -942,6 +1149,17 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
         }
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn entry_table_has_icon(conn: &Connection) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare("PRAGMA table_info(entry)")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in rows {
+        if name? == "icon" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn normalize(value: &str) -> String {
@@ -1202,7 +1420,7 @@ mod tests {
     }
 
     fn valid_entries_text() -> &'static str {
-        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription\tPublisher\tcategory\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\n"
+        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription\tPublisher\tcategory\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\tbrand/example\n"
     }
 
     fn valid_identifiers_text() -> &'static str {
@@ -1214,7 +1432,7 @@ mod tests {
         let error = parse_core_entries("kind\nprocess\twindows\n", "test")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("expected 12 columns"));
+        assert!(error.contains("expected 13 columns"));
     }
 
     #[test]
@@ -1260,7 +1478,52 @@ mod tests {
         let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
         let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
         assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].icon, "brand/example");
         assert_eq!(identifiers.len(), 1);
         assert_eq!(identifiers[0].value, "testapp.exe");
+    }
+
+    #[test]
+    fn invalid_core_icon_ids_are_rejected() {
+        for icon in ["../brand/example", "brand/UPPER", "glyph/browser"] {
+            let text = valid_entries_text().replace("brand/example", icon);
+            let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+            assert!(error.contains("invalid bundled icon id"), "{icon}: {error}");
+        }
+    }
+
+    #[test]
+    fn process_aliases_are_bounded_validated_and_normalized() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let aliases = parse_core_aliases(
+            "alias\tentry_name\tplatform\nTestApp-Portable\tTEST-APP\tWindows\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases[0].alias, "testapp-portable");
+        assert_eq!(aliases[0].entry_name, "test-app");
+        assert_eq!(aliases[0].platform, "windows");
+        let error = parse_core_aliases(
+            "alias\tentry_name\tplatform\nduplicate\ttest-app\twindows\nduplicate\ttest-app\tlinux\n",
+            &names,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("duplicate process alias"));
+        let error = parse_core_aliases(
+            "alias\tentry_name\tplatform\nmissing\tmissing-entry\twindows\n",
+            &names,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("missing entry"));
+    }
+
+    #[test]
+    fn schema_two_entry_table_contains_icon_column() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        assert!(entry_table_has_icon(&conn).expect("entry table inspection"));
     }
 }

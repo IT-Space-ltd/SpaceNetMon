@@ -47,11 +47,43 @@ struct CachedIcon {
     bytes: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IconPreferences {
+    /// Try bundled catalog/category glyphs before installed platform icons.
+    /// Platform icons remain the fallback for applications without any bundled
+    /// match, so this preference cannot create an empty or misleading icon.
+    pub prefer_builtin: bool,
+    /// Permit curated third-party brand marks. When false, resolution uses
+    /// category/process-type glyphs only and never decodes brand SVGs for rows.
+    pub show_brand_logos: bool,
+}
+
+impl Default for IconPreferences {
+    fn default() -> Self {
+        Self {
+            prefer_builtin: false,
+            show_brand_logos: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct IconLookupHints {
     pub catalog_icon: Option<String>,
     pub category: Option<String>,
     pub service_name: Option<String>,
+    pub preferences: IconPreferences,
+}
+
+impl Default for IconLookupHints {
+    fn default() -> Self {
+        Self {
+            catalog_icon: None,
+            category: None,
+            service_name: None,
+            preferences: IconPreferences::default(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -101,17 +133,21 @@ impl IconCache {
         } else {
             app
         };
-        let (image, state) = match load_app_icon(app, &resolved_exe) {
-            IconResolution::Ready(Some(image)) => (image, CacheState::Positive),
-            IconResolution::Ready(None) => {
-                if let Some(image) = bundled_hint_icon(hints, app, &resolved_exe) {
-                    (image, CacheState::Bundled)
-                } else {
-                    self.record_fallback_entry(fallback_seed);
-                    (letter_tile_icon(fallback_seed), CacheState::Negative)
-                }
+        let resolved = resolve_ordered_icon(
+            || load_app_icon(app, &resolved_exe),
+            || bundled_hint_icon(hints, app, &resolved_exe),
+            hints.preferences.prefer_builtin,
+        );
+        let (image, state) = match resolved {
+            OrderedIconResolution::Platform(image) => (image, CacheState::Positive),
+            OrderedIconResolution::Bundled(image) => (image, CacheState::Bundled),
+            OrderedIconResolution::NoIcon => {
+                self.record_fallback_entry(fallback_seed);
+                (letter_tile_icon(fallback_seed), CacheState::Negative)
             }
-            IconResolution::Pending => (letter_tile_icon(fallback_seed), CacheState::Pending),
+            OrderedIconResolution::Pending => {
+                (letter_tile_icon(fallback_seed), CacheState::Pending)
+            }
         };
         self.insert(key, image, state)
     }
@@ -147,6 +183,16 @@ impl IconCache {
         coverage.cache_entries = self.icons.len();
         coverage.cache_bytes = self.total_bytes;
         coverage
+    }
+
+    /// Drop decoded entries after a user-visible preference change. This is
+    /// deliberately not used for ordinary eviction; it makes preference-driven
+    /// row refreshes immediate and keeps coverage counts from mixing rows that
+    /// were resolved under different brand/platform ordering rules.
+    pub fn clear_for_preference_change(&mut self) {
+        self.icons.clear();
+        self.total_bytes = 0;
+        self.coverage = IconCoverage::default();
     }
 
     fn cached_valid(&mut self, key: &str) -> Option<Image> {
@@ -315,6 +361,16 @@ fn cache_key_with_hints(app: &str, exe: &str, hints: &IconLookupHints) -> String
             key.push_str(&category);
         }
     }
+    key.push_str(if hints.preferences.prefer_builtin {
+        "|builtin-first"
+    } else {
+        "|platform-first"
+    });
+    key.push_str(if hints.preferences.show_brand_logos {
+        "|brands"
+    } else {
+        "|glyphs-only"
+    });
     key
 }
 
@@ -368,6 +424,46 @@ fn cache_key_with_service(app: &str, exe: &str, service_hint: Option<&str>) -> S
 enum IconResolution {
     Ready(Option<Image>),
     Pending,
+}
+
+enum OrderedIconResolution {
+    Platform(Image),
+    Bundled(Image),
+    NoIcon,
+    Pending,
+}
+
+fn resolve_ordered_icon(
+    platform: impl FnOnce() -> IconResolution,
+    bundled: impl FnOnce() -> Option<Image>,
+    prefer_builtin: bool,
+) -> OrderedIconResolution {
+    let platform = platform();
+    if matches!(&platform, IconResolution::Pending) {
+        return OrderedIconResolution::Pending;
+    }
+    let mut bundled = Some(bundled);
+    if prefer_builtin
+        && let Some(load_bundled) = bundled.take()
+        && let Some(image) = load_bundled()
+    {
+        return OrderedIconResolution::Bundled(image);
+    }
+    match platform {
+        IconResolution::Ready(Some(image)) => OrderedIconResolution::Platform(image),
+        IconResolution::Ready(None) => {
+            if prefer_builtin {
+                OrderedIconResolution::NoIcon
+            } else if let Some(load_bundled) = bundled.take()
+                && let Some(image) = load_bundled()
+            {
+                OrderedIconResolution::Bundled(image)
+            } else {
+                OrderedIconResolution::NoIcon
+            }
+        }
+        IconResolution::Pending => OrderedIconResolution::Pending,
+    }
 }
 
 fn load_app_icon(app: &str, exe: &str) -> IconResolution {
@@ -428,7 +524,9 @@ fn normalize_pack_icon_id(id: &str) -> String {
 }
 
 fn bundled_hint_icon(hints: &IconLookupHints, app: &str, exe: &str) -> Option<Image> {
-    if let Some(id) = hints.catalog_icon.as_deref() {
+    if hints.preferences.show_brand_logos
+        && let Some(id) = hints.catalog_icon.as_deref()
+    {
         let id = normalize_pack_icon_id(id);
         if let Some(image) = load_bundled_icon(&id) {
             return Some(image);
@@ -560,18 +658,18 @@ pub fn category_icon(category: &str) -> Image {
     category_icon_by_id(id)
 }
 
-pub fn category_icon_by_id(id: &str) -> Image {
+fn cached_bundled_icon(id: &str) -> Option<Image> {
     thread_local! {
-        static CATEGORY_CACHE: std::cell::RefCell<HashMap<String, Image>> =
+        static PACK_CACHE: std::cell::RefCell<HashMap<String, Option<Image>>> =
             std::cell::RefCell::new(HashMap::new());
     }
-    CATEGORY_CACHE.with(|cache| {
+    PACK_CACHE.with(|cache| {
         if let Some(image) = cache.borrow().get(id) {
             return image.clone();
         }
-        let image = load_bundled_icon(id).unwrap_or_else(|| letter_tile_icon(id));
+        let image = load_bundled_icon(id);
         let mut cache = cache.borrow_mut();
-        if cache.len() >= 64
+        if cache.len() >= 96
             && let Some(oldest) = cache.keys().next().cloned()
         {
             cache.remove(&oldest);
@@ -579,6 +677,30 @@ pub fn category_icon_by_id(id: &str) -> Image {
         cache.insert(id.to_string(), image.clone());
         image
     })
+}
+
+pub fn category_icon_by_id(id: &str) -> Image {
+    cached_bundled_icon(id).unwrap_or_else(|| letter_tile_icon(id))
+}
+
+/// Resolve the small catalog-aware row glyph: a validated bundled brand mark
+/// when brand logos are enabled and the catalog entry has one, otherwise the
+/// category glyph. This helper is intentionally display-time-only and local;
+/// callers pass catalog facts they already resolved in the GUI.
+pub fn catalog_or_category_icon(
+    catalog_icon: &str,
+    category: &str,
+    preferences: IconPreferences,
+) -> Image {
+    if preferences.show_brand_logos {
+        let id = normalize_pack_icon_id(catalog_icon);
+        if id.starts_with("brand/")
+            && let Some(image) = cached_bundled_icon(&id)
+        {
+            return image;
+        }
+    }
+    category_icon(category)
 }
 
 pub fn icon_pack_info() -> IconPackInfo {
@@ -2575,6 +2697,11 @@ mod tests {
             .count()
     }
 
+    fn same_pixels(left: &Image, right: &Image) -> bool {
+        left.to_rgba8().expect("left pixels").as_slice()
+            == right.to_rgba8().expect("right pixels").as_slice()
+    }
+
     #[test]
     fn fallback_tiles_are_non_empty_and_deterministic() {
         let first = letter_tile_icon("firefox");
@@ -2638,10 +2765,108 @@ mod tests {
                 catalog_icon: None,
                 category: Some("web-browser".into()),
                 service_name: None,
+                preferences: IconPreferences::default(),
             },
         );
         assert_ne!(category_hinted, exe_key);
         assert!(category_hinted.contains("category=web-browser"));
+        let mut preference_hints = IconLookupHints {
+            catalog_icon: Some("brand/example".into()),
+            category: Some("web-browser".into()),
+            service_name: None,
+            preferences: IconPreferences {
+                prefer_builtin: true,
+                show_brand_logos: false,
+            },
+        };
+        let preference_key =
+            cache_key_with_hints("Example", "/opt/example/bin/example", &preference_hints);
+        assert!(preference_key.contains("pack=brand/example"));
+        assert!(preference_key.contains("builtin-first"));
+        assert!(preference_key.contains("glyphs-only"));
+        preference_hints.preferences = IconPreferences::default();
+        assert_ne!(
+            cache_key_with_hints("Example", "/opt/example/bin/example", &preference_hints),
+            preference_key
+        );
+    }
+
+    #[test]
+    fn resolution_order_honors_platform_brand_builtin_and_fallbacks() {
+        let platform = letter_tile_icon("platform-choice");
+        let bundled = letter_tile_icon("bundled-choice");
+        let bundled_called = std::cell::Cell::new(false);
+        let outcome = resolve_ordered_icon(
+            || IconResolution::Ready(Some(platform.clone())),
+            || {
+                bundled_called.set(true);
+                Some(bundled.clone())
+            },
+            false,
+        );
+        assert!(matches!(outcome, OrderedIconResolution::Platform(_)));
+        assert!(!bundled_called.get());
+
+        let outcome = resolve_ordered_icon(
+            || IconResolution::Ready(Some(platform.clone())),
+            || Some(bundled.clone()),
+            true,
+        );
+        assert!(matches!(outcome, OrderedIconResolution::Bundled(_)));
+
+        let outcome = resolve_ordered_icon(
+            || IconResolution::Ready(None),
+            || Some(bundled.clone()),
+            false,
+        );
+        assert!(matches!(outcome, OrderedIconResolution::Bundled(_)));
+
+        let outcome = resolve_ordered_icon(
+            || IconResolution::Ready(Some(platform.clone())),
+            || None,
+            true,
+        );
+        assert!(matches!(outcome, OrderedIconResolution::Platform(_)));
+
+        let outcome = resolve_ordered_icon(|| IconResolution::Ready(None), || None, true);
+        assert!(matches!(outcome, OrderedIconResolution::NoIcon));
+
+        let bundled_called = std::cell::Cell::new(false);
+        let outcome = resolve_ordered_icon(
+            || IconResolution::Pending,
+            || {
+                bundled_called.set(true);
+                Some(bundled.clone())
+            },
+            true,
+        );
+        assert!(matches!(outcome, OrderedIconResolution::Pending));
+        assert!(!bundled_called.get());
+    }
+
+    #[test]
+    fn bundled_hint_uses_catalog_brand_before_category_and_honors_brand_toggle() {
+        let brand = load_bundled_icon("brand/firefoxbrowser").expect("Firefox brand in pack");
+        let browser_glyph = load_bundled_icon("glyph/browser").expect("browser glyph in pack");
+        let mut hints = IconLookupHints {
+            catalog_icon: Some("brand/firefoxbrowser".into()),
+            category: Some("web-browser".into()),
+            service_name: None,
+            preferences: IconPreferences::default(),
+        };
+        let chosen = bundled_hint_icon(&hints, "firefox", "/usr/bin/firefox").expect("brand icon");
+        assert!(same_pixels(&chosen, &brand));
+
+        hints.preferences.show_brand_logos = false;
+        let chosen =
+            bundled_hint_icon(&hints, "firefox", "/usr/bin/firefox").expect("category glyph");
+        assert!(same_pixels(&chosen, &browser_glyph));
+
+        hints.preferences.show_brand_logos = true;
+        hints.catalog_icon = Some("brand/not-in-the-pack".into());
+        let chosen =
+            bundled_hint_icon(&hints, "firefox", "/usr/bin/firefox").expect("category fallback");
+        assert!(same_pixels(&chosen, &browser_glyph));
     }
 
     #[test]
@@ -3180,7 +3405,9 @@ mod tests {
         let firewall =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/firewall_ui.rs"))
                 .expect("firewall_ui.rs must be readable");
-        assert!(firewall.contains("icon: firewall_service_icon(service, catalog)"));
+        assert!(
+            firewall.contains("icon: firewall_service_icon(service, catalog, icon_preferences)")
+        );
         let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui.rs"))
             .expect("ui.rs must be readable");
         for required in ["row.category_icon", "row.icon", "icon_coverage_text"] {

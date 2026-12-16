@@ -540,27 +540,33 @@ fn catalog_service_port_text(
 fn firewall_service_icon(
     service: &snm_core::InboundService,
     catalog: &crate::catalog::Catalog,
+    preferences: crate::icons::IconPreferences,
 ) -> slint::Image {
-    let category = service
-        .ports
-        .first()
-        .and_then(|range| {
-            let protocols: &[&str] = match service.protocol.as_str() {
-                "tcp" => &["tcp"],
-                "udp" => &["udp"],
-                "tcp_udp" => &["tcp", "udp"],
-                _ => &[],
-            };
-            protocols
-                .iter()
-                .find_map(|protocol| catalog.lookup_port(range.start, protocol))
-        })
-        .map(|found| found.category)
+    let catalog_match = service.ports.first().and_then(|range| {
+        let protocols: &[&str] = match service.protocol.as_str() {
+            "tcp" => &["tcp"],
+            "udp" => &["udp"],
+            "tcp_udp" => &["tcp", "udp"],
+            _ => &[],
+        };
+        protocols
+            .iter()
+            .find_map(|protocol| catalog.lookup_port(range.start, protocol))
+    });
+    let category = catalog_match
+        .as_ref()
+        .map(|found| found.category.clone())
         .filter(|category| !category.trim().is_empty())
         .unwrap_or_else(|| match service.source {
             snm_core::InboundSource::Lan => "local".into(),
             _ => "service".into(),
         });
+    if let Some(found) = catalog_match
+        && preferences.show_brand_logos
+        && !found.icon.trim().is_empty()
+    {
+        return crate::icons::catalog_or_category_icon(&found.icon, &category, preferences);
+    }
     crate::icons::category_icon(&category)
 }
 
@@ -2077,6 +2083,7 @@ pub fn apply_status(
     status: &snm_core::FirewallDaemonStatus,
     catalog: &crate::catalog::Catalog,
     threat_sources: &Arc<ThreatIndicatorSourceMap>,
+    icon_preferences: crate::icons::IconPreferences,
 ) {
     if let Ok(mut cached) = LAST_FIREWALL_STATUS.lock() {
         *cached = Some(status.clone());
@@ -2380,7 +2387,7 @@ pub fn apply_status(
             detail: firewall_service_detail(service, catalog).into(),
             enabled: service.enabled,
             is_custom: service.id.starts_with("custom-"),
-            icon: firewall_service_icon(service, catalog),
+            icon: firewall_service_icon(service, catalog, icon_preferences),
         })
         .collect::<Vec<_>>();
     app.set_firewall_service_rows(ModelRc::new(VecModel::from(rows)));

@@ -90,6 +90,9 @@ chromium	exe_name	chromium		any
 google-chrome	exe_name	google-chrome		any
 qbittorrent	exe_name	qbittorrent		any
 code	exe_name	code		any
+vscodium	exe_name	codium		any
+vscodium	exe_name	vscodium		any
+vscodium	bundle_id	com.vscodium		macos
 insync	exe_name	insync		any
 tresorit-daemon	exe_name	tresorit-daemon		any
 devin	exe_name	devin		any

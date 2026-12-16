@@ -8,6 +8,8 @@ pub struct CatalogServiceEntry {
     pub display_name: String,
     pub category: String,
     pub summary: String,
+    /// Optional bundled offline brand icon id. Empty falls back to glyphs.
+    pub icon: String,
     /// `(domain, is_domain_suffix)` pairs. Suffix identifiers cover the named
     /// domain and subdomains; exact domain identifiers cover only that name.
     pub domains: Vec<(String, bool)>,
@@ -32,6 +34,9 @@ pub struct CatalogMatch {
     pub source_url: String,
     pub attribution: String,
     pub licence: String,
+    /// Optional bundled offline brand icon id (`brand/<id>`); empty means
+    /// no exact brand mapping exists and callers must fall back to a glyph.
+    pub icon: String,
     pub confidence: String,
     pub alternative_descriptions: usize,
     pub alternative_text: String,
@@ -98,7 +103,7 @@ impl Catalog {
             .flatten()
         {
             if let Ok(mut stmt) = conn.prepare(
-                "SELECT source_id, licence, attribution, source_url, COUNT(*) FROM entry GROUP BY source_id, licence, attribution, source_url ORDER BY source_id",
+                "SELECT source_id, licence, attribution, source_url, COUNT(*) FROM entry_compat GROUP BY source_id, licence, attribution, source_url ORDER BY source_id",
             )
                 && let Ok(rows) = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, i64>(4)? as usize)))
             {
@@ -137,11 +142,34 @@ impl Catalog {
             .and_then(|name| name.to_str())
             .unwrap_or_default()
             .to_lowercase();
-        for value in [app.to_lowercase(), exe_name, exe_file] {
+        let values = [app.to_lowercase(), exe_name, exe_file];
+        for value in &values {
             if value.is_empty() {
                 continue;
             }
-            if let Some(found) = self.lookup_both("exe_name", &value, "", "probable") {
+            if let Some(found) = self.lookup_both("exe_name", value, "", "probable") {
+                return Some(found);
+            }
+        }
+        // Bounded packaging/process-name aliases are deliberately lower
+        // priority than canonical executable identifiers.
+        for value in &values {
+            if value.is_empty() {
+                continue;
+            }
+            if let Some(found) = self.lookup_process_alias(value) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn lookup_process_alias(&self, value: &str) -> Option<CatalogMatch> {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(found) = lookup_process_alias_identifier(conn, value) {
                 return Some(found);
             }
         }
@@ -167,7 +195,7 @@ impl Catalog {
         {
             if let Ok(mut stmt) = conn.prepare(
                 "SELECT DISTINCT e2.display_name,e2.name FROM related r
-                 JOIN entry e ON e.id=r.entry_id JOIN entry e2 ON e2.id=r.related_entry_id
+                 JOIN entry_compat e ON e.id=r.entry_id JOIN entry_compat e2 ON e2.id=r.related_entry_id
                  WHERE e.name=?1 AND r.relation=?2",
             ) && let Ok(rows) = stmt.query_map(rusqlite::params![entry_name, relation], |row| {
                 let display = row.get::<_, String>(0).unwrap_or_default();
@@ -192,18 +220,19 @@ impl Catalog {
             .into_iter()
             .flatten()
         {
-            let mut stmt = match conn
-                .prepare("SELECT display_name,category,summary FROM entry WHERE name=?1 LIMIT 1")
-            {
+            let mut stmt = match conn.prepare(
+                "SELECT display_name,category,summary,icon FROM entry_compat WHERE name=?1 LIMIT 1",
+            ) {
                 Ok(stmt) => stmt,
                 Err(_) => continue,
             };
-            let Some((display, category, summary)) = stmt
+            let Some((display, category, summary, icon)) = stmt
                 .query_row([entry_name], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 })
                 .optional()
@@ -215,7 +244,7 @@ impl Catalog {
             let mut domains = Vec::new();
             if let Ok(mut domain_stmt) = conn.prepare(
                 "SELECT DISTINCT i.value,i.id_type FROM identifier i
-                 JOIN entry e ON e.id=i.entry_id
+                 JOIN entry_compat e ON e.id=i.entry_id
                  WHERE e.name=?1 AND i.id_type IN ('domain','domain_suffix')
                  ORDER BY i.value",
             ) && let Ok(rows) = domain_stmt.query_map([entry_name], |row| {
@@ -239,6 +268,7 @@ impl Catalog {
                 },
                 category,
                 summary,
+                icon,
                 domains,
             });
         }
@@ -250,7 +280,7 @@ impl Catalog {
             return Vec::new();
         };
         let mut stmt = match conn.prepare(
-            "SELECT DISTINCT i.value FROM identifier i JOIN entry e ON e.id=i.entry_id
+            "SELECT DISTINCT i.value FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
              WHERE e.name=?1 AND i.id_type IN ('domain','domain_suffix') ORDER BY length(i.value), i.value",
         ) {
             Ok(stmt) => stmt,
@@ -268,11 +298,11 @@ impl Catalog {
             .flatten()
         {
             let Ok(mut stmt) = conn.prepare(
-                "SELECT e.name,e.display_name,e.category,e.summary,
+                "SELECT e.name,e.display_name,e.category,e.summary,e.icon,
                         group_concat(i.value || char(31) || i.id_type, char(30))
-                 FROM entry e JOIN identifier i ON i.entry_id=e.id
+                 FROM entry_compat e JOIN identifier i ON i.entry_id=e.id
                  WHERE i.id_type IN ('domain','domain_suffix')
-                 GROUP BY e.id,e.name,e.display_name,e.category,e.summary
+                 GROUP BY e.id,e.name,e.display_name,e.category,e.summary,e.icon
                  ORDER BY CASE e.source_id WHEN 'SRC-PROJECT' THEN 0 WHEN 'SRC-MSDOCS' THEN 1 ELSE 2 END, e.display_name, e.name",
             ) else {
                 continue;
@@ -284,11 +314,12 @@ impl Catalog {
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
                 ))
             }) else {
                 continue;
             };
-            for (name, display, category, summary, packed) in rows.flatten() {
+            for (name, display, category, summary, icon, packed) in rows.flatten() {
                 if entries.iter().any(|entry| entry.name == name) {
                     continue;
                 }
@@ -315,6 +346,7 @@ impl Catalog {
                         name,
                         category,
                         summary,
+                        icon,
                         domains,
                     });
                 }
@@ -363,6 +395,30 @@ impl Catalog {
     }
 }
 
+fn current_catalog_platform() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+fn lookup_process_alias_identifier(conn: &Connection, value: &str) -> Option<CatalogMatch> {
+    let mut stmt = conn.prepare(
+        "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
+         FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
+         WHERE i.id_type='process_alias' AND i.value=?1 AND (i.platform='any' OR i.platform=?2)
+         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+    ).ok()?;
+    let mut rows = stmt
+        .query(rusqlite::params![value, current_catalog_platform()])
+        .ok()?;
+    let row = rows.next().ok()??;
+    Some(catalog_match(row, "probable"))
+}
+
 fn lookup_identifier(
     conn: &Connection,
     id_type: &str,
@@ -372,8 +428,8 @@ fn lookup_identifier(
 ) -> Option<CatalogMatch> {
     if protocol.is_empty() {
         let mut stmt = conn.prepare(
-            "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence
-             FROM identifier i JOIN entry e ON e.id=i.entry_id
+            "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
+             FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
              WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
         ).ok()?;
         let mut rows = stmt.query(rusqlite::params![id_type, value]).ok()?;
@@ -381,8 +437,8 @@ fn lookup_identifier(
         Some(catalog_match(row, confidence))
     } else {
         let mut stmt = conn.prepare(
-            "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence
-             FROM identifier i JOIN entry e ON e.id=i.entry_id
+            "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
+             FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
              WHERE i.id_type=?1 AND i.value=?2 AND i.protocol=?3 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
         ).ok()?;
         let mut rows = stmt
@@ -395,8 +451,8 @@ fn lookup_identifier(
 
 fn lookup_identifier_all(conn: &Connection, id_type: &str, value: &str) -> Vec<CatalogMatch> {
     let mut stmt = match conn.prepare(
-        "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence
-         FROM identifier i JOIN entry e ON e.id=i.entry_id
+        "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
+         FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
          WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id",
     ) {
         Ok(stmt) => stmt,
@@ -426,6 +482,7 @@ fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
     let source_url = get(13);
     let attribution = get(14);
     let licence = get(15);
+    let icon = get(16);
     CatalogMatch {
         kind: get(0),
         platform: get(1),
@@ -459,6 +516,7 @@ fn catalog_match(row: &rusqlite::Row<'_>, confidence: &str) -> CatalogMatch {
         source_url,
         attribution,
         licence,
+        icon,
         confidence: confidence.to_string(),
         alternative_descriptions: 0,
         alternative_text: String::new(),
@@ -481,9 +539,16 @@ fn checksum_valid(conn: &Connection) -> bool {
 }
 
 fn catalog_content_checksum(conn: &Connection) -> Option<String> {
+    let entry_sql = if entry_table_has_icon(conn).ok()? {
+        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,COALESCE(icon,'') FROM entry ORDER BY id"
+    } else {
+        // Schema 1 predates brand-icon mappings. Keep its checksum tuple
+        // unchanged so previously imported valid catalogs remain readable.
+        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id"
+    };
     let mut hasher = Sha256::new();
     for sql in [
-        "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id",
+        entry_sql,
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
     ] {
@@ -518,10 +583,42 @@ fn open_valid_catalog(path: &Path) -> Option<Connection> {
             |row| row.get::<_, String>(0),
         )
         .unwrap_or_default();
-    if schema != "1" || !checksum_valid(&conn) {
+    let has_icon = entry_table_has_icon(&conn).ok()?;
+    let supported_schema = match schema.as_str() {
+        "1" => !has_icon,
+        "2" => has_icon,
+        _ => false,
+    };
+    if !supported_schema || !checksum_valid(&conn) {
         return None;
     }
+    install_entry_compat_view(&conn).ok()?;
     Some(conn)
+}
+
+fn entry_table_has_icon(conn: &Connection) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare("PRAGMA table_info(entry)")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in rows {
+        if name? == "icon" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
+    // All read queries use this compatibility view. Schema 1 catalogs get an
+    // empty icon column while schema 2 exposes the curated brand mapping.
+    // The view is temporary and therefore works for read-only catalog files.
+    let sql = if entry_table_has_icon(conn)? {
+        "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
+         SELECT id,kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,COALESCE(icon,'') AS icon FROM entry"
+    } else {
+        "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
+         SELECT id,kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,'' AS icon FROM entry"
+    };
+    conn.execute_batch(sql)
 }
 
 fn catalog_path(file_name: &str) -> Option<PathBuf> {
@@ -573,7 +670,13 @@ pub fn validate_catalog_file(path: &Path) -> Result<(), String> {
             |row| row.get::<_, String>(0),
         )
         .map_err(|err| err.to_string())?;
-    if schema != "1" {
+    let has_icon = entry_table_has_icon(&conn).map_err(|err| err.to_string())?;
+    let supported_schema = match schema.as_str() {
+        "1" => !has_icon,
+        "2" => has_icon,
+        _ => false,
+    };
+    if !supported_schema {
         return Err(format!("unsupported catalog schema version {schema}"));
     }
     if !checksum_valid(&conn) {
@@ -685,6 +788,59 @@ mod tests {
     }
 
     #[test]
+    fn process_aliases_are_platform_scoped_and_carry_catalog_icons() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+
+        let firefox = catalog.lookup_process("firefox-esr", "/usr/bin/firefox-esr");
+        #[cfg(target_os = "linux")]
+        {
+            let firefox = firefox.expect("firefox-esr alias on Linux");
+            assert_eq!(firefox.name, "firefox");
+            assert_eq!(firefox.confidence, "probable");
+            assert_eq!(firefox.icon, "brand/firefoxbrowser");
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(firefox.is_none());
+
+        let obs32 = catalog.lookup_process("obs32", "obs32");
+        if cfg!(target_os = "windows") {
+            assert_eq!(obs32.expect("obs32 alias on Windows").name, "obs-studio");
+        } else {
+            assert!(obs32.is_none(), "Windows-only obs32 alias must not match");
+        }
+
+        let insiders = catalog
+            .lookup_process("code-insiders", "code-insiders")
+            .expect("platform-independent code-insiders alias");
+        assert_eq!(insiders.name, "code");
+
+        let vscodium = catalog
+            .lookup_process("codium", "/usr/bin/codium")
+            .expect("VSCodium process identifier");
+        assert_eq!(vscodium.name, "vscodium");
+        assert_eq!(vscodium.icon, "brand/vscodium");
+    }
+
+    #[test]
+    fn bundled_catalog_exposes_core_entry_brand_icons() {
+        let catalog = Catalog::load();
+        if catalog.status != "ready" {
+            return;
+        }
+        let chrome = catalog
+            .lookup_process("chrome", "/opt/google/chrome/chrome")
+            .expect("Chrome process");
+        assert_eq!(chrome.icon, "brand/googlechrome");
+        let netflix = catalog
+            .service_entry("netflix")
+            .expect("Netflix service entry");
+        assert_eq!(netflix.icon, "brand/netflix");
+    }
+
+    #[test]
     fn specific_project_domain_rows_win_over_parent_domains() {
         let catalog = Catalog::load();
         if catalog.status != "ready" {
@@ -759,6 +915,105 @@ mod tests {
             p95 < std::time::Duration::from_millis(5),
             "catalog p95 lookup was {p95:?}"
         );
+    }
+
+    fn write_schema_test_catalog(path: &Path, schema: &str, include_icon: bool) {
+        let _ = std::fs::remove_file(path);
+        let conn = Connection::open(path).expect("create compatibility catalog");
+        let icon_column = if include_icon {
+            ", icon TEXT NOT NULL DEFAULT ''"
+        } else {
+            ""
+        };
+        conn.execute_batch(&format!(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE entry (id INTEGER PRIMARY KEY, kind TEXT, platform TEXT, name TEXT, display_name TEXT, summary TEXT, description TEXT, publisher TEXT, category TEXT, homepage_url TEXT, os_versions TEXT, default_startup TEXT, recommendation TEXT, source_id TEXT, source_url TEXT, source_version TEXT, licence TEXT, attribution TEXT{icon_column});
+             CREATE TABLE identifier (entry_id INTEGER, id_type TEXT, value TEXT, protocol TEXT, platform TEXT);
+             CREATE TABLE related (entry_id INTEGER, related_entry_id INTEGER, relation TEXT);"
+        ))
+        .expect("compatibility schema");
+        if include_icon {
+            conn.execute(
+                "INSERT INTO entry VALUES (1,'process','linux','test','Test','summary','description','publisher','category','','','','','SRC-TEST','local:test','test','CC0','test','brand/example')",
+                [],
+            )
+            .unwrap();
+        } else {
+            conn.execute(
+                "INSERT INTO entry VALUES (1,'process','linux','test','Test','summary','description','publisher','category','','','','','SRC-TEST','local:test','test','CC0','test')",
+                [],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO identifier VALUES (1,'exe_name','test','','linux')",
+            [],
+        )
+        .unwrap();
+        let checksum = catalog_content_checksum(&conn).expect("compatibility checksum");
+        conn.execute("INSERT INTO meta VALUES ('sha256', ?1)", [checksum])
+            .unwrap();
+        conn.execute("INSERT INTO meta VALUES ('schema_version', ?1)", [schema])
+            .unwrap();
+    }
+
+    fn schema_test_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "spacenetmon-catalog-schema-test-{}-{}-{label}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn schema_one_catalogs_remain_readable_with_empty_icons() {
+        let path = schema_test_path("schema1");
+        write_schema_test_catalog(&path, "1", false);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 1 catalog opens");
+        let icon: String = conn
+            .query_row("SELECT icon FROM entry_compat WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .expect("compatibility icon column");
+        assert_eq!(icon, "");
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_two_catalogs_expose_icons_and_checksum_them() {
+        let path = schema_test_path("schema2");
+        write_schema_test_catalog(&path, "2", true);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 2 catalog opens");
+        let icon: String = conn
+            .query_row("SELECT icon FROM entry_compat WHERE id=1", [], |row| {
+                row.get(0)
+            })
+            .expect("schema 2 icon column");
+        assert_eq!(icon, "brand/example");
+        drop(conn);
+
+        let conn = Connection::open(&path).expect("reopen schema 2 catalog");
+        conn.execute("UPDATE entry SET icon='brand/other' WHERE id=1", [])
+            .unwrap();
+        assert!(validate_catalog_file(&path).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_shape_and_version_must_agree() {
+        for (schema, include_icon) in [("1", true), ("2", false), ("3", true)] {
+            let path = schema_test_path("shape");
+            write_schema_test_catalog(&path, schema, include_icon);
+            assert!(validate_catalog_file(&path).is_err());
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     #[test]
