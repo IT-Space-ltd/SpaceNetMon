@@ -90,9 +90,11 @@ Hard resource/process constraints:
 - Do not use sudo and do not modify system-installed software.
 
 Implementation feedback boundaries:
-- You may run cargo fmt --check and cargo check commands for implementation feedback.
+- You may run cargo fmt --check.
+- You may run cargo check only for small non-UI support crates that do not compile snm-app or snm-app-ui.
+- Do NOT run any cargo check/test/build/clippy command that compiles snm-app or snm-app-ui, including --lib, --tests, focused test targets, or catalog/icon utility targets linked to the app library. Even check-only rustc for the Slint UI crate has reached about 3.9 GiB anonymous memory; inside your agent cgroup that causes the repeated OOM kills this workflow is meant to prevent.
 - Do NOT run cargo test -p snm-app, cargo test --workspace, cargo build --release, workspace clippy/static-analysis, leak/CPU gates, or quality-gate commands in this phase. Those heavyweight commands are executed by the task loop after this agent exits so rustc does not share memory with you.
-- You may inspect existing test source and write focused tests, but test execution is deferred unless the target is small and clearly does not compile the monolithic snm-app binary.
+- You may inspect existing test source and write focused tests, but test execution is deferred to external verification. If you need UI/app compile feedback, finish the smallest coherent edit and set status=verify instead of compiling it yourself.
 
 Implementation rules:
 - If this row was already in_progress or the working tree already contains relevant uncommitted changes, treat them as an interrupted prior attempt: inspect and continue that work rather than reverting or starting over. Do not discard any change until you understand whether it belongs to this task.
@@ -127,7 +129,8 @@ External heavyweight verification failed after the implementation agent exited. 
 Mandatory constraints are unchanged:
 - Work only on $id, strictly sequentially, with no subagents or parallel jobs.
 - Use .devin/run-capped.sh for cargo check or other nontrivial commands.
-- You may run cargo fmt --check and cargo check commands for feedback.
+- You may run cargo fmt --check and cargo check only for small non-UI support crates that do not compile snm-app or snm-app-ui.
+- Do NOT run any cargo check/test/build/clippy command that compiles snm-app or snm-app-ui. Even check-only rustc for the Slint UI crate has reached about 3.9 GiB anonymous memory and will OOM inside your agent scope.
 - Do NOT rerun the failed heavyweight workspace test/release/static/quality verification yourself. The task loop will rerun it externally after you exit.
 - Preserve and continue existing uncommitted work; do not revert changes you do not understand.
 - Update the task row only through .devin/taskfile.sh.
@@ -146,7 +149,7 @@ Selected task ID: $id
 Phase: finalize
 External verification log: $log
 
-External heavyweight verification has passed. Read the verification log and inspect the implementation. Do not rerun the standard workspace test/release verification unless you make a substantive code correction that invalidates it.
+External heavyweight verification has passed. Read the verification log and inspect the implementation. Do not rerun the standard workspace test/release verification. Do not run any cargo check/test/build/clippy command that compiles snm-app or snm-app-ui: even check-only Slint UI rustc memory can fill this cgroup. Static-analysis, leak/CPU, security, and quality gates belong to the external verification phase and their dedicated ME/SL/QL rows, not to ordinary finalize review.
 
 Finalize exactly this row:
 1. Confirm the implementation satisfies the task detail section, including any row-specific evidence or platform-honesty requirements. If a small missing item remains, fix it now; if substantive code changes are needed, set status=in_progress instead and stop so implementation/verification can resume.
