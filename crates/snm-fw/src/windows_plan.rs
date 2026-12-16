@@ -30,6 +30,11 @@ pub const WFP_WEIGHT_THREAT_EXCEPTION: u64 = 2_500_000;
 pub const WFP_WEIGHT_THREAT_DROP: u64 = 2_000_000;
 pub const WFP_WEIGHT_RULE_NORMAL: u64 = 1_000_000;
 pub const WFP_WEIGHT_THREAT_INBOUND: u64 = 900_000;
+/// Ordered forwarded-device rules sit below threat drops/exceptions and far
+/// above the weight-zero forwarding default policy. WFP has no protocol or
+/// port conditions at IPFORWARD, so only the explicitly supported IP/scope/
+/// interface subset reaches this band.
+pub const WFP_WEIGHT_FORWARDED_DEVICE_RULE: u64 = 800_000;
 pub const WFP_WEIGHT_SERVICE: u64 = 500;
 pub const WFP_WEIGHT_DEFAULT: u64 = 0;
 
@@ -74,10 +79,15 @@ pub enum WindowsPlannedCondition {
     DestinationAddress(IpNet),
     /// FWPM_CONDITION_IP_DESTINATION_PORT at IPFORWARD layers.
     DestinationPort(u16),
-    /// FWPM_CONDITION_INTERFACE_INDEX — ingress interface match at IPFORWARD
-    /// layers (the `if=` pin of a routed threat exception). The name is
-    /// resolved to an index when the filter is installed; an unresolvable
-    /// name skips the whole exception filter fail-closed.
+    /// FWPM_CONDITION_SOURCE_INTERFACE_INDEX — ingress interface match at
+    /// IPFORWARD layers. The name is resolved when the filter is installed.
+    SourceInterface(String),
+    /// FWPM_CONDITION_DESTINATION_INTERFACE_INDEX — egress/next-hop interface
+    /// match at IPFORWARD layers. The name is resolved when the filter is
+    /// installed.
+    DestinationInterface(String),
+    /// Legacy ingress-interface semantic used by routed threat exceptions.
+    /// At IPFORWARD this is rendered as `SOURCE_INTERFACE_INDEX`.
     IngressInterface(String),
 }
 
@@ -234,6 +244,158 @@ pub struct PlannedWfpFilter {
     pub permit: bool,
     pub weight: u64,
     pub attribution: Option<PlannedFilterAttribution>,
+}
+
+/// Validate the subset of a forwarded-device rule that user-mode WFP can
+/// enforce at the documented IPFORWARD layers. Microsoft lists only IP
+/// source/destination and interface-index conditions there: no MAC, protocol,
+/// or port conditions are available, and userspace filters cannot emit TCP
+/// resets/ICMP unreachable responses. Unsupported choices therefore fail at
+/// edit time rather than silently widening enforcement.
+pub fn windows_forwarded_device_rule_support(
+    rule: &snm_core::ForwardedDeviceRule,
+) -> Result<(), String> {
+    if rule.is_mac_matched() {
+        return Err(
+            "Windows WFP IPFORWARD layers do not expose MAC-address conditions; use IP matching for this forwarded-device rule"
+                .into(),
+        );
+    }
+    if matches!(rule.action, snm_core::ForwardedDeviceRuleAction::Reject) {
+        return Err(
+            "Windows WFP cannot emit forwarding TCP resets/ICMP unreachable responses; use Drop instead of Reject"
+                .into(),
+        );
+    }
+    if rule.protocol.is_some() || !rule.remote_ports.is_empty() {
+        return Err(
+            "Windows WFP IPFORWARD layers do not expose protocol or port conditions; clear the protocol/port scope or use another platform backend"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn windows_forwarded_device_interfaces(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+) -> Result<Vec<Option<String>>, String> {
+    if let Some(interface) = rule.interface.as_deref() {
+        return Ok(vec![Some(interface.to_string())]);
+    }
+    if let Some(zone_id) = rule.zone_id.as_deref() {
+        let zone = zones
+            .iter()
+            .find(|zone| zone.id == zone_id)
+            .ok_or_else(|| {
+                format!(
+                    "forwarded-device rule {:?} references missing zone {zone_id:?}",
+                    rule.id
+                )
+            })?;
+        return Ok(zone
+            .interfaces
+            .iter()
+            .map(|interface| Some(interface.clone()))
+            .collect());
+    }
+    Ok(vec![None])
+}
+
+/// Plan one ordered device rule as individual WFP filters. WFP has no set
+/// object, so each snapshot address/interface/direction pair is materialized.
+/// Conditions deliberately stay inside the documented IPFORWARD condition
+/// set; protocol/port-scoped rules are rejected by
+/// [`windows_forwarded_device_rule_support`].
+pub fn plan_windows_forwarded_device_rule_filters(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+    order_index: usize,
+) -> Result<Vec<PlannedWfpFilter>, String> {
+    let mut normalized = rule.clone();
+    normalized.normalize();
+    normalized.validate()?;
+    if !normalized.enabled {
+        return Ok(Vec::new());
+    }
+    windows_forwarded_device_rule_support(&normalized)?;
+    let interfaces = windows_forwarded_device_interfaces(&normalized, zones)?;
+    let scope = normalized
+        .destination
+        .as_deref()
+        .map(snm_core::parse_threat_cidr)
+        .transpose()?;
+    let permit = matches!(
+        normalized.action,
+        snm_core::ForwardedDeviceRuleAction::Allow
+    );
+    // Preserve administrator order inside the device-rule band: earlier rows
+    // receive higher effective weights, implementing first-match-wins within
+    // WFP weight arbitration.
+    let weight = WFP_WEIGHT_FORWARDED_DEVICE_RULE
+        + (snm_core::MAX_FORWARDED_DEVICE_RULES as u64).saturating_sub(order_index as u64);
+    let mut filters = Vec::new();
+    for ip_value in &normalized.device_ips {
+        let ip = ip_value
+            .parse::<IpAddr>()
+            .map_err(|_| format!("invalid forwarded-device IP snapshot {ip_value:?}"))?;
+        let network = IpNet::from(ip);
+        if let Some(scope) = scope
+            && scope.network().is_ipv4() != ip.is_ipv4()
+        {
+            continue;
+        }
+        let layer = if ip.is_ipv4() {
+            WindowsFilterLayer::IpForwardV4
+        } else {
+            WindowsFilterLayer::IpForwardV6
+        };
+        let directions: &[bool] = match normalized.direction {
+            snm_core::ForwardedDeviceRuleDirection::From => &[false],
+            snm_core::ForwardedDeviceRuleDirection::To => &[true],
+            snm_core::ForwardedDeviceRuleDirection::Both => &[false, true],
+        };
+        for interface in &interfaces {
+            for &toward_device in directions {
+                let mut conditions = Vec::new();
+                if toward_device {
+                    conditions.push(WindowsPlannedCondition::DestinationAddress(network));
+                    if let Some(scope) = scope {
+                        conditions.push(WindowsPlannedCondition::SourceAddress(scope));
+                    }
+                    if let Some(interface) = interface {
+                        conditions.push(WindowsPlannedCondition::DestinationInterface(
+                            interface.clone(),
+                        ));
+                    }
+                } else {
+                    conditions.push(WindowsPlannedCondition::SourceAddress(network));
+                    if let Some(scope) = scope {
+                        conditions.push(WindowsPlannedCondition::DestinationAddress(scope));
+                    }
+                    if let Some(interface) = interface {
+                        conditions
+                            .push(WindowsPlannedCondition::SourceInterface(interface.clone()));
+                    }
+                }
+                let direction = if toward_device { "to" } else { "from" };
+                filters.push(PlannedWfpFilter {
+                    key_seed: format!(
+                        "forwarded-device|{}|{direction}|{ip}|{}",
+                        normalized.id,
+                        interface.clone().unwrap_or_else(|| "any".into())
+                    ),
+                    name: format!("SpaceNetMon device {} {} {direction}", normalized.label, ip),
+                    layer,
+                    conditions,
+                    permit,
+                    weight,
+                    attribution: None,
+                });
+            }
+        }
+    }
+    Ok(filters)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -636,6 +798,7 @@ mod tests {
             enabled: true,
             policy: ForwardingPolicy::Accept,
             zones: Vec::new(),
+            device_rules: Vec::new(),
         }
     }
 
@@ -803,6 +966,7 @@ mod tests {
                 enabled: true,
                 policy: ForwardingPolicy::Drop,
                 zones: Vec::new(),
+                device_rules: Vec::new(),
             },
         )
         .unwrap();
@@ -1115,6 +1279,104 @@ mod tests {
                 ("ip".into(), "192.0.2.10".into()),
                 ("cidr".into(), "192.0.2.0/24".into()),
             ])
+        );
+    }
+    fn device_rule(
+        id: &str,
+        direction: snm_core::ForwardedDeviceRuleDirection,
+    ) -> snm_core::ForwardedDeviceRule {
+        snm_core::ForwardedDeviceRule {
+            id: id.into(),
+            device_ref: format!("device-{id}"),
+            label: format!("Device {id}"),
+            device_mac: None,
+            device_ips: vec!["192.0.2.10".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Ip,
+            direction,
+            action: snm_core::ForwardedDeviceRuleAction::Drop,
+            destination: None,
+            protocol: None,
+            remote_ports: Vec::new(),
+            interface: Some("Ethernet".into()),
+            zone_id: None,
+            group: "Devices".into(),
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_by: "tester".into(),
+            created_unix_ms: 1,
+            note: String::new(),
+            hit_count: 0,
+            last_hit_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn forwarded_device_from_rule_plans_one_source_filter_per_interface() {
+        let rule = device_rule("one", snm_core::ForwardedDeviceRuleDirection::From);
+        let filters = plan_windows_forwarded_device_rule_filters(&rule, &[], 0).unwrap();
+        assert_eq!(filters.len(), 1, "{filters:?}");
+        assert!(filters[0].conditions.iter().any(|condition| matches!(
+            condition,
+            WindowsPlannedCondition::SourceAddress(network)
+                if network.network().to_string() == "192.0.2.10"
+        )));
+        assert!(filters[0].conditions.iter().any(|condition| matches!(
+            condition,
+            WindowsPlannedCondition::SourceInterface(interface) if interface == "Ethernet"
+        )));
+        assert!(!filters[0].permit);
+    }
+
+    #[test]
+    fn forwarded_device_both_rule_plans_distinct_directions_and_ordered_weights() {
+        let first = device_rule("first", snm_core::ForwardedDeviceRuleDirection::Both);
+        let second = device_rule("second", snm_core::ForwardedDeviceRuleDirection::Both);
+        let first = plan_windows_forwarded_device_rule_filters(&first, &[], 0).unwrap();
+        let second = plan_windows_forwarded_device_rule_filters(&second, &[], 1).unwrap();
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert!(first.iter().any(|filter| {
+            filter
+                .conditions
+                .iter()
+                .any(|condition| matches!(condition, WindowsPlannedCondition::SourceAddress(_)))
+        }));
+        assert!(
+            first
+                .iter()
+                .any(|filter| filter.conditions.iter().any(|condition| {
+                    matches!(condition, WindowsPlannedCondition::DestinationAddress(network)
+                if network.network().to_string() == "192.0.2.10")
+                }))
+        );
+        assert!(first[0].weight > second[0].weight);
+        assert!(first.iter().all(|filter| filter.weight == first[0].weight));
+    }
+
+    #[test]
+    fn forwarded_device_windows_support_rejects_unavailable_match_forms() {
+        let mut mac = device_rule("mac", snm_core::ForwardedDeviceRuleDirection::From);
+        mac.match_by = snm_core::ForwardedDeviceMatchBy::Mac;
+        mac.device_mac = Some("3c:22:fb:11:22:33".into());
+        assert!(
+            windows_forwarded_device_rule_support(&mac)
+                .unwrap_err()
+                .contains("MAC")
+        );
+
+        let mut reject = device_rule("reject", snm_core::ForwardedDeviceRuleDirection::From);
+        reject.action = snm_core::ForwardedDeviceRuleAction::Reject;
+        assert!(
+            windows_forwarded_device_rule_support(&reject)
+                .unwrap_err()
+                .contains("Drop")
+        );
+
+        let mut tcp = device_rule("tcp", snm_core::ForwardedDeviceRuleDirection::From);
+        tcp.protocol = Some("tcp".into());
+        assert!(
+            windows_forwarded_device_rule_support(&tcp)
+                .unwrap_err()
+                .contains("protocol or port")
         );
     }
 }

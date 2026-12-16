@@ -70,6 +70,21 @@ export struct FirewallForwardedDeviceRow {
     expiry: string,
 }
 
+export struct FirewallDeviceRuleRow {
+    id: string,
+    label: string,
+    direction: string,
+    action: string,
+    scope: string,
+    interface_zone: string,
+    group: string,
+    expiry: string,
+    hits: string,
+    identity: string,
+    warning: string,
+    enabled: bool,
+}
+
 export struct FirewallExternalFirewallRow {
     implementation: string,
     kind: string,
@@ -86,6 +101,7 @@ export struct FirewallBlockedRow {
     reason: string,
     why: string,
     count: int,
+    forwarded: bool,
 }
 
 component FirewallNavButton inherits Rectangle {
@@ -167,7 +183,33 @@ export component FirewallTab inherits Rectangle {
     in-out property <[FirewallForwardingZoneRow]> forwarding_zone_rows: [];
     in-out property <[FirewallForwardingZoneCounterRow]> forwarding_zone_counter_rows: [];
     in-out property <[FirewallForwardedDeviceRow]> forwarded_device_rows: [];
+    in-out property <[FirewallDeviceRuleRow]> device_rule_rows: [];
     in-out property <[FirewallExternalFirewallRow]> external_firewall_rows: [];
+    in-out property <string> device_rule_edit_id: "";
+    in-out property <string> device_rule_device_ref: "";
+    in-out property <string> device_rule_label: "";
+    in-out property <string> device_rule_identity: "No device selected";
+    in-out property <string> device_rule_mac: "";
+    in-out property <string> device_rule_ips: "";
+    in-out property <int> device_rule_match_index: 0;
+    in-out property <int> device_rule_direction_index: 0;
+    in-out property <int> device_rule_action_index: 1;
+    in-out property <[string]> device_rule_action_model: ["Allow", "Drop", "Reject"];
+    in-out property <string> device_rule_scope: "";
+    in-out property <int> device_rule_protocol_index: 0;
+    in-out property <string> device_rule_ports: "";
+    in-out property <string> device_rule_interface: "";
+    in-out property <string> device_rule_zone: "";
+    in-out property <[string]> device_rule_zone_model: ["No zone — use exact interface/any"];
+    in-out property <int> device_rule_zone_index: 0;
+    in-out property <string> device_rule_group: "Devices";
+    in-out property <int> device_rule_expiry_index: 0;
+    in-out property <string> device_rule_note: "";
+    in-out property <bool> device_rule_enabled: true;
+    in-out property <string> device_rule_preview: "";
+    in-out property <bool> device_rule_mac_supported: true;
+    in-out property <bool> device_rule_protocol_supported: true;
+    in-out property <bool> device_rule_reject_supported: true;
     in-out property <string> forwarding_traffic_detail: "";
     in-out property <string> forwarding_zone_edit_id: "";
     in-out property <string> forwarding_zone_name: "";
@@ -294,6 +336,16 @@ export component FirewallTab inherits Rectangle {
     callback allow_blocked(string);
     callback forwarding_enabled_toggled(bool);
     callback forwarding_policy_selected(int);
+    callback preview_device_rule();
+    callback save_device_rule();
+    callback clear_device_rule_form();
+    callback edit_device_rule(string);
+    callback device_rule_toggled(string, bool);
+    callback remove_device_rule(string);
+    callback move_device_rule(string, int);
+    callback quarantine_device_rule();
+    callback create_device_rule_from_address(string);
+    callback make_device_rule_from_blocked(string);
     callback save_forwarding_zone();
     callback clear_forwarding_zone_form();
     callback edit_forwarding_zone(string);
@@ -716,6 +768,7 @@ export component FirewallTab inherits Rectangle {
                                 Text { width: 142px; text: row.process; color: ItSpaceTheme.foreground; font-size: 11px; font-weight: 650; vertical-alignment: center; overflow: elide; }
                                 Text { horizontal-stretch: 1; text: row.destination + "/" + row.protocol + (row.count > 1 ? " · ×" + row.count : ""); color: #f2555a.transparentize(0.06); font-size: 11px; vertical-alignment: center; overflow: elide; }
                                 FirewallActionButton { width: 54px; text: "Why?"; clicked => { root.blocked_detail_id = root.blocked_detail_id == row.id ? "" : row.id; } }
+                                if row.forwarded: FirewallActionButton { width: 112px; text: "Device rule"; clicked => { root.make_device_rule_from_blocked(row.id); } }
                                 FirewallActionButton { width: 58px; text: "Allow"; clicked => { root.allow_blocked(row.id); } }
                             }
                             Text { height: 24px; text: row.reason; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
@@ -850,7 +903,7 @@ export component FirewallTab inherits Rectangle {
                     spacing: 8px;
                     Text { text: "Forwarding zones"; color: ItSpaceTheme.foreground; font-size: 17px; font-weight: 700; }
                     Text {
-                        text: "Forwarding is separate from normal outbound protection and is off by default. Zones group interfaces such as LAN, Guest or WAN so forwarded traffic can be counted and, in later rule work, matched without repeating interface names.";
+                        text: "Forwarding is separate from normal outbound protection and is off by default. Zones group interfaces such as LAN, Guest or WAN so forwarded traffic can be counted and device rules can match a wider interface group without repeating interface names.";
                         color: ItSpaceTheme.foreground.transparentize(0.38);
                         font-size: 11px;
                         wrap: word-wrap;
@@ -882,6 +935,123 @@ export component FirewallTab inherits Rectangle {
                                 font-size: 10px;
                                 wrap: word-wrap;
                             }
+                        }
+                    }
+                    Rectangle {
+                        height: 326px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                height: 27px;
+                                spacing: 8px;
+                                Text { horizontal-stretch: 1; text: "Forwarded-device rule editor"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                FirewallActionButton { width: 96px; text: "Quarantine"; enabled: !root.device_rule_device_ref.is-empty; clicked => { root.quarantine_device_rule(); } }
+                                FirewallActionButton { width: 78px; text: "Preview"; enabled: !root.device_rule_device_ref.is-empty; clicked => { root.preview_device_rule(); } }
+                                FirewallActionButton { width: 70px; text: "Clear"; clicked => { root.clear_device_rule_form(); } }
+                                FirewallActionButton { width: 92px; text: root.device_rule_edit_id.is-empty ? "Add rule" : "Save rule"; enabled: !root.device_rule_device_ref.is-empty; clicked => { root.save_device_rule(); } }
+                            }
+                            Text {
+                                text: "Controls only traffic routed, shared or bridged through this computer — never device-to-device traffic on the same switch and never traffic using another router. First matching device rule wins after established traffic and required IPv6 neighbour discovery.";
+                                color: ItSpaceTheme.foreground.transparentize(0.42);
+                                font-size: 9.8px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                height: 29px;
+                                spacing: 7px;
+                                Text { width: 48px; text: "Device"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { width: 180px; placeholder-text: "label"; text <=> root.device_rule_label; }
+                                Text { horizontal-stretch: 1; text: root.device_rule_identity; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                Text { width: 48px; text: "Match"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                AppComboBox { width: 128px; enabled: root.device_rule_mac_supported; model: ["IP address", "MAC address"]; current-index <=> root.device_rule_match_index; selected(_) => { root.preview_device_rule(); } }
+                                Text { width: 52px; text: "Direction"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                AppComboBox { width: 96px; model: ["From", "To", "Both"]; current-index <=> root.device_rule_direction_index; selected(_) => { root.preview_device_rule(); } }
+                                Text { width: 40px; text: "Action"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                AppComboBox { width: 92px; model: root.device_rule_action_model; current-index <=> root.device_rule_action_index; selected(_) => { root.preview_device_rule(); } }
+                                CheckBox { width: 78px; text: "Enabled"; checked <=> root.device_rule_enabled; }
+                                Text { horizontal-stretch: 1; text: (!root.device_rule_mac_supported ? "MAC matching is not available on this system" : "MAC is direct-L2 only and spoofable") + (!root.device_rule_protocol_supported ? " · WFP forwarding has no protocol/port match" : "") + (!root.device_rule_reject_supported ? " · Reject unsupported; Drop is terminal" : ""); color: ItSpaceTheme.warning-text; font-size: 9.5px; vertical-alignment: center; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                Text { width: 48px; text: "Scope"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "remote endpoint IP/CIDR; empty = everything"; text <=> root.device_rule_scope; edited(_) => { root.preview_device_rule(); } }
+                                AppComboBox { width: 88px; enabled: root.device_rule_protocol_supported; model: ["Any", "TCP", "UDP", "ICMP"]; current-index <=> root.device_rule_protocol_index; selected(_) => { root.preview_device_rule(); } }
+                                LineEdit { width: 128px; enabled: root.device_rule_protocol_supported; placeholder-text: "ports 80, 8000-9000"; text <=> root.device_rule_ports; edited(_) => { root.preview_device_rule(); } }
+                            }
+                            HorizontalLayout {
+                                height: 30px;
+                                spacing: 7px;
+                                Text { width: 48px; text: "Path"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { width: 158px; placeholder-text: "device interface"; text <=> root.device_rule_interface; edited(_) => { root.preview_device_rule(); } }
+                                AppComboBox { width: 250px; model: root.device_rule_zone_model; current-index <=> root.device_rule_zone_index; selected(_) => { root.preview_device_rule(); } }
+                                Text { width: 42px; text: "Group"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { width: 94px; text <=> root.device_rule_group; }
+                                Text { width: 44px; text: "Expiry"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                AppComboBox { horizontal-stretch: 1; model: ["Never", "15 minutes", "1 hour", "24 hours", "Until reboot"]; current-index <=> root.device_rule_expiry_index; selected(_) => { root.preview_device_rule(); } }
+                            }
+                            HorizontalLayout {
+                                height: 29px;
+                                spacing: 7px;
+                                Text { width: 48px; text: "Note"; color: ItSpaceTheme.foreground; font-size: 10.5px; vertical-alignment: center; }
+                                LineEdit { horizontal-stretch: 1; placeholder-text: "audit note optional"; text <=> root.device_rule_note; }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: 5px;
+                                background: ItSpaceTheme.surface;
+                                TextEdit {
+                                    x: 7px;
+                                    y: 5px;
+                                    width: parent.width - 14px;
+                                    height: parent.height - 10px;
+                                    read-only: true;
+                                    font-size: 9.5px;
+                                    text: root.device_rule_preview.is-empty ? "Preview appears here before the rule is applied. IP matching warns about DHCP reuse; MAC matching requires a stable, directly attached layer-2 address. Safe apply still asks for confirmation after saving." : root.device_rule_preview;
+                                }
+                            }
+                        }
+                    }
+                    Text { text: "Device rules (first match wins)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }
+                    if root.device_rule_rows.length == 0: Rectangle {
+                        height: 44px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: "No forwarded-device rules. Use Network graph → device → Create device rule, or a recent forwarded-device row below."; color: ItSpaceTheme.foreground.transparentize(0.38); font-size: 11px; vertical-alignment: center; wrap: word-wrap; }
+                    }
+                    for row in root.device_rule_rows: Rectangle {
+                        height: 66px;
+                        border-radius: 6px;
+                        background: ItSpaceTheme.background;
+                        VerticalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            padding-top: 5px;
+                            spacing: 3px;
+                            HorizontalLayout {
+                                height: 28px;
+                                spacing: 7px;
+                                CheckBox { width: 156px; text: row.label; checked: row.enabled; toggled => { root.device_rule_toggled(row.id, self.checked); } }
+                                Text { width: 50px; text: row.direction; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; }
+                                Text { width: 48px; text: row.action; color: row.action == "allow" ? ItSpaceTheme.success : ItSpaceTheme.warning-text; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: row.scope; color: ItSpaceTheme.foreground; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 130px; text: row.interface_zone; color: ItSpaceTheme.info; font-size: 9.8px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 64px; text: row.group; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 9.8px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 88px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 9.8px; vertical-alignment: center; overflow: elide; }
+                                Text { width: 58px; text: row.hits; color: ItSpaceTheme.info; font-size: 9.8px; vertical-alignment: center; overflow: elide; }
+                                FirewallActionButton { width: 38px; text: "↑"; clicked => { root.move_device_rule(row.id, -1); } }
+                                FirewallActionButton { width: 38px; text: "↓"; clicked => { root.move_device_rule(row.id, 1); } }
+                                FirewallActionButton { width: 52px; text: "Edit"; clicked => { root.edit_device_rule(row.id); } }
+                                FirewallActionButton { width: 60px; text: "Delete"; clicked => { root.remove_device_rule(row.id); } }
+                            }
+                            Text { text: row.identity + (row.warning.is-empty ? "" : " · " + row.warning); color: row.warning.is-empty ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.warning-text; font-size: 9.5px; overflow: elide; }
                         }
                     }
                     Rectangle {
@@ -1017,7 +1187,8 @@ export component FirewallTab inherits Rectangle {
                             Text { width: 178px; text: row.address; color: ItSpaceTheme.foreground; font-size: 10.5px; font-weight: 650; vertical-alignment: center; overflow: elide; }
                             Text { width: 42px; text: row.family; color: ItSpaceTheme.info; font-size: 10px; vertical-alignment: center; }
                             Text { horizontal-stretch: 1; text: row.traffic; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 10px; vertical-alignment: center; overflow: elide; }
-                            Text { width: 134px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; overflow: elide; }
+                            FirewallActionButton { width: 76px; text: "Create rule"; clicked => { root.create_device_rule_from_address(row.address); } }
+                            Text { width: 112px; text: row.expiry; color: ItSpaceTheme.foreground.transparentize(0.42); font-size: 9.5px; vertical-alignment: center; overflow: elide; }
                         }
                     }
                     Text { text: "External forwarding/NAT inventory (read-only)"; color: ItSpaceTheme.foreground; font-size: 13px; font-weight: 700; }

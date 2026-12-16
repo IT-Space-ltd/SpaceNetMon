@@ -88,6 +88,12 @@ pub fn set_forwarding_config(
     firewall_status(request(IpcCommand::SetFirewallForwardingConfig { config })?)
 }
 
+pub fn replace_forwarded_device_rules(
+    rules: Vec<snm_core::ForwardedDeviceRule>,
+) -> Result<FirewallDaemonStatus, String> {
+    firewall_status(request(IpcCommand::ReplaceForwardedDeviceRules { rules })?)
+}
+
 pub fn set_threat_intel(config: ThreatFirewallConfig) -> Result<FirewallDaemonStatus, String> {
     firewall_status(request(IpcCommand::SetFirewallThreatIntel { config })?)
 }

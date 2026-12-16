@@ -3407,6 +3407,7 @@ fn netns_routed_threat_forward_exceptions_bypass_only_configured_sources() {
                 enabled: true,
                 policy: snm_core::ForwardingPolicy::Drop,
                 zones: Vec::new(),
+                device_rules: Vec::new(),
             },
         },
     )
@@ -3453,6 +3454,614 @@ fn netns_routed_threat_forward_exceptions_bypass_only_configured_sources() {
         IpcCommand::SetFirewallEnabled { enabled: false },
     )
     .expect("disable firewall after routed exception test");
+    assert!(
+        matches!(cleanup, IpcResult::FirewallStatus(_)),
+        "{cleanup:?}"
+    );
+}
+
+#[test]
+fn netns_forwarded_device_rules_match_mac_and_follow_neighbour_ip_changes() {
+    if std::env::var("SNM_TEST_NETNS").ok().as_deref() != Some("1") {
+        eprintln!("skipping: run inside `unshare -Urn` with SNM_TEST_NETNS=1");
+        return;
+    }
+
+    fn run(args: &[&str]) {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .unwrap_or_else(|e| panic!("run {}: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fn run_ns(pid: u32, args: &[&str]) -> String {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let output = Command::new("nsenter")
+            .args(&full)
+            .output()
+            .unwrap_or_else(|e| panic!("run nsenter {}: {e}", full.join(" ")));
+        assert!(
+            output.status.success(),
+            "nsenter {} failed: {}",
+            full.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn run_ns_allow_failure(pid: u32, args: &[&str]) {
+        let pid = pid.to_string();
+        let mut full = vec!["-t", pid.as_str(), "-n"];
+        full.extend_from_slice(args);
+        let _ = Command::new("nsenter").args(&full).output();
+    }
+    fn wait_for_netns(pid: u32) {
+        let child_ns = format!("/proc/{pid}/ns/net");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if let (Ok(child), Ok(parent)) = (
+                std::fs::read_link(&child_ns),
+                std::fs::read_link("/proc/self/ns/net"),
+            ) && child != parent
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("network namespace for pid {pid} did not become ready");
+    }
+    fn echo_round_trip(pid: u32, source: &str, destination: &str) -> String {
+        let pid = pid.to_string();
+        let family = if destination.contains(':') {
+            "-6"
+        } else {
+            "-4"
+        };
+        let command = format!(
+            "printf ping | timeout 3 nc {family} -w 2 -s {source} {destination} 443 2>/dev/null || true"
+        );
+        let output = Command::new("nsenter")
+            .args(["-t", pid.as_str(), "-n", "sh", "-c", command.as_str()])
+            .output()
+            .expect("run forwarded echo client");
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+    fn confirm_pending(namespace: &str, status: &snm_core::FirewallDaemonStatus) {
+        if status.pending_confirmation {
+            let response =
+                snm_ipc::request_with_namespace(namespace, IpcCommand::ConfirmFirewallApply)
+                    .expect("confirm forwarded-device safe apply");
+            assert!(
+                matches!(response, IpcResult::FirewallStatus(_)),
+                "{response:?}"
+            );
+        }
+    }
+
+    // Three namespaces: this test process is the router, `client_ns` carries
+    // two independently MAC-addressed LAN interfaces representing two devices,
+    // and `upstream_ns` is the remote side. Per-source policy routing keeps the
+    // two emulated devices on their own router interfaces despite sharing the
+    // client netns kernel.
+    run(&["ip", "link", "set", "lo", "up"]);
+    let client_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "180"]);
+    let upstream_ns = ChildProcess::spawn("unshare", &["-n", "sleep", "180"]);
+    wait_for_netns(client_ns.pid());
+    wait_for_netns(upstream_ns.pid());
+    let client_pid = client_ns.pid().to_string();
+    let upstream_pid = upstream_ns.pid().to_string();
+    for args in [
+        vec![
+            "ip", "link", "add", "vfdra", "type", "veth", "peer", "name", "vfdca",
+        ],
+        vec![
+            "ip", "link", "add", "vfdrb", "type", "veth", "peer", "name", "vfdcb",
+        ],
+        vec![
+            "ip", "link", "add", "vfdrw", "type", "veth", "peer", "name", "vfdup",
+        ],
+    ] {
+        run(&args);
+    }
+    for (interface, pid) in [
+        ("vfdca", client_pid.as_str()),
+        ("vfdcb", client_pid.as_str()),
+        ("vfdup", upstream_pid.as_str()),
+    ] {
+        run(&["ip", "link", "set", interface, "netns", pid]);
+    }
+    for args in [
+        vec!["ip", "addr", "add", "192.0.40.1/24", "dev", "vfdra"],
+        vec!["ip", "addr", "add", "fd40::1/64", "dev", "vfdra", "nodad"],
+        vec!["ip", "addr", "add", "192.0.41.1/24", "dev", "vfdrb"],
+        vec!["ip", "addr", "add", "fd42::1/64", "dev", "vfdrb", "nodad"],
+        vec!["ip", "addr", "add", "203.0.140.1/24", "dev", "vfdrw"],
+        vec!["ip", "addr", "add", "fd43::1/64", "dev", "vfdrw", "nodad"],
+        vec!["ip", "link", "set", "vfdra", "up"],
+        vec!["ip", "link", "set", "vfdrb", "up"],
+        vec!["ip", "link", "set", "vfdrw", "up"],
+    ] {
+        run(&args);
+    }
+    std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").expect("enable IPv4 forwarding");
+    std::fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1").expect("enable IPv6 forwarding");
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec![
+            "ip",
+            "link",
+            "set",
+            "dev",
+            "vfdca",
+            "address",
+            "3c:22:fb:40:40:10",
+        ],
+        vec![
+            "ip",
+            "link",
+            "set",
+            "dev",
+            "vfdcb",
+            "address",
+            "3c:22:fb:40:40:11",
+        ],
+        vec!["ip", "addr", "add", "192.0.40.10/24", "dev", "vfdca"],
+        vec!["ip", "addr", "add", "fd40::10/64", "dev", "vfdca", "nodad"],
+        vec!["ip", "addr", "add", "192.0.41.11/24", "dev", "vfdcb"],
+        vec!["ip", "addr", "add", "fd42::11/64", "dev", "vfdcb", "nodad"],
+        vec!["ip", "link", "set", "vfdca", "up"],
+        vec!["ip", "link", "set", "vfdcb", "up"],
+        vec![
+            "ip",
+            "route",
+            "add",
+            "default",
+            "via",
+            "192.0.40.1",
+            "dev",
+            "vfdca",
+        ],
+        vec![
+            "ip", "-6", "route", "add", "default", "via", "fd40::1", "dev", "vfdca",
+        ],
+        vec![
+            "ip",
+            "rule",
+            "add",
+            "from",
+            "192.0.40.0/24",
+            "table",
+            "100",
+            "priority",
+            "100",
+        ],
+        vec![
+            "ip",
+            "route",
+            "add",
+            "default",
+            "via",
+            "192.0.40.1",
+            "dev",
+            "vfdca",
+            "table",
+            "100",
+        ],
+        vec![
+            "ip",
+            "rule",
+            "add",
+            "from",
+            "192.0.41.0/24",
+            "table",
+            "101",
+            "priority",
+            "101",
+        ],
+        vec![
+            "ip",
+            "route",
+            "add",
+            "default",
+            "via",
+            "192.0.41.1",
+            "dev",
+            "vfdcb",
+            "table",
+            "101",
+        ],
+        vec![
+            "ip",
+            "-6",
+            "rule",
+            "add",
+            "from",
+            "fd40::/64",
+            "table",
+            "100",
+            "priority",
+            "100",
+        ],
+        vec![
+            "ip", "-6", "route", "add", "default", "via", "fd40::1", "dev", "vfdca", "table", "100",
+        ],
+        vec![
+            "ip",
+            "-6",
+            "rule",
+            "add",
+            "from",
+            "fd42::/64",
+            "table",
+            "101",
+            "priority",
+            "101",
+        ],
+        vec![
+            "ip", "-6", "route", "add", "default", "via", "fd42::1", "dev", "vfdcb", "table", "101",
+        ],
+    ] {
+        run_ns(client_ns.pid(), &args);
+    }
+    for args in [
+        vec!["ip", "link", "set", "lo", "up"],
+        vec!["ip", "addr", "add", "203.0.140.20/24", "dev", "vfdup"],
+        vec!["ip", "addr", "add", "fd43::20/64", "dev", "vfdup", "nodad"],
+        vec!["ip", "link", "set", "vfdup", "up"],
+        vec!["ip", "route", "add", "default", "via", "203.0.140.1"],
+        vec!["ip", "-6", "route", "add", "default", "via", "fd43::1"],
+    ] {
+        run_ns(upstream_ns.pid(), &args);
+    }
+
+    let _upstream_echo4 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            upstream_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP4-LISTEN:443,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    let _upstream_echo6 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            upstream_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP6-LISTEN:443,fork,reuseaddr,ipv6only=1",
+            "ECHO",
+        ],
+    );
+    let _client_echo4 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            client_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP4-LISTEN:443,fork,reuseaddr",
+            "ECHO",
+        ],
+    );
+    let _client_echo6 = ChildProcess::spawn(
+        "nsenter",
+        &[
+            "-t",
+            client_pid.as_str(),
+            "-n",
+            "socat",
+            "TCP6-LISTEN:443,fork,reuseaddr,ipv6only=1",
+            "ECHO",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(350));
+    for (source, destination) in [
+        ("192.0.40.10", "203.0.140.20"),
+        ("fd40::10", "fd43::20"),
+        ("192.0.41.11", "203.0.140.20"),
+        ("fd42::11", "fd43::20"),
+    ] {
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, destination),
+            "ping",
+            "baseline forwarded traffic {source} -> {destination} did not pass"
+        );
+    }
+    for (source, destination) in [
+        ("203.0.140.20", "192.0.40.10"),
+        ("fd43::20", "fd40::10"),
+        ("203.0.140.20", "192.0.41.11"),
+        ("fd43::20", "fd42::11"),
+    ] {
+        assert_eq!(
+            echo_round_trip(upstream_ns.pid(), source, destination),
+            "ping",
+            "baseline inbound forwarded traffic {source} -> {destination} did not pass"
+        );
+    }
+
+    let daemon = TestDaemon::start();
+    let namespace = daemon.namespace.as_str();
+    let forwarding = snm_core::FirewallForwardingConfig {
+        enabled: true,
+        policy: snm_core::ForwardingPolicy::Accept,
+        zones: vec![
+            snm_core::ForwardingZone {
+                id: "lan-a".into(),
+                name: "LAN A".into(),
+                enabled: true,
+                interfaces: vec!["vfdra".into()],
+                note: String::new(),
+            },
+            snm_core::ForwardingZone {
+                id: "lan-b".into(),
+                name: "LAN B".into(),
+                enabled: true,
+                interfaces: vec!["vfdrb".into()],
+                note: String::new(),
+            },
+            snm_core::ForwardingZone {
+                id: "wan".into(),
+                name: "WAN".into(),
+                enabled: true,
+                interfaces: vec!["vfdrw".into()],
+                note: String::new(),
+            },
+        ],
+        device_rules: Vec::new(),
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallForwardingConfig { config: forwarding },
+    )
+    .expect("forwarding config response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+
+    let rule = snm_core::ForwardedDeviceRule {
+        id: "netns-device-drop".into(),
+        device_ref: "netns-device-a".into(),
+        label: "Namespace device A".into(),
+        device_mac: Some("3c:22:fb:40:40:10".into()),
+        device_ips: vec!["192.0.40.10".into(), "fd40::10".into()],
+        match_by: snm_core::ForwardedDeviceMatchBy::Mac,
+        direction: snm_core::ForwardedDeviceRuleDirection::Both,
+        action: snm_core::ForwardedDeviceRuleAction::Drop,
+        destination: None,
+        protocol: None,
+        remote_ports: Vec::new(),
+        interface: Some("vfdra".into()),
+        zone_id: None,
+        group: "Devices".into(),
+        expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+        enabled: true,
+        created_by: "netns-integration-test".into(),
+        created_unix_ms: 1,
+        note: String::new(),
+        hit_count: 0,
+        last_hit_unix_ms: 0,
+    };
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceForwardedDeviceRules {
+            rules: vec![rule.clone()],
+        },
+    )
+    .expect("device-rule replacement response");
+    assert!(
+        matches!(response, IpcResult::FirewallStatus(_)),
+        "{response:?}"
+    );
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: true },
+    )
+    .expect("enable firewall for device-rule test");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("firewall enable failed or was invalid: {response:?}");
+    };
+    assert!(status.active, "firewall did not become active: {status:?}");
+    confirm_pending(namespace, &status);
+    std::thread::sleep(Duration::from_millis(300));
+
+    // The MAC from-rule is family-independent, so TCP forwarded traffic from
+    // the selected device is dropped for IPv4 and IPv6 while the second
+    // device on a different MAC/interface remains unaffected.
+    for (source, destination) in [("192.0.40.10", "203.0.140.20"), ("fd40::10", "fd43::20")] {
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, destination),
+            "",
+            "MAC drop rule did not block {source} -> {destination}"
+        );
+    }
+    for (source, destination) in [("192.0.41.11", "203.0.140.20"), ("fd42::11", "fd43::20")] {
+        assert_eq!(
+            echo_round_trip(client_ns.pid(), source, destination),
+            "ping",
+            "MAC drop rule affected second device {source}"
+        );
+    }
+
+    // A MAC to-rule cannot match destination MAC in routed packets. It must
+    // use the daemon-maintained neighbour-derived address sets instead. Use
+    // new inbound connections: replies to device-originated connections are
+    // intentionally accepted by the earlier established/related rule.
+    let mut to_rule = rule.clone();
+    to_rule.direction = snm_core::ForwardedDeviceRuleDirection::To;
+    let response = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::ReplaceForwardedDeviceRules {
+            rules: vec![to_rule.clone()],
+        },
+    )
+    .expect("to-direction replacement response");
+    let IpcResult::FirewallStatus(status) = response else {
+        panic!("unexpected to-direction replacement response: {response:?}");
+    };
+    confirm_pending(namespace, &status);
+    for args in [
+        vec![
+            "ip",
+            "neigh",
+            "replace",
+            "192.0.40.10",
+            "lladdr",
+            "3c:22:fb:40:40:10",
+            "dev",
+            "vfdra",
+            "nud",
+            "reachable",
+        ],
+        vec![
+            "ip",
+            "-6",
+            "neigh",
+            "replace",
+            "fd40::10",
+            "lladdr",
+            "3c:22:fb:40:40:10",
+            "dev",
+            "vfdra",
+            "nud",
+            "reachable",
+        ],
+    ] {
+        run(&args);
+    }
+    std::thread::sleep(Duration::from_millis(2600));
+    assert_eq!(
+        echo_round_trip(client_ns.pid(), "192.0.40.10", "203.0.140.20"),
+        "ping",
+        "removing the from direction still blocked device-originated IPv4 traffic"
+    );
+    for (source, destination) in [("203.0.140.20", "192.0.40.10"), ("fd43::20", "fd40::10")] {
+        assert_eq!(
+            echo_round_trip(upstream_ns.pid(), source, destination),
+            "",
+            "neighbour-backed MAC to-rule did not block {source} -> {destination}"
+        );
+    }
+    for (source, destination) in [("203.0.140.20", "192.0.41.11"), ("fd43::20", "fd42::11")] {
+        assert_eq!(
+            echo_round_trip(upstream_ns.pid(), source, destination),
+            "ping",
+            "neighbour-backed MAC to-rule affected second device {destination}"
+        );
+    }
+
+    // Move the device to new IPv4/IPv6 addresses with the same stable MAC.
+    // No firewall replacement or ruleset reload is requested here; only the
+    // daemon's neighbour-table scan may update the named nftables sets.
+    for args in [
+        vec!["ip", "addr", "add", "192.0.40.12/24", "dev", "vfdca"],
+        vec!["ip", "addr", "add", "fd40::12/64", "dev", "vfdca", "nodad"],
+    ] {
+        run_ns(client_ns.pid(), &args);
+    }
+    for args in [
+        vec![
+            "ip",
+            "neigh",
+            "replace",
+            "192.0.40.12",
+            "lladdr",
+            "3c:22:fb:40:40:10",
+            "dev",
+            "vfdra",
+            "nud",
+            "reachable",
+        ],
+        vec![
+            "ip",
+            "-6",
+            "neigh",
+            "replace",
+            "fd40::12",
+            "lladdr",
+            "3c:22:fb:40:40:10",
+            "dev",
+            "vfdra",
+            "nud",
+            "reachable",
+        ],
+    ] {
+        run(&args);
+    }
+    for args in [
+        vec!["ip", "addr", "del", "192.0.40.10/24", "dev", "vfdca"],
+        vec!["ip", "addr", "del", "fd40::10/64", "dev", "vfdca"],
+    ] {
+        run_ns_allow_failure(client_ns.pid(), &args);
+    }
+    for args in [
+        vec!["ip", "neigh", "del", "192.0.40.10", "dev", "vfdra"],
+        vec!["ip", "-6", "neigh", "del", "fd40::10", "dev", "vfdra"],
+    ] {
+        let output = Command::new(args[0])
+            .args(&args[1..])
+            .output()
+            .expect("delete stale neighbour entry");
+        let _ = output;
+    }
+    std::thread::sleep(Duration::from_millis(2700));
+    let observed = ["snm_dev4_netns-device-drop", "snm_dev6_netns-device-drop"]
+        .iter()
+        .map(|set| {
+            let output = Command::new("nft")
+                .args(["list", "set", "inet", "spacenetmon", *set])
+                .output()
+                .expect("list device-rule nftables address set");
+            assert!(
+                output.status.success(),
+                "nft list set {set} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for expected in ["192.0.40.12", "fd40::12"] {
+        assert!(
+            observed.contains(expected),
+            "neighbour scan did not add {expected} to the device address sets:\n{observed}"
+        );
+    }
+    for stale in ["192.0.40.10", "fd40::10"] {
+        assert!(
+            !observed.contains(stale),
+            "neighbour scan left stale address {stale} in the device address sets:\n{observed}"
+        );
+    }
+    for destination in ["192.0.40.12", "fd40::12"] {
+        let source = if destination.contains(':') {
+            "fd43::20"
+        } else {
+            "203.0.140.20"
+        };
+        assert_eq!(
+            echo_round_trip(upstream_ns.pid(), source, destination),
+            "",
+            "updated neighbour-backed MAC to-rule did not follow the device to {destination}"
+        );
+    }
+
+    let cleanup = snm_ipc::request_with_namespace(
+        namespace,
+        IpcCommand::SetFirewallEnabled { enabled: false },
+    )
+    .expect("disable firewall after device-rule test");
     assert!(
         matches!(cleanup, IpcResult::FirewallStatus(_)),
         "{cleanup:?}"
@@ -4710,6 +5319,7 @@ fn netns_lan_dns_zones_and_forwarded_device_detection() {
                 note: String::new(),
             },
         ],
+        device_rules: Vec::new(),
     };
     let response = snm_ipc::request_with_namespace(
         namespace,
@@ -4940,6 +5550,7 @@ fn netns_lan_dns_zones_and_forwarded_device_detection() {
                         note: String::new(),
                     },
                 ],
+                device_rules: Vec::new(),
             },
         },
     )

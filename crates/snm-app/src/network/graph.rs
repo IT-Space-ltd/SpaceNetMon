@@ -1,0 +1,751 @@
+use super::{NetworkDevice, THIS_COMPUTER_ID};
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const NETWORK_GRAPH_TAB_ID: i32 = 11;
+pub const NETWORK_GRAPH_SETTINGS_INDEX: i32 = 6;
+pub const MAX_GRAPH_NODES: usize = 500;
+pub const GRAPH_POSITIONS_SETTING: &str = "network_graph_positions";
+pub const GRAPH_OVERLAY_SETTING: &str = "network_graph_overlay";
+pub const GRAPH_NOTIFY_SETTING: &str = "notify_network_devices";
+pub const GRAPH_WORLD_LIMIT: f32 = 1_200.0;
+pub const INTERNET_NODE_ID: &str = "internet";
+const MAX_SAVED_POSITIONS: usize = MAX_GRAPH_NODES;
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct GraphPosition {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl GraphPosition {
+    fn finite_bounded(self) -> Option<Self> {
+        (self.x.is_finite() && self.y.is_finite()).then(|| Self {
+            x: self.x.clamp(-GRAPH_WORLD_LIMIT, GRAPH_WORLD_LIMIT),
+            y: self.y.clamp(-GRAPH_WORLD_LIMIT, GRAPH_WORLD_LIMIT),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphLayoutNode {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub gateway: bool,
+    pub this_computer: bool,
+    pub internet: bool,
+    pub offline: bool,
+    pub cluster: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphLayoutResult {
+    pub revision: u64,
+    pub nodes: Vec<GraphLayoutNode>,
+    pub truncated_devices: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GraphLayoutRequest {
+    pub revision: u64,
+    pub devices: Vec<NetworkDevice>,
+    pub manual_positions: BTreeMap<String, GraphPosition>,
+    pub include_internet: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GraphEdgeGeometry {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub length: f32,
+    pub angle_degrees: f32,
+}
+
+fn clamp_world(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(-GRAPH_WORLD_LIMIT, GRAPH_WORLD_LIMIT)
+    } else {
+        0.0
+    }
+}
+
+pub fn decode_positions(text: &str) -> BTreeMap<String, GraphPosition> {
+    let parsed =
+        serde_json::from_str::<BTreeMap<String, GraphPosition>>(text.trim()).unwrap_or_default();
+    parsed
+        .into_iter()
+        .filter(|(id, _)| !id.is_empty() && id.len() <= 160)
+        .filter_map(|(id, position)| position.finite_bounded().map(|position| (id, position)))
+        .take(MAX_SAVED_POSITIONS)
+        .collect()
+}
+
+pub fn encode_positions(positions: &BTreeMap<String, GraphPosition>) -> String {
+    let bounded = positions
+        .iter()
+        .filter(|(id, _)| !id.is_empty() && id.len() <= 160)
+        .filter_map(|(id, position)| {
+            position
+                .finite_bounded()
+                .map(|position| (id.clone(), position))
+        })
+        .take(MAX_SAVED_POSITIONS)
+        .collect::<BTreeMap<_, _>>();
+    serde_json::to_string(&bounded).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn placement_priority(device: &NetworkDevice) -> (u8, u8, i64, String) {
+    let class = if device.id == THIS_COMPUTER_ID {
+        0
+    } else if device.gateway {
+        1
+    } else if device.online {
+        2
+    } else {
+        3
+    };
+    (
+        class,
+        if device.online { 0 } else { 1 },
+        device.last_seen.saturating_neg(),
+        device.id.clone(),
+    )
+}
+
+fn manually_positioned(
+    id: &str,
+    manual_positions: &BTreeMap<String, GraphPosition>,
+    default_x: f32,
+    default_y: f32,
+) -> (f32, f32) {
+    manual_positions
+        .get(id)
+        .copied()
+        .and_then(GraphPosition::finite_bounded)
+        .map(|position| (position.x, position.y))
+        .unwrap_or((clamp_world(default_x), clamp_world(default_y)))
+}
+
+fn cluster_ring_capacity(radius: f32, spread: f32) -> usize {
+    // Leave enough arc for an 88 px card. Very narrow cluster sectors keep a
+    // minimum capacity so their rings do not grow without bound; dense caps may
+    // touch, but remain deterministic and inside the bounded world.
+    ((radius * spread).max(1.0) / 88.0).floor().max(3.0) as usize
+}
+
+/// Deterministic radial layout. The gateway is the hub when one is visible,
+/// this computer is placed below it, and interface/virtual clusters receive
+/// stable population-proportional angular sectors. Manual positions are exact
+/// user pins; unpositioned nodes are derived only from sorted durable
+/// identifiers and cluster keys.
+pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
+    let mut devices = request.devices.clone();
+    devices.sort_by_key(placement_priority);
+    let max_devices = MAX_GRAPH_NODES.saturating_sub(usize::from(request.include_internet));
+    let truncated_devices = devices.len().saturating_sub(max_devices);
+    devices.truncate(max_devices);
+    devices.sort_by(|left, right| {
+        left.cluster
+            .cmp(&right.cluster)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+
+    let mut nodes = Vec::new();
+    let gateways = devices
+        .iter()
+        .filter(|device| device.gateway)
+        .cloned()
+        .collect::<Vec<_>>();
+    let gateway_count = gateways.len().max(1) as f32;
+    for (index, gateway) in gateways.iter().enumerate() {
+        let angle = -90.0_f32.to_radians() + (index as f32 / gateway_count) * std::f32::consts::TAU;
+        let radius = if gateways.len() == 1 { 0.0 } else { 72.0 };
+        let (x, y) = manually_positioned(
+            &gateway.id,
+            &request.manual_positions,
+            angle.cos() * radius,
+            angle.sin() * radius,
+        );
+        nodes.push(GraphLayoutNode {
+            id: gateway.id.clone(),
+            x,
+            y,
+            gateway: true,
+            this_computer: false,
+            internet: false,
+            offline: !gateway.online,
+            cluster: gateway.cluster.clone(),
+        });
+    }
+
+    for device in &devices {
+        if device.id != THIS_COMPUTER_ID {
+            continue;
+        }
+        let (x, y) = manually_positioned(&device.id, &request.manual_positions, 0.0, 168.0);
+        nodes.push(GraphLayoutNode {
+            id: device.id.clone(),
+            x,
+            y,
+            gateway: false,
+            this_computer: true,
+            internet: false,
+            offline: false,
+            cluster: device.cluster.clone(),
+        });
+    }
+
+    let ordinary = devices
+        .iter()
+        .filter(|device| !device.gateway && device.id != THIS_COMPUTER_ID)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut clusters = ordinary
+        .iter()
+        .map(|device| device.cluster.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if clusters.is_empty() {
+        clusters.push("unknown".to_string());
+    }
+    let ordinary_count = ordinary.len() as f32;
+    let mut sector_start = -90.0_f32.to_radians();
+    for cluster in &clusters {
+        let members = ordinary
+            .iter()
+            .filter(|device| device.cluster == *cluster)
+            .collect::<Vec<_>>();
+        if members.is_empty() {
+            continue;
+        }
+        // Allocate angle proportionally to cluster population. Equal-width
+        // sectors would force a large cluster into a narrow arc merely because
+        // a few singleton virtual clusters exist; proportional sectors reduce
+        // worst-case outer-ring crowding while preserving stable contiguous
+        // cluster regions. Automatic positions remain clamped to the bounded
+        // world as a final invariant.
+        let sector_width = std::f32::consts::TAU * members.len() as f32 / ordinary_count.max(1.0);
+        let cluster_angle = sector_start + sector_width * 0.5;
+        sector_start += sector_width;
+        let spread = sector_width * 0.72;
+        let mut ring = 0usize;
+        let mut in_ring = 0usize;
+        let mut radius = 260.0f32;
+        let mut ring_members = cluster_ring_capacity(radius, spread);
+        for device in members {
+            if in_ring >= ring_members {
+                ring += 1;
+                in_ring = 0;
+                radius = 260.0 + ring as f32 * 64.0;
+                ring_members = cluster_ring_capacity(radius, spread);
+            }
+            let fraction = (in_ring as f32 + 1.0) / (ring_members as f32 + 1.0);
+            let stagger = if ring % 2 == 0 {
+                0.0
+            } else {
+                spread / (ring_members as f32 + 1.0) * 0.5
+            };
+            let angle = cluster_angle - spread * 0.5 + spread * fraction + stagger;
+            let (x, y) = manually_positioned(
+                &device.id,
+                &request.manual_positions,
+                angle.cos() * radius,
+                angle.sin() * radius,
+            );
+            nodes.push(GraphLayoutNode {
+                id: device.id.clone(),
+                x,
+                y,
+                gateway: false,
+                this_computer: false,
+                internet: false,
+                offline: !device.online,
+                cluster: device.cluster.clone(),
+            });
+            in_ring += 1;
+        }
+    }
+
+    if request.include_internet {
+        let (x, y) = manually_positioned(INTERNET_NODE_ID, &request.manual_positions, 0.0, -156.0);
+        nodes.push(GraphLayoutNode {
+            id: INTERNET_NODE_ID.to_string(),
+            x,
+            y,
+            gateway: false,
+            this_computer: false,
+            internet: true,
+            offline: false,
+            cluster: "internet".to_string(),
+        });
+    }
+    nodes.sort_by(|left, right| left.id.cmp(&right.id));
+    GraphLayoutResult {
+        revision: request.revision,
+        nodes,
+        truncated_devices,
+    }
+}
+
+/// Starts the one-shot layout worker. It blocks on requests and therefore
+/// performs no timer/polling work while the graph tab is hidden.
+pub fn start_layout_worker() -> (Sender<GraphLayoutRequest>, Receiver<GraphLayoutResult>) {
+    let (request_tx, request_rx) = unbounded::<GraphLayoutRequest>();
+    let (result_tx, result_rx) = unbounded::<GraphLayoutResult>();
+    std::thread::spawn(move || {
+        while let Ok(first) = request_rx.recv() {
+            let mut request = first;
+            while let Ok(newer) = request_rx.try_recv() {
+                request = newer;
+            }
+            let result = compute_layout(&request);
+            if result_tx.send(result).is_err() {
+                break;
+            }
+        }
+    });
+    (request_tx, result_rx)
+}
+
+/// Signature of only the effective device set and fields that influence
+/// layout. Raw neighbour evidence is deliberately excluded: it can change for
+/// reasons that do not move nodes, while retention pruning or stored-offline
+/// carryover can change the effective inventory without new raw evidence.
+/// `last_seen` affects only which devices survive the cap, not their final
+/// coordinates; the signature therefore records the selected set rather than
+/// republishing a new layout for every observed timestamp tick.
+pub fn layout_device_signature(devices: &[NetworkDevice], include_internet: bool) -> String {
+    use std::fmt::Write;
+    let mut selected = devices.iter().collect::<Vec<_>>();
+    selected.sort_by_key(|device| placement_priority(device));
+    let max_devices = MAX_GRAPH_NODES.saturating_sub(usize::from(include_internet));
+    selected.truncate(max_devices);
+    selected.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut signature = String::new();
+    for device in selected {
+        let _ = write!(
+            signature,
+            "d:{}:{}:{}:{};",
+            device.id, device.cluster, device.gateway, device.online
+        );
+    }
+    signature
+}
+
+pub fn graph_input_signature(
+    inventory_signature: &str,
+    positions: &BTreeMap<String, GraphPosition>,
+    include_internet: bool,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    inventory_signature.hash(&mut hasher);
+    include_internet.hash(&mut hasher);
+    for (id, position) in positions {
+        id.hash(&mut hasher);
+        position.x.to_bits().hash(&mut hasher);
+        position.y.to_bits().hash(&mut hasher);
+    }
+    hasher.finish().max(1)
+}
+
+pub fn should_request_layout(
+    current_tab: i32,
+    window_visible: bool,
+    input_signature: u64,
+    applied_signature: u64,
+    in_flight: bool,
+) -> bool {
+    window_visible
+        && current_tab == NETWORK_GRAPH_TAB_ID
+        && !in_flight
+        && input_signature != applied_signature
+}
+
+pub fn edge_geometry(x1: f32, y1: f32, x2: f32, y2: f32) -> GraphEdgeGeometry {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let length = dx.hypot(dy);
+    GraphEdgeGeometry {
+        x1,
+        y1,
+        x2,
+        y2,
+        center_x: (x1 + x2) * 0.5,
+        center_y: (y1 + y2) * 0.5,
+        length,
+        angle_degrees: if length <= f32::EPSILON {
+            0.0
+        } else {
+            dy.atan2(dx).to_degrees()
+        },
+    }
+}
+
+/// Overlay width uses exact captured byte totals when they exist. Without
+/// capture the only honest local evidence is connection count, so width grows
+/// much more slowly and the UI labels that fallback explicitly.
+pub fn traffic_thickness(connections: u32, bytes: u64) -> f32 {
+    if bytes > 0 {
+        (1.5 + (bytes as f32).log10().max(0.0) * 0.55).min(7.0)
+    } else {
+        (1.0 + connections.min(12) as f32 * 0.28).min(4.5)
+    }
+}
+
+pub fn fit_view(
+    nodes: &[GraphLayoutNode],
+    viewport_width: f32,
+    viewport_height: f32,
+) -> (f32, f32, f32) {
+    if nodes.is_empty() || viewport_width <= 1.0 || viewport_height <= 1.0 {
+        return (1.0, 0.0, 0.0);
+    }
+    let min_x = nodes
+        .iter()
+        .map(|node| node.x)
+        .fold(f32::INFINITY, f32::min)
+        - 76.0;
+    let max_x = nodes
+        .iter()
+        .map(|node| node.x)
+        .fold(f32::NEG_INFINITY, f32::max)
+        + 76.0;
+    let min_y = nodes
+        .iter()
+        .map(|node| node.y)
+        .fold(f32::INFINITY, f32::min)
+        - 76.0;
+    let max_y = nodes
+        .iter()
+        .map(|node| node.y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        + 76.0;
+    let world_width = (max_x - min_x).max(120.0);
+    let world_height = (max_y - min_y).max(120.0);
+    let zoom = (viewport_width / world_width)
+        .min(viewport_height / world_height)
+        .clamp(0.25, 2.5);
+    (zoom, (min_x + max_x) * 0.5, (min_y + max_y) * 0.5)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GraphNodeVisuals {
+    pub opacity: f32,
+    pub corner_radius: f32,
+    pub offline_label: &'static str,
+}
+
+/// Offline state deliberately changes opacity, corner shape, and text. The
+/// text/shape channel means the state is not encoded by color alone.
+pub fn node_visuals(offline: bool) -> GraphNodeVisuals {
+    if offline {
+        GraphNodeVisuals {
+            opacity: 0.52,
+            corner_radius: 4.0,
+            offline_label: "offline",
+        }
+    } else {
+        GraphNodeVisuals {
+            opacity: 1.0,
+            corner_radius: 13.0,
+            offline_label: "",
+        }
+    }
+}
+
+pub fn node_visible_in_viewport(
+    node_x: f32,
+    node_y: f32,
+    pan_x: f32,
+    pan_y: f32,
+    zoom: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> bool {
+    let screen_x = (node_x - pan_x) * zoom + viewport_width * 0.5;
+    let screen_y = (node_y - pan_y) * zoom + viewport_height * 0.5;
+    screen_x >= -96.0
+        && screen_x <= viewport_width + 96.0
+        && screen_y >= -96.0
+        && screen_y <= viewport_height + 96.0
+}
+
+pub fn settings_category_or_zero(category: i32, count: usize) -> usize {
+    if category >= 0 && (category as usize) < count {
+        category as usize
+    } else {
+        0
+    }
+}
+
+pub fn network_graph_settings_titles() -> [&'static str; 7] {
+    [
+        "General",
+        "Network",
+        "Threat intelligence",
+        "Adblock lists",
+        "Data & storage",
+        "Scorecard",
+        "Network graph",
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::DeviceKind;
+
+    fn device(id: &str, cluster: &str, online: bool) -> NetworkDevice {
+        NetworkDevice {
+            id: id.to_string(),
+            ipv4_addresses: vec![format!("192.168.1.{}", id.len() % 200 + 2)],
+            kind: DeviceKind::Unknown,
+            last_seen: id.len() as i64,
+            online,
+            cluster: cluster.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn layout_is_deterministic_and_bounded() {
+        let mut devices = vec![NetworkDevice {
+            id: THIS_COMPUTER_ID.to_string(),
+            kind: DeviceKind::ThisComputer,
+            online: true,
+            cluster: "host:this-computer".into(),
+            ..Default::default()
+        }];
+        devices.push(NetworkDevice {
+            id: "mac:aa:bb:cc:00:00:01".into(),
+            gateway: true,
+            online: true,
+            cluster: "physical:enp1s0".into(),
+            ..Default::default()
+        });
+        for index in 0..80 {
+            devices.push(device(
+                &format!("mac:aa:bb:cc:00:01:{index:02x}"),
+                if index % 2 == 0 {
+                    "physical:enp1s0"
+                } else {
+                    "virtual:docker0"
+                },
+                index % 3 != 0,
+            ));
+        }
+        let request = GraphLayoutRequest {
+            revision: 7,
+            devices,
+            include_internet: true,
+            ..Default::default()
+        };
+        let first = compute_layout(&request);
+        let second = compute_layout(&request);
+        assert_eq!(first, second);
+        assert_eq!(first.revision, 7);
+        assert!(first.nodes.len() <= MAX_GRAPH_NODES);
+        assert!(first.nodes.iter().any(|node| node.internet));
+        assert!(first.nodes.iter().any(|node| node.this_computer));
+        assert!(first.nodes.iter().any(|node| node.gateway));
+        for node in &first.nodes {
+            assert!(node.x.abs() <= GRAPH_WORLD_LIMIT);
+            assert!(node.y.abs() <= GRAPH_WORLD_LIMIT);
+        }
+    }
+
+    #[test]
+    fn layout_caps_to_five_hundred_nodes() {
+        let mut devices = Vec::new();
+        for index in 0..650 {
+            devices.push(device(
+                &format!("ip:192.168.2.{index}"),
+                "physical:enp1s0",
+                true,
+            ));
+        }
+        let result = compute_layout(&GraphLayoutRequest {
+            devices,
+            include_internet: true,
+            ..Default::default()
+        });
+        assert_eq!(result.nodes.len(), MAX_GRAPH_NODES);
+        assert_eq!(result.truncated_devices, 151);
+        for node in &result.nodes {
+            assert!(node.x.abs() <= GRAPH_WORLD_LIMIT);
+            assert!(node.y.abs() <= GRAPH_WORLD_LIMIT);
+        }
+    }
+
+    #[test]
+    fn layout_device_signature_tracks_effective_inventory() {
+        let devices = vec![device("mac:aa:bb:cc:00:00:03", "physical:enp1s0", true)];
+        let signature = layout_device_signature(&devices, true);
+        assert_eq!(signature, layout_device_signature(&devices, true));
+        let mut newer = devices.clone();
+        newer[0].last_seen += 1;
+        assert_eq!(signature, layout_device_signature(&newer, true));
+        let mut offline = devices.clone();
+        offline[0].online = false;
+        assert_ne!(signature, layout_device_signature(&offline, true));
+        assert_ne!(signature, layout_device_signature(&[], true));
+    }
+
+    #[test]
+    fn manual_positions_round_trip_and_win() {
+        let mut positions = BTreeMap::new();
+        positions.insert(
+            "mac:aa:bb:cc:00:00:02".to_string(),
+            GraphPosition {
+                x: 321.5,
+                y: -123.0,
+            },
+        );
+        let encoded = encode_positions(&positions);
+        assert_eq!(decode_positions(&encoded), positions);
+        assert!(decode_positions("not json").is_empty());
+        let mut test_device = device("mac:aa:bb:cc:00:00:02", "physical:enp1s0", true);
+        test_device.gateway = true;
+        let result = compute_layout(&GraphLayoutRequest {
+            devices: vec![test_device],
+            manual_positions: positions,
+            ..Default::default()
+        });
+        let node = result
+            .nodes
+            .iter()
+            .find(|node| node.id == "mac:aa:bb:cc:00:00:02")
+            .expect("gateway node");
+        assert!((node.x - 321.5).abs() < f32::EPSILON);
+        assert!((node.y + 123.0).abs() < f32::EPSILON);
+
+        let mut internet_positions = BTreeMap::new();
+        internet_positions.insert(
+            INTERNET_NODE_ID.to_string(),
+            GraphPosition { x: 44.0, y: -88.0 },
+        );
+        let internet_result = compute_layout(&GraphLayoutRequest {
+            devices: Vec::new(),
+            manual_positions: internet_positions,
+            include_internet: true,
+            ..Default::default()
+        });
+        let internet = internet_result
+            .nodes
+            .iter()
+            .find(|node| node.internet)
+            .expect("internet node");
+        assert!((internet.x - 44.0).abs() < f32::EPSILON);
+        assert!((internet.y + 88.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn hidden_tab_never_requests_layout() {
+        assert!(!should_request_layout(1, true, 2, 1, false));
+        assert!(!should_request_layout(
+            NETWORK_GRAPH_TAB_ID,
+            false,
+            2,
+            1,
+            false
+        ));
+        assert!(!should_request_layout(
+            NETWORK_GRAPH_TAB_ID,
+            true,
+            2,
+            1,
+            true
+        ));
+        assert!(should_request_layout(
+            NETWORK_GRAPH_TAB_ID,
+            true,
+            2,
+            1,
+            false
+        ));
+    }
+
+    #[test]
+    fn edge_geometry_and_traffic_width_are_bounded() {
+        let edge = edge_geometry(0.0, 0.0, 30.0, 40.0);
+        assert!((edge.length - 50.0).abs() < f32::EPSILON);
+        assert!((edge.angle_degrees - 53.130102).abs() < 0.01);
+        assert!(traffic_thickness(1, 0) < traffic_thickness(12, 0));
+        assert!(traffic_thickness(1, 100) < traffic_thickness(1, 10_000_000));
+        assert!(traffic_thickness(100, u64::MAX) <= 7.0);
+    }
+
+    #[test]
+    fn viewport_culling_and_fit_are_deterministic() {
+        let nodes = vec![
+            GraphLayoutNode {
+                id: "a".into(),
+                x: -100.0,
+                y: 0.0,
+                ..Default::default()
+            },
+            GraphLayoutNode {
+                id: "b".into(),
+                x: 100.0,
+                y: 50.0,
+                ..Default::default()
+            },
+        ];
+        let fit = fit_view(&nodes, 800.0, 600.0);
+        let repeat = fit_view(&nodes, 800.0, 600.0);
+        assert_eq!(
+            (fit.0.to_bits(), fit.1.to_bits(), fit.2.to_bits()),
+            (repeat.0.to_bits(), repeat.1.to_bits(), repeat.2.to_bits())
+        );
+        assert!(node_visible_in_viewport(
+            0.0, 0.0, 0.0, 0.0, 1.0, 800.0, 600.0
+        ));
+        assert!(!node_visible_in_viewport(
+            10_000.0, 0.0, 0.0, 0.0, 1.0, 800.0, 600.0
+        ));
+    }
+
+    #[test]
+    fn offline_node_visuals_are_not_color_only() {
+        let offline = node_visuals(true);
+        let online = node_visuals(false);
+        assert_eq!(offline.offline_label, "offline");
+        assert!(offline.opacity < online.opacity);
+        assert_ne!(offline.corner_radius, online.corner_radius);
+        assert_eq!(online.offline_label, "");
+    }
+
+    #[test]
+    fn network_graph_settings_is_next_free_index() {
+        let titles = network_graph_settings_titles();
+        assert_eq!(
+            titles[NETWORK_GRAPH_SETTINGS_INDEX as usize],
+            "Network graph"
+        );
+        assert_eq!(titles.len(), NETWORK_GRAPH_SETTINGS_INDEX as usize + 1);
+        assert_eq!(settings_category_or_zero(-1, titles.len()), 0);
+        assert_eq!(settings_category_or_zero(99, titles.len()), 0);
+        assert_eq!(
+            settings_category_or_zero(NETWORK_GRAPH_SETTINGS_INDEX, titles.len()),
+            NETWORK_GRAPH_SETTINGS_INDEX as usize
+        );
+
+        // Keep the pure helper honest against the real Slint settings/tab
+        // declarations without compiling the UI crate in this library test.
+        let ui_source = include_str!("../ui.rs");
+        assert!(ui_source.contains(
+            r#"settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"]"#
+        ));
+        assert!(ui_source.contains("settings_category_safe"));
+        assert!(ui_source.contains("selected: root.current_tab == 11"));
+        assert!(ui_source.contains("if root.current_tab == 11: NetworkGraphTab"));
+    }
+}

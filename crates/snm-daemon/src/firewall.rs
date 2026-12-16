@@ -3,8 +3,8 @@ use crate::state::{self, Actor};
 use snm_core::ThreatIndicatorHit;
 use snm_core::{
     FirewallBlockedConnection, FirewallDaemonStatus, FirewallForwardingConfig, FirewallInputPolicy,
-    FirewallMode, FirewallRule, FirewallRuleGroup, ForwardingPolicy, InboundService, RuleAction,
-    RuleDirection,
+    FirewallMode, FirewallRule, FirewallRuleGroup, ForwardedDeviceRule, ForwardingPolicy,
+    InboundService, RuleAction, RuleDirection,
 };
 #[cfg(target_os = "linux")]
 use snm_fw::FirewallBackend;
@@ -43,6 +43,13 @@ fn default_rule_groups() -> Vec<FirewallRuleGroup> {
         built_in: false,
         protected: false,
         note: "Default group for interactive user decisions".into(),
+    });
+    groups.push(FirewallRuleGroup {
+        name: "Devices".into(),
+        enabled: true,
+        built_in: true,
+        protected: false,
+        note: "Default group for forwarded-device rules".into(),
     });
     groups
 }
@@ -130,8 +137,17 @@ fn until_app_exits_rule_expired(
 
 fn config_with_enforceable_rules(config: &FirewallConfigState) -> FirewallConfigState {
     let mut effective = config.clone();
+    let now_unix_ms = state::now_unix_ms();
     effective.rules.retain(|rule| {
-        !rule_lifetime_expired(rule, state::now_unix_ms())
+        !rule_lifetime_expired(rule, now_unix_ms)
+            && config
+                .groups
+                .iter()
+                .find(|group| group.name == rule.group)
+                .is_none_or(|group| group.enabled)
+    });
+    effective.forwarding.device_rules.retain(|rule| {
+        !rule.expiry.expired(now_unix_ms)
             && config
                 .groups
                 .iter()
@@ -411,17 +427,18 @@ impl FirewallExecutor for PlatformFirewallExecutor {
     ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
+            let effective = config_with_enforceable_rules(config);
             let script =
                 snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
                     table: snm_fw::LINUX_NFT_TABLE,
-                    rules: &config_with_enforceable_rules(config).rules,
+                    rules: &effective.rules,
                     input_policy: config.input_policy,
                     inbound_services: &config.services,
                     prompt_fail_open: config.prompt_fail_open,
                     mode: config.mode,
                     essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
                     dns_answers: Some(dns_answers),
-                    forwarding: Some(&config.forwarding),
+                    forwarding: Some(&effective.forwarding),
                     threat: Some(&config.threat_firewall),
                     dns_bypass: Some(&config.dns_bypass),
                     dns_bypass_local_dns_ready: local_dns_ready,
@@ -430,27 +447,29 @@ impl FirewallExecutor for PlatformFirewallExecutor {
         }
         #[cfg(target_os = "macos")]
         {
+            let effective = config_with_enforceable_rules(config);
             self.macos.apply_config(
-                &config_with_enforceable_rules(config).rules,
+                &effective.rules,
                 &config.services,
                 config.input_policy,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
-                &config.forwarding,
+                &effective.forwarding,
                 &config.threat_firewall,
             )
         }
         #[cfg(target_os = "windows")]
         {
+            let effective = config_with_enforceable_rules(config);
             self.windows.apply_config(
-                &config_with_enforceable_rules(config).rules,
+                &effective.rules,
                 &config.services,
                 config.input_policy,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 dns_answers,
-                &config.forwarding,
+                &effective.forwarding,
                 &config.threat_firewall,
             )
         }
@@ -791,6 +810,7 @@ fn load_blocked_history() -> Vec<FirewallBlockedConnection> {
 const MAX_KNOWN_FORWARDED_DEVICES: usize = 4096;
 #[cfg(target_os = "linux")]
 const MAX_PENDING_FORWARDED_DEVICE_EVENTS: usize = 128;
+const MAX_PENDING_FORWARDED_DEVICE_RULE_EVENTS: usize = 128;
 
 pub struct FirewallManager {
     config: FirewallConfigState,
@@ -831,6 +851,16 @@ pub struct FirewallManager {
     forwarded_devices_initialized: bool,
     #[cfg(target_os = "linux")]
     new_forwarded_devices: Mutex<Vec<snm_core::ForwardedDeviceObservation>>,
+    forwarded_device_rule_events: Mutex<Vec<String>>,
+    #[cfg(target_os = "linux")]
+    forwarded_device_sets_scanned_at: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    forwarded_device_set_elements:
+        std::collections::BTreeMap<String, std::collections::BTreeSet<std::net::IpAddr>>,
+    #[cfg(target_os = "linux")]
+    forwarded_device_set_error: Option<String>,
+    #[cfg(target_os = "linux")]
+    forwarded_device_interface_warnings: Vec<String>,
     executor: Box<dyn FirewallExecutor>,
     #[cfg(target_os = "linux")]
     engine_support: bool,
@@ -860,6 +890,122 @@ pub struct FirewallManager {
     lifetime_process_scanned_at: Option<Instant>,
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinuxNeighborEntry {
+    address: std::net::IpAddr,
+    interface: String,
+    mac: String,
+    state: String,
+}
+
+#[cfg(target_os = "linux")]
+fn parse_linux_neighbour_output(input: &str) -> Vec<LinuxNeighborEntry> {
+    let mut entries = Vec::new();
+    for line in input.lines().take(8192) {
+        let tokens = line.split_whitespace().collect::<Vec<_>>();
+        if tokens.len() < 5 {
+            continue;
+        }
+        let Ok(address) = tokens[0].parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let interface = tokens
+            .windows(2)
+            .find(|pair| pair[0] == "dev")
+            .map(|pair| pair[1].to_string());
+        let mac = tokens
+            .windows(2)
+            .find(|pair| pair[0] == "lladdr")
+            .map(|pair| pair[1].to_string());
+        let (Some(interface), Some(mac)) = (interface, mac) else {
+            continue;
+        };
+        let Ok(mac) = snm_core::normalize_forwarded_device_mac(&mac) else {
+            continue;
+        };
+        let state = tokens
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        if matches!(state.as_str(), "FAILED" | "INCOMPLETE") {
+            continue;
+        }
+        entries.push(LinuxNeighborEntry {
+            address,
+            interface,
+            mac,
+            state,
+        });
+    }
+    entries
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_neighbour_table() -> Result<Vec<LinuxNeighborEntry>, String> {
+    let output = std::process::Command::new("ip")
+        .args(["neigh", "show"])
+        .output()
+        .map_err(|e| format!("cannot run ip neigh show: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ip neigh show failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(parse_linux_neighbour_output(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+#[cfg(target_os = "linux")]
+fn forwarded_device_rule_interfaces(
+    rule: &ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+) -> HashSet<String> {
+    if let Some(interface) = &rule.interface {
+        return HashSet::from([interface.clone()]);
+    }
+    if let Some(zone_id) = &rule.zone_id {
+        return zones
+            .iter()
+            .find(|zone| &zone.id == zone_id)
+            .map(|zone| zone.interfaces.iter().cloned().collect())
+            .unwrap_or_default();
+    }
+    HashSet::new()
+}
+
+#[cfg(target_os = "linux")]
+fn desired_forwarded_device_address_sets(
+    rules: &[ForwardedDeviceRule],
+    zones: &[snm_core::ForwardingZone],
+    neighbours: &[LinuxNeighborEntry],
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<std::net::IpAddr>> {
+    let mut desired = std::collections::BTreeMap::new();
+    for rule in rules.iter().filter(|rule| rule.needs_device_address_set()) {
+        let Some(mac) = rule.device_mac.as_deref() else {
+            continue;
+        };
+        let interfaces = forwarded_device_rule_interfaces(rule, zones);
+        for ipv6 in [false, true] {
+            let set_name = snm_fw::linux::forwarded_device_address_set_name(&rule.id, ipv6);
+            let addresses = neighbours
+                .iter()
+                .filter(|entry| {
+                    entry.mac == mac
+                        && entry.address.is_ipv6() == ipv6
+                        && (interfaces.is_empty() || interfaces.contains(&entry.interface))
+                })
+                .map(|entry| entry.address)
+                .collect::<std::collections::BTreeSet<_>>();
+            desired.insert(set_name, addresses);
+        }
+    }
+    desired
+}
+
 fn forwarding_detected() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -885,7 +1031,105 @@ fn forwarding_detected() -> bool {
                 output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "1"
             })
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            FreeMibTable, GetIpInterfaceTable, MIB_IPINTERFACE_TABLE,
+        };
+        use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+        use windows_sys::Win32::System::Registry::{
+            HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, RegCloseKey, RegOpenKeyExW,
+            RegQueryValueExW,
+        };
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+            SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+        };
+
+        fn wide(text: &str) -> Vec<u16> {
+            text.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        // Per-interface forwarding is the authoritative modern netsh state;
+        // the registry DWORD and SharedAccess service cover classic RRAS and
+        // Internet Connection Sharing configurations. Detection is read-only
+        // and never enables routing itself.
+        fn any_ip_interface_forwarding_enabled() -> bool {
+            let mut table: *mut MIB_IPINTERFACE_TABLE = std::ptr::null_mut();
+            let result = unsafe { GetIpInterfaceTable(AF_UNSPEC, &mut table) };
+            if result != ERROR_SUCCESS || table.is_null() {
+                return false;
+            }
+            let enabled = unsafe {
+                let count = (*table).NumEntries as usize;
+                let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
+                rows.iter().any(|row| row.ForwardingEnabled)
+            };
+            unsafe {
+                FreeMibTable(table.cast());
+            }
+            enabled
+        }
+
+        fn ip_router_registry_enabled() -> bool {
+            let path = wide("SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters");
+            let value_name = wide("IPEnableRouter");
+            let mut key: HKEY = std::ptr::null_mut();
+            let opened =
+                unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) };
+            if opened != ERROR_SUCCESS {
+                return false;
+            }
+            let mut value = 0_u32;
+            let mut value_type = 0_u32;
+            let mut value_len = std::mem::size_of::<u32>() as u32;
+            let queried = unsafe {
+                RegQueryValueExW(
+                    key,
+                    value_name.as_ptr(),
+                    std::ptr::null(),
+                    &mut value_type,
+                    (&mut value as *mut u32).cast::<u8>(),
+                    &mut value_len,
+                )
+            };
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
+            queried == ERROR_SUCCESS && value_type == REG_DWORD && value != 0
+        }
+
+        fn shared_access_service_running() -> bool {
+            let service_name = wide("SharedAccess");
+            let manager =
+                unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+            if manager.is_null() {
+                return false;
+            }
+            let service =
+                unsafe { OpenServiceW(manager, service_name.as_ptr(), SERVICE_QUERY_STATUS) };
+            if service.is_null() {
+                unsafe {
+                    let _ = CloseServiceHandle(manager);
+                }
+                return false;
+            }
+            let mut status = SERVICE_STATUS::default();
+            let running = unsafe { QueryServiceStatus(service, &mut status) } != 0
+                && status.dwCurrentState == SERVICE_RUNNING;
+            unsafe {
+                let _ = CloseServiceHandle(service);
+                let _ = CloseServiceHandle(manager);
+            }
+            running
+        }
+
+        any_ip_interface_forwarding_enabled()
+            || ip_router_registry_enabled()
+            || shared_access_service_running()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         false
     }
@@ -939,11 +1183,41 @@ fn merge_kernel_counter_samples(
             changed = true;
         }
     }
+    for rule in &mut config.forwarding.device_rules {
+        let sample_key = format!("forwarded-device:{}", rule.id);
+        live_ids.insert(sample_key.clone());
+        let tag = snm_fw::linux::forwarded_device_rule_counter_tag(&rule.id);
+        let raw = counters.get(&tag).copied().unwrap_or(0);
+        let previous = samples.get(&sample_key).copied().unwrap_or(0);
+        let delta = raw.checked_sub(previous).unwrap_or(raw);
+        samples.insert(sample_key, raw);
+        if delta > 0 {
+            rule.hit_count = rule.hit_count.saturating_add(delta);
+            rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(now_unix_ms);
+            changed = true;
+        }
+    }
     samples.retain(|rule_id, _| live_ids.contains(rule_id));
     changed
 }
 
 fn preserve_monotonic_hit_metadata(existing: &[FirewallRule], rules: &mut [FirewallRule]) {
+    let previous = existing
+        .iter()
+        .map(|rule| (rule.id.as_str(), (rule.hit_count, rule.last_hit_unix_ms)))
+        .collect::<std::collections::HashMap<_, _>>();
+    for rule in rules {
+        if let Some((hit_count, last_hit_unix_ms)) = previous.get(rule.id.as_str()) {
+            rule.hit_count = rule.hit_count.max(*hit_count);
+            rule.last_hit_unix_ms = rule.last_hit_unix_ms.max(*last_hit_unix_ms);
+        }
+    }
+}
+
+fn preserve_monotonic_forwarded_device_hit_metadata(
+    existing: &[ForwardedDeviceRule],
+    rules: &mut [ForwardedDeviceRule],
+) {
     let previous = existing
         .iter()
         .map(|rule| (rule.id.as_str(), (rule.hit_count, rule.last_hit_unix_ms)))
@@ -1013,7 +1287,69 @@ fn rollback_config_preserving_hit_metadata(
     mut rollback: FirewallConfigState,
 ) -> FirewallConfigState {
     preserve_monotonic_hit_metadata(&current.rules, &mut rollback.rules);
+    preserve_monotonic_forwarded_device_hit_metadata(
+        &current.forwarding.device_rules,
+        &mut rollback.forwarding.device_rules,
+    );
     rollback
+}
+
+fn forwarded_device_rule_change_events(
+    previous: &[ForwardedDeviceRule],
+    next: &[ForwardedDeviceRule],
+) -> Vec<String> {
+    fn comparable(rule: &ForwardedDeviceRule) -> ForwardedDeviceRule {
+        let mut rule = rule.clone();
+        rule.hit_count = 0;
+        rule.last_hit_unix_ms = 0;
+        rule
+    }
+
+    let mut events = Vec::new();
+    for rule in next {
+        match previous.iter().find(|existing| existing.id == rule.id) {
+            None => events.push(format!(
+                "Forwarded-device rule \"{}\" ({}) was created",
+                rule.label, rule.id
+            )),
+            Some(existing) if comparable(existing) != comparable(rule) => events.push(format!(
+                "Forwarded-device rule \"{}\" ({}) was changed",
+                rule.label, rule.id
+            )),
+            _ => {}
+        }
+    }
+    for rule in previous {
+        if !next.iter().any(|existing| existing.id == rule.id) {
+            events.push(format!(
+                "Forwarded-device rule \"{}\" ({}) was deleted",
+                rule.label, rule.id
+            ));
+        }
+    }
+    if events.is_empty()
+        && previous
+            .iter()
+            .map(|rule| rule.id.as_str())
+            .ne(next.iter().map(|rule| rule.id.as_str()))
+    {
+        events.push("Forwarded-device rule order was changed".into());
+    }
+    events.truncate(16);
+    events
+}
+
+fn queue_forwarded_device_rule_events(
+    pending: &Mutex<Vec<String>>,
+    events: impl IntoIterator<Item = String>,
+) {
+    if let Ok(mut pending) = pending.lock() {
+        for event in events {
+            if pending.len() < MAX_PENDING_FORWARDED_DEVICE_RULE_EVENTS {
+                pending.push(event);
+            }
+        }
+    }
 }
 
 impl FirewallManager {
@@ -1050,6 +1386,12 @@ impl FirewallManager {
             config
                 .rules
                 .retain(|rule| !matches!(rule.lifetime, snm_core::RuleLifetime::UntilReboot));
+            config.forwarding.device_rules.retain(|rule| {
+                !matches!(
+                    rule.expiry,
+                    snm_core::ForwardedDeviceRuleExpiry::UntilReboot
+                )
+            });
             config.boot_id = boot_id;
         }
         let pending = state::read_setting(PENDING_KEY)
@@ -1082,6 +1424,15 @@ impl FirewallManager {
             forwarded_devices_initialized: false,
             #[cfg(target_os = "linux")]
             new_forwarded_devices: Mutex::new(Vec::new()),
+            forwarded_device_rule_events: Mutex::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            forwarded_device_sets_scanned_at: None,
+            #[cfg(target_os = "linux")]
+            forwarded_device_set_elements: std::collections::BTreeMap::new(),
+            #[cfg(target_os = "linux")]
+            forwarded_device_set_error: None,
+            #[cfg(target_os = "linux")]
+            forwarded_device_interface_warnings: Vec::new(),
             executor,
             #[cfg(target_os = "linux")]
             engine_support,
@@ -1277,48 +1628,74 @@ impl FirewallManager {
                 .filter(|rule| rule.enabled && !firewall_rule_program_scoped(rule))
             {
                 let tag = snm_fw::linux::firewall_rule_counter_tag(&rule.id);
-                if let Some(previous) = counter_tags.insert(tag, rule.id.clone())
-                    && previous != rule.id
+                if let Some(previous) = counter_tags.insert(tag, format!("host:{}", rule.id))
+                    && previous != format!("host:{}", rule.id)
                 {
                     return Err(format!(
-                        "firewall rule ids {previous:?} and {:?} collide in the kernel hit-counter namespace; rename one rule",
+                        "firewall rule ids {} and {:?} collide in the kernel hit-counter namespace; rename one rule",
+                        previous.trim_start_matches("host:"),
                         rule.id
                     ));
                 }
+            }
+            for rule in config
+                .forwarding
+                .device_rules
+                .iter()
+                .filter(|rule| rule.enabled)
+            {
+                let tag = snm_fw::linux::forwarded_device_rule_counter_tag(&rule.id);
+                if let Some(previous) = counter_tags.insert(tag, format!("device:{}", rule.id))
+                    && previous != format!("device:{}", rule.id)
+                {
+                    return Err(format!(
+                        "forwarded-device rule ids {} and {:?} collide in the kernel hit-counter namespace; rename one rule",
+                        previous.trim_start_matches("device:"),
+                        rule.id
+                    ));
+                }
+            }
+        }
+        for rule in &config.forwarding.device_rules {
+            if !config.groups.iter().any(|group| group.name == rule.group) {
+                return Err(format!(
+                    "forwarded-device rule {:?} references missing firewall rule group {:?}",
+                    rule.id, rule.group
+                ));
             }
         }
         config.forwarding.validate()?;
         config.threat_firewall.validate()?;
         config.dns_bypass.validate()?;
         #[cfg(target_os = "linux")]
-        snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
-            table: snm_fw::LINUX_NFT_TABLE,
-            rules: &config_with_enforceable_rules(config).rules,
-            input_policy: config.input_policy,
-            inbound_services: &config.services,
-            prompt_fail_open: config.prompt_fail_open,
-            mode: config.mode,
-            essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
-            forwarding: Some(&config.forwarding),
-            threat: Some(&config.threat_firewall),
-            // Edit-time validation renders the bypass section with the
-            // runtime gate assumed satisfied so malformed exception/DoH set
-            // output is caught here rather than at the next apply.
-            dns_bypass: Some(&config.dns_bypass),
-            dns_bypass_local_dns_ready: true,
-            ..Default::default()
-        })?;
+        {
+            let effective = config_with_enforceable_rules(config);
+            snm_fw::linux::render_nftables_script_request(snm_fw::linux::NftRenderRequest {
+                table: snm_fw::LINUX_NFT_TABLE,
+                rules: &effective.rules,
+                input_policy: config.input_policy,
+                inbound_services: &config.services,
+                prompt_fail_open: config.prompt_fail_open,
+                mode: config.mode,
+                essential_dns_upstreams: &crate::adblock::configured_essential_dns_upstreams(),
+                forwarding: Some(&effective.forwarding),
+                threat: Some(&config.threat_firewall),
+                // Edit-time validation renders the bypass section with the
+                // runtime gate assumed satisfied so malformed exception/DoH set
+                // output is caught here rather than at the next apply.
+                dns_bypass: Some(&config.dns_bypass),
+                dns_bypass_local_dns_ready: true,
+                ..Default::default()
+            })?;
+        }
         #[cfg(target_os = "macos")]
         {
+            let effective = config_with_enforceable_rules(config);
             // Rule forms the pf backend cannot express are rejected at edit
             // time with precise reasons rather than failing the next apply;
             // forwarding and threat configuration are render-validated the
             // same way.
-            for rule in config_with_enforceable_rules(config)
-                .rules
-                .iter()
-                .filter(|rule| rule.enabled)
-            {
+            for rule in effective.rules.iter().filter(|rule| rule.enabled) {
                 if let Err(error) = snm_fw::macos::macos_rule_support(rule) {
                     return Err(format!(
                         "firewall rule {:?} cannot be enforced on macOS: {error}",
@@ -1327,18 +1704,19 @@ impl FirewallManager {
                 }
             }
             snm_fw::macos::render_pf_anchor_full(
-                &config_with_enforceable_rules(config).rules,
+                &effective.rules,
                 config.input_policy,
                 &config.services,
                 config.mode,
                 &crate::adblock::configured_essential_dns_upstreams(),
                 &snm_core::DnsAnswerSnapshot::new(),
-                &config.forwarding,
+                &effective.forwarding,
                 &config.threat_firewall,
             )?;
         }
         #[cfg(target_os = "windows")]
         {
+            let effective = config_with_enforceable_rules(config);
             if matches!(config.mode, FirewallMode::Ask) {
                 return Err(
                     "Windows Ask mode is unsupported: userspace WFP filters cannot hold pending packets like Linux NFQUEUE — prompting needs a kernel callout driver that SpaceNetMon does not install; use SilentDeny to refuse unmatched outbound traffic"
@@ -1349,11 +1727,7 @@ impl FirewallManager {
             // time with precise reasons rather than failing the next apply.
             // Only rules that would actually render (enabled, in an enabled
             // group, unexpired) are checked.
-            for rule in config_with_enforceable_rules(config)
-                .rules
-                .iter()
-                .filter(|rule| rule.enabled)
-            {
+            for rule in effective.rules.iter().filter(|rule| rule.enabled) {
                 if let Err(error) = snm_fw::windows_plan::windows_rule_support(rule) {
                     return Err(format!(
                         "firewall rule {:?} cannot be enforced on Windows: {error}",
@@ -1371,9 +1745,28 @@ impl FirewallManager {
             // invalid or unenforceable indicator/exception configuration fails
             // at edit time rather than inside the WFP transaction. Interface
             // resolution and object creation remain validated by apply itself.
+            for (index, rule) in effective
+                .forwarding
+                .device_rules
+                .iter()
+                .filter(|rule| rule.enabled)
+                .enumerate()
+            {
+                snm_fw::windows_plan::plan_windows_forwarded_device_rule_filters(
+                    rule,
+                    &effective.forwarding.zones,
+                    index,
+                )
+                .map_err(|error| {
+                    format!(
+                        "forwarded-device rule {:?} cannot be enforced on Windows: {error}",
+                        rule.id
+                    )
+                })?;
+            }
             snm_fw::windows_plan::plan_windows_threat_enforcement(
                 &config.threat_firewall,
-                &config.forwarding,
+                &effective.forwarding,
             )?;
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -1591,12 +1984,18 @@ impl FirewallManager {
                 return;
             }
         }
-        if !self
+        let has_countered_host_rule = self
             .config
             .rules
             .iter()
-            .any(|rule| rule.enabled && !firewall_rule_program_scoped(rule))
-        {
+            .any(|rule| rule.enabled && !firewall_rule_program_scoped(rule));
+        let has_countered_device_rule = self
+            .config
+            .forwarding
+            .device_rules
+            .iter()
+            .any(|rule| rule.enabled);
+        if !has_countered_host_rule && !has_countered_device_rule {
             self.kernel_counter_error = None;
             return;
         }
@@ -1616,6 +2015,109 @@ impl FirewallManager {
                 if self.active {
                     self.kernel_counter_error = Some(e);
                 }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_forwarded_device_address_sets(&mut self, force: bool) {
+        #[cfg(not(test))]
+        const NEIGHBOUR_SCAN_INTERVAL: Duration = Duration::from_secs(2);
+        #[cfg(test)]
+        const NEIGHBOUR_SCAN_INTERVAL: Duration = Duration::from_millis(50);
+
+        let expected = self.active && self.config.enabled && self.config.forwarding.enabled;
+        let effective = config_with_enforceable_rules(&self.config);
+        // Scan for every effective MAC-matched rule, including from-only
+        // rules: the neighbour table is also the evidence used for the
+        // explicit seen-on-another-interface warning. Only rules with a `to`
+        // component contribute dynamic address sets below.
+        let rules = effective
+            .forwarding
+            .device_rules
+            .iter()
+            .filter(|rule| rule.enabled && rule.is_mac_matched())
+            .cloned()
+            .collect::<Vec<_>>();
+        if !expected || rules.is_empty() {
+            self.forwarded_device_sets_scanned_at = None;
+            self.forwarded_device_set_elements.clear();
+            self.forwarded_device_interface_warnings.clear();
+            if !expected {
+                self.forwarded_device_set_error = None;
+            }
+            return;
+        }
+        if !force
+            && self
+                .forwarded_device_sets_scanned_at
+                .is_some_and(|at| at.elapsed() < NEIGHBOUR_SCAN_INTERVAL)
+        {
+            return;
+        }
+        self.forwarded_device_sets_scanned_at = Some(Instant::now());
+        let neighbours = match read_linux_neighbour_table() {
+            Ok(neighbours) => neighbours,
+            Err(e) => {
+                self.forwarded_device_set_error = Some(e);
+                return;
+            }
+        };
+        self.forwarded_device_interface_warnings = rules
+            .iter()
+            .filter_map(|rule| {
+                let mac = rule.device_mac.as_deref()?;
+                let interfaces = forwarded_device_rule_interfaces(rule, &effective.forwarding.zones);
+                if interfaces.is_empty() {
+                    return None;
+                }
+                let matching = neighbours
+                    .iter()
+                    .filter(|entry| entry.mac == mac)
+                    .collect::<Vec<_>>();
+                if matching.is_empty()
+                    || matching
+                        .iter()
+                        .any(|entry| interfaces.contains(&entry.interface))
+                {
+                    return None;
+                }
+                let seen = matching
+                    .iter()
+                    .map(|entry| entry.interface.as_str())
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some(format!(
+                    "forwarded-device rule {:?} matches MAC {mac}, but that MAC is seen on another interface ({seen}), outside the rule interface/zone; widen the rule only if that is the same physical device path",
+                    rule.id
+                ))
+            })
+            .collect();
+        let desired =
+            desired_forwarded_device_address_sets(&rules, &effective.forwarding.zones, &neighbours);
+        let updates = desired
+            .iter()
+            .filter(|(name, addresses)| {
+                self.forwarded_device_set_elements
+                    .get(*name)
+                    .is_none_or(|current| current != *addresses)
+            })
+            .map(|(name, addresses)| (name.clone(), addresses.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if updates.is_empty() {
+            self.forwarded_device_set_error = None;
+            return;
+        }
+        match snm_fw::linux::update_forwarded_device_address_sets(snm_fw::LINUX_NFT_TABLE, &updates)
+        {
+            Ok(()) => {
+                self.forwarded_device_set_elements = desired;
+                self.forwarded_device_set_error = None;
+            }
+            Err(e) => {
+                self.forwarded_device_set_error = Some(e);
             }
         }
     }
@@ -1768,8 +2270,11 @@ impl FirewallManager {
                 self.active = true;
                 #[cfg(target_os = "linux")]
                 {
+                    self.forwarded_device_set_elements.clear();
+                    self.forwarded_device_sets_scanned_at = None;
                     self.mark_forwarding_traffic_reset_by_apply();
                     self.harvest_forwarding_traffic(true);
+                    self.sync_forwarded_device_address_sets(true);
                 }
                 self.last_error.clear();
                 Ok(())
@@ -1828,6 +2333,11 @@ impl FirewallManager {
             || (config.forwarding.enabled
                 && !matches!(config.forwarding.policy, ForwardingPolicy::Accept))
             || config.dns_bypass.enabled
+            || config
+                .forwarding
+                .device_rules
+                .iter()
+                .any(|rule| rule.enabled)
             || config.rules.iter().any(|rule| {
                 rule.enabled
                     && ((matches!(rule.action, RuleAction::Block | RuleAction::Reject)
@@ -1853,8 +2363,15 @@ impl FirewallManager {
         safe_apply: bool,
     ) -> Result<(), String> {
         next.groups = normalized_rule_groups(next.groups);
+        for rule in &mut next.forwarding.device_rules {
+            rule.normalize();
+        }
         let previous = self.config.clone();
         prepare_lifetime_hit_baselines(&previous.rules, &mut next.rules);
+        preserve_monotonic_forwarded_device_hit_metadata(
+            &previous.forwarding.device_rules,
+            &mut next.forwarding.device_rules,
+        );
         Self::validate(&next)?;
         let previous_pending = self.pending.clone();
         let was_enabled = previous.enabled;
@@ -1898,6 +2415,10 @@ impl FirewallManager {
         if was_enabled && let Err(e) = self.apply_current() {
             let mut restored = previous.clone();
             preserve_monotonic_hit_metadata(&self.config.rules, &mut restored.rules);
+            preserve_monotonic_forwarded_device_hit_metadata(
+                &self.config.forwarding.device_rules,
+                &mut restored.forwarding.device_rules,
+            );
             self.config = restored;
             self.pending = previous_pending;
             if let Err(pe) = self.persist() {
@@ -1988,6 +2509,11 @@ impl FirewallManager {
                 rule.group = new_name.clone();
             }
         }
+        for rule in &mut next.forwarding.device_rules {
+            if rule.group == old_name {
+                rule.group = new_name.clone();
+            }
+        }
         self.replace_config(next, actor, "rename_firewall_rule_group")
     }
 
@@ -2024,6 +2550,9 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.groups.retain(|group| group.name != name);
         next.rules.retain(|rule| rule.group != name);
+        next.forwarding
+            .device_rules
+            .retain(|rule| rule.group != name);
         self.replace_config(next, actor, "delete_firewall_rule_group")
     }
 
@@ -2052,6 +2581,35 @@ impl FirewallManager {
         let mut next = self.config.clone();
         next.forwarding = forwarding;
         self.replace_config(next, actor, "set_firewall_forwarding")
+    }
+
+    pub fn replace_forwarded_device_rules(
+        &mut self,
+        rules: Vec<ForwardedDeviceRule>,
+        actor: Actor,
+    ) -> Result<(), String> {
+        let events =
+            forwarded_device_rule_change_events(&self.config.forwarding.device_rules, &rules);
+        let mut next = self.config.clone();
+        next.forwarding.device_rules = rules;
+        self.replace_config(next, actor.clone(), "replace_forwarded_device_rules")?;
+        if !events.is_empty() {
+            let detail = events.join("; ");
+            let _ = state::write_config_with_audit(
+                &state::read_config().unwrap_or_default(),
+                actor,
+                "forwarded_device_rules_changed",
+                &detail,
+            );
+            if let Ok(mut pending) = self.forwarded_device_rule_events.lock() {
+                for event in events {
+                    if pending.len() < MAX_PENDING_FORWARDED_DEVICE_RULE_EVENTS {
+                        pending.push(event);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn set_prompt_fail_open(&mut self, fail_open: bool, actor: Actor) -> Result<(), String> {
@@ -2227,6 +2785,13 @@ impl FirewallManager {
             return Err("no firewall safe-apply change is pending".into());
         };
         self.rollback_count = self.rollback_count.saturating_add(1);
+        let device_events = forwarded_device_rule_change_events(
+            &self.config.forwarding.device_rules,
+            &pending.previous.forwarding.device_rules,
+        )
+        .into_iter()
+        .map(|event| format!("Safe-apply rollback: {event}"))
+        .collect::<Vec<_>>();
         self.config = rollback_config_preserving_hit_metadata(&self.config, pending.previous);
         if self.config.enabled {
             self.apply_current()
@@ -2253,6 +2818,7 @@ impl FirewallManager {
                 self.kernel_counter_scanned_at = None;
             }
         }
+        queue_forwarded_device_rule_events(&self.forwarded_device_rule_events, device_events);
         self.persist()
             .map_err(|e| format!("firewall rollback persistence failed: {e}"))?;
         state::write_config_with_audit(
@@ -2439,6 +3005,7 @@ impl FirewallManager {
         {
             let post_apply_refresh = self.forwarding_traffic_refresh_requested;
             self.harvest_forwarding_traffic(post_apply_refresh);
+            self.sync_forwarded_device_address_sets(false);
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.harvest_kernel_counters(false);
@@ -2480,6 +3047,57 @@ impl FirewallManager {
                 &format!("removed {expired_rules} expired rule(s)"),
             );
         }
+        let expired_device_rules = self
+            .config
+            .forwarding
+            .device_rules
+            .iter()
+            .filter(|rule| rule.expiry.expired(now))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !expired_device_rules.is_empty() {
+            let expired_ids = expired_device_rules
+                .iter()
+                .map(|rule| rule.id.as_str())
+                .collect::<HashSet<_>>();
+            self.config
+                .forwarding
+                .device_rules
+                .retain(|rule| !expired_ids.contains(rule.id.as_str()));
+            if self.config.enabled
+                && let Err(e) = self.apply_current()
+            {
+                self.last_error = format!("expired forwarded-device rule removal failed: {e}");
+            }
+            if let Err(e) = self.persist() {
+                self.last_error = format!("expired forwarded-device rule persistence failed: {e}");
+            }
+            let detail = format!(
+                "removed {} expired forwarded-device rule(s): {}",
+                expired_device_rules.len(),
+                expired_device_rules
+                    .iter()
+                    .map(|rule| format!("{} ({})", rule.label, rule.id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            let _ = state::write_config_with_audit(
+                &state::read_config().unwrap_or_default(),
+                state::local_cli_actor(),
+                "forwarded_device_rule_expired",
+                &detail,
+            );
+            if let Ok(mut pending) = self.forwarded_device_rule_events.lock() {
+                for rule in &expired_device_rules {
+                    if pending.len() < MAX_PENDING_FORWARDED_DEVICE_RULE_EVENTS {
+                        pending.push(format!(
+                            "Forwarded-device rule \"{}\" expired and was removed",
+                            rule.label
+                        ));
+                    }
+                }
+            }
+        }
         let expired = self
             .pending
             .as_ref()
@@ -2491,6 +3109,13 @@ impl FirewallManager {
             return;
         };
         self.rollback_count = self.rollback_count.saturating_add(1);
+        let device_events = forwarded_device_rule_change_events(
+            &self.config.forwarding.device_rules,
+            &pending.previous.forwarding.device_rules,
+        )
+        .into_iter()
+        .map(|event| format!("Safe-apply rollback: {event}"))
+        .collect::<Vec<_>>();
         self.config = rollback_config_preserving_hit_metadata(&self.config, pending.previous);
         if self.config.enabled {
             if let Err(e) = self.apply_current() {
@@ -2519,6 +3144,7 @@ impl FirewallManager {
                 }
             }
         }
+        queue_forwarded_device_rule_events(&self.forwarded_device_rule_events, device_events);
         if let Err(e) = self.persist() {
             self.last_error = format!("firewall rollback persistence failed: {e}");
         }
@@ -2894,6 +3520,11 @@ impl FirewallManager {
                     Vec::new()
                 }
             },
+            forwarded_device_rule_events: self
+                .forwarded_device_rule_events
+                .lock()
+                .map(|mut pending| std::mem::take(&mut *pending))
+                .unwrap_or_default(),
             last_error: self.last_error.clone(),
             other_ruleset: self.other_ruleset.clone(),
             warnings: {
@@ -2927,6 +3558,12 @@ impl FirewallManager {
                         );
                     }
                     if self.config.forwarding.enabled && self.active {
+                        if let Some(error) = &self.forwarded_device_set_error {
+                            warnings.push(format!(
+                                "forwarded-device neighbour address sets are temporarily stale: {error}"
+                            ));
+                        }
+                        warnings.extend(self.forwarded_device_interface_warnings.iter().cloned());
                         if self.forwarding_traffic.available {
                             if self.forwarding_traffic.top_talker_set_full {
                                 warnings.push(format!(
@@ -4187,5 +4824,309 @@ mod tests {
         assert!(!manager.dns_bypass_enabled());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn test_forwarded_device_rule(id: &str) -> ForwardedDeviceRule {
+        ForwardedDeviceRule {
+            id: id.into(),
+            device_ref: format!("device-{id}"),
+            label: format!("Device {id}"),
+            device_mac: Some("3c:22:fb:11:22:33".into()),
+            device_ips: vec!["192.0.2.10".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Mac,
+            direction: snm_core::ForwardedDeviceRuleDirection::Both,
+            action: snm_core::ForwardedDeviceRuleAction::Drop,
+            destination: None,
+            protocol: None,
+            remote_ports: Vec::new(),
+            interface: Some("lan0".into()),
+            zone_id: None,
+            group: "Devices".into(),
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_by: "tester".into(),
+            created_unix_ms: 1,
+            note: String::new(),
+            hit_count: 0,
+            last_hit_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn forwarded_device_rule_change_events_cover_create_change_delete_and_order() {
+        let first = test_forwarded_device_rule("one");
+        let second = test_forwarded_device_rule("two");
+        let created = forwarded_device_rule_change_events(&[], &[first.clone()]);
+        assert!(created[0].contains("was created"), "{created:?}");
+        let mut changed = first.clone();
+        changed.action = snm_core::ForwardedDeviceRuleAction::Allow;
+        let events = forwarded_device_rule_change_events(&[first.clone()], &[changed]);
+        assert!(events[0].contains("was changed"), "{events:?}");
+        let events = forwarded_device_rule_change_events(&[first.clone()], &[]);
+        assert!(events[0].contains("was deleted"), "{events:?}");
+        let events =
+            forwarded_device_rule_change_events(&[first.clone(), second.clone()], &[second, first]);
+        assert_eq!(
+            events,
+            vec!["Forwarded-device rule order was changed".to_string()]
+        );
+
+        // Hit-counter reconciliation metadata alone is not a policy change.
+        let mut hit_changed = test_forwarded_device_rule("one");
+        hit_changed.hit_count = 42;
+        hit_changed.last_hit_unix_ms = 99;
+        assert!(
+            forwarded_device_rule_change_events(
+                &[test_forwarded_device_rule("one")],
+                &[hit_changed]
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn forwarded_device_rule_replacement_persists_and_expiry_removes_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-forwarded-device-expiry-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let executor = || FakeExecutor {
+            calls: Arc::clone(&calls),
+            answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+        };
+        let actor = state::local_cli_actor();
+        let mut manager =
+            FirewallManager::load_with_executor_and_engine_support(Box::new(executor()), false);
+        let mut rule = test_forwarded_device_rule("expiring");
+        rule.match_by = snm_core::ForwardedDeviceMatchBy::Ip;
+        rule.expiry = snm_core::ForwardedDeviceRuleExpiry::At {
+            unix_ms: state::now_unix_ms() + 60_000,
+        };
+        manager
+            .replace_forwarded_device_rules(vec![rule.clone()], actor)
+            .unwrap();
+
+        let mut reloaded =
+            FirewallManager::load_with_executor_and_engine_support(Box::new(executor()), false);
+        assert_eq!(
+            reloaded.config.forwarding.device_rules.len(),
+            1,
+            "device-rule replacement must be stored in the admin policy database"
+        );
+
+        reloaded.config.forwarding.device_rules[0].expiry =
+            snm_core::ForwardedDeviceRuleExpiry::At {
+                unix_ms: state::now_unix_ms().saturating_sub(1),
+            };
+        reloaded.tick();
+        assert!(reloaded.config.forwarding.device_rules.is_empty());
+        let status = reloaded.status();
+        assert!(
+            status
+                .forwarded_device_rule_events
+                .iter()
+                .any(|event| event.contains("expired and was removed")),
+            "expiry must emit a drained Events-tab message: {:?}",
+            status.forwarded_device_rule_events
+        );
+        assert!(
+            reloaded.status().forwarded_device_rule_events.is_empty(),
+            "forwarded-device events must drain exactly once"
+        );
+
+        let reloaded_after_expiry =
+            FirewallManager::load_with_executor_and_engine_support(Box::new(executor()), false);
+        assert!(
+            reloaded_after_expiry
+                .config
+                .forwarding
+                .device_rules
+                .is_empty(),
+            "expiry removal must be persisted"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unconfirmed_forwarded_device_rule_safe_apply_rolls_back_and_reports() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-forwarded-device-rollback-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let executor = || FakeExecutor {
+            calls: Arc::clone(&calls),
+            answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+        };
+        let actor = state::local_cli_actor();
+        let mut manager =
+            FirewallManager::load_with_executor_and_engine_support(Box::new(executor()), false);
+        let mut rule = test_forwarded_device_rule("rollback-me");
+        rule.match_by = snm_core::ForwardedDeviceMatchBy::Ip;
+        manager.set_enabled(true, actor.clone()).unwrap();
+        assert!(
+            manager.pending.is_none(),
+            "an empty accept-all firewall does not itself require confirmation"
+        );
+        manager
+            .replace_forwarded_device_rules(vec![rule], actor)
+            .unwrap();
+        assert!(manager.pending.is_some());
+        assert_eq!(manager.config.forwarding.device_rules.len(), 1);
+        if let Some(pending) = manager.pending.as_mut() {
+            pending.rollback_unix_ms = 0;
+        }
+        manager.tick();
+        assert!(
+            manager.config.forwarding.device_rules.is_empty(),
+            "unconfirmed safe apply must restore the pre-change device-rule table"
+        );
+        assert!(
+            manager.config.enabled,
+            "rollback returns to the pre-change firewall master state"
+        );
+        let status = manager.status();
+        assert!(
+            status
+                .forwarded_device_rule_events
+                .iter()
+                .any(|event| event.contains("Safe-apply rollback") && event.contains("was deleted")),
+            "rollback must emit a user-visible device-rule event: {:?}",
+            status.forwarded_device_rule_events
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forwarded_device_rules_follow_rule_group_rename_and_delete() {
+        let dir = std::env::temp_dir().join(format!(
+            "snm-forwarded-device-group-test-{}-{}",
+            std::process::id(),
+            state::now_unix_ms()
+        ));
+        let _state_dir_test_guard = StateDirTestGuard::set(&dir);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let executor = || FakeExecutor {
+            calls: Arc::clone(&calls),
+            answer_snapshots: Arc::new(Mutex::new(Vec::new())),
+        };
+        let actor = state::local_cli_actor();
+        let mut manager =
+            FirewallManager::load_with_executor_and_engine_support(Box::new(executor()), false);
+        manager
+            .create_rule_group("DeviceOps".into(), actor.clone())
+            .unwrap();
+        let mut rule = test_forwarded_device_rule("grouped");
+        rule.group = "DeviceOps".into();
+        manager
+            .replace_forwarded_device_rules(vec![rule], actor.clone())
+            .unwrap();
+        manager
+            .rename_rule_group("DeviceOps".into(), "DeviceOpsRenamed".into(), actor.clone())
+            .unwrap();
+        assert_eq!(
+            manager.config.forwarding.device_rules[0].group, "DeviceOpsRenamed",
+            "renaming a rule group must keep device rules attached instead of orphaning them"
+        );
+        manager
+            .delete_rule_group("DeviceOpsRenamed".into(), actor)
+            .unwrap();
+        assert!(
+            manager.config.forwarding.device_rules.is_empty(),
+            "deleting a rule group must remove device rules consistently with host rules"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn enforceable_forwarded_device_rules_exclude_disabled_groups_and_expired_rules() {
+        let mut config = FirewallConfigState {
+            groups: vec![FirewallRuleGroup {
+                name: "Devices".into(),
+                enabled: false,
+                built_in: true,
+                protected: false,
+                note: String::new(),
+            }],
+            forwarding: FirewallForwardingConfig {
+                enabled: true,
+                policy: ForwardingPolicy::Accept,
+                zones: Vec::new(),
+                device_rules: vec![test_forwarded_device_rule("grouped")],
+            },
+            ..Default::default()
+        };
+        assert!(
+            config_with_enforceable_rules(&config)
+                .forwarding
+                .device_rules
+                .is_empty(),
+            "a disabled Devices group must suppress rendered device rules"
+        );
+        config.groups[0].enabled = true;
+        config.forwarding.device_rules[0].expiry =
+            snm_core::ForwardedDeviceRuleExpiry::At { unix_ms: 1 };
+        assert!(
+            config_with_enforceable_rules(&config)
+                .forwarding
+                .device_rules
+                .is_empty(),
+            "expired device rules must not render while removal is pending"
+        );
+    }
+
+    #[test]
+    fn enabled_forwarded_device_rule_requires_safe_apply() {
+        assert!(FirewallManager::requires_safe_apply(&FirewallConfigState {
+            forwarding: FirewallForwardingConfig {
+                enabled: true,
+                policy: ForwardingPolicy::Accept,
+                zones: Vec::new(),
+                device_rules: vec![test_forwarded_device_rule("safe")],
+            },
+            ..Default::default()
+        }));
+        let mut disabled = test_forwarded_device_rule("safe");
+        disabled.enabled = false;
+        assert!(!FirewallManager::requires_safe_apply(
+            &FirewallConfigState {
+                forwarding: FirewallForwardingConfig {
+                    enabled: true,
+                    policy: ForwardingPolicy::Accept,
+                    zones: Vec::new(),
+                    device_rules: vec![disabled],
+                },
+                ..Default::default()
+            }
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_neighbour_desired_device_sets_follow_mac_and_interface() {
+        let neighbours = parse_linux_neighbour_output(
+            "192.0.2.10 dev lan0 lladdr 3c:22:fb:11:22:33 REACHABLE\n\
+             2001:db8:1::10 dev lan0 lladdr 3c:22:fb:11:22:33 STALE\n\
+             192.0.2.11 dev other0 lladdr 3c:22:fb:11:22:33 REACHABLE\n\
+             192.0.2.12 dev lan0 lladdr 3c:22:fb:11:22:33 FAILED\n\
+             192.0.2.13 dev lan0 lladdr 00:11:22:33:44:55 REACHABLE\n",
+        );
+        let desired = desired_forwarded_device_address_sets(
+            &[test_forwarded_device_rule("one")],
+            &[],
+            &neighbours,
+        );
+        let v4 = desired.get("snm_dev4_one").expect("missing IPv4 set");
+        assert!(v4.contains(&"192.0.2.10".parse().unwrap()));
+        assert!(!v4.contains(&"192.0.2.11".parse().unwrap()));
+        assert!(!v4.contains(&"192.0.2.12".parse().unwrap()));
+        assert!(!v4.contains(&"192.0.2.13".parse().unwrap()));
+        let v6 = desired.get("snm_dev6_one").expect("missing IPv6 set");
+        assert!(v6.contains(&"2001:db8:1::10".parse().unwrap()));
     }
 }

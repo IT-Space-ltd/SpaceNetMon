@@ -2,9 +2,9 @@ use crate::firewall_client;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use snm_app_ui::{
-    AppWindow, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow,
-    FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow,
-    FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
+    AppWindow, FirewallBlockedRow, FirewallDeviceRuleRow, FirewallExternalFirewallRow,
+    FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
+    FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -34,6 +34,7 @@ pub enum FirewallUiMessage {
     CustomServiceAdded,
     RuleSaved,
     ForwardingZoneSaved,
+    DeviceRuleSaved,
     LanDnsSaved,
 }
 
@@ -2028,6 +2029,31 @@ fn send_forwarding_config_async(
     );
 }
 
+fn send_forwarded_device_rules_async(
+    tx: crossbeam_channel::Sender<FirewallUiMessage>,
+    rules: Vec<snm_core::ForwardedDeviceRule>,
+    success: String,
+    form_saved: bool,
+) {
+    std::thread::spawn(
+        move || match firewall_client::replace_forwarded_device_rules(rules) {
+            Ok(status) => {
+                let _ = tx.send(FirewallUiMessage::Notice(success));
+                if form_saved {
+                    let _ = tx.send(FirewallUiMessage::DeviceRuleSaved);
+                }
+                let _ = tx.send(FirewallUiMessage::Status(Ok(Box::new(status))));
+            }
+            Err(e) => {
+                let _ = tx.send(FirewallUiMessage::Notice(format!(
+                    "Could not update forwarded-device rules: {e}"
+                )));
+                let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
+            }
+        },
+    );
+}
+
 fn forwarding_bytes_text(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
@@ -2076,6 +2102,647 @@ fn forwarding_traffic_detail_text(status: &snm_core::FirewallDaemonStatus) -> St
         }
     }
     detail
+}
+
+fn app_now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn forwarded_device_rule_expiry_text(rule: &snm_core::ForwardedDeviceRule) -> String {
+    let now = app_now_unix_ms();
+    match rule.expiry {
+        snm_core::ForwardedDeviceRuleExpiry::Never => "never".into(),
+        snm_core::ForwardedDeviceRuleExpiry::UntilReboot => "until reboot".into(),
+        snm_core::ForwardedDeviceRuleExpiry::At { unix_ms } => {
+            if unix_ms <= now {
+                "expiring now".into()
+            } else {
+                let minutes = (unix_ms - now) / 60_000;
+                if minutes >= 120 {
+                    format!("{} h left", minutes / 60)
+                } else if minutes >= 1 {
+                    format!("{minutes} min left")
+                } else {
+                    format!("{} s left", (unix_ms - now) / 1000)
+                }
+            }
+        }
+    }
+}
+
+fn forwarded_device_rule_scope_text(rule: &snm_core::ForwardedDeviceRule) -> String {
+    let mut parts = vec![
+        rule.destination
+            .clone()
+            .unwrap_or_else(|| "any remote".into()),
+    ];
+    if let Some(protocol) = rule.protocol.as_deref() {
+        parts.push(protocol.to_string());
+    }
+    if !rule.remote_ports.is_empty() {
+        parts.push(format!(
+            "ports {}",
+            rule.remote_ports
+                .iter()
+                .map(|range| {
+                    if range.start == range.end {
+                        range.start.to_string()
+                    } else {
+                        format!("{}-{}", range.start, range.end)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    parts.join(" · ")
+}
+
+fn forwarded_device_rule_path_text(rule: &snm_core::ForwardedDeviceRule) -> String {
+    if let Some(zone) = rule.zone_id.as_deref() {
+        format!("zone {zone}")
+    } else if let Some(interface) = rule.interface.as_deref() {
+        interface.to_string()
+    } else {
+        "any interface".into()
+    }
+}
+
+fn forwarded_device_rule_identity_text(rule: &snm_core::ForwardedDeviceRule) -> String {
+    let identity = if rule.is_mac_matched() {
+        format!("MAC {}", rule.device_mac.clone().unwrap_or_default())
+    } else {
+        format!("IP {}", rule.device_ips.join(", "))
+    };
+    if rule.device_mac.is_some() && !rule.device_ips.is_empty() {
+        format!("{identity} (snapshot also has the other address family evidence)")
+    } else {
+        identity
+    }
+}
+
+fn parse_forwarded_device_ips(text: &str) -> Result<Vec<String>, String> {
+    let mut ips = Vec::new();
+    for part in text
+        .split([',', ' ', '\n', '\t'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        let ip = part
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| format!("invalid device IP snapshot {part:?}"))?;
+        if !ips.iter().any(|existing| existing == &ip.to_string()) {
+            ips.push(ip.to_string());
+        }
+    }
+    Ok(ips)
+}
+
+fn forwarded_device_form_scope(text: &str) -> Result<Option<String>, String> {
+    let text = text.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("any") {
+        return Ok(None);
+    }
+    let network = text
+        .parse::<ipnet::IpNet>()
+        .map_err(|_| format!("invalid remote endpoint/subnet {text:?}"))?;
+    let network = network.trunc();
+    if network.prefix_len() == 0 {
+        return Err(
+            "a default-route remote scope is equivalent to everything; leave Scope empty instead"
+                .into(),
+        );
+    }
+    Ok(Some(network.to_string()))
+}
+
+fn forwarded_device_form_expiry(index: i32) -> snm_core::ForwardedDeviceRuleExpiry {
+    let now = app_now_unix_ms();
+    match index {
+        1 => snm_core::ForwardedDeviceRuleExpiry::At {
+            unix_ms: now.saturating_add(15 * 60 * 1000),
+        },
+        2 => snm_core::ForwardedDeviceRuleExpiry::At {
+            unix_ms: now.saturating_add(60 * 60 * 1000),
+        },
+        3 => snm_core::ForwardedDeviceRuleExpiry::At {
+            unix_ms: now.saturating_add(24 * 60 * 60 * 1000),
+        },
+        4 => snm_core::ForwardedDeviceRuleExpiry::UntilReboot,
+        _ => snm_core::ForwardedDeviceRuleExpiry::Never,
+    }
+}
+
+fn forwarded_device_form_zone(
+    app: &AppWindow,
+    status: &snm_core::FirewallDaemonStatus,
+) -> Option<String> {
+    let index = app.get_firewall_device_rule_zone_index();
+    if index <= 0 {
+        return None;
+    }
+    status
+        .forwarding
+        .zones
+        .get((index - 1) as usize)
+        .map(|zone| zone.id.clone())
+}
+
+fn forwarded_device_form_rule(
+    app: &AppWindow,
+    status: &snm_core::FirewallDaemonStatus,
+) -> Result<snm_core::ForwardedDeviceRule, String> {
+    let edit_id = app.get_firewall_device_rule_edit_id().to_string();
+    let existing = status
+        .forwarding
+        .device_rules
+        .iter()
+        .find(|rule| rule.id == edit_id)
+        .cloned();
+    let now = app_now_unix_ms();
+    let device_ref = app.get_firewall_device_rule_device_ref().trim().to_string();
+    if device_ref.is_empty() {
+        return Err(
+            "choose a device from Network graph or a recent forwarded-device row first".into(),
+        );
+    }
+    let match_by = if app.get_firewall_device_rule_match_index() == 1 {
+        snm_core::ForwardedDeviceMatchBy::Mac
+    } else {
+        snm_core::ForwardedDeviceMatchBy::Ip
+    };
+    let protocol = match app.get_firewall_device_rule_protocol_index() {
+        1 => Some("tcp".to_string()),
+        2 => Some("udp".to_string()),
+        3 => Some("icmp".to_string()),
+        _ => None,
+    };
+    let ports_text = app.get_firewall_device_rule_ports();
+    let remote_ports = if ports_text.trim().is_empty() {
+        Vec::new()
+    } else {
+        parse_firewall_port_ranges(&ports_text)?
+    };
+    let zone_id = forwarded_device_form_zone(app, status);
+    let interface = if zone_id.is_some() {
+        None
+    } else {
+        let interface = app.get_firewall_device_rule_interface().trim().to_string();
+        (!interface.is_empty() && !interface.eq_ignore_ascii_case("any")).then_some(interface)
+    };
+    let id = if edit_id.is_empty() {
+        format!("fwdev-{now:x}")
+    } else {
+        edit_id.clone()
+    };
+    let mut rule = snm_core::ForwardedDeviceRule {
+        id,
+        device_ref,
+        label: app.get_firewall_device_rule_label().trim().to_string(),
+        device_mac: {
+            let mac = app.get_firewall_device_rule_mac().trim().to_string();
+            (!mac.is_empty()).then_some(mac)
+        },
+        device_ips: parse_forwarded_device_ips(&app.get_firewall_device_rule_ips())?,
+        match_by,
+        direction: match app.get_firewall_device_rule_direction_index() {
+            1 => snm_core::ForwardedDeviceRuleDirection::To,
+            2 => snm_core::ForwardedDeviceRuleDirection::Both,
+            _ => snm_core::ForwardedDeviceRuleDirection::From,
+        },
+        action: match app.get_firewall_device_rule_action_index() {
+            0 => snm_core::ForwardedDeviceRuleAction::Allow,
+            2 => snm_core::ForwardedDeviceRuleAction::Reject,
+            _ => snm_core::ForwardedDeviceRuleAction::Drop,
+        },
+        destination: forwarded_device_form_scope(&app.get_firewall_device_rule_scope())?,
+        protocol,
+        remote_ports,
+        interface,
+        zone_id,
+        group: app.get_firewall_device_rule_group().trim().to_string(),
+        expiry: forwarded_device_form_expiry(app.get_firewall_device_rule_expiry_index()),
+        enabled: app.get_firewall_device_rule_enabled(),
+        created_by: existing
+            .as_ref()
+            .map(|rule| rule.created_by.clone())
+            .filter(|value| !value.is_empty())
+            .or_else(|| firewall_current_account_name().ok())
+            .unwrap_or_else(|| "local administrator".into()),
+        created_unix_ms: existing
+            .as_ref()
+            .map(|rule| rule.created_unix_ms)
+            .filter(|value| *value > 0)
+            .unwrap_or(now),
+        note: app.get_firewall_device_rule_note().trim().to_string(),
+        hit_count: existing.as_ref().map(|rule| rule.hit_count).unwrap_or(0),
+        last_hit_unix_ms: existing
+            .as_ref()
+            .map(|rule| rule.last_hit_unix_ms)
+            .unwrap_or(0),
+    };
+    rule.normalize();
+    rule.validate()?;
+    Ok(rule)
+}
+
+fn backend_is_macos(backend: &str) -> bool {
+    backend.contains("macos") || backend.contains("pf")
+}
+
+fn backend_is_windows(backend: &str) -> bool {
+    backend.contains("windows") || backend.contains("wfp")
+}
+
+fn forwarded_device_rule_platform_error(
+    rule: &snm_core::ForwardedDeviceRule,
+    backend: &str,
+) -> Option<String> {
+    if backend_is_windows(backend) {
+        if rule.is_mac_matched() {
+            return Some(
+                "Windows WFP forwarding filters cannot match MAC addresses; choose IP matching"
+                    .into(),
+            );
+        }
+        if matches!(rule.action, snm_core::ForwardedDeviceRuleAction::Reject) {
+            return Some(
+                "Windows forwarding cannot emit TCP resets/ICMP unreachable responses; use Drop"
+                    .into(),
+            );
+        }
+        if rule.protocol.is_some() || !rule.remote_ports.is_empty() {
+            return Some(
+                "Windows forwarding filters cannot match protocol or ports; clear that scope"
+                    .into(),
+            );
+        }
+    }
+    if backend_is_macos(backend) && rule.is_mac_matched() {
+        return Some(
+            "macOS pf cannot match MAC addresses on routed traffic; choose IP matching".into(),
+        );
+    }
+    if backend.contains("unavailable") || backend.contains("not implemented") {
+        return Some(
+            "forwarded-device enforcement is not implemented on this platform/backend".into(),
+        );
+    }
+    None
+}
+
+fn forwarded_device_rule_warnings(
+    rule: &snm_core::ForwardedDeviceRule,
+    status: &snm_core::FirewallDaemonStatus,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if !status.forwarding.enabled {
+        warnings.push("forwarding enforcement is off, so this rule is inactive".into());
+    } else if !status.forwarding_detected {
+        warnings.push(
+            "no operating-system routing/Internet-sharing forwarding path is currently detected, so this rule has no forwarded traffic to match".into(),
+        );
+    }
+    if !status.enabled || !status.active {
+        warnings
+            .push("the firewall daemon enforcement is not active, so this rule is inactive".into());
+    }
+    if matches!(rule.match_by, snm_core::ForwardedDeviceMatchBy::Ip) {
+        warnings.push(
+            "IP identity can change with DHCP and can be spoofed; if this address must stay with the device, reserve this address in your router — SpaceNetMon does not change router configuration".into(),
+        );
+    } else {
+        warnings.push("MAC matching is direct-layer-2 evidence only; multi-hop paths and spoofing can defeat it".into());
+        if let Some(mac) = rule.device_mac.as_deref()
+            && snm_core::forwarded_device_mac_is_locally_administered(mac)
+        {
+            warnings.push(
+                "the MAC is locally administered/randomized and is rejected by validation".into(),
+            );
+        }
+    }
+    if matches!(
+        rule.action,
+        snm_core::ForwardedDeviceRuleAction::Drop | snm_core::ForwardedDeviceRuleAction::Reject
+    ) {
+        let broad =
+            rule.destination.is_none() && rule.protocol.is_none() && rule.remote_ports.is_empty();
+        let common_management_port = matches!(rule.protocol.as_deref(), None | Some("tcp"))
+            && (rule.remote_ports.is_empty()
+                || rule.remote_ports.iter().any(|range| {
+                    [22_u16, 3389, 5900, 5985, 5986]
+                        .iter()
+                        .any(|port| range.start <= *port && *port <= range.end)
+                }));
+        if broad {
+            warnings.push(
+                "lockout warning: this broad deny stops all routed traffic for the device and can cut a routed SSH/RDP/VNC management path; daemon safe-apply rollback is mandatory"
+                    .into(),
+            );
+        } else if common_management_port {
+            warnings.push(
+                "lockout warning: this deny overlaps common SSH/RDP/VNC/WinRM management ports; confirm safe apply only after verifying access through another path"
+                    .into(),
+            );
+        }
+    }
+    if let Some(error) = forwarded_device_rule_platform_error(rule, &status.backend) {
+        warnings.push(error);
+    }
+    warnings
+}
+
+fn forwarded_device_rule_preview(
+    rule: &snm_core::ForwardedDeviceRule,
+    status: &snm_core::FirewallDaemonStatus,
+) -> String {
+    let mut lines = Vec::new();
+    for warning in forwarded_device_rule_warnings(rule, status) {
+        lines.push(format!("Warning: {warning}"));
+    }
+    let mut candidate_rules = status.forwarding.device_rules.clone();
+    if let Some(existing) = candidate_rules
+        .iter_mut()
+        .find(|candidate| candidate.id == rule.id)
+    {
+        *existing = rule.clone();
+    } else {
+        candidate_rules.push(rule.clone());
+    }
+    let shadowed =
+        snm_core::shadowed_forwarded_device_rule_ids(&candidate_rules, &status.forwarding.zones);
+    if shadowed.iter().any(|id| id == &rule.id) {
+        lines.push(
+            "Warning: an earlier enabled device rule completely shadows this rule; it will never match while that ordering remains".into(),
+        );
+    } else {
+        let shadows = candidate_rules
+            .iter()
+            .filter(|candidate| {
+                shadowed.iter().any(|id| id == &candidate.id) && candidate.id != rule.id
+            })
+            .map(|candidate| candidate.label.clone())
+            .collect::<Vec<_>>();
+        if !shadows.is_empty() {
+            lines.push(format!(
+                "Ordering note: existing rule(s) shadowed in the resulting order: {}",
+                shadows.join(", ")
+            ));
+        }
+    }
+    lines.push(format!(
+        "Affects: {} ({}) · direction {} · action {} · scope {} · path {}. This controls only traffic routed through this computer; it cannot stop same-switch device-to-device traffic or another internet path.",
+        rule.label,
+        forwarded_device_rule_identity_text(rule),
+        rule.direction.as_str(),
+        rule.action.as_str(),
+        forwarded_device_rule_scope_text(rule),
+        forwarded_device_rule_path_text(rule)
+    ));
+    lines.push(format!(
+        "Evaluation: forwarded-device rules run in list order, first match wins, before the zone/default forwarding policy. Group {:?}, created by {:?}; forgetting the Network-graph device does not change enforcement because this rule stores its MAC/IP snapshot.",
+        rule.group, rule.created_by
+    ));
+    if let Some(error) = forwarded_device_rule_platform_error(rule, &status.backend) {
+        lines.push(format!("Not enforceable here: {error}"));
+        return lines.join("\n");
+    }
+    #[cfg(target_os = "linux")]
+    match snm_fw::linux::render_forwarded_device_rule_lines(rule, &status.forwarding.zones) {
+        Ok(rendered) if !rendered.is_empty() => {
+            lines.push("Exact Linux nftables rule lines:".into());
+            lines.extend(rendered.into_iter().map(|line| format!("  {line}")));
+        }
+        Ok(_) => lines.push("The disabled rule renders no nftables lines.".into()),
+        Err(error) => lines.push(format!("Linux render error: {error}")),
+    }
+    #[cfg(target_os = "macos")]
+    match snm_fw::macos::render_forwarded_device_pf_lines(rule, &status.forwarding.zones) {
+        Ok(rendered) if !rendered.is_empty() => {
+            lines.push("Exact macOS pf rule lines:".into());
+            lines.extend(rendered.into_iter().map(|line| format!("  {line}")));
+        }
+        Ok(_) => lines.push("The disabled rule renders no pf lines.".into()),
+        Err(error) => lines.push(format!("macOS render error: {error}")),
+    }
+    #[cfg(target_os = "windows")]
+    {
+        lines.push(
+            "Windows WFP semantic preview: IP-only IPFORWARD filters in administrator order; interface conditions constrain the device-side ingress/egress interface. No MAC, protocol or port conditions exist at this WFP layer. Reject is unavailable; use Drop.".into(),
+        );
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    lines.push("No forwarded-device firewall backend is implemented on this platform.".into());
+    lines.join("\n")
+}
+
+fn forwarded_device_row_for_rule(
+    rule: &snm_core::ForwardedDeviceRule,
+    shadowed: &HashSet<String>,
+    status: &snm_core::FirewallDaemonStatus,
+) -> FirewallDeviceRuleRow {
+    FirewallDeviceRuleRow {
+        id: rule.id.clone().into(),
+        label: rule.label.clone().into(),
+        direction: rule.direction.as_str().into(),
+        action: rule.action.as_str().into(),
+        scope: forwarded_device_rule_scope_text(rule).into(),
+        interface_zone: forwarded_device_rule_path_text(rule).into(),
+        group: rule.group.clone().into(),
+        expiry: forwarded_device_rule_expiry_text(rule).into(),
+        hits: format!("{} hits", rule.hit_count).into(),
+        identity: forwarded_device_rule_identity_text(rule).into(),
+        warning: {
+            let inactive = if !status.enabled || !status.active {
+                "inactive: firewall enforcement is off"
+            } else if !status.forwarding.enabled {
+                "inactive: forwarding is off"
+            } else if status
+                .rule_groups
+                .iter()
+                .any(|group| group.name == rule.group && !group.enabled)
+            {
+                "inactive: its rule group is disabled"
+            } else if !status.forwarding_detected {
+                "inactive: no operating-system routing/Internet-sharing forwarding path is currently detected"
+            } else {
+                ""
+            };
+            let mut warning = match (inactive.is_empty(), shadowed.contains(rule.id.as_str())) {
+                (false, true) => format!("{inactive} · shadowed by an earlier enabled rule"),
+                (false, false) => inactive.to_string(),
+                (true, true) => "shadowed by an earlier enabled rule".into(),
+                (true, false) => String::new(),
+            };
+            let rule_marker = format!("forwarded-device rule {:?}", rule.id);
+            if let Some(interface_warning) = status.warnings.iter().find(|warning| {
+                warning.contains(&rule_marker)
+                    && warning.contains("outside the rule interface/zone")
+            }) {
+                if !warning.is_empty() {
+                    warning.push_str(" · ");
+                }
+                warning.push_str(interface_warning);
+            }
+            warning.into()
+        },
+        enabled: rule.enabled,
+    }
+}
+
+pub fn forwarded_device_rule_rows_for_device(device_ref: &str) -> Vec<FirewallDeviceRuleRow> {
+    let Some(status) = LAST_FIREWALL_STATUS
+        .lock()
+        .ok()
+        .and_then(|cached| cached.clone())
+    else {
+        return Vec::new();
+    };
+    let shadowed = snm_core::shadowed_forwarded_device_rule_ids(
+        &status.forwarding.device_rules,
+        &status.forwarding.zones,
+    )
+    .into_iter()
+    .collect::<HashSet<_>>();
+    status
+        .forwarding
+        .device_rules
+        .iter()
+        .filter(|rule| rule.device_ref == device_ref)
+        .map(|rule| forwarded_device_row_for_rule(rule, &shadowed, &status))
+        .collect()
+}
+
+fn forwarded_flow_device_address(event: &snm_core::FirewallBlockedConnection) -> Option<String> {
+    fn lan_side(ip: &std::net::IpAddr) -> bool {
+        match ip {
+            std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(),
+            std::net::IpAddr::V6(ip) => {
+                let segments = ip.segments();
+                ip.is_loopback()
+                    || (segments[0] & 0xfe00) == 0xfc00
+                    || (segments[0] & 0xffc0) == 0xfe80
+            }
+        }
+    }
+    let source = event.source.parse::<std::net::IpAddr>().ok();
+    let destination = event.destination.parse::<std::net::IpAddr>().ok();
+    match (source, destination) {
+        (Some(source), Some(destination)) => {
+            if lan_side(&source) && !lan_side(&destination) {
+                Some(source.to_string())
+            } else if lan_side(&destination) && !lan_side(&source) {
+                Some(destination.to_string())
+            } else {
+                Some(source.to_string())
+            }
+        }
+        (Some(source), None) => Some(source.to_string()),
+        (None, Some(destination)) => Some(destination.to_string()),
+        (None, None) => None,
+    }
+}
+
+fn forwarded_device_creation_prefers_mac(
+    mac_supported: bool,
+    normalized_mac: &str,
+    mac_shared_with_other_devices: bool,
+) -> bool {
+    !normalized_mac.is_empty()
+        && mac_supported
+        && !mac_shared_with_other_devices
+        && !snm_core::forwarded_device_mac_is_locally_administered(normalized_mac)
+}
+
+pub fn prepare_forwarded_device_rule_form(
+    app: &AppWindow,
+    device_ref: &str,
+    label: &str,
+    mac: &str,
+    ips: &[String],
+    interface: &str,
+    mac_shared_with_other_devices: bool,
+) {
+    let normalized_mac = snm_core::normalize_forwarded_device_mac(mac).unwrap_or_default();
+    let use_mac = forwarded_device_creation_prefers_mac(
+        app.get_firewall_device_rule_mac_supported(),
+        &normalized_mac,
+        mac_shared_with_other_devices,
+    );
+    app.set_firewall_device_rule_edit_id("".into());
+    app.set_firewall_device_rule_device_ref(device_ref.into());
+    app.set_firewall_device_rule_label(label.into());
+    app.set_firewall_device_rule_mac(normalized_mac.clone().into());
+    app.set_firewall_device_rule_ips(ips.join(", ").into());
+    app.set_firewall_device_rule_identity(
+        format!(
+            "{}{}{}",
+            if ips.is_empty() {
+                "no observed IP".into()
+            } else {
+                ips.join(", ")
+            },
+            if normalized_mac.is_empty() {
+                String::new()
+            } else if !use_mac && snm_core::forwarded_device_mac_is_locally_administered(&normalized_mac) {
+                format!(
+                    " · MAC {normalized_mac} is locally administered/randomized, so IP matching was selected"
+                )
+            } else if !use_mac && mac_shared_with_other_devices {
+                format!(
+                    " · MAC {normalized_mac} is shared by multiple observed devices or is a last-hop router, so IP matching was selected"
+                )
+            } else {
+                format!(" · MAC {normalized_mac}")
+            },
+            if interface.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" · if {}", interface.trim())
+            }
+        )
+        .into(),
+    );
+    app.set_firewall_device_rule_match_index(if use_mac { 1 } else { 0 });
+    app.set_firewall_device_rule_direction_index(0);
+    app.set_firewall_device_rule_action_index(1);
+    app.set_firewall_device_rule_scope("".into());
+    app.set_firewall_device_rule_protocol_index(0);
+    app.set_firewall_device_rule_ports("".into());
+    app.set_firewall_device_rule_interface(interface.trim().into());
+    app.set_firewall_device_rule_zone("".into());
+    app.set_firewall_device_rule_zone_index(0);
+    app.set_firewall_device_rule_group("Devices".into());
+    app.set_firewall_device_rule_expiry_index(0);
+    app.set_firewall_device_rule_note("".into());
+    app.set_firewall_device_rule_enabled(true);
+    app.set_firewall_device_rule_preview("".into());
+}
+
+fn clear_forwarded_device_rule_form(app: &AppWindow) {
+    app.set_firewall_device_rule_edit_id("".into());
+    app.set_firewall_device_rule_device_ref("".into());
+    app.set_firewall_device_rule_label("".into());
+    app.set_firewall_device_rule_identity("No device selected".into());
+    app.set_firewall_device_rule_mac("".into());
+    app.set_firewall_device_rule_ips("".into());
+    app.set_firewall_device_rule_match_index(0);
+    app.set_firewall_device_rule_direction_index(0);
+    app.set_firewall_device_rule_action_index(1);
+    app.set_firewall_device_rule_scope("".into());
+    app.set_firewall_device_rule_protocol_index(0);
+    app.set_firewall_device_rule_ports("".into());
+    app.set_firewall_device_rule_interface("".into());
+    app.set_firewall_device_rule_zone("".into());
+    app.set_firewall_device_rule_zone_index(0);
+    app.set_firewall_device_rule_group("Devices".into());
+    app.set_firewall_device_rule_expiry_index(0);
+    app.set_firewall_device_rule_note("".into());
+    app.set_firewall_device_rule_enabled(true);
+    app.set_firewall_device_rule_preview("".into());
 }
 
 pub fn apply_status(
@@ -2148,6 +2815,66 @@ pub fn apply_status(
             })
             .collect::<Vec<_>>(),
     )));
+    let shadowed = snm_core::shadowed_forwarded_device_rule_ids(
+        &status.forwarding.device_rules,
+        &status.forwarding.zones,
+    )
+    .into_iter()
+    .collect::<HashSet<_>>();
+    app.set_firewall_device_rule_rows(ModelRc::new(VecModel::from(
+        status
+            .forwarding
+            .device_rules
+            .iter()
+            .map(|rule| forwarded_device_row_for_rule(rule, &shadowed, status))
+            .collect::<Vec<_>>(),
+    )));
+    let mut zone_model = vec![slint::SharedString::from(
+        "No zone — use exact interface/any",
+    )];
+    zone_model.extend(status.forwarding.zones.iter().map(|zone| {
+        slint::SharedString::from(format!(
+            "Zone: {} ({})",
+            zone.name,
+            zone.interfaces.join(", ")
+        ))
+    }));
+    app.set_firewall_device_rule_zone_model(ModelRc::new(VecModel::from(zone_model)));
+    if app.get_details_context_kind().as_str() == "network-device" {
+        app.set_network_device_forwarding_available(status.forwarding.enabled);
+        let device_ref = app.get_details_item_key();
+        app.set_network_device_rule_rows(ModelRc::new(VecModel::from(
+            status
+                .forwarding
+                .device_rules
+                .iter()
+                .filter(|rule| rule.device_ref == device_ref.as_str())
+                .map(|rule| forwarded_device_row_for_rule(rule, &shadowed, status))
+                .collect::<Vec<_>>(),
+        )));
+    }
+    app.set_firewall_device_rule_mac_supported(
+        !backend_is_windows(&status.backend) && !backend_is_macos(&status.backend),
+    );
+    app.set_firewall_device_rule_protocol_supported(!backend_is_windows(&status.backend));
+    let reject_supported = !backend_is_windows(&status.backend);
+    app.set_firewall_device_rule_reject_supported(reject_supported);
+    let action_model = if reject_supported {
+        vec![
+            slint::SharedString::from("Allow"),
+            slint::SharedString::from("Drop"),
+            slint::SharedString::from("Reject"),
+        ]
+    } else {
+        vec![
+            slint::SharedString::from("Allow"),
+            slint::SharedString::from("Drop"),
+        ]
+    };
+    app.set_firewall_device_rule_action_model(ModelRc::new(VecModel::from(action_model)));
+    if !reject_supported && app.get_firewall_device_rule_action_index() == 2 {
+        app.set_firewall_device_rule_action_index(1);
+    }
     app.set_firewall_forwarded_device_rows(ModelRc::new(VecModel::from(
         status
             .forwarding_traffic
@@ -2289,6 +3016,7 @@ pub fn apply_status(
                 )
                 .into(),
                 count: event.count as i32,
+                forwarded: event.direction == "forwarded",
             }
         })
         .collect::<Vec<_>>();
@@ -4086,6 +4814,421 @@ pub fn wire(
     app.on_firewall_listen_allow({
         let tx = firewall_tx.clone();
         move |key| allow_inbound_listener_key(key.as_str(), tx.clone())
+    });
+
+    app.on_firewall_preview_device_rule({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            match forwarded_device_form_rule(&app, &status) {
+                Ok(rule) => {
+                    app.set_firewall_error_text("".into());
+                    app.set_firewall_device_rule_preview(
+                        forwarded_device_rule_preview(&rule, &status).into(),
+                    );
+                }
+                Err(error) => {
+                    app.set_firewall_error_text(error.clone().into());
+                    app.set_firewall_device_rule_preview(
+                        format!("Cannot render preview: {error}").into(),
+                    );
+                }
+            }
+        }
+    });
+
+    app.on_firewall_save_device_rule({
+        let tx = firewall_tx.clone();
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            let rule = match forwarded_device_form_rule(&app, &status) {
+                Ok(rule) => rule,
+                Err(error) => {
+                    app.set_firewall_error_text(error.into());
+                    return;
+                }
+            };
+            if let Some(error) = forwarded_device_rule_platform_error(&rule, &status.backend) {
+                app.set_firewall_error_text(error.into());
+                app.set_firewall_device_rule_preview(
+                    forwarded_device_rule_preview(&rule, &status).into(),
+                );
+                return;
+            }
+            app.set_firewall_device_rule_preview(
+                forwarded_device_rule_preview(&rule, &status).into(),
+            );
+            let mut rules = status.forwarding.device_rules.clone();
+            if let Some(existing) = rules.iter_mut().find(|existing| existing.id == rule.id) {
+                *existing = rule;
+            } else if rules.len() >= snm_core::MAX_FORWARDED_DEVICE_RULES {
+                app.set_firewall_error_text(
+                    format!(
+                        "at most {} forwarded-device rules are supported",
+                        snm_core::MAX_FORWARDED_DEVICE_RULES
+                    )
+                    .into(),
+                );
+                return;
+            } else {
+                rules.push(rule);
+            }
+            let mut config = status.forwarding.clone();
+            config.device_rules = rules.clone();
+            if let Err(error) = config.validate() {
+                app.set_firewall_error_text(error.into());
+                return;
+            }
+            send_forwarded_device_rules_async(
+                tx.clone(),
+                rules,
+                "Forwarded-device rule saved; confirm safe apply if prompted".into(),
+                true,
+            );
+        }
+    });
+
+    app.on_firewall_clear_device_rule_form({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                clear_forwarded_device_rule_form(&app);
+            }
+        }
+    });
+
+    app.on_firewall_edit_device_rule({
+        let weak = app.as_weak();
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let Some(rule) = status
+                .forwarding
+                .device_rules
+                .iter()
+                .find(|rule| rule.id == id.as_str())
+            else {
+                return;
+            };
+            app.set_firewall_device_rule_edit_id(rule.id.clone().into());
+            app.set_firewall_device_rule_device_ref(rule.device_ref.clone().into());
+            app.set_firewall_device_rule_label(rule.label.clone().into());
+            app.set_firewall_device_rule_mac(rule.device_mac.clone().unwrap_or_default().into());
+            app.set_firewall_device_rule_ips(rule.device_ips.join(", ").into());
+            app.set_firewall_device_rule_identity(forwarded_device_rule_identity_text(rule).into());
+            app.set_firewall_device_rule_match_index(if rule.is_mac_matched() { 1 } else { 0 });
+            app.set_firewall_device_rule_direction_index(match rule.direction {
+                snm_core::ForwardedDeviceRuleDirection::From => 0,
+                snm_core::ForwardedDeviceRuleDirection::To => 1,
+                snm_core::ForwardedDeviceRuleDirection::Both => 2,
+            });
+            app.set_firewall_device_rule_action_index(match rule.action {
+                snm_core::ForwardedDeviceRuleAction::Allow => 0,
+                snm_core::ForwardedDeviceRuleAction::Drop => 1,
+                snm_core::ForwardedDeviceRuleAction::Reject => 2,
+            });
+            app.set_firewall_device_rule_scope(rule.destination.clone().unwrap_or_default().into());
+            app.set_firewall_device_rule_protocol_index(match rule.protocol.as_deref() {
+                Some("tcp") => 1,
+                Some("udp") => 2,
+                Some("icmp") => 3,
+                _ => 0,
+            });
+            app.set_firewall_device_rule_ports(
+                rule.remote_ports
+                    .iter()
+                    .map(|range| {
+                        if range.start == range.end {
+                            range.start.to_string()
+                        } else {
+                            format!("{}-{}", range.start, range.end)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+                    .into(),
+            );
+            app.set_firewall_device_rule_interface(
+                rule.interface.clone().unwrap_or_default().into(),
+            );
+            let zone_index = rule
+                .zone_id
+                .as_deref()
+                .and_then(|zone_id| {
+                    status
+                        .forwarding
+                        .zones
+                        .iter()
+                        .position(|zone| zone.id == zone_id)
+                })
+                .map(|index| index as i32 + 1)
+                .unwrap_or(0);
+            app.set_firewall_device_rule_zone(rule.zone_id.clone().unwrap_or_default().into());
+            app.set_firewall_device_rule_zone_index(zone_index);
+            app.set_firewall_device_rule_group(rule.group.clone().into());
+            app.set_firewall_device_rule_expiry_index(match rule.expiry {
+                snm_core::ForwardedDeviceRuleExpiry::Never => 0,
+                snm_core::ForwardedDeviceRuleExpiry::UntilReboot => 4,
+                snm_core::ForwardedDeviceRuleExpiry::At { unix_ms } => {
+                    let remaining = unix_ms.saturating_sub(app_now_unix_ms()) / 60_000;
+                    if remaining <= 20 {
+                        1
+                    } else if remaining <= 90 {
+                        2
+                    } else {
+                        3
+                    }
+                }
+            });
+            app.set_firewall_device_rule_note(rule.note.clone().into());
+            app.set_firewall_device_rule_enabled(rule.enabled);
+            app.set_firewall_device_rule_preview(
+                forwarded_device_rule_preview(rule, &status).into(),
+            );
+        }
+    });
+
+    app.on_firewall_device_rule_toggled({
+        let tx = firewall_tx.clone();
+        move |id, enabled| {
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut rules = status.forwarding.device_rules.clone();
+            let Some(rule) = rules.iter_mut().find(|rule| rule.id == id.as_str()) else {
+                return;
+            };
+            if rule.enabled == enabled {
+                return;
+            }
+            rule.enabled = enabled;
+            send_forwarded_device_rules_async(
+                tx.clone(),
+                rules,
+                format!(
+                    "Forwarded-device rule {}; confirm safe apply if prompted",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_remove_device_rule({
+        let tx = firewall_tx.clone();
+        move |id| {
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut rules = status.forwarding.device_rules.clone();
+            let old_len = rules.len();
+            rules.retain(|rule| rule.id != id.as_str());
+            if rules.len() == old_len {
+                return;
+            }
+            send_forwarded_device_rules_async(
+                tx.clone(),
+                rules,
+                "Forwarded-device rule deleted; confirm safe apply if prompted".into(),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_move_device_rule({
+        let tx = firewall_tx.clone();
+        move |id, delta| {
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                return;
+            };
+            let mut rules = status.forwarding.device_rules.clone();
+            let Some(index) = rules.iter().position(|rule| rule.id == id.as_str()) else {
+                return;
+            };
+            let new_index = if delta < 0 {
+                index.saturating_sub(delta.unsigned_abs() as usize)
+            } else {
+                (index + delta as usize).min(rules.len().saturating_sub(1))
+            };
+            if new_index == index {
+                return;
+            }
+            let rule = rules.remove(index);
+            rules.insert(new_index, rule);
+            send_forwarded_device_rules_async(
+                tx.clone(),
+                rules,
+                "Forwarded-device rule order updated; confirm safe apply if prompted".into(),
+                false,
+            );
+        }
+    });
+
+    app.on_firewall_quarantine_device_rule({
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if app.get_firewall_device_rule_device_ref().trim().is_empty() {
+                app.set_firewall_error_text("choose a device before preparing quarantine".into());
+                return;
+            }
+            app.set_firewall_device_rule_action_index(1);
+            app.set_firewall_device_rule_direction_index(2);
+            app.set_firewall_device_rule_scope("".into());
+            app.set_firewall_device_rule_protocol_index(0);
+            app.set_firewall_device_rule_ports("".into());
+            app.set_firewall_device_rule_group("Devices".into());
+            app.set_firewall_device_rule_expiry_index(2);
+            app.set_firewall_device_rule_enabled(true);
+            if app.get_firewall_device_rule_note().trim().is_empty() {
+                app.set_firewall_device_rule_note(
+                    "Temporary quarantine prepared from the device-rule editor".into(),
+                );
+            }
+            app.set_status_text(
+                "Quarantine rule prepared: review the exact preview, then press Save rule; it is not active yet".into(),
+            );
+            if let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+                && let Ok(rule) = forwarded_device_form_rule(&app, &status)
+            {
+                app.set_firewall_device_rule_preview(
+                    forwarded_device_rule_preview(&rule, &status).into(),
+                );
+            }
+        }
+    });
+
+    app.on_firewall_create_device_rule_from_address({
+        let weak = app.as_weak();
+        move |address| {
+            let Some(app) = weak.upgrade() else { return };
+            let address = address.trim().to_string();
+            if address.parse::<std::net::IpAddr>().is_err() {
+                app.set_firewall_error_text("invalid forwarded-device address".into());
+                return;
+            }
+            prepare_forwarded_device_rule_form(
+                &app,
+                &format!("forwarded-ip:{address}"),
+                &format!("Forwarded device {address}"),
+                "",
+                &[address.clone()],
+                "",
+                false,
+            );
+            app.set_firewall_device_rule_expiry_index(0);
+            app.set_status_text(
+                "Device-rule editor prefilled from a recent forwarded source; review Preview before saving".into(),
+            );
+        }
+    });
+
+    app.on_firewall_make_device_rule_from_blocked({
+        let weak = app.as_weak();
+        move |id| {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(status) = LAST_FIREWALL_STATUS
+                .lock()
+                .ok()
+                .and_then(|cached| cached.clone())
+            else {
+                app.set_firewall_error_text("Firewall daemon is not connected".into());
+                return;
+            };
+            let Some(event) = status
+                .blocked
+                .iter()
+                .find(|event| event.id == id.as_str() && event.direction == "forwarded")
+            else {
+                app.set_firewall_error_text("blocked forwarded flow is no longer available".into());
+                return;
+            };
+            let Some(address) = forwarded_flow_device_address(event) else {
+                app.set_firewall_error_text("blocked forwarded flow has no numeric device address".into());
+                return;
+            };
+            app.set_firewall_section(6);
+            prepare_forwarded_device_rule_form(
+                &app,
+                &format!("forwarded-ip:{address}"),
+                &format!("Forwarded device {address}"),
+                "",
+                &[address.clone()],
+                "",
+                false,
+            );
+            let remote_endpoint = if address == event.destination {
+                event.source.clone()
+            } else {
+                event.destination.clone()
+            };
+            app.set_firewall_device_rule_scope(remote_endpoint.into());
+            app.set_firewall_device_rule_protocol_index(match event.protocol.as_str() {
+                "tcp" => 1,
+                "udp" => 2,
+                "icmp" | "icmp6" | "ipv6-icmp" => 3,
+                _ => 0,
+            });
+            app.set_firewall_device_rule_direction_index(if address == event.destination {
+                1
+            } else {
+                0
+            });
+            app.set_firewall_device_rule_ports(
+                (if address == event.destination {
+                    event.source_port
+                } else {
+                    event.destination_port
+                })
+                .map(|port| port.to_string())
+                .unwrap_or_default()
+                .into(),
+            );
+            app.set_firewall_device_rule_note(
+                format!("Prepared from blocked forwarded flow {} at {}", event.id, short_unix_time(event.time_unix_ms)).into(),
+            );
+            app.set_status_text(
+                "Device-rule editor prefilled from the blocked forwarded flow; review the exact preview before saving".into(),
+            );
+        }
     });
 
     app.on_firewall_forwarding_enabled_toggled({
@@ -5932,5 +7075,25 @@ mod tests {
         assert!(status.contains("no allow rules were created"));
         assert!(status.contains("no safe-apply change was started"));
         assert!(status.contains("'Silent deny' remains unchanged"));
+    }
+    #[test]
+    fn fd05_randomized_or_shared_mac_creation_falls_back_to_ip_identity() {
+        let stable_mac = "3c:22:fb:44:55:66";
+        let randomized_mac = "3e:22:fb:44:55:66";
+        assert!(forwarded_device_creation_prefers_mac(
+            true, stable_mac, false
+        ));
+        assert!(!forwarded_device_creation_prefers_mac(
+            true,
+            randomized_mac,
+            false
+        ));
+        assert!(!forwarded_device_creation_prefers_mac(
+            true, stable_mac, true
+        ));
+        assert!(!forwarded_device_creation_prefers_mac(
+            false, stable_mac, false
+        ));
+        assert!(!forwarded_device_creation_prefers_mac(true, "", false));
     }
 }

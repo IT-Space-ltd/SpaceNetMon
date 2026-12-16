@@ -1,5 +1,6 @@
 mod classify;
 pub mod discovery;
+pub mod graph;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 #[cfg(any(target_os = "macos", test))]

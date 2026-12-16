@@ -2,7 +2,7 @@ pub mod filter;
 
 use serde::{Deserialize, Serialize};
 
-pub const IPC_PROTOCOL_VERSION: u16 = 10;
+pub const IPC_PROTOCOL_VERSION: u16 = 11;
 pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 
 /// DNS answer correlations collected by the local resolver. Names are normalized
@@ -664,6 +664,12 @@ pub struct FirewallDaemonStatus {
     /// spoof-proof device identity.
     #[serde(default)]
     pub new_forwarded_devices: Vec<ForwardedDeviceObservation>,
+    /// One-shot forwarded-device rule lifecycle messages drained by the
+    /// firewall-status poll. The admin audit database remains the durable
+    /// audit record; these strings let the GUI mirror expiry/enforcement
+    /// lifecycle events into its user-visible Events tab exactly once.
+    #[serde(default)]
+    pub forwarded_device_rule_events: Vec<String>,
     pub last_error: String,
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -1344,6 +1350,401 @@ impl ForwardingZone {
     }
 }
 
+pub const MAX_FORWARDED_DEVICE_RULES: usize = 256;
+pub const MAX_FORWARDED_DEVICE_IPS: usize = 16;
+
+fn default_forwarded_device_group() -> String {
+    "Devices".into()
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardedDeviceMatchBy {
+    #[default]
+    Ip,
+    Mac,
+}
+
+impl ForwardedDeviceMatchBy {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Ip => "ip",
+            Self::Mac => "mac",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardedDeviceRuleDirection {
+    #[default]
+    From,
+    To,
+    Both,
+}
+
+impl ForwardedDeviceRuleDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::From => "from",
+            Self::To => "to",
+            Self::Both => "both",
+        }
+    }
+
+    pub fn includes_from(&self) -> bool {
+        matches!(self, Self::From | Self::Both)
+    }
+
+    pub fn includes_to(&self) -> bool {
+        matches!(self, Self::To | Self::Both)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForwardedDeviceRuleAction {
+    Allow,
+    #[default]
+    Drop,
+    Reject,
+}
+
+impl ForwardedDeviceRuleAction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Drop => "drop",
+            Self::Reject => "reject",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ForwardedDeviceRuleExpiry {
+    #[default]
+    Never,
+    UntilReboot,
+    At {
+        unix_ms: u64,
+    },
+}
+
+impl ForwardedDeviceRuleExpiry {
+    pub fn expired(&self, now_unix_ms: u64) -> bool {
+        matches!(self, Self::At { unix_ms } if *unix_ms <= now_unix_ms)
+    }
+}
+
+/// Parse and validate a lowercase colon-separated unicast MAC address. The
+/// address is network evidence only; it is never a spoof-proof identity.
+pub fn normalize_forwarded_device_mac(value: &str) -> Result<String, String> {
+    let value = value.trim().to_ascii_lowercase().replace('-', ":");
+    let parts = value.split(':').collect::<Vec<_>>();
+    if parts.len() != 6
+        || parts
+            .iter()
+            .any(|part| part.len() != 2 || !part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(format!("invalid MAC address {value:?}"));
+    }
+    let first = u8::from_str_radix(parts[0], 16).unwrap_or(0xff);
+    if first & 1 != 0 {
+        return Err(format!(
+            "multicast MAC address {value:?} cannot identify one device"
+        ));
+    }
+    Ok(parts.join(":"))
+}
+
+pub fn forwarded_device_mac_is_locally_administered(mac: &str) -> bool {
+    normalize_forwarded_device_mac(mac)
+        .ok()
+        .and_then(|normalized| u8::from_str_radix(&normalized[..2], 16).ok())
+        .is_some_and(|first| first & 0x02 != 0)
+}
+
+fn valid_forwarded_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn validate_forwarded_device_network(value: &str) -> Result<(), String> {
+    let network = value
+        .parse::<ipnet::IpNet>()
+        .map_err(|_| format!("invalid destination address or subnet {value:?}"))?;
+    if network != network.trunc() {
+        return Err(format!(
+            "destination subnet {value:?} must use its network base address"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_forwarded_device_interface(interface: &str) -> Result<(), String> {
+    if valid_forwarding_interface_name(interface) {
+        Ok(())
+    } else {
+        Err(format!(
+            "unsafe or unsupported device-rule interface name {interface:?}"
+        ))
+    }
+}
+
+/// A forwarded-device firewall rule. It is deliberately independent from
+/// normal host outbound/inbound `FirewallRule`s: it is evaluated only in the
+/// forward chain for traffic routed, shared or bridged through this computer.
+/// `device_ref` is the stable Network-graph device id; the MAC/IP snapshot is
+/// retained inside the rule so forgetting the passive device record never
+/// silently changes or deletes enforcement.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ForwardedDeviceRule {
+    pub id: String,
+    #[serde(default)]
+    pub device_ref: String,
+    /// Display label captured at creation. Renaming a device never changes
+    /// matching because identity comes only from the MAC/IP snapshot below.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub device_mac: Option<String>,
+    #[serde(default)]
+    pub device_ips: Vec<String>,
+    #[serde(default)]
+    pub match_by: ForwardedDeviceMatchBy,
+    #[serde(default)]
+    pub direction: ForwardedDeviceRuleDirection,
+    #[serde(default)]
+    pub action: ForwardedDeviceRuleAction,
+    /// Optional endpoint network. For `from` traffic this is the remote
+    /// destination; for traffic forwarded `to` the device it constrains the
+    /// remote source. Empty means every remote endpoint.
+    #[serde(default)]
+    pub destination: Option<String>,
+    /// `tcp`, `udp`, `icmp` or empty/`any`.
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub remote_ports: Vec<PortRange>,
+    /// Device-side interface where the device was seen. For `from` traffic it
+    /// renders as input interface; for `to` traffic as output interface.
+    #[serde(default)]
+    pub interface: Option<String>,
+    /// Device-side forwarding-zone alternative to `interface`.
+    #[serde(default)]
+    pub zone_id: Option<String>,
+    #[serde(default = "default_forwarded_device_group")]
+    pub group: String,
+    #[serde(default)]
+    pub expiry: ForwardedDeviceRuleExpiry,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_by: String,
+    #[serde(default)]
+    pub created_unix_ms: u64,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub hit_count: u64,
+    #[serde(default)]
+    pub last_hit_unix_ms: u64,
+}
+
+impl ForwardedDeviceRule {
+    pub fn normalize(&mut self) {
+        self.id = self.id.trim().to_string();
+        self.device_ref = self.device_ref.trim().to_string();
+        self.label = self.label.trim().to_string();
+        self.device_mac = self
+            .device_mac
+            .as_deref()
+            .and_then(|mac| normalize_forwarded_device_mac(mac).ok());
+        let mut ips = Vec::new();
+        for ip in &self.device_ips {
+            let trimmed = ip.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            // Canonicalize valid addresses but retain malformed entries for
+            // validation to reject. Dropping a typo here would silently narrow
+            // the stored enforcement snapshot instead of failing closed at
+            // edit/apply time.
+            let normalized = trimmed
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|_| trimmed.to_string());
+            if !ips.contains(&normalized) {
+                ips.push(normalized);
+            }
+        }
+        self.device_ips = ips;
+        self.destination = self
+            .destination
+            .as_deref()
+            .map(str::trim)
+            .and_then(|value| {
+                if value.is_empty() || value.eq_ignore_ascii_case("any") {
+                    None
+                } else {
+                    Some(value.to_ascii_lowercase())
+                }
+            });
+        self.protocol = self.protocol.as_deref().map(str::trim).and_then(|value| {
+            if value.is_empty() || value.eq_ignore_ascii_case("any") {
+                None
+            } else {
+                Some(value.to_ascii_lowercase())
+            }
+        });
+        self.interface = self.interface.as_deref().map(str::trim).and_then(|value| {
+            (!value.is_empty() && !value.eq_ignore_ascii_case("any")).then(|| value.to_string())
+        });
+        self.zone_id = self
+            .zone_id
+            .as_deref()
+            .map(str::trim)
+            .and_then(|value| (!value.is_empty()).then(|| value.to_string()));
+        self.group = self.group.trim().to_string();
+        if self.group.is_empty() {
+            self.group = default_forwarded_device_group();
+        }
+        self.created_by = self.created_by.trim().to_string();
+        self.note = self.note.trim().to_string();
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !valid_forwarded_device_id(&self.id) {
+            return Err(format!("invalid forwarded-device rule id {:?}", self.id));
+        }
+        if self.device_ref.is_empty() || self.device_ref.len() > 256 {
+            return Err(format!(
+                "forwarded-device rule {:?} needs a device reference of 1-256 characters",
+                self.id
+            ));
+        }
+        if self.label.is_empty() || self.label.chars().count() > 96 {
+            return Err(format!(
+                "forwarded-device rule {:?} needs a display label of 1-96 characters",
+                self.id
+            ));
+        }
+        if self.created_by.chars().count() > 96 || self.note.chars().count() > 240 {
+            return Err(format!(
+                "forwarded-device rule {:?} audit fields are too long",
+                self.id
+            ));
+        }
+        if self.group.is_empty() || self.group.chars().count() > 96 {
+            return Err(format!(
+                "forwarded-device rule {:?} has an invalid rule group",
+                self.id
+            ));
+        }
+        if self.device_ips.len() > MAX_FORWARDED_DEVICE_IPS {
+            return Err(format!(
+                "forwarded-device rule {:?} snapshots more than {MAX_FORWARDED_DEVICE_IPS} IP addresses",
+                self.id
+            ));
+        }
+        let mut ips = std::collections::HashSet::new();
+        for ip in &self.device_ips {
+            let parsed = ip
+                .parse::<std::net::IpAddr>()
+                .map_err(|_| format!("invalid device IP snapshot {ip:?}"))?;
+            if parsed.is_unspecified() || parsed.is_multicast() {
+                return Err(format!(
+                    "device IP snapshot {ip:?} cannot be unspecified or multicast"
+                ));
+            }
+            if !ips.insert(parsed) {
+                return Err(format!("device IP snapshot {ip:?} is repeated"));
+            }
+        }
+        if let Some(mac) = self.device_mac.as_deref() {
+            normalize_forwarded_device_mac(mac)?;
+        }
+        match self.match_by {
+            ForwardedDeviceMatchBy::Mac => {
+                let Some(mac) = self.device_mac.as_deref() else {
+                    return Err(format!(
+                        "MAC-matched forwarded-device rule {:?} has no MAC snapshot",
+                        self.id
+                    ));
+                };
+                if forwarded_device_mac_is_locally_administered(mac) {
+                    return Err(format!(
+                        "MAC-matched forwarded-device rule {:?} uses a locally administered/randomised MAC; use IP matching instead",
+                        self.id
+                    ));
+                }
+            }
+            ForwardedDeviceMatchBy::Ip => {
+                if self.device_ips.is_empty() {
+                    return Err(format!(
+                        "IP-matched forwarded-device rule {:?} has no IP address snapshot",
+                        self.id
+                    ));
+                }
+            }
+        }
+        if let Some(destination) = self.destination.as_deref() {
+            validate_forwarded_device_network(destination)?;
+        }
+        if let Some(protocol) = self.protocol.as_deref()
+            && !matches!(protocol, "tcp" | "udp" | "icmp")
+        {
+            return Err(format!(
+                "forwarded-device rule {:?} protocol must be tcp, udp, icmp or any",
+                self.id
+            ));
+        }
+        if self.remote_ports.len() > 32 {
+            return Err(format!(
+                "forwarded-device rule {:?} has more than 32 port entries",
+                self.id
+            ));
+        }
+        for range in &self.remote_ports {
+            if range.start == 0 || range.end < range.start {
+                return Err(format!(
+                    "forwarded-device rule {:?} has an invalid port range {}-{}",
+                    self.id, range.start, range.end
+                ));
+            }
+        }
+        if !self.remote_ports.is_empty() && !matches!(self.protocol.as_deref(), Some("tcp" | "udp"))
+        {
+            return Err(format!(
+                "forwarded-device rule {:?} ports require tcp or udp protocol scope",
+                self.id
+            ));
+        }
+        if let Some(interface) = self.interface.as_deref() {
+            validate_forwarded_device_interface(interface)?;
+        }
+        if self.interface.is_some() && self.zone_id.is_some() {
+            return Err(format!(
+                "forwarded-device rule {:?} cannot pin both an interface and a zone; choose the wider zone or exact interface",
+                self.id
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn is_mac_matched(&self) -> bool {
+        matches!(self.match_by, ForwardedDeviceMatchBy::Mac)
+    }
+
+    pub fn needs_device_address_set(&self) -> bool {
+        self.enabled && self.is_mac_matched() && self.direction.includes_to()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FirewallForwardingConfig {
     #[serde(default)]
@@ -1352,6 +1753,123 @@ pub struct FirewallForwardingConfig {
     pub policy: ForwardingPolicy,
     #[serde(default)]
     pub zones: Vec<ForwardingZone>,
+    /// Ordered per-device forward-chain rules. First match wins after the
+    /// fixed established/ICMPv6 accepts and before zone/default forwarding
+    /// policy handling.
+    #[serde(default)]
+    pub device_rules: Vec<ForwardedDeviceRule>,
+}
+
+fn protocol_covers(upper: Option<&str>, lower: Option<&str>) -> bool {
+    upper.is_none() || upper == lower
+}
+
+fn port_ranges_cover(upper: &[PortRange], lower: &[PortRange]) -> bool {
+    if upper.is_empty() {
+        return true;
+    }
+    lower.iter().all(|needed| {
+        upper
+            .iter()
+            .any(|offered| offered.start <= needed.start && offered.end >= needed.end)
+    })
+}
+
+fn network_contains(upper: &str, lower: &str) -> bool {
+    let Ok(upper) = upper.parse::<ipnet::IpNet>() else {
+        return false;
+    };
+    let Ok(lower) = lower.parse::<ipnet::IpNet>() else {
+        return false;
+    };
+    if upper.network().is_ipv4() != lower.network().is_ipv4()
+        || upper.prefix_len() > lower.prefix_len()
+    {
+        return false;
+    }
+    upper.contains(&lower.network())
+}
+
+fn scope_covers(upper: Option<&str>, lower: Option<&str>) -> bool {
+    match (upper, lower) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(upper), Some(lower)) => upper == lower || network_contains(upper, lower),
+    }
+}
+
+fn direction_covers(
+    upper: ForwardedDeviceRuleDirection,
+    lower: ForwardedDeviceRuleDirection,
+) -> bool {
+    upper == lower || matches!(upper, ForwardedDeviceRuleDirection::Both)
+}
+
+fn interface_covers(
+    upper: &ForwardedDeviceRule,
+    lower: &ForwardedDeviceRule,
+    zones: &[ForwardingZone],
+) -> bool {
+    if upper.interface.is_none() && upper.zone_id.is_none() {
+        return true;
+    }
+    if upper.interface == lower.interface && upper.zone_id == lower.zone_id {
+        return true;
+    }
+    if let (Some(zone_id), Some(interface)) = (&upper.zone_id, &lower.interface) {
+        return zones.iter().any(|zone| {
+            zone.id == *zone_id && zone.interfaces.iter().any(|member| member == interface)
+        });
+    }
+    false
+}
+
+fn identity_covers(upper: &ForwardedDeviceRule, lower: &ForwardedDeviceRule) -> bool {
+    upper.device_ref == lower.device_ref
+        || match (upper.match_by, lower.match_by) {
+            (ForwardedDeviceMatchBy::Mac, ForwardedDeviceMatchBy::Mac) => {
+                upper.device_mac.is_some() && upper.device_mac == lower.device_mac
+            }
+            (ForwardedDeviceMatchBy::Ip, ForwardedDeviceMatchBy::Ip) => {
+                lower
+                    .device_ips
+                    .iter()
+                    .all(|ip| upper.device_ips.contains(ip))
+                    && !lower.device_ips.is_empty()
+            }
+            _ => false,
+        }
+}
+
+/// Conservative shadow detection for ordered device rules. It reports only
+/// cases where an earlier enabled rule is proved to cover every packet of a
+/// later rule for the same device identity. Overlaps that depend on live DHCP
+/// or neighbour state are intentionally not called deterministic shadows.
+pub fn shadowed_forwarded_device_rule_ids(
+    rules: &[ForwardedDeviceRule],
+    zones: &[ForwardingZone],
+) -> Vec<String> {
+    let mut shadowed = Vec::new();
+    for (index, lower) in rules.iter().enumerate() {
+        if !lower.enabled {
+            continue;
+        }
+        let covered = rules[..index]
+            .iter()
+            .filter(|upper| upper.enabled)
+            .any(|upper| {
+                identity_covers(upper, lower)
+                    && direction_covers(upper.direction, lower.direction)
+                    && interface_covers(upper, lower, zones)
+                    && scope_covers(upper.destination.as_deref(), lower.destination.as_deref())
+                    && protocol_covers(upper.protocol.as_deref(), lower.protocol.as_deref())
+                    && port_ranges_cover(&upper.remote_ports, &lower.remote_ports)
+            });
+        if covered {
+            shadowed.push(lower.id.clone());
+        }
+    }
+    shadowed
 }
 
 /// Kernel-reported packet/byte counters for one configured forwarding zone.
@@ -1666,6 +2184,32 @@ impl FirewallForwardingConfig {
                             zone.name
                         ));
                     }
+                }
+            }
+        }
+        if self.device_rules.len() > MAX_FORWARDED_DEVICE_RULES {
+            return Err(format!(
+                "at most {MAX_FORWARDED_DEVICE_RULES} forwarded-device rules are supported"
+            ));
+        }
+        let mut rule_ids = std::collections::HashSet::new();
+        for rule in &self.device_rules {
+            rule.validate()?;
+            if !rule_ids.insert(rule.id.clone()) {
+                return Err(format!("duplicate forwarded-device rule id {:?}", rule.id));
+            }
+            if let Some(zone_id) = rule.zone_id.as_deref() {
+                let Some(zone) = self.zones.iter().find(|zone| zone.id == zone_id) else {
+                    return Err(format!(
+                        "forwarded-device rule {:?} references missing forwarding zone {zone_id:?}",
+                        rule.id
+                    ));
+                };
+                if rule.enabled && !zone.enabled {
+                    return Err(format!(
+                        "enabled forwarded-device rule {:?} references disabled forwarding zone {:?}",
+                        rule.id, zone.name
+                    ));
                 }
             }
         }
@@ -3340,8 +3884,10 @@ impl Default for TlsInspectionStatus {
 #[cfg(test)]
 mod tests {
     use super::{
-        FirewallForwardingConfig, FirewallInputPolicy, ForwardingPolicy, ForwardingZone,
-        InboundSource, TlsInspectionConfig, TlsInspectionScopeEntry, inbound_service_presets,
+        FirewallForwardingConfig, FirewallInputPolicy, ForwardedDeviceMatchBy, ForwardedDeviceRule,
+        ForwardedDeviceRuleAction, ForwardedDeviceRuleDirection, ForwardedDeviceRuleExpiry,
+        ForwardingPolicy, ForwardingZone, InboundSource, TlsInspectionConfig,
+        TlsInspectionScopeEntry, inbound_service_presets, shadowed_forwarded_device_rule_ids,
         tls_never_intercept_matches,
     };
 
@@ -3602,6 +4148,7 @@ mod tests {
             enabled: true,
             policy: ForwardingPolicy::Accept,
             zones: vec![zone("lan", &["eth0"], true), zone("guest", &["eth0"], true)],
+            device_rules: Vec::new(),
         };
         assert!(config.validate().is_err());
 
@@ -3612,6 +4159,7 @@ mod tests {
                 zone("lan", &["eth0"], true),
                 zone("guest", &["eth0"], false),
             ],
+            device_rules: Vec::new(),
         };
         assert!(config.validate().is_ok());
     }
@@ -3627,8 +4175,163 @@ mod tests {
             enabled: true,
             policy: ForwardingPolicy::Drop,
             zones: vec![first, second],
+            device_rules: Vec::new(),
         };
         assert!(config.validate().is_err());
+    }
+
+    fn device_rule(id: &str) -> ForwardedDeviceRule {
+        ForwardedDeviceRule {
+            id: id.into(),
+            device_ref: format!("device-{id}"),
+            label: format!("Device {id}"),
+            device_mac: Some("3c:22:fb:11:22:33".into()),
+            device_ips: vec!["192.0.2.10".into(), "2001:db8:1::10".into()],
+            match_by: ForwardedDeviceMatchBy::Ip,
+            direction: ForwardedDeviceRuleDirection::From,
+            action: ForwardedDeviceRuleAction::Drop,
+            destination: None,
+            protocol: None,
+            remote_ports: Vec::new(),
+            interface: Some("lan0".into()),
+            zone_id: None,
+            group: "Devices".into(),
+            expiry: ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_by: "tester".into(),
+            created_unix_ms: 1,
+            note: String::new(),
+            hit_count: 0,
+            last_hit_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn forwarded_device_rule_validation_is_explicit_about_identity_and_scope() {
+        let mut rule = device_rule("valid");
+        assert!(rule.validate().is_ok());
+
+        rule.match_by = ForwardedDeviceMatchBy::Mac;
+        assert!(rule.validate().is_ok());
+        rule.device_mac = Some("02:11:22:33:44:55".into());
+        let error = rule.validate().unwrap_err();
+        assert!(error.contains("locally administered"), "{error}");
+        rule.device_mac = Some("ff:11:22:33:44:55".into());
+        assert!(rule.validate().is_err());
+        rule.device_mac = Some("3c:22:fb:11:22:33".into());
+        assert!(rule.validate().is_ok());
+
+        rule.match_by = ForwardedDeviceMatchBy::Ip;
+        rule.device_ips.clear();
+        assert!(rule.validate().is_err());
+        rule.device_ips = vec!["0.0.0.0".into()];
+        assert!(rule.validate().is_err());
+        rule.device_ips = vec!["192.0.2.10".into(), "192.0.2.10".into()];
+        assert!(rule.validate().is_err());
+        rule.device_ips = vec!["192.0.2.10".into()];
+        rule.device_ips = (0..=crate::MAX_FORWARDED_DEVICE_IPS)
+            .map(|index| format!("192.0.2.{}", index + 1))
+            .collect();
+        assert!(rule.validate().is_err());
+        rule.device_ips = vec!["192.0.2.10".into()];
+
+        rule.destination = Some("192.0.2.1/24".into());
+        assert!(rule.validate().is_err());
+        rule.destination = Some("192.0.2.0/24".into());
+        assert!(rule.validate().is_ok());
+        rule.protocol = Some("icmp".into());
+        rule.remote_ports = vec![crate::PortRange::single(53)];
+        assert!(rule.validate().is_err());
+        rule.protocol = Some("tcp".into());
+        assert!(rule.validate().is_ok());
+        rule.zone_id = Some("lan".into());
+        assert!(rule.validate().is_err());
+    }
+
+    #[test]
+    fn forwarded_device_rule_normalize_preserves_snapshot_and_defaults_devices_group() {
+        let mut rule = device_rule("norm");
+        rule.device_mac = Some("3C-22-FB-11-22-33".into());
+        rule.device_ips = vec!["192.0.2.10".into(), "192.0.2.10".into()];
+        rule.group = "   ".into();
+        rule.destination = Some(" ANY ".into());
+        rule.protocol = Some(" TCP ".into());
+        rule.normalize();
+        assert_eq!(rule.device_mac.as_deref(), Some("3c:22:fb:11:22:33"));
+        assert_eq!(rule.device_ips, vec!["192.0.2.10"]);
+        assert_eq!(rule.group, "Devices");
+        assert_eq!(rule.destination, None);
+        assert_eq!(rule.protocol.as_deref(), Some("tcp"));
+
+        let mut invalid = device_rule("invalid-ip-normalize");
+        invalid.device_ips = vec!["192.0.2.10".into(), "not-an-ip".into()];
+        invalid.normalize();
+        assert_eq!(
+            invalid.device_ips,
+            vec!["192.0.2.10", "not-an-ip"],
+            "normalization must not silently drop malformed snapshot evidence"
+        );
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn forwarded_device_shadow_detection_is_conservative_and_ordered() {
+        let zones = vec![zone("lan", &["lan0"], true)];
+        let broad = device_rule("broad");
+        let mut narrow = device_rule("narrow");
+        narrow.destination = Some("198.51.100.0/24".into());
+        narrow.protocol = Some("tcp".into());
+        narrow.remote_ports = vec![crate::PortRange::single(443)];
+        assert_eq!(
+            shadowed_forwarded_device_rule_ids(&[broad.clone(), narrow.clone()], &zones),
+            vec!["narrow".to_string()]
+        );
+
+        // A rule below a narrower rule is not a deterministic shadow.
+        assert!(
+            shadowed_forwarded_device_rule_ids(&[narrow.clone(), broad.clone()], &zones).is_empty()
+        );
+
+        // An any-interface upper rule covers the exact interface, but a rule
+        // pinned to a different interface does not.
+        let mut any_interface = broad.clone();
+        any_interface.interface = None;
+        assert_eq!(
+            shadowed_forwarded_device_rule_ids(&[any_interface, narrow.clone()], &zones),
+            vec!["narrow".to_string()]
+        );
+        let mut wrong_interface = broad;
+        wrong_interface.interface = Some("wan0".into());
+        assert!(shadowed_forwarded_device_rule_ids(&[wrong_interface, narrow], &zones).is_empty());
+    }
+
+    #[test]
+    fn forwarding_config_rejects_duplicate_or_missing_device_rule_references() {
+        let mut first = device_rule("one");
+        first.zone_id = Some("lan".into());
+        first.interface = None;
+        let config = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Accept,
+            zones: vec![zone("lan", &["lan0"], true)],
+            device_rules: vec![first.clone()],
+        };
+        assert!(config.validate().is_ok());
+
+        let mut duplicate = config.clone();
+        duplicate.device_rules.push(first.clone());
+        assert!(duplicate.validate().is_err());
+
+        first.zone_id = Some("missing".into());
+        let mut missing = config.clone();
+        missing.device_rules = vec![first.clone()];
+        assert!(missing.validate().is_err());
+
+        first.zone_id = Some("lan".into());
+        let mut disabled_zone = config.clone();
+        disabled_zone.zones[0].enabled = false;
+        disabled_zone.device_rules = vec![first];
+        assert!(disabled_zone.validate().is_err());
     }
 
     #[test]

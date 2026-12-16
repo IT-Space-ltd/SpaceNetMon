@@ -1,0 +1,320 @@
+import { ItSpaceTheme } from "theme.slint";
+import { AppButton } from "controls.slint";
+
+export struct NetworkGraphNodeRow {
+    key: string,
+    ip: string,
+    name: string,
+    kind_label: string,
+    confidence: string,
+    icon: image,
+    x: float,
+    y: float,
+    offline: bool,
+    gateway: bool,
+    this_computer: bool,
+    internet: bool,
+    manual: bool,
+    selected: bool,
+    visual_opacity: float,
+    corner_radius: float,
+    offline_label: string,
+}
+
+export struct NetworkGraphEdgeRow {
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    center_x: float,
+    center_y: float,
+    length: float,
+    angle: float,
+    thickness: float,
+    kind: int,
+}
+
+component GraphPanel inherits Rectangle {
+    background: ItSpaceTheme.surface;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ItSpaceTheme.foreground.transparentize(0.88);
+}
+
+export component NetworkGraphTab inherits Rectangle {
+    in property <[NetworkGraphNodeRow]> nodes: [];
+    in property <[NetworkGraphEdgeRow]> edges: [];
+    in property <string> status_text: "Network graph is waiting for device inventory";
+    in property <string> counts_text: "0 devices";
+    in property <bool> overlay_enabled: true;
+    in-out property <float> pan_x: 0;
+    in-out property <float> pan_y: 40;
+    in-out property <float> zoom: 1;
+    callback node_clicked(string);
+    callback node_dragged(string, float, float);
+    callback node_drag_finished(string);
+    callback auto_layout_requested();
+    callback fit_requested(float, float);
+    callback overlay_toggled(bool);
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        GraphPanel {
+            height: 78px;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 32px;
+                    spacing: 7px;
+                    AppButton { text: "Auto layout"; prominent: true; clicked => { root.auto_layout_requested(); } }
+                    AppButton { text: "Fit"; clicked => { root.fit_requested(graph_canvas.width / 1px, graph_canvas.height / 1px); } }
+                    AppButton { text: "−"; width: 34px; clicked => { root.zoom = max(0.25, root.zoom / 1.25); } }
+                    AppButton { text: "+"; width: 34px; clicked => { root.zoom = min(4.0, root.zoom * 1.25); } }
+                    AppButton {
+                        text: root.overlay_enabled ? "Traffic overlay on" : "Traffic overlay off";
+                        clicked => { root.overlay_toggled(!root.overlay_enabled); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: root.counts_text;
+                        color: ItSpaceTheme.foreground.transparentize(0.26);
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    height: 20px;
+                    text: "Logical visibility only: directly attached networks visible to this computer. The graph cannot show physical wiring, switches, access points, or other subnets. Type labels are guesses with confidence; lines are not cabling.";
+                    color: ItSpaceTheme.foreground.transparentize(0.38);
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        GraphPanel {
+            vertical-stretch: 1;
+            clip: true;
+            graph_canvas := Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                background: ItSpaceTheme.background.transparentize(0.18);
+                clip: true;
+
+                pan_touch := TouchArea {
+                    width: parent.width;
+                    height: parent.height;
+                    mouse-cursor: move;
+                    property <length> start_x;
+                    property <length> start_y;
+                    property <float> start_pan_x;
+                    property <float> start_pan_y;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.down {
+                            self.start_x = self.absolute-position.x + self.mouse-x;
+                            self.start_y = self.absolute-position.y + self.mouse-y;
+                            self.start_pan_x = root.pan_x;
+                            self.start_pan_y = root.pan_y;
+                        }
+                    }
+                    moved => {
+                        if self.pressed {
+                            root.pan_x = self.start_pan_x - (((self.absolute-position.x + self.mouse-x) - self.start_x) / 1px) / root.zoom;
+                            root.pan_y = self.start_pan_y - (((self.absolute-position.y + self.mouse-y) - self.start_y) / 1px) / root.zoom;
+                        }
+                    }
+                }
+
+                for edge in root.edges: Rectangle {
+                    property <length> end1_x: ((edge.x1 - root.pan_x) * root.zoom) * 1px + graph_canvas.width / 2;
+                    property <length> end1_y: ((edge.y1 - root.pan_y) * root.zoom) * 1px + graph_canvas.height / 2;
+                    property <length> end2_x: ((edge.x2 - root.pan_x) * root.zoom) * 1px + graph_canvas.width / 2;
+                    property <length> end2_y: ((edge.y2 - root.pan_y) * root.zoom) * 1px + graph_canvas.height / 2;
+                    property <length> center_screen_x: ((edge.center_x - root.pan_x) * root.zoom) * 1px + graph_canvas.width / 2;
+                    property <length> center_screen_y: ((edge.center_y - root.pan_y) * root.zoom) * 1px + graph_canvas.height / 2;
+                    visible: max(end1_x, end2_x) >= -160px && min(end1_x, end2_x) <= graph_canvas.width + 160px &&
+                             max(end1_y, end2_y) >= -160px && min(end1_y, end2_y) <= graph_canvas.height + 160px;
+                    x: center_screen_x - self.width / 2;
+                    y: center_screen_y - self.height / 2;
+                    width: max(1px, edge.length * root.zoom * 1px);
+                    height: max(1px, edge.thickness * root.zoom * 1px);
+                    transform-rotation: edge.angle * 1deg;
+                    border-radius: self.height / 2;
+                    background: edge.kind == 2 ? ItSpaceTheme.accent.transparentize(0.28) : edge.kind == 1 ? ItSpaceTheme.download.transparentize(0.5) : ItSpaceTheme.foreground.transparentize(0.82);
+                }
+
+                for node in root.nodes: node_card := Rectangle {
+                    property <length> screen_x: ((node.x - root.pan_x) * root.zoom) * 1px + graph_canvas.width / 2;
+                    property <length> screen_y: ((node.y - root.pan_y) * root.zoom) * 1px + graph_canvas.height / 2;
+                    property <length> drag_offset_x: 0px;
+                    property <length> drag_offset_y: 0px;
+                    width: 88px;
+                    height: 90px;
+                    x: screen_x - 44px + drag_offset_x;
+                    y: screen_y - 45px + drag_offset_y;
+                    visible: screen_x >= -96px && screen_x <= graph_canvas.width + 96px && screen_y >= -96px && screen_y <= graph_canvas.height + 96px;
+                    opacity: node.visual_opacity;
+                    border-radius: node.corner_radius * 1px;
+                    border-width: node.selected ? 2px : node.gateway || node.this_computer || node.internet ? 1.5px : 1px;
+                    border-color: node.selected ? ItSpaceTheme.accent : node.offline ? ItSpaceTheme.foreground.transparentize(0.52) : node.gateway ? ItSpaceTheme.download.transparentize(0.25) : node.this_computer ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.control-border;
+                    background: node.selected ? ItSpaceTheme.accent.transparentize(0.84) : node.offline ? ItSpaceTheme.surface.transparentize(0.18) : ItSpaceTheme.surface-opaque.transparentize(0.04);
+
+                    node_touch := TouchArea {
+                        width: parent.width;
+                        height: parent.height;
+                        mouse-cursor: pointer;
+                        property <length> start_x;
+                        property <length> start_y;
+                        property <length> last_x;
+                        property <length> last_y;
+                        property <bool> dragging: false;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                self.start_x = self.absolute-position.x + self.mouse-x;
+                                self.start_y = self.absolute-position.y + self.mouse-y;
+                                self.last_x = self.start_x;
+                                self.last_y = self.start_y;
+                                self.dragging = false;
+                            }
+                            if event.kind == PointerEventKind.up {
+                                if self.dragging && !node.internet {
+                                    root.node_dragged(node.key, (node_card.drag_offset_x / 1px) / root.zoom, (node_card.drag_offset_y / 1px) / root.zoom);
+                                    root.node_drag_finished(node.key);
+                                } else if !self.dragging {
+                                    root.node_clicked(node.key);
+                                }
+                                node_card.drag_offset_x = 0px;
+                                node_card.drag_offset_y = 0px;
+                                self.dragging = false;
+                            }
+                        }
+                        moved => {
+                            if self.pressed && !node.internet {
+                                if !self.dragging && (((self.absolute-position.x + self.mouse-x) - self.start_x) > 3px || ((self.absolute-position.x + self.mouse-x) - self.start_x) < -3px || ((self.absolute-position.y + self.mouse-y) - self.start_y) > 3px || ((self.absolute-position.y + self.mouse-y) - self.start_y) < -3px) {
+                                    self.dragging = true;
+                                }
+                                if self.dragging {
+                                    node_card.drag_offset_x = node_card.drag_offset_x + (self.absolute-position.x + self.mouse-x) - self.last_x;
+                                    node_card.drag_offset_y = node_card.drag_offset_y + (self.absolute-position.y + self.mouse-y) - self.last_y;
+                                    self.last_x = self.absolute-position.x + self.mouse-x;
+                                    self.last_y = self.absolute-position.y + self.mouse-y;
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: 15px;
+                        text: node.ip;
+                        color: node.offline ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.info;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: (parent.width - 30px) / 2;
+                        y: 22px;
+                        width: 30px;
+                        height: 30px;
+                        border-radius: node.offline ? 3px : 8px;
+                        background: ItSpaceTheme.foreground.transparentize(0.94);
+                        Image {
+                            x: 3px;
+                            y: 3px;
+                            width: 24px;
+                            height: 24px;
+                            source: node.icon;
+                            image-fit: contain;
+                        }
+                    }
+                    Text {
+                        x: 4px;
+                        y: 54px;
+                        width: parent.width - 8px;
+                        height: 17px;
+                        text: node.name;
+                        color: ItSpaceTheme.foreground;
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        x: 5px;
+                        y: 72px;
+                        width: parent.width - 10px;
+                        height: 14px;
+                        spacing: 3px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: node.kind_label + (node.confidence.is-empty ? "" : " · " + node.confidence);
+                            color: ItSpaceTheme.foreground.transparentize(0.4);
+                            font-size: 8.5px;
+                            horizontal-alignment: node.offline ? left : center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if !node.offline_label.is-empty: Rectangle {
+                            width: 34px;
+                            height: 12px;
+                            border-radius: 2px;
+                            border-width: 1px;
+                            border-color: ItSpaceTheme.warning.transparentize(0.25);
+                            Text {
+                                width: parent.width;
+                                height: parent.height;
+                                text: node.offline_label;
+                                color: ItSpaceTheme.warning-text;
+                                font-size: 7.5px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    if node.manual: Rectangle {
+                        x: parent.width - 13px;
+                        y: 5px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: ItSpaceTheme.accent;
+                    }
+                }
+
+                if root.nodes.length == 0: Text {
+                    width: parent.width - 40px;
+                    height: parent.height;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    text: "No local network devices are known yet. Passive neighbour and mDNS discovery build the graph automatically; active scanning stays opt-in in Settings → Network graph.";
+                    color: ItSpaceTheme.foreground.transparentize(0.4);
+                    font-size: 13px;
+                }
+            }
+        }
+
+        Text {
+            height: 20px;
+            text: root.status_text;
+            color: ItSpaceTheme.foreground.transparentize(0.34);
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

@@ -154,6 +154,13 @@ pub fn firewall_rule_counter_tag(rule_id: &str) -> String {
     stable_fnv16(rule_id)
 }
 
+/// Forwarded-device rules have their own identity namespace so a device rule
+/// can never collide with a host outbound/inbound rule that happens to reuse
+/// the same administrator-visible id.
+pub fn forwarded_device_rule_counter_tag(rule_id: &str) -> String {
+    stable_fnv16(&format!("forwarded-device\0{rule_id}"))
+}
+
 pub fn forwarding_zone_counter_comment(zone_id: &str, ingress: bool) -> String {
     let direction = if ingress { "in" } else { "out" };
     format!(
@@ -1120,6 +1127,258 @@ fn forwarding_interface_match(zone: &snm_core::ForwardingZone) -> Result<String,
     }
 }
 
+fn forwarded_device_interface_expr(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+    toward_device: bool,
+) -> Result<String, String> {
+    let direction = if toward_device { "oifname" } else { "iifname" };
+    if let Some(interface) = rule.interface.as_deref() {
+        validate_interface(interface)?;
+        return Ok(format!("{direction} \"{interface}\" "));
+    }
+    if let Some(zone_id) = rule.zone_id.as_deref() {
+        let zone = zones
+            .iter()
+            .find(|zone| zone.id == zone_id)
+            .ok_or_else(|| {
+                format!(
+                    "forwarded-device rule {:?} references missing zone {zone_id:?}",
+                    rule.id
+                )
+            })?;
+        let interfaces = forwarding_interface_match(zone)?;
+        return Ok(format!("{direction} {interfaces} "));
+    }
+    Ok(String::new())
+}
+
+pub fn forwarded_device_address_set_name(rule_id: &str, ipv6: bool) -> String {
+    let family = if ipv6 { "6" } else { "4" };
+    format!("snm_dev{family}_{rule_id}")
+}
+
+fn forwarded_device_port_expr(
+    protocol: Option<&str>,
+    ports: &[snm_core::PortRange],
+    toward_device: bool,
+) -> Result<String, String> {
+    let mut out = String::new();
+    if let Some(protocol) = protocol {
+        if protocol != "icmp" {
+            let _ = write!(out, "meta l4proto {protocol} ");
+        } else {
+            // inet-family `icmpv6` is selected by ipv6-icmp; plain `icmp` is
+            // IPv4 ICMP. A device-wide ICMP rule needs both forms, handled by
+            // the caller through family-specific lines.
+        }
+    }
+    if ports.is_empty() {
+        return Ok(out);
+    }
+    let Some(protocol) = protocol.filter(|protocol| matches!(*protocol, "tcp" | "udp")) else {
+        return Err("forwarded-device rule ports require tcp or udp protocol scope".into());
+    };
+    let port_text = if ports.len() == 1 {
+        port_range_text(ports[0])
+    } else {
+        format!(
+            "{{ {} }}",
+            ports
+                .iter()
+                .map(|range| port_range_text(*range))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let side = if toward_device { "sport" } else { "dport" };
+    let _ = write!(out, "{protocol} {side} {port_text} ");
+    Ok(out)
+}
+
+fn forwarded_device_scope_expr(
+    destination: Option<&str>,
+    toward_device: bool,
+) -> Result<(Option<bool>, String), String> {
+    let Some(destination) = destination else {
+        return Ok((None, String::new()));
+    };
+    let network = destination
+        .parse::<ipnet::IpNet>()
+        .map_err(|_| format!("invalid forwarded-device rule destination {destination:?}"))?;
+    let line_is_ipv4 = matches!(network, ipnet::IpNet::V4(_));
+    let family_keyword = if line_is_ipv4 { "ip" } else { "ip6" };
+    let side = if toward_device { "saddr" } else { "daddr" };
+    let network_text = if network.prefix_len() == network.max_prefix_len() {
+        network.network().to_string()
+    } else {
+        format!("{}/{}", network.network(), network.prefix_len())
+    };
+    Ok((
+        Some(line_is_ipv4),
+        format!("{family_keyword} {side} {network_text} "),
+    ))
+}
+
+fn forwarded_device_line(
+    rule: &snm_core::ForwardedDeviceRule,
+    interface: String,
+    device_match: String,
+    line_is_ipv4: Option<bool>,
+    toward_device: bool,
+) -> Result<String, String> {
+    let (scope_family, scope) =
+        forwarded_device_scope_expr(rule.destination.as_deref(), toward_device)?;
+    if let (Some(scope_family), Some(line_family)) = (scope_family, line_is_ipv4)
+        && scope_family != line_family
+    {
+        return Ok(String::new());
+    }
+    let protocol = rule.protocol.as_deref();
+    let mut port_expr = forwarded_device_port_expr(protocol, &rule.remote_ports, toward_device)?;
+    if matches!(protocol, Some("icmp")) {
+        // Express ICMP as two family-specific alternatives. Familyless MAC
+        // lines cannot use both protocol names in one nftables expression.
+        let icmp_family = line_is_ipv4.or(scope_family);
+        match icmp_family {
+            Some(true) => port_expr.push_str("meta l4proto icmp "),
+            Some(false) => port_expr.push_str("meta l4proto ipv6-icmp "),
+            None => port_expr.push_str("meta l4proto { icmp, ipv6-icmp } "),
+        }
+    }
+    let verdict = match rule.action {
+        snm_core::ForwardedDeviceRuleAction::Allow => "accept",
+        snm_core::ForwardedDeviceRuleAction::Drop => "drop",
+        snm_core::ForwardedDeviceRuleAction::Reject => "reject",
+    };
+    let comment = format!(
+        "{}{}",
+        FIREWALL_RULE_COUNTER_COMMENT_PREFIX,
+        forwarded_device_rule_counter_tag(&rule.id)
+    );
+    Ok(format!(
+        "    {interface}{device_match}{scope}{port_expr}counter {verdict} comment \"{comment}\"\n"
+    ))
+}
+
+/// Render one ordered forwarded-device rule into the exact Linux nftables
+/// forward-chain lines used both by the daemon and by the edit preview. A
+/// MAC `from` match covers IPv4 and IPv6. Destination MAC is unavailable in
+/// routed packets, so MAC `to` matching uses the per-rule address sets that
+/// the daemon refreshes from the neighbour table.
+pub fn render_forwarded_device_rule_lines(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+) -> Result<Vec<String>, String> {
+    let mut normalized = rule.clone();
+    normalized.normalize();
+    normalized.validate()?;
+    if !normalized.enabled {
+        return Ok(Vec::new());
+    }
+    let mut lines = Vec::new();
+    if normalized.direction.includes_from() {
+        let interface = forwarded_device_interface_expr(&normalized, zones, false)?;
+        match normalized.match_by {
+            snm_core::ForwardedDeviceMatchBy::Mac => {
+                let mac = normalized.device_mac.as_deref().unwrap_or_default();
+                let line = forwarded_device_line(
+                    &normalized,
+                    interface,
+                    format!("ether saddr {mac} "),
+                    None,
+                    false,
+                )?;
+                if !line.is_empty() {
+                    lines.push(line);
+                }
+            }
+            snm_core::ForwardedDeviceMatchBy::Ip => {
+                for ip in normalized
+                    .device_ips
+                    .iter()
+                    .filter_map(|ip| ip.parse::<IpAddr>().ok())
+                {
+                    let family_keyword = if ip.is_ipv4() { "ip" } else { "ip6" };
+                    let line = forwarded_device_line(
+                        &normalized,
+                        interface.clone(),
+                        format!("{family_keyword} saddr {ip} "),
+                        Some(ip.is_ipv4()),
+                        false,
+                    )?;
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
+                }
+            }
+        }
+    }
+    if normalized.direction.includes_to() {
+        let interface = forwarded_device_interface_expr(&normalized, zones, true)?;
+        match normalized.match_by {
+            snm_core::ForwardedDeviceMatchBy::Mac => {
+                for ipv6 in [false, true] {
+                    let set = forwarded_device_address_set_name(&normalized.id, ipv6);
+                    let family_keyword = if ipv6 { "ip6" } else { "ip" };
+                    let line = forwarded_device_line(
+                        &normalized,
+                        interface.clone(),
+                        format!("{family_keyword} daddr @{set} "),
+                        Some(!ipv6),
+                        true,
+                    )?;
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
+                }
+            }
+            snm_core::ForwardedDeviceMatchBy::Ip => {
+                for ip in normalized
+                    .device_ips
+                    .iter()
+                    .filter_map(|ip| ip.parse::<IpAddr>().ok())
+                {
+                    let family_keyword = if ip.is_ipv4() { "ip" } else { "ip6" };
+                    let line = forwarded_device_line(
+                        &normalized,
+                        interface.clone(),
+                        format!("{family_keyword} daddr {ip} "),
+                        Some(ip.is_ipv4()),
+                        true,
+                    )?;
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
+                }
+            }
+        }
+    }
+    Ok(lines)
+}
+
+fn render_forwarded_device_rule_definitions(
+    forwarding: &FirewallForwardingConfig,
+    out: &mut String,
+) -> Result<(), String> {
+    for rule in forwarding
+        .device_rules
+        .iter()
+        .filter(|rule| rule.needs_device_address_set())
+    {
+        // The sets start empty and are filled only from live neighbour-table
+        // MAC/IP associations immediately after the atomic apply. Seeding
+        // stale snapshot addresses here could temporarily match an address
+        // that DHCP has already given to a different device.
+        for ipv6 in [false, true] {
+            let name = forwarded_device_address_set_name(&rule.id, ipv6);
+            let address_type = if ipv6 { "ipv6_addr" } else { "ipv4_addr" };
+            let _ = writeln!(out, "  set {name} {{\n    type {address_type}\n  }}");
+        }
+    }
+    Ok(())
+}
+
 fn append_forwarding_chain(
     out: &mut String,
     forwarding: &FirewallForwardingConfig,
@@ -1159,6 +1418,9 @@ fn append_forwarding_chain(
     counter
   }}"
         );
+    }
+    if forwarding.enabled {
+        render_forwarded_device_rule_definitions(forwarding, out)?;
     }
     out.push_str(
         "  chain forward {
@@ -1212,6 +1474,14 @@ fn append_forwarding_chain(
 ",
     );
     if forwarding.enabled {
+        // Ordered device rules are first-match-wins. They deliberately come
+        // after established traffic and required IPv6 neighbour-discovery
+        // accepts, and before the zone/general forwarding policy tail.
+        for rule in &forwarding.device_rules {
+            for line in render_forwarded_device_rule_lines(rule, &forwarding.zones)? {
+                out.push_str(&line);
+            }
+        }
         match forwarding.policy {
             ForwardingPolicy::Accept => {}
             ForwardingPolicy::Drop => out.push_str(
@@ -2070,6 +2340,62 @@ pub fn read_unowned_nftables_ruleset() -> Result<String, String> {
     Ok(text)
 }
 
+fn validate_nft_object_name(name: &str) -> Result<(), String> {
+    if !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        Ok(())
+    } else {
+        Err(format!("unsafe nftables object name {name:?}"))
+    }
+}
+
+/// Render an atomic neighbour-table reconciliation for per-rule device
+/// address sets. Each set is flushed and refilled in one `nft -f` transaction;
+/// the forward chain itself and its rule handles are not reloaded.
+pub fn render_forwarded_device_address_set_update_script(
+    table: &str,
+    updates: &std::collections::BTreeMap<String, std::collections::BTreeSet<IpAddr>>,
+) -> Result<String, String> {
+    let table = nft_identifier(table)?;
+    let mut script = String::new();
+    for (set, addresses) in updates {
+        validate_nft_object_name(set)?;
+        let _ = writeln!(script, "flush set inet {table} {set}");
+        if addresses.is_empty() {
+            continue;
+        }
+        let elements = addresses
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(script, "add element inet {table} {set} {{ {elements} }}");
+    }
+    Ok(script)
+}
+
+#[cfg(target_os = "linux")]
+pub fn update_forwarded_device_address_sets(
+    table: &str,
+    updates: &std::collections::BTreeMap<String, std::collections::BTreeSet<IpAddr>>,
+) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let script = render_forwarded_device_address_set_update_script(table, updates)?;
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new()
+        .map_err(|e| format!("cannot create nftables set-update script: {e}"))?;
+    file.write_all(script.as_bytes())
+        .map_err(|e| format!("cannot write nftables set-update script: {e}"))?;
+    let path = file.path().to_string_lossy().to_string();
+    run_nft(&["-f", &path]).map(|_| ())
+}
+
 impl LinuxNftablesFirewall {
     pub fn apply_script(&mut self, script: &str) -> Result<(), String> {
         use std::io::Write;
@@ -2724,6 +3050,7 @@ mod tests {
                 interfaces: vec!["eth0".into(), "wlan0".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let script = render_nftables_script_request(NftRenderRequest {
             table: LINUX_NFT_TABLE,
@@ -2776,6 +3103,7 @@ mod tests {
                 interfaces: vec!["eth0".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let script = render_nftables_script_request(NftRenderRequest {
             table: LINUX_NFT_TABLE,
@@ -2838,6 +3166,7 @@ mod tests {
                 interfaces: vec!["eth0".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let ingress = forwarding_zone_counter_comment("lan", true);
         let egress = forwarding_zone_counter_comment("lan", false);
@@ -3008,6 +3337,7 @@ table ip filter {
                 interfaces: vec!["veth-rcli".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let rendered = render_nftables_script_request(NftRenderRequest {
             table: LINUX_NFT_TABLE,
@@ -3333,6 +3663,7 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
                 interfaces: vec!["eth0".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let script = render(&forwarding);
         let forward = chain_section(&script, "forward");
@@ -3370,6 +3701,7 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
                 interfaces: vec!["eth0".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let script = render_nftables_script_request(NftRenderRequest {
             table: LINUX_NFT_TABLE,
@@ -3749,5 +4081,160 @@ nft --json list set inet {LINUX_NFT_TABLE} {FORWARDING_TALKER_SET_IPV6}
             .output()
             .unwrap();
         assert!(!missing.status.success());
+    }
+
+    fn test_device_rule(id: &str) -> snm_core::ForwardedDeviceRule {
+        snm_core::ForwardedDeviceRule {
+            id: id.into(),
+            device_ref: format!("device-{id}"),
+            label: format!("Device {id}"),
+            device_mac: Some("3c:22:fb:11:22:33".into()),
+            device_ips: vec!["192.0.2.10".into(), "2001:db8:1::10".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Mac,
+            direction: snm_core::ForwardedDeviceRuleDirection::Both,
+            action: snm_core::ForwardedDeviceRuleAction::Drop,
+            destination: Some("198.51.100.0/24".into()),
+            protocol: Some("tcp".into()),
+            remote_ports: vec![snm_core::PortRange {
+                start: 443,
+                end: 444,
+            }],
+            interface: Some("lan0".into()),
+            zone_id: None,
+            group: "Devices".into(),
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_by: "tester".into(),
+            created_unix_ms: 1,
+            note: String::new(),
+            hit_count: 0,
+            last_hit_unix_ms: 0,
+        }
+    }
+
+    #[test]
+    fn forwarded_device_mac_rule_renders_source_mac_and_destination_sets() {
+        let lines = render_forwarded_device_rule_lines(&test_device_rule("rule1"), &[]).unwrap();
+        let text = lines.join("");
+        assert!(
+            text.contains("iifname \"lan0\" ether saddr 3c:22:fb:11:22:33"),
+            "{text}"
+        );
+        assert!(text.contains("ip daddr @snm_dev4_rule1"), "{text}");
+        assert!(!text.contains("ip6 daddr @snm_dev6_rule1"), "{text}");
+        // For traffic towards the device, port scope intentionally describes
+        // the remote source endpoint, not the device itself.
+        assert!(text.contains("tcp sport 443-444"), "{text}");
+        assert!(text.contains("tcp dport 443-444"), "{text}");
+        let tag = forwarded_device_rule_counter_tag("rule1");
+        assert!(text.contains(&format!("snm-rule-v1-{tag}")), "{text}");
+
+        // The IPv6 destination-set line is omitted for an IPv4-only scope;
+        // with no remote scope both per-rule address-set families render.
+        assert!(
+            !lines.iter().any(|line| {
+                line.contains("ip6 daddr @snm_dev6_rule1") && line.contains("198.51.100.0/24")
+            }),
+            "{text}"
+        );
+        let mut unscoped = test_device_rule("rule1");
+        unscoped.destination = None;
+        let unscoped_text = render_forwarded_device_rule_lines(&unscoped, &[])
+            .unwrap()
+            .join("");
+        assert!(
+            unscoped_text.contains("ip6 daddr @snm_dev6_rule1"),
+            "{unscoped_text}"
+        );
+    }
+
+    #[test]
+    fn forwarded_device_ip_rule_renders_each_snapshot_address() {
+        let mut rule = test_device_rule("iprule");
+        rule.match_by = snm_core::ForwardedDeviceMatchBy::Ip;
+        rule.direction = snm_core::ForwardedDeviceRuleDirection::From;
+        rule.destination = None;
+        rule.protocol = Some("icmp".into());
+        rule.remote_ports.clear();
+        let lines = render_forwarded_device_rule_lines(&rule, &[]).unwrap();
+        let v4 = lines
+            .iter()
+            .find(|line| line.contains("ip saddr 192.0.2.10"))
+            .expect("missing IPv4 line");
+        let v6 = lines
+            .iter()
+            .find(|line| line.contains("ip6 saddr 2001:db8:1::10"))
+            .expect("missing IPv6 line");
+        assert!(v4.contains("meta l4proto icmp "), "{v4}");
+        assert!(v6.contains("meta l4proto ipv6-icmp "), "{v6}");
+    }
+
+    #[test]
+    fn forwarding_script_defines_empty_neighbour_sets_and_ordered_rules() {
+        let mut first = test_device_rule("first");
+        first.destination = None;
+        first.protocol = None;
+        first.remote_ports.clear();
+        let mut second = test_device_rule("second");
+        second.match_by = snm_core::ForwardedDeviceMatchBy::Ip;
+        let forwarding = FirewallForwardingConfig {
+            enabled: true,
+            policy: ForwardingPolicy::Drop,
+            zones: Vec::new(),
+            device_rules: vec![first, second],
+        };
+        let script = render_nftables_script_request(NftRenderRequest {
+            table: LINUX_NFT_TABLE,
+            rules: &[],
+            input_policy: snm_core::FirewallInputPolicy::AllowAll,
+            inbound_services: &[],
+            forwarding: Some(&forwarding),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(
+            script.contains("set snm_dev4_first {\n    type ipv4_addr\n  }"),
+            "{script}"
+        );
+        assert!(!script.contains("elements ="), "{script}");
+        let first_pos = script.find("ether saddr 3c:22:fb:11:22:33").unwrap();
+        let second_pos = script.find("ip saddr 192.0.2.10").unwrap();
+        let policy_pos = script.rfind("counter drop").unwrap();
+        assert!(
+            first_pos < second_pos && second_pos < policy_pos,
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn forwarded_device_set_update_script_flushes_without_reloading_chain() {
+        let mut updates = std::collections::BTreeMap::new();
+        updates.insert(
+            "snm_dev4_rule".to_string(),
+            std::collections::BTreeSet::from([
+                "192.0.2.10".parse::<IpAddr>().unwrap(),
+                "192.0.2.11".parse::<IpAddr>().unwrap(),
+            ]),
+        );
+        updates.insert(
+            "snm_dev6_rule".to_string(),
+            std::collections::BTreeSet::new(),
+        );
+        let script =
+            render_forwarded_device_address_set_update_script("spacenetmon", &updates).unwrap();
+        assert!(
+            script.contains("flush set inet spacenetmon snm_dev4_rule"),
+            "{script}"
+        );
+        assert!(
+            script
+                .contains("add element inet spacenetmon snm_dev4_rule { 192.0.2.10, 192.0.2.11 }"),
+            "{script}"
+        );
+        assert!(
+            script.contains("flush set inet spacenetmon snm_dev6_rule"),
+            "{script}"
+        );
+        assert!(!script.contains("chain forward"), "{script}");
     }
 }

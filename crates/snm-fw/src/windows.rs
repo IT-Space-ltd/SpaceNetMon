@@ -379,15 +379,19 @@ impl ConditionStorage {
         });
     }
 
-    fn push_interface_index(&mut self, index: u32) {
+    fn push_interface_index_field(&mut self, field: GUID, index: u32) {
         let mut value = FWP_CONDITION_VALUE0::default();
         value.r#type = FWP_UINT32;
         value.Anonymous.uint32 = index;
         self.conditions.push(FWPM_FILTER_CONDITION0 {
-            fieldKey: FWPM_CONDITION_INTERFACE_INDEX,
+            fieldKey: field,
             matchType: FWP_MATCH_EQUAL,
             conditionValue: value,
         });
+    }
+
+    fn push_interface_index(&mut self, index: u32) {
+        self.push_interface_index_field(FWPM_CONDITION_INTERFACE_INDEX, index);
     }
 
     fn push_user_id(&mut self, user: &str) -> Result<(), String> {
@@ -564,9 +568,18 @@ fn push_planned_condition(
             FWPM_CONDITION_IP_DESTINATION_PORT,
             snm_core::PortRange::single(*port),
         ),
-        WindowsPlannedCondition::IngressInterface(name) => {
-            storage.push_interface_index(interface_index(name)?)
-        }
+        WindowsPlannedCondition::IngressInterface(name) => storage.push_interface_index_field(
+            FWPM_CONDITION_SOURCE_INTERFACE_INDEX,
+            interface_index(name)?,
+        ),
+        WindowsPlannedCondition::SourceInterface(name) => storage.push_interface_index_field(
+            FWPM_CONDITION_SOURCE_INTERFACE_INDEX,
+            interface_index(name)?,
+        ),
+        WindowsPlannedCondition::DestinationInterface(name) => storage.push_interface_index_field(
+            FWPM_CONDITION_DESTINATION_INTERFACE_INDEX,
+            interface_index(name)?,
+        ),
     }
     Ok(())
 }
@@ -1175,6 +1188,7 @@ impl WindowsWfpFirewall {
         }
         if forwarding.enabled {
             forwarding.validate()?;
+            self.add_forwarded_device_filters(forwarding)?;
             match forwarding.policy {
                 ForwardingPolicy::Accept => {}
                 ForwardingPolicy::Drop => self.add_forwarding_block()?,
@@ -1187,6 +1201,60 @@ impl WindowsWfpFirewall {
             }
         }
         self.add_threat_filters(threat, forwarding)?;
+        Ok(())
+    }
+
+    /// Install forwarded-device filters. Unlike routed threat exceptions,
+    /// interface-resolution failure is fatal here: silently skipping a Drop
+    /// rule would fail open, while silently skipping an Allow under an
+    /// accept policy would misstate enforcement.
+    fn add_forwarded_device_filters(
+        &mut self,
+        forwarding: &FirewallForwardingConfig,
+    ) -> Result<(), String> {
+        for (index, rule) in forwarding.device_rules.iter().enumerate() {
+            let planned = crate::windows_plan::plan_windows_forwarded_device_rule_filters(
+                rule,
+                &forwarding.zones,
+                index,
+            )
+            .map_err(|error| format!("forwarded-device rule {:?}: {error}", rule.id))?;
+            for filter_plan in &planned {
+                let mut storage = ConditionStorage::default();
+                for condition in &filter_plan.conditions {
+                    push_planned_condition(&mut storage, condition)?;
+                }
+                let mut name = wide(&filter_plan.name);
+                let mut description = wide("SpaceNetMon forwarded-device rule");
+                let mut filter = FWPM_FILTER0::default();
+                filter.filterKey = GUID::from_u128(crate::windows_plan::windows_filter_key(
+                    &filter_plan.key_seed,
+                ));
+                filter.displayData.name = name.as_mut_ptr();
+                filter.displayData.description = description.as_mut_ptr();
+                let mut provider_key_for_filter = PROVIDER_KEY;
+                filter.providerKey = &mut provider_key_for_filter;
+                filter.layerKey = planned_layer_guid(filter_plan.layer);
+                filter.subLayerKey = SUBLAYER_KEY;
+                filter.numFilterConditions = storage.conditions.len() as u32;
+                filter.filterCondition = if storage.conditions.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    storage.conditions.as_mut_ptr()
+                };
+                filter.action.r#type = if filter_plan.permit {
+                    FWP_ACTION_PERMIT
+                } else {
+                    FWP_ACTION_BLOCK
+                };
+                let mut weight_value = filter_plan.weight;
+                filter.weight.r#type = FWP_UINT64;
+                filter.weight.Anonymous.uint64 = &mut weight_value;
+                let id = self.add_filter(&filter)?;
+                self.filter_owners
+                    .push((id, format!("forwarded-device:{}", rule.id)));
+            }
+        }
         Ok(())
     }
 

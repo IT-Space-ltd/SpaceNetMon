@@ -639,6 +639,155 @@ pub fn plan_macos_threat_enforcement(
     Ok(plan)
 }
 
+fn forwarded_device_pf_interfaces(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+) -> Result<Vec<String>, String> {
+    if let Some(interface) = rule.interface.as_deref() {
+        validate_pf_interface(interface)?;
+        return Ok(vec![format!(" on {interface}")]);
+    }
+    if let Some(zone_id) = rule.zone_id.as_deref() {
+        let zone = zones
+            .iter()
+            .find(|zone| zone.id == zone_id)
+            .ok_or_else(|| {
+                format!(
+                    "forwarded-device rule {:?} references missing zone {zone_id:?}",
+                    rule.id
+                )
+            })?;
+        let mut interfaces = Vec::new();
+        for interface in &zone.interfaces {
+            validate_pf_interface(interface)?;
+            interfaces.push(format!(" on {interface}"));
+        }
+        return Ok(interfaces);
+    }
+    Ok(vec![String::new()])
+}
+
+fn forwarded_device_pf_scope(rule: &snm_core::ForwardedDeviceRule) -> &str {
+    rule.destination.as_deref().unwrap_or("any")
+}
+
+fn forwarded_device_scope_family(scope: &str) -> Result<Option<bool>, String> {
+    if scope == "any" {
+        return Ok(None);
+    }
+    parsed_cidr_family(scope).map(Some)
+}
+
+fn forwarded_device_pf_port_clause(
+    protocol: Option<&str>,
+    ports: &[snm_core::PortRange],
+) -> Result<String, String> {
+    if ports.is_empty() {
+        return Ok(String::new());
+    }
+    if !matches!(protocol, Some("tcp" | "udp")) {
+        return Err("forwarded-device rule ports require tcp or udp protocol scope".into());
+    }
+    let values = ports
+        .iter()
+        .map(|range| {
+            if range.start == range.end {
+                range.start.to_string()
+            } else {
+                format!("{}:{}", range.start, range.end)
+            }
+        })
+        .collect::<Vec<_>>();
+    if values.len() == 1 {
+        Ok(format!(" port {}", values[0]))
+    } else {
+        Ok(format!(" port {{ {} }}", values.join(", ")))
+    }
+}
+
+/// Render forwarded-device rules in the exact pf anchor syntax used on
+/// macOS. pf cannot match MAC addresses on routed traffic, so MAC-selected
+/// rules are deliberately rejected rather than silently broadened to IP.
+pub fn render_forwarded_device_pf_lines(
+    rule: &snm_core::ForwardedDeviceRule,
+    zones: &[snm_core::ForwardingZone],
+) -> Result<Vec<String>, String> {
+    let mut normalized = rule.clone();
+    normalized.normalize();
+    normalized.validate()?;
+    if !normalized.enabled {
+        return Ok(Vec::new());
+    }
+    if normalized.is_mac_matched() {
+        return Err(
+            "macOS pf cannot match source or destination MAC addresses on routed traffic; use IP matching for this forwarded-device rule"
+                .into(),
+        );
+    }
+    let action = match normalized.action {
+        snm_core::ForwardedDeviceRuleAction::Allow => "pass",
+        snm_core::ForwardedDeviceRuleAction::Drop => "block drop",
+        snm_core::ForwardedDeviceRuleAction::Reject => "block return",
+    };
+    let label = format!(
+        " label \"{}{}\"",
+        crate::linux::FIREWALL_RULE_COUNTER_COMMENT_PREFIX,
+        crate::linux::forwarded_device_rule_counter_tag(&normalized.id)
+    );
+    let interfaces = forwarded_device_pf_interfaces(&normalized, zones)?;
+    let scope = forwarded_device_pf_scope(&normalized);
+    let scope_family = forwarded_device_scope_family(scope)?;
+    let port_clause =
+        forwarded_device_pf_port_clause(normalized.protocol.as_deref(), &normalized.remote_ports)?;
+    let mut lines = Vec::new();
+    for interface in interfaces {
+        for ip in normalized
+            .device_ips
+            .iter()
+            .filter_map(|ip| ip.parse::<IpAddr>().ok())
+        {
+            if scope_family.is_some_and(|scope_is_ipv6| scope_is_ipv6 != ip.is_ipv6()) {
+                continue;
+            }
+            let proto = match normalized.protocol.as_deref() {
+                None => String::new(),
+                Some("tcp") => " proto tcp".to_string(),
+                Some("udp") => " proto udp".to_string(),
+                Some("icmp") if ip.is_ipv4() => " proto icmp".to_string(),
+                Some("icmp") => " proto ipv6-icmp".to_string(),
+                Some(other) => {
+                    return Err(format!("unsupported forwarded-device protocol {other:?}"));
+                }
+            };
+            if normalized.direction.includes_from() {
+                let (from_port, to_port) = if port_clause.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    // Device-originated traffic: ports constrain the remote
+                    // destination endpoint.
+                    (String::new(), port_clause.clone())
+                };
+                lines.push(format!(
+                    "{action} in quick{interface}{proto} from {ip}{from_port} to {scope}{to_port}{label}"
+                ));
+            }
+            if normalized.direction.includes_to() {
+                let (from_port, to_port) = if port_clause.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    // Traffic toward the device: ports constrain the remote
+                    // source endpoint, matching the Linux renderer semantics.
+                    (port_clause.clone(), String::new())
+                };
+                lines.push(format!(
+                    "{action} out quick{interface}{proto} from {scope}{from_port} to {ip}{to_port}{label}"
+                ));
+            }
+        }
+    }
+    Ok(lines)
+}
+
 /// Render only the project's pf anchor. The caller loads it with pfctl; this
 /// text never includes or modifies the host's main pf.conf ruleset.
 #[allow(clippy::too_many_arguments)]
@@ -714,6 +863,17 @@ pub fn render_pf_anchor_full(
     for service in inbound_services {
         for line in inbound_lines(service)? {
             let _ = writeln!(out, "{line}");
+        }
+    }
+    if forwarding.enabled {
+        // Ordered first-match device rules sit before the general forwarding
+        // policy tail. pf evaluates routed packets on both inbound and
+        // outbound legs, so from-rules use the inbound leg and to-rules use
+        // the outbound leg on the device-side interface.
+        for rule in &forwarding.device_rules {
+            for line in render_forwarded_device_pf_lines(rule, &forwarding.zones)? {
+                let _ = writeln!(out, "{line}");
+            }
         }
     }
     // The forwarding tail only terminates traffic destined to non-local
@@ -2001,6 +2161,7 @@ block all"
                     enabled: true,
                     policy,
                     zones: Vec::new(),
+                    device_rules: Vec::new(),
                 },
             )
             .unwrap();
@@ -2055,6 +2216,7 @@ block all"
                 interfaces: vec!["en1".into()],
                 note: String::new(),
             }],
+            device_rules: Vec::new(),
         };
         let rendered = render_pf_anchor_full(
             &[],
@@ -2087,6 +2249,7 @@ block all"
                 enabled: true,
                 policy: ForwardingPolicy::Reject,
                 zones: forwarding.zones.clone(),
+                device_rules: Vec::new(),
             },
             &ThreatFirewallConfig::default(),
         )
@@ -2108,11 +2271,69 @@ block all"
                 enabled: true,
                 policy: ForwardingPolicy::Accept,
                 zones: Vec::new(),
+                device_rules: Vec::new(),
             },
             &ThreatFirewallConfig::default(),
         )
         .unwrap();
         assert!(!accepting.text.contains("! self"));
+    }
+
+    #[test]
+    fn forwarded_device_pf_rules_render_ip_only_and_reject_mac_matching() {
+        let zones = vec![snm_core::ForwardingZone {
+            id: "lan".into(),
+            name: "LAN".into(),
+            enabled: true,
+            interfaces: vec!["en2".into()],
+            note: String::new(),
+        }];
+        let rule = snm_core::ForwardedDeviceRule {
+            id: "macos-device".into(),
+            device_ref: "device".into(),
+            label: "Device".into(),
+            device_mac: None,
+            device_ips: vec!["192.0.2.10".into(), "2001:db8::10".into()],
+            match_by: snm_core::ForwardedDeviceMatchBy::Ip,
+            direction: snm_core::ForwardedDeviceRuleDirection::Both,
+            action: snm_core::ForwardedDeviceRuleAction::Reject,
+            destination: Some("198.51.100.0/24".into()),
+            protocol: Some("tcp".into()),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            interface: None,
+            zone_id: Some("lan".into()),
+            group: "Devices".into(),
+            expiry: snm_core::ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_by: "tester".into(),
+            created_unix_ms: 1,
+            note: String::new(),
+            hit_count: 0,
+            last_hit_unix_ms: 0,
+        };
+        let lines = render_forwarded_device_pf_lines(&rule, &zones).unwrap();
+        let text = lines.join("\n");
+        assert!(
+            text.contains(
+                "block return in quick on en2 proto tcp from 192.0.2.10 to 198.51.100.0/24 port 443"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "block return out quick on en2 proto tcp from 198.51.100.0/24 port 443 to 192.0.2.10"
+            ),
+            "{text}"
+        );
+        assert!(
+            !text.contains("2001:db8::10"),
+            "an IPv4 remote scope must not render the IPv6 snapshot lines: {text}"
+        );
+        let mut mac = rule.clone();
+        mac.match_by = snm_core::ForwardedDeviceMatchBy::Mac;
+        mac.device_mac = Some("3c:22:fb:11:22:33".into());
+        let error = render_forwarded_device_pf_lines(&mac, &zones).unwrap_err();
+        assert!(error.contains("cannot match"), "{error}");
     }
 
     #[test]

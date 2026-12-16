@@ -683,6 +683,68 @@ pub fn category_icon_by_id(id: &str) -> Image {
     cached_bundled_icon(id).unwrap_or_else(|| letter_tile_icon(id))
 }
 
+fn embedded_svg_icon(bytes: &[u8], fallback_id: &str) -> Image {
+    thread_local! {
+        static EMBEDDED_SVG_CACHE: std::cell::RefCell<HashMap<String, Option<Image>>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    EMBEDDED_SVG_CACHE.with(|cache| {
+        if let Some(image) = cache.borrow().get(fallback_id) {
+            return image
+                .clone()
+                .unwrap_or_else(|| category_icon_by_id(fallback_id));
+        }
+        let image = Image::load_from_data(bytes, Some("svg"))
+            .ok()
+            .and_then(non_empty_image);
+        cache
+            .borrow_mut()
+            .insert(fallback_id.to_string(), image.clone());
+        image.unwrap_or_else(|| category_icon_by_id(fallback_id))
+    })
+}
+
+/// Device pictograms used by the local network graph. Most come from the
+/// permissive offline icon pack; the small NAS, switch/access-point,
+/// this-computer, and Internet marks are project-drawn SVG originals because
+/// the pack has no unambiguous equivalents for those node meanings.
+pub fn network_device_icon(kind: crate::network::DeviceKind) -> Image {
+    use crate::network::DeviceKind;
+    match kind {
+        DeviceKind::Laptop => category_icon_by_id("device/laptop"),
+        DeviceKind::Desktop => category_icon_by_id("device/desktop"),
+        DeviceKind::Phone => category_icon_by_id("device/phone"),
+        DeviceKind::Tablet => category_icon_by_id("device/tablet"),
+        DeviceKind::Tv => category_icon_by_id("device/tv"),
+        DeviceKind::Speaker => category_icon_by_id("device/speaker"),
+        DeviceKind::Printer => category_icon_by_id("device/printer"),
+        DeviceKind::Router => category_icon_by_id("device/router"),
+        DeviceKind::SwitchAccessPoint => embedded_svg_icon(
+            include_bytes!("../assets/network-graph/switch-access-point.svg"),
+            "device/router",
+        ),
+        DeviceKind::Nas => embedded_svg_icon(
+            include_bytes!("../assets/network-graph/nas.svg"),
+            "device/server",
+        ),
+        DeviceKind::Camera => category_icon_by_id("device/camera"),
+        DeviceKind::GameConsole => category_icon_by_id("device/game-console"),
+        DeviceKind::SmartHome => category_icon_by_id("device/smart-home"),
+        DeviceKind::ThisComputer => embedded_svg_icon(
+            include_bytes!("../assets/network-graph/this-computer.svg"),
+            "device/desktop",
+        ),
+        DeviceKind::Unknown => category_icon_by_id("device/unknown"),
+    }
+}
+
+pub fn internet_node_icon() -> Image {
+    embedded_svg_icon(
+        include_bytes!("../assets/network-graph/internet.svg"),
+        "device/unknown",
+    )
+}
+
 /// Resolve the small catalog-aware row glyph: a validated bundled brand mark
 /// when brand logos are enabled and the catalog entry has one, otherwise the
 /// category glyph. This helper is intentionally display-time-only and local;

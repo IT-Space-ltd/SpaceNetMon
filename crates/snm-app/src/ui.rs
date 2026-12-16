@@ -1,8 +1,9 @@
 slint::slint! {
     #[edition = "1.19"]
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
-    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
+    import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ScorecardTab, ScoreRow } from "scorecard_tab.slint";
+    import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
 
@@ -428,6 +429,12 @@ slint::slint! {
         in-out property <int> rule_port_scope_index: 0;
         in-out property <int> rule_duration_index: 0;
         in property <bool> show_domain_action: false;
+        in property <string> context_kind: "";
+        in property <bool> network_forwarding_available: false;
+        in property <[FirewallDeviceRuleRow]> network_device_rule_rows: [];
+        in-out property <bool> network_edit_open: false;
+        in-out property <string> network_edit_name: "";
+        in-out property <int> network_edit_kind_index: 0;
         callback close_details();
         callback detail_allow();
         callback detail_block();
@@ -448,6 +455,16 @@ slint::slint! {
         callback reset_detail_overrides();
         callback add_detail_description();
         callback toggle_detail_edit();
+        callback network_device_save();
+        callback network_device_copy_ip();
+        callback network_device_copy_mac();
+        callback network_device_show_connections();
+        callback network_device_forwarding_rule();
+        callback network_device_quarantine();
+        callback network_device_rule_toggled(string, bool);
+        callback network_device_rule_edit(string);
+        callback network_device_rule_remove(string);
+        callback network_device_forget();
         clip: true;
 
         VerticalLayout {
@@ -626,6 +643,145 @@ slint::slint! {
                     clicked => { root.detail_score_undo(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
+            }
+
+            if root.context_kind == "network-device": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 6px;
+                    DetailActionButton {
+                        label: "Rename / type";
+                        clicked => { root.network_edit_open = !root.network_edit_open; }
+                    }
+                    DetailActionButton {
+                        label: "Copy IP";
+                        clicked => { root.network_device_copy_ip(); }
+                    }
+                    DetailActionButton {
+                        label: "Copy MAC";
+                        clicked => { root.network_device_copy_mac(); }
+                    }
+                    DetailActionButton {
+                        label: "Connections";
+                        clicked => { root.network_device_show_connections(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    height: 29px;
+                    spacing: 6px;
+                    if root.network_forwarding_available && root.detail_item_key != "this-computer": DetailActionButton {
+                        label: "Create device rule";
+                        clicked => { root.network_device_forwarding_rule(); }
+                    }
+                    if root.network_forwarding_available && root.detail_item_key != "this-computer": DetailActionButton {
+                        label: "Quarantine";
+                        action_background: #d94d5a.transparentize(0.82);
+                        action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
+                        clicked => { root.network_device_quarantine(); }
+                    }
+                    if root.detail_item_key != "this-computer": DetailActionButton {
+                        label: "Forget device";
+                        action_background: #d94d5a.transparentize(0.82);
+                        action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
+                        clicked => { root.network_device_forget(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: root.network_forwarding_available ? "Forwarding device rules use the addresses observed for this device; identities are not spoof-proof" : "Forwarding is off or unavailable";
+                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                        font-size: 10px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 2;
+                        overflow: elide;
+                    }
+                }
+                if root.network_forwarding_available: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: root.network_device_rule_rows.length == 0 ? "Rules for this device: none configured" : "Rules for this device";
+                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+                    for rule in root.network_device_rule_rows: Rectangle {
+                        height: 50px;
+                        border-radius: 7px;
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.control-border;
+                        background: ItSpaceTheme.foreground.transparentize(0.965);
+                        VerticalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            padding-top: 4px;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                height: 24px;
+                                spacing: 6px;
+                                CheckBox {
+                                    horizontal-stretch: 1;
+                                    text: rule.label + " · " + rule.direction + " · " + rule.action;
+                                    checked: rule.enabled;
+                                    toggled => { root.network_device_rule_toggled(rule.id, self.checked); }
+                                }
+                                DetailActionButton { label: "Edit"; clicked => { root.network_device_rule_edit(rule.id); } }
+                                DetailActionButton {
+                                    label: "Delete";
+                                    action_background: #d94d5a.transparentize(0.82);
+                                    action_color: Palette.color-scheme == ColorScheme.dark ? #f3aab1 : #9f2635;
+                                    clicked => { root.network_device_rule_remove(rule.id); }
+                                }
+                            }
+                            Text {
+                                text: rule.scope + " · " + rule.interface_zone + " · " + rule.expiry + (rule.warning.is-empty ? "" : " · " + rule.warning);
+                                color: rule.warning.is-empty ? ItSpaceTheme.foreground.transparentize(0.42) : ItSpaceTheme.warning-text;
+                                font-size: 9.5px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+                if root.network_edit_open: Rectangle {
+                    height: 92px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: ItSpaceTheme.control-border;
+                    background: ItSpaceTheme.foreground.transparentize(0.965);
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            height: 30px;
+                            spacing: 7px;
+                            Text { text: "Name"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                height: 30px;
+                                placeholder-text: "Device label stored locally";
+                                text <=> root.network_edit_name;
+                            }
+                        }
+                        HorizontalLayout {
+                            height: 30px;
+                            spacing: 7px;
+                            Text { text: "Type"; width: 42px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
+                            AppComboBox {
+                                horizontal-stretch: 1;
+                                model: ["Automatic guess", "Unknown", "Laptop", "Desktop", "Phone", "Tablet", "TV", "Speaker", "Printer", "Router", "Switch / access point", "NAS", "Camera", "Game console", "Smart-home / IoT", "This computer"];
+                                current-index <=> root.network_edit_kind_index;
+                            }
+                            DetailActionButton {
+                                label: "Save";
+                                clicked => { root.network_device_save(); }
+                            }
+                            DetailActionButton {
+                                label: "Cancel";
+                                clicked => { root.network_edit_open = false; }
+                            }
+                        }
+                    }
+                }
             }
 
             Rectangle {
@@ -1101,8 +1257,9 @@ slint::slint! {
         in-out property <int> sort_index: 0;
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
-        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, LAN discovery, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior"];
+        private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications"];
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -1239,7 +1396,33 @@ slint::slint! {
         in-out property <[FirewallForwardingZoneRow]> firewall_forwarding_zone_rows: [];
         in-out property <[FirewallForwardingZoneCounterRow]> firewall_forwarding_zone_counter_rows: [];
         in-out property <[FirewallForwardedDeviceRow]> firewall_forwarded_device_rows: [];
+        in-out property <[FirewallDeviceRuleRow]> firewall_device_rule_rows: [];
         in-out property <[FirewallExternalFirewallRow]> firewall_external_firewall_rows: [];
+        in-out property <string> firewall_device_rule_edit_id: "";
+        in-out property <string> firewall_device_rule_device_ref: "";
+        in-out property <string> firewall_device_rule_label: "";
+        in-out property <string> firewall_device_rule_identity: "No device selected";
+        in-out property <string> firewall_device_rule_mac: "";
+        in-out property <string> firewall_device_rule_ips: "";
+        in-out property <int> firewall_device_rule_match_index: 0;
+        in-out property <int> firewall_device_rule_direction_index: 0;
+        in-out property <int> firewall_device_rule_action_index: 1;
+        in-out property <[string]> firewall_device_rule_action_model: ["Allow", "Drop", "Reject"];
+        in-out property <string> firewall_device_rule_scope: "";
+        in-out property <int> firewall_device_rule_protocol_index: 0;
+        in-out property <string> firewall_device_rule_ports: "";
+        in-out property <string> firewall_device_rule_interface: "";
+        in-out property <string> firewall_device_rule_zone: "";
+        in-out property <[string]> firewall_device_rule_zone_model: ["No zone — use exact interface/any"];
+        in-out property <int> firewall_device_rule_zone_index: 0;
+        in-out property <string> firewall_device_rule_group: "Devices";
+        in-out property <int> firewall_device_rule_expiry_index: 0;
+        in-out property <string> firewall_device_rule_note: "";
+        in-out property <bool> firewall_device_rule_enabled: true;
+        in-out property <string> firewall_device_rule_preview: "";
+        in-out property <bool> firewall_device_rule_mac_supported: true;
+        in-out property <bool> firewall_device_rule_protocol_supported: true;
+        in-out property <bool> firewall_device_rule_reject_supported: true;
         in-out property <string> firewall_forwarding_traffic_detail: "";
         in-out property <string> firewall_forwarding_zone_edit_id: "";
         in-out property <string> firewall_forwarding_zone_name: "";
@@ -1420,6 +1603,20 @@ slint::slint! {
         in-out property <bool> scorecard_tray: true;
         in-out property <bool> scorecard_notify: false;
         in-out property <bool> scorecard_clear_confirm: false;
+        in-out property <[NetworkGraphNodeRow]> network_graph_nodes: [];
+        in-out property <[NetworkGraphEdgeRow]> network_graph_edges: [];
+        in-out property <string> network_graph_status_text: "Network graph is waiting for device inventory";
+        in-out property <string> network_graph_counts_text: "0 devices";
+        in-out property <bool> network_graph_overlay_enabled: true;
+        in-out property <float> network_graph_pan_x: 0;
+        in-out property <float> network_graph_pan_y: 40;
+        in-out property <float> network_graph_zoom: 1;
+        in-out property <bool> network_device_edit_open: false;
+        in-out property <string> network_device_edit_name: "";
+        in-out property <int> network_device_edit_kind_index: 0;
+        in-out property <bool> network_device_forwarding_available: false;
+        in-out property <[FirewallDeviceRuleRow]> network_device_rule_rows: [];
+        in-out property <bool> network_graph_notify: false;
 
         callback filter_changed(string);
         callback listening_toggled(bool);
@@ -1561,6 +1758,16 @@ slint::slint! {
         callback firewall_allow_blocked(string);
         callback firewall_forwarding_enabled_toggled(bool);
         callback firewall_forwarding_policy_selected(int);
+        callback firewall_preview_device_rule();
+        callback firewall_save_device_rule();
+        callback firewall_clear_device_rule_form();
+        callback firewall_edit_device_rule(string);
+        callback firewall_device_rule_toggled(string, bool);
+        callback firewall_remove_device_rule(string);
+        callback firewall_move_device_rule(string, int);
+        callback firewall_quarantine_device_rule();
+        callback firewall_create_device_rule_from_address(string);
+        callback firewall_make_device_rule_from_blocked(string);
         callback firewall_save_forwarding_zone();
         callback firewall_clear_forwarding_zone_form();
         callback firewall_edit_forwarding_zone(string);
@@ -1638,6 +1845,23 @@ slint::slint! {
         callback scorecard_reset_suggestions();
         callback scorecard_tray_changed(bool);
         callback scorecard_notify_changed(bool);
+        callback network_graph_node_clicked(string);
+        callback network_graph_node_dragged(string, float, float);
+        callback network_graph_node_drag_finished(string);
+        callback network_graph_auto_layout();
+        callback network_graph_fit(float, float);
+        callback network_graph_overlay_toggled(bool);
+        callback network_graph_notify_changed(bool);
+        callback network_device_save();
+        callback network_device_copy_ip();
+        callback network_device_copy_mac();
+        callback network_device_show_connections();
+        callback network_device_forwarding_rule();
+        callback network_device_quarantine();
+        callback network_device_rule_toggled(string, bool);
+        callback network_device_rule_edit(string);
+        callback network_device_rule_remove(string);
+        callback network_device_forget();
         callback ui_wakeup();
 
         changed ui_wakeup_counter => {
@@ -1865,6 +2089,12 @@ slint::slint! {
                             icon: @image-url("../assets/tabs/connections.svg");
                             selected: root.current_tab == 1;
                             clicked => { root.current_tab = 1; }
+                        }
+                        IconTabButton {
+                            title: "Network graph";
+                            icon: @image-url("../assets/tabs/network.svg");
+                            selected: root.current_tab == 11;
+                            clicked => { root.current_tab = 11; }
                         }
                         IconTabButton {
                             title: "Apps";
@@ -3376,7 +3606,33 @@ slint::slint! {
                         forwarding_zone_rows: root.firewall_forwarding_zone_rows;
                         forwarding_zone_counter_rows: root.firewall_forwarding_zone_counter_rows;
                         forwarded_device_rows: root.firewall_forwarded_device_rows;
+                        device_rule_rows: root.firewall_device_rule_rows;
                         external_firewall_rows: root.firewall_external_firewall_rows;
+                        device_rule_edit_id <=> root.firewall_device_rule_edit_id;
+                        device_rule_device_ref <=> root.firewall_device_rule_device_ref;
+                        device_rule_label <=> root.firewall_device_rule_label;
+                        device_rule_identity <=> root.firewall_device_rule_identity;
+                        device_rule_mac <=> root.firewall_device_rule_mac;
+                        device_rule_ips <=> root.firewall_device_rule_ips;
+                        device_rule_match_index <=> root.firewall_device_rule_match_index;
+                        device_rule_direction_index <=> root.firewall_device_rule_direction_index;
+                        device_rule_action_index <=> root.firewall_device_rule_action_index;
+                        device_rule_action_model: root.firewall_device_rule_action_model;
+                        device_rule_scope <=> root.firewall_device_rule_scope;
+                        device_rule_protocol_index <=> root.firewall_device_rule_protocol_index;
+                        device_rule_ports <=> root.firewall_device_rule_ports;
+                        device_rule_interface <=> root.firewall_device_rule_interface;
+                        device_rule_zone <=> root.firewall_device_rule_zone;
+                        device_rule_zone_model: root.firewall_device_rule_zone_model;
+                        device_rule_zone_index <=> root.firewall_device_rule_zone_index;
+                        device_rule_group <=> root.firewall_device_rule_group;
+                        device_rule_expiry_index <=> root.firewall_device_rule_expiry_index;
+                        device_rule_note <=> root.firewall_device_rule_note;
+                        device_rule_enabled <=> root.firewall_device_rule_enabled;
+                        device_rule_preview <=> root.firewall_device_rule_preview;
+                        device_rule_mac_supported: root.firewall_device_rule_mac_supported;
+                        device_rule_protocol_supported: root.firewall_device_rule_protocol_supported;
+                        device_rule_reject_supported: root.firewall_device_rule_reject_supported;
                         forwarding_traffic_detail: root.firewall_forwarding_traffic_detail;
                         forwarding_zone_edit_id <=> root.firewall_forwarding_zone_edit_id;
                         forwarding_zone_name <=> root.firewall_forwarding_zone_name;
@@ -3499,6 +3755,16 @@ slint::slint! {
                         allow_blocked(id) => { root.firewall_allow_blocked(id); }
                         forwarding_enabled_toggled(enabled) => { root.firewall_forwarding_enabled_toggled(enabled); }
                         forwarding_policy_selected(index) => { root.firewall_forwarding_policy_selected(index); }
+                        preview_device_rule() => { root.firewall_preview_device_rule(); }
+                        save_device_rule() => { root.firewall_save_device_rule(); }
+                        clear_device_rule_form() => { root.firewall_clear_device_rule_form(); }
+                        edit_device_rule(id) => { root.firewall_edit_device_rule(id); }
+                        device_rule_toggled(id, enabled) => { root.firewall_device_rule_toggled(id, enabled); }
+                        remove_device_rule(id) => { root.firewall_remove_device_rule(id); }
+                        move_device_rule(id, delta) => { root.firewall_move_device_rule(id, delta); }
+                        quarantine_device_rule() => { root.firewall_quarantine_device_rule(); }
+                        create_device_rule_from_address(address) => { root.firewall_create_device_rule_from_address(address); }
+                        make_device_rule_from_blocked(id) => { root.firewall_make_device_rule_from_blocked(id); }
                         save_forwarding_zone() => { root.firewall_save_forwarding_zone(); }
                         clear_forwarding_zone_form() => { root.firewall_clear_forwarding_zone_form(); }
                         edit_forwarding_zone(id) => { root.firewall_edit_forwarding_zone(id); }
@@ -3513,6 +3779,25 @@ slint::slint! {
                         refresh() => { root.firewall_refresh(); }
                         install_service() => { root.adblock_install_open = true; }
                         disable_all() => { root.firewall_disable_all(); }
+                    }
+
+                    if root.current_tab == 11: NetworkGraphTab {
+                        vertical-stretch: 1;
+                        horizontal-stretch: 1;
+                        nodes: root.network_graph_nodes;
+                        edges: root.network_graph_edges;
+                        status_text: root.network_graph_status_text;
+                        counts_text: root.network_graph_counts_text;
+                        overlay_enabled: root.network_graph_overlay_enabled;
+                        pan_x <=> root.network_graph_pan_x;
+                        pan_y <=> root.network_graph_pan_y;
+                        zoom <=> root.network_graph_zoom;
+                        node_clicked(key) => { root.network_graph_node_clicked(key); }
+                        node_dragged(key, dx, dy) => { root.network_graph_node_dragged(key, dx, dy); }
+                        node_drag_finished(key) => { root.network_graph_node_drag_finished(key); }
+                        auto_layout_requested() => { root.network_graph_auto_layout(); }
+                        fit_requested(width, height) => { root.network_graph_fit(width, height); }
+                        overlay_toggled(enabled) => { root.network_graph_overlay_toggled(enabled); }
                     }
 
                     if root.current_tab == 10: ScorecardTab {
@@ -3609,7 +3894,7 @@ slint::slint! {
                                 }
                                 for item[index] in root.settings_titles: SettingsNavButton {
                                     title: item;
-                                    selected: root.settings_category == index;
+                                    selected: root.settings_category_safe == index;
                                     clicked => { root.settings_category = index; }
                                 }
                                 Rectangle { vertical-stretch: 1; }
@@ -3637,13 +3922,13 @@ slint::slint! {
                                         spacing: 2px;
                                         Rectangle { height: 8px; }
                                         Text {
-                                            text: root.settings_titles[root.settings_category];
+                                            text: root.settings_titles[root.settings_category_safe];
                                             color: ItSpaceTheme.foreground;
                                             font-size: 15px;
                                             font-weight: 700;
                                         }
                                         Text {
-                                            text: root.settings_subtitles[root.settings_category];
+                                            text: root.settings_subtitles[root.settings_category_safe];
                                             color: ItSpaceTheme.foreground.transparentize(0.36);
                                             font-size: 13px;
                                             overflow: elide;
@@ -3658,7 +3943,7 @@ slint::slint! {
                                         padding: 12px;
                                         spacing: 9px;
 
-                                        if root.settings_category == 0: VerticalLayout {
+                                        if root.settings_category_safe == 0: VerticalLayout {
                                             spacing: 9px;
                                             Rectangle {
                                                 height: 82px;
@@ -3922,7 +4207,7 @@ slint::slint! {
                                             }
                                         }
 
-                                        if root.settings_category == 1: VerticalLayout {
+                                        if root.settings_category_safe == 1: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
                                                 height: 126px;
@@ -3972,6 +4257,47 @@ slint::slint! {
                                                 }
                                             }
 
+
+
+                                            Panel {
+                                                height: 216px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "NetFlow / IPFIX collector"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    HorizontalLayout {
+                                                        spacing: 12px;
+                                                        ToolbarSwitch {
+                                                            text: "Listen";
+                                                            checked: root.flow_collector_enabled;
+                                                            toggled(value) => {
+                                                                root.flow_collector_enabled = value;
+                                                                root.flow_collector_toggled(value);
+                                                            }
+                                                        }
+                                                        Text { text: "UDP port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            width: 82px;
+                                                            height: 30px;
+                                                            text <=> root.flow_collector_port;
+                                                            edited(text) => { root.flow_collector_port_changed(text); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    SelectableText { text: root.flow_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
+                                                    SelectableText { text: root.flow_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
+                                                    Text {
+                                                        text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
+                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
+                                                        font-size: 14px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.settings_category_safe == 6: VerticalLayout {
+                                            spacing: 9px;
                                             Panel {
                                                 height: 438px;
                                                 VerticalLayout {
@@ -4070,43 +4396,42 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 216px;
+                                                height: 196px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "NetFlow / IPFIX collector"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Network graph"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
                                                     HorizontalLayout {
-                                                        spacing: 12px;
+                                                        spacing: 8px;
                                                         ToolbarSwitch {
-                                                            text: "Listen";
-                                                            checked: root.flow_collector_enabled;
-                                                            toggled(value) => {
-                                                                root.flow_collector_enabled = value;
-                                                                root.flow_collector_toggled(value);
-                                                            }
+                                                            text: "Traffic overlay";
+                                                            checked: root.network_graph_overlay_enabled;
+                                                            toggled(value) => { root.network_graph_overlay_enabled = value; root.network_graph_overlay_toggled(value); }
                                                         }
-                                                        Text { text: "UDP port"; color: ItSpaceTheme.foreground; font-size: 14px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            width: 82px;
-                                                            height: 30px;
-                                                            text <=> root.flow_collector_port;
-                                                            edited(text) => { root.flow_collector_port_changed(text); }
+                                                        NotificationSwitch {
+                                                            text: "Newly discovered device";
+                                                            checked: root.network_graph_notify;
+                                                            toggled(value) => { root.network_graph_notify = value; root.network_graph_notify_changed(value); }
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
-                                                    SelectableText { text: root.flow_status_text; color: ItSpaceTheme.accent; font-size: 14px; font-weight: 700; height: 23px; single-line: true; wrap: no-wrap; }
-                                                    SelectableText { text: root.flow_stats_text; color: ItSpaceTheme.foreground.transparentize(0.18); font-size: 14px; height: 20px; single-line: true; wrap: no-wrap; }
                                                     Text {
-                                                        text: root.flow_recent_text.is-empty ? "No router flows decoded yet. NetFlow v5/v9 and IPFIX are supported; flow input is off by default because it opens a UDP listener." : root.flow_recent_text;
-                                                        color: ItSpaceTheme.foreground.transparentize(0.25);
-                                                        font-size: 14px;
+                                                        text: "The graph shows only devices visible on networks directly attached to this computer. Logical lines are not physical wiring: switches, access-point topology, upstream routers, and other subnets cannot be inferred. Type labels are local guesses with confidence unless overridden. Dragged node positions are stored locally; automatic layout is deterministic.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: "Device notification is optional and uses local inventory evidence only. IP/MAC addresses are network identifiers, never proof of physical identity.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                        font-size: 11.5px;
                                                         wrap: word-wrap;
                                                     }
                                                 }
                                             }
                                         }
 
-                                        if root.settings_category == 2: VerticalLayout {
+                                        if root.settings_category_safe == 2: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
                                                 height: 194px;
@@ -4268,7 +4593,7 @@ slint::slint! {
                                         }
 
 
-                                        if root.settings_category == 3: VerticalLayout {
+                                        if root.settings_category_safe == 3: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
                                                 height: 158px;
@@ -4691,7 +5016,7 @@ slint::slint! {
                                             }
                                         }
 
-                                        if root.settings_category == 4: VerticalLayout {
+                                        if root.settings_category_safe == 4: VerticalLayout {
                                             spacing: 9px;
                                             HorizontalLayout {
                                                 height: 94px;
@@ -4816,7 +5141,7 @@ slint::slint! {
                                             }
                                         }
 
-                                        if root.settings_category == 5: VerticalLayout {
+                                        if root.settings_category_safe == 5: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
                                                 height: 210px;
@@ -5111,6 +5436,12 @@ slint::slint! {
             rule_port_scope_index <=> root.details_rule_port_scope_index;
             rule_duration_index <=> root.details_rule_duration_index;
             show_domain_action: root.details_show_domain_action;
+            context_kind: root.details_context_kind;
+            network_forwarding_available: root.network_device_forwarding_available;
+            network_device_rule_rows: root.network_device_rule_rows;
+            network_edit_open <=> root.network_device_edit_open;
+            network_edit_name <=> root.network_device_edit_name;
+            network_edit_kind_index <=> root.network_device_edit_kind_index;
             close_details => { root.close_details(); }
             detail_allow => { root.detail_allow(); }
             detail_block => { root.detail_block(); }
@@ -5131,6 +5462,16 @@ slint::slint! {
             reset_detail_overrides => { root.reset_detail_overrides(); }
             add_detail_description => { root.add_detail_description(); }
             toggle_detail_edit => { root.toggle_detail_edit(); }
+            network_device_save => { root.network_device_save(); }
+            network_device_copy_ip => { root.network_device_copy_ip(); }
+            network_device_copy_mac => { root.network_device_copy_mac(); }
+            network_device_show_connections => { root.network_device_show_connections(); }
+            network_device_forwarding_rule => { root.network_device_forwarding_rule(); }
+            network_device_quarantine => { root.network_device_quarantine(); }
+            network_device_rule_toggled(id, enabled) => { root.network_device_rule_toggled(id, enabled); }
+            network_device_rule_edit(id) => { root.network_device_rule_edit(id); }
+            network_device_rule_remove(id) => { root.network_device_rule_remove(id); }
+            network_device_forget => { root.network_device_forget(); }
         }
 
         if root.firewall_ask_wizard_open: Rectangle {

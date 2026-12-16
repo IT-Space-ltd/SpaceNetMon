@@ -603,6 +603,13 @@ fn dispatch(
             },
             Err(_) => error_result("state_error", "daemon state lock is poisoned"),
         },
+        IpcCommand::ReplaceForwardedDeviceRules { rules } => match state.lock() {
+            Ok(mut guard) => match guard.firewall.replace_forwarded_device_rules(rules, actor) {
+                Ok(()) => IpcResult::FirewallStatus(Box::new(firewall_status_with_lan(&guard))),
+                Err(e) => error_result("firewall_failed", e),
+            },
+            Err(_) => error_result("state_error", "daemon state lock is poisoned"),
+        },
         IpcCommand::SetFirewallThreatIntel { config } => match state.lock() {
             Ok(mut guard) => match guard.firewall.set_threat_firewall(config, actor) {
                 Ok(()) => {

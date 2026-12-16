@@ -81,6 +81,10 @@ if [ "$ID" = "NG03" ] && has_changed '^crates/snm-app/(src/network/discovery\.rs
     run_step ./.devin/test-lan-discovery-netns.sh || exit 1
 fi
 
+if [ "$ID" = "FD03" ]; then
+    run_step ./.devin/test-forwarded-device-netns.sh || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

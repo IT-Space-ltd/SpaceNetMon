@@ -22,9 +22,9 @@ use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_app_ui::{
     AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkRow, ScoreRow,
-    SecurityFeedRow, SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow,
-    TrayMenu, TrayPanel,
+    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow,
+    NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
+    SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 use snm_core::{
     EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
@@ -51,6 +51,8 @@ static LAST_FIREWALL_LISTEN_SOCKETS: Mutex<Vec<firewall_ui::FirewallListenSocket
 static PENDING_SUGGESTED_ADBLOCK: LazyLock<Mutex<HashSet<usize>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static SCORECARD_REQUEST_TX: Mutex<Option<Sender<scorecard::ScorecardRunRequest>>> =
+    Mutex::new(None);
+static NETWORK_GRAPH_LAYOUT_TX: Mutex<Option<Sender<network::graph::GraphLayoutRequest>>> =
     Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -2059,6 +2061,11 @@ struct AppState {
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
     network_devices: Vec<network::NetworkDevice>,
+    network_graph_manual_positions: BTreeMap<String, network::graph::GraphPosition>,
+    network_graph_layout: Option<network::graph::GraphLayoutResult>,
+    network_graph_layout_applied_signature: u64,
+    network_graph_layout_in_flight: bool,
+    network_graph_selected_id: Option<String>,
     lan_discovery: network::discovery::SharedLanDiscoveryState,
     capture_state: crate::capture::SharedCaptureState,
     flow_state: crate::flow::SharedFlowCollectorState,
@@ -2148,6 +2155,11 @@ impl AppState {
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
             network_devices: Vec::new(),
+            network_graph_manual_positions: BTreeMap::new(),
+            network_graph_layout: None,
+            network_graph_layout_applied_signature: 0,
+            network_graph_layout_in_flight: false,
+            network_graph_selected_id: None,
             lan_discovery,
             capture_state,
             flow_state,
@@ -2403,6 +2415,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
     let (scorecard_event_tx, scorecard_rx) = unbounded::<scorecard::ScorecardRunResult>();
+    let (network_graph_layout_tx, network_graph_layout_source_rx) =
+        network::graph::start_layout_worker();
+    let (network_graph_layout_event_tx, network_graph_layout_rx) =
+        unbounded::<network::graph::GraphLayoutResult>();
+    *NETWORK_GRAPH_LAYOUT_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(network_graph_layout_tx);
     *SCORECARD_REQUEST_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(scorecard_tx.clone());
@@ -2433,6 +2452,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
+    start_ui_event_forwarder(
+        network_graph_layout_source_rx,
+        network_graph_layout_event_tx,
+        app.as_weak(),
+    );
     // Match the window to the installed spacenetmon.desktop entry so Linux
     // docks/taskbars show the application icon instead of a generic fallback.
     // This cannot be done earlier in main: the Slint context does not exist
@@ -2482,6 +2506,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "Active LAN discovery off; passive neighbour table and mDNS only".into(),
     );
     app.set_lan_discovery_progress_text("No active scan running".into());
+    app.set_network_graph_overlay_enabled(
+        db.get_setting(network::graph::GRAPH_OVERLAY_SETTING, "1") != "0",
+    );
+    app.set_network_graph_notify(notification_pref_enabled(
+        &db,
+        network::graph::GRAPH_NOTIFY_SETTING,
+    ));
     app.set_notify_favorites(notification_pref_enabled(&db, "notify_favorites"));
     app.set_notify_malware(notification_pref_enabled(&db, "notify_malware"));
     app.set_notify_blacklist(notification_pref_enabled(&db, "notify_blacklist"));
@@ -2732,6 +2763,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
         state.icon_preferences = initial_icon_preferences;
+        state.network_graph_manual_positions = network::graph::decode_positions(
+            &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
+        );
     }
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
@@ -4317,11 +4351,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |tab| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if tab == network::graph::NETWORK_GRAPH_TAB_ID {
+                update_network_graph_model(&app, &mut state);
+                return;
+            }
             if tab != scorecard::SCORECARD_TAB_ID {
                 return;
             }
-            let Some(app) = weak.upgrade() else { return };
-            let mut state = state.borrow_mut();
             if submit_scorecard_run_if_possible(
                 &mut state,
                 app.get_current_tab(),
@@ -5221,11 +5259,482 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.lan_discovery.clear_evidence();
             state.network_devices.clear();
             state.network_inventory_signature.clear();
+            state.network_graph_manual_positions.clear();
+            persist_network_graph_positions(&db, &state);
+            state.network_graph_layout = None;
+            state.network_graph_layout_applied_signature = 0;
+            state.network_graph_selected_id = None;
             db.log_event(
                 "settings",
                 &format!("cleared {removed} local LAN device records"),
             );
             app.set_status_text(format!("Cleared {removed} local LAN device records").into());
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_node_clicked({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key| {
+            let Some(app) = weak.upgrade() else { return };
+            let key = key.to_string();
+            if key == network::graph::INTERNET_NODE_ID {
+                show_internet_node_details(&app);
+                return;
+            }
+            let mut state = state.borrow_mut();
+            state.network_graph_selected_id = Some(key.clone());
+            let device = state
+                .network_devices
+                .iter()
+                .find(|device| device.id == key)
+                .cloned();
+            update_network_graph_model(&app, &mut state);
+            if let Some(device) = device {
+                show_network_device_details(&app, &mut state, &device);
+            }
+        }
+    });
+
+    app.on_network_graph_node_dragged({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |key, dx, dy| {
+            if key.as_str() == network::graph::INTERNET_NODE_ID {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let key = key.to_string();
+            let mut changed = false;
+            let mut dragged_position = None;
+            if let Some(layout) = state.network_graph_layout.as_mut()
+                && let Some(node) = layout.nodes.iter_mut().find(|node| node.id == key)
+            {
+                node.x = (node.x + dx).clamp(
+                    -network::graph::GRAPH_WORLD_LIMIT,
+                    network::graph::GRAPH_WORLD_LIMIT,
+                );
+                node.y = (node.y + dy).clamp(
+                    -network::graph::GRAPH_WORLD_LIMIT,
+                    network::graph::GRAPH_WORLD_LIMIT,
+                );
+                dragged_position = Some(network::graph::GraphPosition {
+                    x: node.x,
+                    y: node.y,
+                });
+            }
+            if let Some(position) = dragged_position {
+                state
+                    .network_graph_manual_positions
+                    .insert(key.clone(), position);
+                changed = true;
+            }
+            if changed {
+                let inventory_signature = network::graph::layout_device_signature(
+                    &state.network_devices,
+                    app.get_network_graph_overlay_enabled(),
+                );
+                state.network_graph_layout_applied_signature =
+                    network::graph::graph_input_signature(
+                        &inventory_signature,
+                        &state.network_graph_manual_positions,
+                        app.get_network_graph_overlay_enabled(),
+                    );
+            }
+        }
+    });
+
+    app.on_network_graph_node_drag_finished({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |key| {
+            if key.as_str() == network::graph::INTERNET_NODE_ID {
+                return;
+            }
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            persist_network_graph_positions(&db, &state);
+            update_network_graph_model(&app, &mut state);
+        }
+    });
+
+    app.on_network_graph_auto_layout({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            state.network_graph_manual_positions.clear();
+            persist_network_graph_positions(&db, &state);
+            state.network_graph_layout_applied_signature = 0;
+            db.log_event(
+                "settings",
+                "Network graph automatic layout requested; manual node pins cleared",
+            );
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_fit({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |width, height| {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some(layout) = state.network_graph_layout.as_ref() else {
+                return;
+            };
+            let (zoom, pan_x, pan_y) = network::graph::fit_view(&layout.nodes, width, height);
+            app.set_network_graph_zoom(zoom);
+            app.set_network_graph_pan_x(pan_x);
+            app.set_network_graph_pan_y(pan_y);
+        }
+    });
+
+    app.on_network_graph_overlay_toggled({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_network_graph_overlay_enabled(enabled);
+            db.set_setting(
+                network::graph::GRAPH_OVERLAY_SETTING,
+                if enabled { "1" } else { "0" },
+            );
+            let mut state = state.borrow_mut();
+            state.network_graph_layout_applied_signature = 0;
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_graph_notify_changed({
+        let db = Arc::clone(&db);
+        move |enabled| {
+            db.set_setting(
+                network::graph::GRAPH_NOTIFY_SETTING,
+                if enabled { "1" } else { "0" },
+            );
+        }
+    });
+
+    app.on_network_device_save({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            let id = device.id.clone();
+            let name = app
+                .get_network_device_edit_name()
+                .trim()
+                .chars()
+                .take(256)
+                .collect::<String>();
+            let kind = network_graph_kind_for_index(app.get_network_device_edit_kind_index());
+            state.userdb.set_network_device_user_label(&id, &name);
+            state
+                .userdb
+                .set_network_device_user_kind(&id, kind.map(|kind| kind.as_str()).unwrap_or(""));
+            let mut updated = None;
+            if let Some(device) = state
+                .network_devices
+                .iter_mut()
+                .find(|device| device.id == id)
+            {
+                device.user_label = name.clone();
+                device.user_kind = kind;
+                updated = Some(device.clone());
+            }
+            db.log_event(
+                "settings",
+                &format!(
+                    "Network device {} renamed/type override {}",
+                    id,
+                    kind.map(|kind| kind.as_str()).unwrap_or("automatic")
+                ),
+            );
+            if let Some(device) = updated {
+                app.set_network_device_edit_open(false);
+                show_network_device_details(&app, &mut state, &device);
+            }
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_device_copy_ip({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            let text = device
+                .ipv4_addresses
+                .iter()
+                .chain(device.ipv6_addresses.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
+            app.set_status_text(
+                if copy_text_to_clipboard(&text) {
+                    "Device IP address copied"
+                } else {
+                    "No device IP address available to copy"
+                }
+                .into(),
+            );
+        }
+    });
+
+    app.on_network_device_copy_mac({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            app.set_status_text(
+                if copy_text_to_clipboard(&device.mac) {
+                    "Device MAC address copied"
+                } else {
+                    "No device MAC address available to copy"
+                }
+                .into(),
+            );
+        }
+    });
+
+    app.on_network_device_show_connections({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            let Some(ip) = device
+                .ipv4_addresses
+                .first()
+                .or_else(|| device.ipv6_addresses.first())
+                .cloned()
+            else {
+                app.set_status_text(
+                    "Device has no observed IP address for a connection filter".into(),
+                );
+                return;
+            };
+            let filter = format!("ip:{ip}");
+            state.filter = filter.clone();
+            app.set_filter_text(filter.clone().into());
+            db.set_setting("filter", &filter);
+            app.set_current_tab(1);
+            app.set_details_visible(false);
+            render(&app, &mut state, &db, &tray, &panel);
+        }
+    });
+
+    app.on_network_device_forwarding_rule({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_firewall_forwarding_enabled() {
+                app.set_status_text(
+                    "Forwarding is off; enable Firewall → Forwarding before creating routed-device policy".into(),
+                );
+                return;
+            }
+            let state = state.borrow();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            if device.id == network::THIS_COMPUTER_ID {
+                app.set_status_text(
+                    "Traffic to or from this computer is governed by normal host rules, not forwarded-device rules".into(),
+                );
+                return;
+            }
+            let mut ips = device.ipv4_addresses.clone();
+            for ip in &device.ipv6_addresses {
+                if !ips.contains(ip) {
+                    ips.push(ip.clone());
+                }
+            }
+            if ips.is_empty() && device.mac.trim().is_empty() {
+                app.set_status_text(
+                    "Device has no observed IP or MAC address for a forwarding-device rule".into(),
+                );
+                return;
+            }
+            app.set_current_tab(7);
+            app.set_firewall_section(6);
+            let mac_shared_with_other_devices = !device.mac.trim().is_empty()
+                && state.network_devices.iter().any(|other| {
+                    other.id != device.id
+                        && !other.mac.trim().is_empty()
+                        && other.mac.eq_ignore_ascii_case(device.mac.trim())
+                });
+            firewall_ui::prepare_forwarded_device_rule_form(
+                &app,
+                &device.id,
+                &device.display_name(),
+                &device.mac,
+                &ips,
+                &device.interface,
+                mac_shared_with_other_devices,
+            );
+            app.set_details_visible(false);
+            app.set_status_text(
+                "Forwarded-device rule editor prefilled; review the exact preview before saving. The rule stores this address snapshot and does not follow renames.".into(),
+            );
+        }
+    });
+
+    app.on_network_device_quarantine({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if !app.get_firewall_forwarding_enabled() {
+                app.set_status_text(
+                    "Forwarding is off; enable Firewall → Forwarding before quarantining routed traffic".into(),
+                );
+                return;
+            }
+            let state = state.borrow();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            if device.id == network::THIS_COMPUTER_ID {
+                app.set_status_text(
+                    "Traffic to or from this computer is governed by normal host rules, not forwarded-device rules".into(),
+                );
+                return;
+            }
+            let mut ips = device.ipv4_addresses.clone();
+            for ip in &device.ipv6_addresses {
+                if !ips.contains(ip) {
+                    ips.push(ip.clone());
+                }
+            }
+            if ips.is_empty() && device.mac.trim().is_empty() {
+                app.set_status_text(
+                    "Device has no observed IP or MAC address for quarantine".into(),
+                );
+                return;
+            }
+            app.set_current_tab(7);
+            app.set_firewall_section(6);
+            let mac_shared_with_other_devices = !device.mac.trim().is_empty()
+                && state.network_devices.iter().any(|other| {
+                    other.id != device.id
+                        && !other.mac.trim().is_empty()
+                        && other.mac.eq_ignore_ascii_case(device.mac.trim())
+                });
+            firewall_ui::prepare_forwarded_device_rule_form(
+                &app,
+                &device.id,
+                &device.display_name(),
+                &device.mac,
+                &ips,
+                &device.interface,
+                mac_shared_with_other_devices,
+            );
+            app.invoke_firewall_quarantine_device_rule();
+            app.set_details_visible(false);
+        }
+    });
+
+    app.on_network_device_rule_toggled({
+        let weak = app.as_weak();
+        move |id, enabled| {
+            if let Some(app) = weak.upgrade() {
+                app.invoke_firewall_device_rule_toggled(id, enabled);
+            }
+        }
+    });
+
+    app.on_network_device_rule_edit({
+        let weak = app.as_weak();
+        move |id| {
+            if let Some(app) = weak.upgrade() {
+                app.set_current_tab(7);
+                app.set_firewall_section(6);
+                app.set_details_visible(false);
+                app.invoke_firewall_edit_device_rule(id);
+            }
+        }
+    });
+
+    app.on_network_device_rule_remove({
+        let weak = app.as_weak();
+        move |id| {
+            if let Some(app) = weak.upgrade() {
+                app.invoke_firewall_remove_device_rule(id);
+            }
+        }
+    });
+
+    app.on_network_device_forget({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        let tray = Rc::clone(&tray);
+        let panel = Rc::clone(&tray_panel);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(device) = detail_network_device(&app, &state) else {
+                return;
+            };
+            let id = device.id.clone();
+            if id == network::THIS_COMPUTER_ID {
+                app.set_status_text(
+                    "This computer is a required graph node and cannot be forgotten".into(),
+                );
+                return;
+            }
+            let name = device.display_name();
+            state.userdb.forget_network_device(&id);
+            state.network_devices.retain(|device| device.id != id);
+            state.network_graph_manual_positions.remove(&id);
+            persist_network_graph_positions(&db, &state);
+            if let Some(layout) = state.network_graph_layout.as_mut() {
+                layout.nodes.retain(|node| node.id != id);
+            }
+            if state.network_graph_selected_id.as_deref() == Some(id.as_str()) {
+                state.network_graph_selected_id = None;
+            }
+            state.network_graph_layout_applied_signature = 0;
+            app.set_details_visible(false);
+            db.log_event(
+                "settings",
+                &format!("Forgot local network device {name} ({id})"),
+            );
+            app.set_status_text(format!("Forgot local network device {name}").into());
             render(&app, &mut state, &db, &tray, &panel);
         }
     });
@@ -6723,6 +7232,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 maybe_schedule_blacklist_updates(&db, &security_tx);
                 maybe_schedule_adblock_updates(&db, &adblock_tx);
             }
+            let mut network_graph_results = Vec::new();
+            while let Ok(result) = network_graph_layout_rx.try_recv() {
+                network_graph_results.push(result);
+            }
+            for result in network_graph_results {
+                let mut state = state.borrow_mut();
+                state.network_graph_layout_in_flight = false;
+                state.network_graph_layout_applied_signature = result.revision;
+                state.network_graph_layout = Some(result);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
+            }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
                 geo_results.push(result);
@@ -6982,6 +7504,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     "Space Net Monitor new LAN device",
                                     &message,
                                     "A new forwarded network address was observed",
+                                );
+                            }
+                        }
+                        for message in status.forwarded_device_rule_events.drain(..) {
+                            db.log_event("firewall", &message);
+                            if notification_pref_enabled(&db, "notify_firewall") {
+                                notify_private(
+                                    &db,
+                                    &notifier,
+                                    &format!("forwarded-device-rule-event:{message}"),
+                                    "Space Net Monitor forwarded-device rule",
+                                    &message,
+                                    "A forwarded-device firewall rule event occurred",
                                 );
                             }
                         }
@@ -7580,6 +8115,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     FirewallUiMessage::LanDnsSaved => {
                         app.set_firewall_lan_dns_dirty(false);
                     }
+                    FirewallUiMessage::DeviceRuleSaved => {
+                        app.set_firewall_device_rule_edit_id("".into());
+                        app.set_firewall_device_rule_device_ref("".into());
+                        app.set_firewall_device_rule_label("".into());
+                        app.set_firewall_device_rule_identity("No device selected".into());
+                        app.set_firewall_device_rule_mac("".into());
+                        app.set_firewall_device_rule_ips("".into());
+                        app.set_firewall_device_rule_scope("".into());
+                        app.set_firewall_device_rule_ports("".into());
+                        app.set_firewall_device_rule_interface("".into());
+                        app.set_firewall_device_rule_zone_index(0);
+                        app.set_firewall_device_rule_group("Devices".into());
+                        app.set_firewall_device_rule_expiry_index(0);
+                        app.set_firewall_device_rule_note("".into());
+                        app.set_firewall_device_rule_preview("".into());
+                    }
                     FirewallUiMessage::ForwardingZoneSaved => {
                         app.set_firewall_forwarding_zone_edit_id("".into());
                         app.set_firewall_forwarding_zone_name("".into());
@@ -8112,6 +8663,7 @@ fn notification_pref_default(key: &str) -> Option<bool> {
         | "notify_adblock_pause" => Some(true),
         "notify_ads_summary"
         | "notify_forwarded_device"
+        | "notify_network_devices"
         | "notify_inbound_blocked"
         | "notify_hide_names"
         | "sound_alerts" => Some(false),
@@ -8901,6 +9453,12 @@ fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
             };
             let icon = icon_for_named_app(state, &app_name);
             show_app_details(app, state, &app_name, icon);
+        }
+        "network-device" => {
+            let Some(device) = detail_network_device(app, state) else {
+                return;
+            };
+            show_network_device_details(app, state, &device);
         }
         _ => {}
     }
@@ -10149,6 +10707,541 @@ fn lan_scan_target_summary(interface: &models::NetworkInterfaceInfo) -> (usize, 
             ),
         )
     }
+}
+
+fn network_graph_kind_label(kind: network::DeviceKind) -> &'static str {
+    match kind {
+        network::DeviceKind::Laptop => "laptop",
+        network::DeviceKind::Desktop => "desktop",
+        network::DeviceKind::Phone => "phone",
+        network::DeviceKind::Tablet => "tablet",
+        network::DeviceKind::Tv => "TV",
+        network::DeviceKind::Speaker => "speaker",
+        network::DeviceKind::Printer => "printer",
+        network::DeviceKind::Router => "router",
+        network::DeviceKind::SwitchAccessPoint => "switch/AP",
+        network::DeviceKind::Nas => "NAS",
+        network::DeviceKind::Camera => "camera",
+        network::DeviceKind::GameConsole => "game console",
+        network::DeviceKind::SmartHome => "smart home",
+        network::DeviceKind::ThisComputer => "this computer",
+        network::DeviceKind::Unknown => "unknown",
+    }
+}
+
+fn network_graph_kind_index(kind: Option<network::DeviceKind>) -> i32 {
+    match kind {
+        None => 0,
+        Some(network::DeviceKind::Unknown) => 1,
+        Some(network::DeviceKind::Laptop) => 2,
+        Some(network::DeviceKind::Desktop) => 3,
+        Some(network::DeviceKind::Phone) => 4,
+        Some(network::DeviceKind::Tablet) => 5,
+        Some(network::DeviceKind::Tv) => 6,
+        Some(network::DeviceKind::Speaker) => 7,
+        Some(network::DeviceKind::Printer) => 8,
+        Some(network::DeviceKind::Router) => 9,
+        Some(network::DeviceKind::SwitchAccessPoint) => 10,
+        Some(network::DeviceKind::Nas) => 11,
+        Some(network::DeviceKind::Camera) => 12,
+        Some(network::DeviceKind::GameConsole) => 13,
+        Some(network::DeviceKind::SmartHome) => 14,
+        Some(network::DeviceKind::ThisComputer) => 15,
+    }
+}
+
+fn network_graph_kind_for_index(index: i32) -> Option<network::DeviceKind> {
+    match index {
+        1 => Some(network::DeviceKind::Unknown),
+        2 => Some(network::DeviceKind::Laptop),
+        3 => Some(network::DeviceKind::Desktop),
+        4 => Some(network::DeviceKind::Phone),
+        5 => Some(network::DeviceKind::Tablet),
+        6 => Some(network::DeviceKind::Tv),
+        7 => Some(network::DeviceKind::Speaker),
+        8 => Some(network::DeviceKind::Printer),
+        9 => Some(network::DeviceKind::Router),
+        10 => Some(network::DeviceKind::SwitchAccessPoint),
+        11 => Some(network::DeviceKind::Nas),
+        12 => Some(network::DeviceKind::Camera),
+        13 => Some(network::DeviceKind::GameConsole),
+        14 => Some(network::DeviceKind::SmartHome),
+        15 => Some(network::DeviceKind::ThisComputer),
+        _ => None,
+    }
+}
+
+fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
+    let include_internet = app.get_network_graph_overlay_enabled();
+    let inventory_signature =
+        network::graph::layout_device_signature(&state.network_devices, include_internet);
+    let signature = network::graph::graph_input_signature(
+        &inventory_signature,
+        &state.network_graph_manual_positions,
+        include_internet,
+    );
+    if !network::graph::should_request_layout(
+        app.get_current_tab(),
+        app.window().is_visible(),
+        signature,
+        state.network_graph_layout_applied_signature,
+        state.network_graph_layout_in_flight,
+    ) {
+        return;
+    }
+    let request = network::graph::GraphLayoutRequest {
+        revision: signature,
+        devices: state.network_devices.clone(),
+        manual_positions: state.network_graph_manual_positions.clone(),
+        include_internet,
+    };
+    let sender = NETWORK_GRAPH_LAYOUT_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(sender) = sender
+        && sender.send(request).is_ok()
+    {
+        state.network_graph_layout_in_flight = true;
+        app.set_network_graph_status_text(
+            "Computing deterministic layout on the worker thread…".into(),
+        );
+    }
+}
+
+fn graph_edge_row(
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    thickness: f32,
+    kind: i32,
+) -> NetworkGraphEdgeRow {
+    let geometry = network::graph::edge_geometry(x1, y1, x2, y2);
+    NetworkGraphEdgeRow {
+        x1,
+        y1,
+        x2,
+        y2,
+        center_x: geometry.center_x,
+        center_y: geometry.center_y,
+        length: geometry.length.max(1.0),
+        angle: geometry.angle_degrees,
+        thickness,
+        kind,
+    }
+}
+
+fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
+    ensure_network_graph_layout(app, state);
+    let Some(layout) = state.network_graph_layout.clone() else {
+        set_model(
+            app,
+            "network_graph_nodes",
+            Vec::<NetworkGraphNodeRow>::new(),
+            AppWindow::set_network_graph_nodes,
+        );
+        set_model(
+            app,
+            "network_graph_edges",
+            Vec::<NetworkGraphEdgeRow>::new(),
+            AppWindow::set_network_graph_edges,
+        );
+        app.set_network_graph_counts_text("layout pending".into());
+        return;
+    };
+    let devices = state.network_devices.clone();
+    let device_by_id = devices
+        .iter()
+        .map(|device| (device.id.clone(), device.clone()))
+        .collect::<HashMap<_, _>>();
+    let mut rows = Vec::with_capacity(layout.nodes.len());
+    for node in &layout.nodes {
+        if !node.internet && !device_by_id.contains_key(&node.id) {
+            continue;
+        }
+        let (ip, name, kind, confidence, icon) = if node.internet {
+            (
+                "outside".to_string(),
+                "Internet".to_string(),
+                "Internet".to_string(),
+                "".to_string(),
+                icons::internet_node_icon(),
+            )
+        } else if let Some(device) = device_by_id.get(&node.id) {
+            let effective_kind = device.effective_kind();
+            (
+                device
+                    .ipv4_addresses
+                    .first()
+                    .or_else(|| device.ipv6_addresses.first())
+                    .cloned()
+                    .unwrap_or_else(|| "no IP".into()),
+                device.display_name(),
+                network_graph_kind_label(effective_kind).to_string(),
+                if device.user_kind.is_some() {
+                    "user".to_string()
+                } else {
+                    format!("{}%", device.confidence)
+                },
+                icons::network_device_icon(effective_kind),
+            )
+        } else {
+            (
+                "stale".to_string(),
+                node.id.clone(),
+                "unknown".to_string(),
+                "0%".to_string(),
+                icons::network_device_icon(network::DeviceKind::Unknown),
+            )
+        };
+        let row_offline = !node.internet
+            && device_by_id
+                .get(&node.id)
+                .is_some_and(|device| !device.online);
+        let visuals = network::graph::node_visuals(row_offline);
+        rows.push(NetworkGraphNodeRow {
+            key: node.id.clone().into(),
+            ip: ip.into(),
+            name: name.into(),
+            kind_label: kind.into(),
+            confidence: confidence.into(),
+            icon,
+            x: node.x,
+            y: node.y,
+            offline: row_offline,
+            gateway: node.gateway,
+            this_computer: node.this_computer,
+            internet: node.internet,
+            manual: state.network_graph_manual_positions.contains_key(&node.id),
+            selected: state.network_graph_selected_id.as_deref() == Some(node.id.as_str()),
+            visual_opacity: visuals.opacity,
+            corner_radius: visuals.corner_radius,
+            offline_label: visuals.offline_label.into(),
+        });
+    }
+
+    let node_positions = layout
+        .nodes
+        .iter()
+        .filter(|node| node.internet || device_by_id.contains_key(&node.id))
+        .map(|node| {
+            (
+                node.id.clone(),
+                (
+                    node.x,
+                    node.y,
+                    node.gateway,
+                    node.this_computer,
+                    node.internet,
+                ),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let mut edges = Vec::new();
+    let gateway_ids = layout
+        .nodes
+        .iter()
+        .filter(|node| node.gateway)
+        .map(|node| node.id.clone())
+        .collect::<Vec<_>>();
+    let this_position = node_positions.get(network::THIS_COMPUTER_ID).copied();
+    if let Some(gateway_id) = gateway_ids.first()
+        && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
+        && let Some((x2, y2, ..)) = this_position
+    {
+        edges.push(graph_edge_row(x1, y1, x2, y2, 1.0, 0));
+    }
+    for node in &layout.nodes {
+        if node.gateway || node.this_computer || node.internet {
+            continue;
+        }
+        let Some((x2, y2, ..)) = node_positions.get(&node.id).copied() else {
+            continue;
+        };
+        let matching_gateway = gateway_ids.iter().find(|id| {
+            device_by_id
+                .get(*id)
+                .is_some_and(|gateway| gateway.cluster == node.cluster)
+        });
+        let gateway_id = matching_gateway.or_else(|| {
+            if gateway_ids.len() == 1 {
+                gateway_ids.first()
+            } else {
+                None
+            }
+        });
+        if let Some(gateway_id) = gateway_id
+            && let Some((x1, y1, ..)) = node_positions.get(gateway_id).copied()
+        {
+            edges.push(graph_edge_row(x1, y1, x2, y2, 0.8, 0));
+        } else if let Some((x1, y1, ..)) = this_position {
+            // Without a gateway the only honest topology statement is that this
+            // computer observed the device; the UI text explicitly says these
+            // logical lines are not physical wiring.
+            edges.push(graph_edge_row(x1, y1, x2, y2, 0.65, 0));
+        }
+    }
+    if app.get_network_graph_overlay_enabled() {
+        if let Some((internet_x, internet_y, ..)) = node_positions
+            .get(network::graph::INTERNET_NODE_ID)
+            .copied()
+        {
+            let upstream = gateway_ids
+                .first()
+                .and_then(|id| node_positions.get(id).copied())
+                .or(this_position);
+            if let Some((x1, y1, ..)) = upstream {
+                edges.push(graph_edge_row(x1, y1, internet_x, internet_y, 1.25, 1));
+            }
+        }
+        if let Some((this_x, this_y, ..)) = this_position {
+            let capture = state
+                .capture_state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut observations = HashMap::<String, (u32, u64)>::new();
+            for conn in state.rows.values() {
+                if conn.remote_ip.is_empty() {
+                    continue;
+                }
+                let bytes = capture
+                    .conn_bytes
+                    .get(&conn.key)
+                    .map(|bytes| bytes.rx.saturating_add(bytes.tx))
+                    .unwrap_or(0);
+                let entry = observations.entry(conn.remote_ip.clone()).or_default();
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = entry.1.saturating_add(bytes);
+            }
+            drop(capture);
+            let mut device_traffic = BTreeMap::<String, (u32, u64)>::new();
+            for device in &devices {
+                let mut total = (0_u32, 0_u64);
+                for address in device
+                    .ipv4_addresses
+                    .iter()
+                    .chain(device.ipv6_addresses.iter())
+                {
+                    if let Some((connections, bytes)) = observations.get(address) {
+                        total.0 = total.0.saturating_add(*connections);
+                        total.1 = total.1.saturating_add(*bytes);
+                    }
+                }
+                if total.0 > 0 {
+                    device_traffic.insert(device.id.clone(), total);
+                }
+            }
+            for (device_id, (connections, bytes)) in device_traffic {
+                let Some((x2, y2, ..)) = node_positions.get(&device_id).copied() else {
+                    continue;
+                };
+                edges.push(graph_edge_row(
+                    this_x,
+                    this_y,
+                    x2,
+                    y2,
+                    network::graph::traffic_thickness(connections, bytes),
+                    2,
+                ));
+            }
+        }
+    }
+
+    set_model(
+        app,
+        "network_graph_nodes",
+        rows,
+        AppWindow::set_network_graph_nodes,
+    );
+    set_model(
+        app,
+        "network_graph_edges",
+        edges,
+        AppWindow::set_network_graph_edges,
+    );
+    let online = devices.iter().filter(|device| device.online).count();
+    let mut counts = format!(
+        "{} nodes · {} devices · {} online",
+        layout.nodes.len(),
+        devices.len(),
+        online
+    );
+    if layout.truncated_devices > 0 {
+        counts.push_str(&format!(
+            " · {} entries omitted at the 500-node cap",
+            layout.truncated_devices
+        ));
+    }
+    app.set_network_graph_counts_text(counts.into());
+    if !state.network_graph_layout_in_flight {
+        app.set_network_graph_status_text(
+            "Drag nodes to pin positions locally; Auto layout clears pins. Traffic overlay thickness uses exact captured bytes when measured and otherwise only connection-count evidence. Automatic model refreshes are collector-driven at most once per second; no graph timer runs while this tab is hidden."
+                .into(),
+        );
+    }
+}
+
+fn persist_network_graph_positions(db: &Db, state: &AppState) {
+    db.set_setting(
+        network::graph::GRAPH_POSITIONS_SETTING,
+        &network::graph::encode_positions(&state.network_graph_manual_positions),
+    );
+}
+
+fn show_internet_node_details(app: &AppWindow) {
+    clear_catalog_panel_state(app);
+    app.set_details_context_kind("internet-node".into());
+    app.set_details_item_key(network::graph::INTERNET_NODE_ID.into());
+    app.set_details_title("Internet".into());
+    app.set_details_subtitle("logical upstream placeholder".into());
+    app.set_details_kind("internet".into());
+    app.set_details_platform("logical".into());
+    app.set_details_stat_left_label("Type".into());
+    app.set_details_stat_left_value("Placeholder".into());
+    app.set_details_stat_right_label("Topology".into());
+    app.set_details_stat_right_value("Not physical".into());
+    set_model(
+        app,
+        "detail_rows",
+        vec![
+            detail_section("Meaning"),
+            detail_row(
+                "Node",
+                "A single logical Internet placeholder shown behind the observed default gateway when the traffic overlay is enabled. It is not a discovered device.",
+            ),
+            detail_row(
+                "Limits",
+                "SpaceNetMon cannot see upstream routers, switches, access-point topology, physical wiring, or other subnets. Only directly attached networks visible to this computer are represented.",
+            ),
+        ],
+        AppWindow::set_detail_rows,
+    );
+    app.set_details_icon(icons::internet_node_icon());
+    app.set_details_visible(true);
+}
+
+fn detail_network_device(app: &AppWindow, state: &AppState) -> Option<network::NetworkDevice> {
+    if app.get_details_context_kind().as_str() != "network-device" {
+        return None;
+    }
+    let id = app.get_details_item_key().to_string();
+    state
+        .network_devices
+        .iter()
+        .find(|device| device.id == id)
+        .cloned()
+}
+
+fn show_network_device_details(
+    app: &AppWindow,
+    _state: &mut AppState,
+    device: &network::NetworkDevice,
+) {
+    let keep_edit_open = app.get_details_context_kind().as_str() == "network-device"
+        && app.get_details_item_key().as_str() == device.id.as_str()
+        && app.get_network_device_edit_open();
+    clear_catalog_panel_state(app);
+    app.set_details_context_kind("network-device".into());
+    app.set_details_item_key(device.id.clone().into());
+    let effective_kind = device.effective_kind();
+    let automatic = format!(
+        "{} · {}% confidence",
+        network_graph_kind_label(device.kind),
+        device.confidence
+    );
+    let user_kind = device
+        .user_kind
+        .map(network_graph_kind_label)
+        .unwrap_or("automatic");
+    let services = if device.mdns_services.is_empty() {
+        "-".to_string()
+    } else {
+        device.mdns_services.join("\n")
+    };
+    let open_ports = if device.open_ports.is_empty() {
+        "none observed by active discovery".to_string()
+    } else {
+        device
+            .open_ports
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let rows = vec![
+        detail_section("Identity"),
+        detail_row("Stable id", &device.id),
+        detail_row("IPv4", &device.ipv4_addresses.join("\n")),
+        detail_row("IPv6", &device.ipv6_addresses.join("\n")),
+        detail_row("MAC", &device.mac),
+        detail_row("Vendor", &device.vendor),
+        detail_row("Hostname", &device.hostname),
+        detail_row("mDNS name", &device.mdns_name),
+        detail_row("mDNS model", &device.mdns_model),
+        detail_row("mDNS services", &services),
+        detail_row("Interface", &device.interface),
+        detail_row("Cluster", &device.cluster),
+        detail_row("Gateway", if device.gateway { "yes" } else { "no" }),
+        detail_section("Type evidence"),
+        detail_row("Automatic guess", &automatic),
+        detail_row("Reason", &device.kind_reason),
+        detail_row(
+            "User label",
+            if device.user_label.trim().is_empty() {
+                "automatic"
+            } else {
+                device.user_label.trim()
+            },
+        ),
+        detail_row("User type", user_kind),
+        detail_row("Open TCP ports", &open_ports),
+        detail_row("SSDP server", &device.ssdp_server),
+        detail_row("SSDP type", &device.ssdp_type),
+        detail_section("Presence and privacy"),
+        detail_row("Online", if device.online { "yes" } else { "no" }),
+        detail_row("First seen", &format_ts(device.first_seen)),
+        detail_row("Last seen", &format_ts(device.last_seen)),
+        detail_row(
+            "Limits",
+            "Visibility is limited to directly attached networks this computer can observe. The graph cannot show physical wiring, switches, access points, or other subnets. Vendor/type evidence is a guess, not proof of identity; MACs can be randomized or spoofed. Device data remains local.",
+        ),
+    ];
+    app.set_details_title(device.display_name().into());
+    app.set_details_subtitle(
+        format!(
+            "{} · {}{}",
+            network_graph_kind_label(effective_kind),
+            if device.online { "online" } else { "offline" },
+            if device.gateway { " · gateway" } else { "" }
+        )
+        .into(),
+    );
+    app.set_details_stat_left_label("Presence".into());
+    app.set_details_stat_left_value(if device.online { "Online" } else { "Offline" }.into());
+    app.set_details_stat_right_label("Type confidence".into());
+    app.set_details_stat_right_value(if device.user_kind.is_some() {
+        "user".into()
+    } else {
+        format!("{}%", device.confidence).into()
+    });
+    app.set_details_kind(network_graph_kind_label(effective_kind).into());
+    app.set_details_platform(if device.online { "online" } else { "offline" }.into());
+    if !keep_edit_open {
+        app.set_network_device_edit_name(device.user_label.clone().into());
+        app.set_network_device_edit_kind_index(network_graph_kind_index(device.user_kind));
+    }
+    app.set_network_device_edit_open(keep_edit_open);
+    app.set_network_device_forwarding_available(app.get_firewall_forwarding_enabled());
+    set_model(
+        app,
+        "network_device_rule_rows",
+        firewall_ui::forwarded_device_rule_rows_for_device(&device.id),
+        AppWindow::set_network_device_rule_rows,
+    );
+    set_model(app, "detail_rows", rows, AppWindow::set_detail_rows);
+    app.set_details_icon(icons::network_device_icon(effective_kind));
+    app.set_details_visible(true);
 }
 
 fn render_signature(state: &AppState) -> u64 {
@@ -12584,6 +13677,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         );
     }
 
+    if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
+        update_network_graph_model(app, state);
+    }
     if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible() {
         refresh_scorecard_table(app, state);
     }
@@ -13037,10 +14133,47 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Remote access",
                     "The app looks for active SSH, RDP, and VNC sessions before restrictive inbound changes. Tick the acknowledgement in Overview only after confirming an alternative management path.",
                 ),
+                detail_row(
+                    "Forwarded device rules",
+                    "Device rules can allow, block, or reject traffic from, to, or in both directions for another LAN client. Linux can use MAC or IP identity and follows DHCP/neighbor-address changes for MAC destination rules through dynamic nftables sets. MAC identity is still spoofable network-layer evidence, not physical-device proof; randomized or shared-MAC warnings must not be ignored. macOS supports IP-based device rules but not routed MAC matching. Windows supports IP plus interface scopes only; forwarded rules cannot use MACs, ports, or true reject semantics because the WFP forwarding layers do not expose those controls. Unsupported forms are refused rather than broadened.",
+                ),
                 detail_section("Not finished yet"),
                 detail_row(
                     "Phase boundary",
                     "Ask mode now holds new outbound TCP/UDP connections in NFQUEUE and prompts can create scoped rules. Linux rule hit counters, Once rules, exact-application Until-app-exits rules, numeric threat-indicator outbound blocks, and opt-in DNS-bypass rejects on ports 53/853 are implemented with backend-specific granularity; on macOS pf label hit counters, Once rules, table-based threat enforcement, and per-entry threat-hit attribution are compile-checked but not runtime-validated. Windows classification-drop threat-hit attribution is also compile-checked but not runtime-validated, while Windows rule hit counters, lifetime backends, and DNS-bypass enforcement remain unsupported. Transparent forwarded-device TLS inspection is Linux-only: Windows forwarding-path transparent redirection needs a kernel callout driver that SpaceNetMon does not install, and macOS pf cannot preserve MAC pins or provide a public bounded original-destination lookup for redirected routed TCP. The cross-platform alternative is explicit LAN CONNECT proxy configuration, not transparent interception. Complete per-application kernel enforcement and hostname correlation for clients still bypassing the daemon resolver (VPN/relay tunnels, unenforced platforms) or using pass-through TLS and direct-IP traffic remain unfinished; unsupported rule forms are rejected rather than silently misapplied.",
+                ),
+            ],
+        ),
+        11 => (
+            "Network graph help",
+            "Local device topology and traffic overlay",
+            vec![
+                detail_section("What you are seeing"),
+                detail_row(
+                    "Nodes",
+                    "This computer, discovered local devices, gateways, and optionally one logical Internet placeholder. IP is above the device icon and the best local name is below it. Offline nodes are dimmed, use a sharper card shape, and carry an explicit offline text badge rather than relying on color alone.",
+                ),
+                detail_row(
+                    "Logical lines",
+                    "Plain lines group devices behind the observed default gateway or, when no gateway is visible, behind this computer. They are logical visibility links, not physical wiring. The optional thicker overlay lines are current traffic from this computer to devices; thickness uses exact captured bytes when measured and otherwise bounded connection-count evidence.",
+                ),
+                detail_section("Layout and interaction"),
+                detail_row(
+                    "Worker layout",
+                    "Automatic placement is deterministic and computed on a worker thread. Drag nodes to pin positions locally; Auto layout clears pins and Fit frames the current graph. Pan with the canvas background, zoom with the −/+ buttons, and at most 500 nodes are shown.",
+                ),
+                detail_row(
+                    "Node details",
+                    "Click a device for addresses, vendor, host/mDNS evidence, type confidence and actions to rename, override type, copy IP/MAC, show matching connections, prepare a forwarding-zone rule when forwarding is enabled, or forget the local record.",
+                ),
+                detail_section("Honest limits"),
+                detail_row(
+                    "Visibility",
+                    "Only networks directly attached to and visible from this computer are represented. SpaceNetMon cannot infer physical wiring, switches, access-point topology, upstream router topology, or devices on other subnets. Type labels are evidence-based guesses, not proof of identity; MAC addresses can be randomized or spoofed.",
+                ),
+                detail_row(
+                    "Resource use",
+                    "Automatic row data refreshes are collector-driven at most once per second while the tab is visible. There is no continuous animation and hidden tabs do not run graph layout/update timers. Interactive drags update the existing Slint elements directly and persist positions only when released.",
                 ),
             ],
         ),
@@ -14025,6 +15158,8 @@ fn clear_catalog_panel_state(app: &AppWindow) {
     app.set_details_kind("".into());
     app.set_details_platform("".into());
     app.set_details_edit_open(false);
+    app.set_network_device_edit_open(false);
+    app.set_network_device_forwarding_available(false);
 }
 
 /// Correlate a socket-table row with a recorded daemon TLS decision. The
@@ -15976,6 +17111,7 @@ mod tests {
         for key in [
             "notify_ads_summary",
             "notify_forwarded_device",
+            "notify_network_devices",
             "notify_inbound_blocked",
             "notify_hide_names",
             "sound_alerts",
