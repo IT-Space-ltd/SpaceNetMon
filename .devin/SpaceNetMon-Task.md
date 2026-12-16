@@ -69,7 +69,7 @@ Rules for the agent working this file:
 | NG01 | Add network device model and cross-platform neighbor readers | done | 4 | Implemented durable local network-device foundation: stable mac/ip ids, metadata/kind/confidence/user fields, this-computer/gateway/virtual-cluster evidence, bounded 512-row userdb network_device schema with additive migration, rekey cleanup, offline-transition persistence and migration/bounding/round-trip tests; Linux proc+ip neigh and IPv4/IPv6 route parsers, Windows GetIpNetTable2/GetIpForwardTable2, macOS routing-sysctl readers/fixtures; collector/main integrate passive neighbor+mDNS inventory and replace locale-dependent arp -a. External verification PASS: cargo fmt --check, run-capped workspace check, workspace tests 594 passed/0 failed/6 ignored, release build 4m34s, cgroup peak 4008MiB; earlier proc_net_arp fixture failures were corrected before the final PASS. Finalize exact-file scratch cross-checks PASS for x86_64-pc-windows-gnu and x86_64-apple-darwin, git diff --check PASS; release spacenetmon 43539320 bytes. Caveats: Linux-only runtime evidence, Windows/macOS compile-checked but not runtime-validated, Linux policy-routing/fwmark tables unsupported, vendor/OUI empty until NG02, graph UI/active scanning remain later rows, and static/leak/CPU/security gates remain dedicated quality rows. |
 | NG02 | Add OUI vendor lookup and device classification | done | 2 | Implemented embedded IEEE MA-L/MA-M/MA-S/IAB SNMOUI01 pack: 59,370 entries, 635,782 compressed bytes, sha256 fe5d1281820aa240211a35481d3a7710f553ff559de93bd8df05a65590f049e9, pinned gzip sources/manifest, reproducible builder/checker, and redistribution review recording the Debian-preserved IEEE terms that copyright is not asserted and distribution is not restricted; no GPL vendor list. Private/randomised MACs display Private address; malformed/multicast addresses get no vendor. Added deterministic passive kind guesses with confidence/reasons from gateway, mDNS service/TXT-model/name, hostname, and meaningful vendor evidence; persisted bounded mdns_model/kind_reason; user kind/name overrides remain authoritative; bounded 512-device in-memory inventory feeds LAN rows without per-row database reads. External verification PASS: cargo fmt --check, run-capped cargo check --workspace, workspace tests 607 passed/0 failed/6 ignored, release build 4m34s, cgroup peak 4096MiB; Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed. Finalize target/release/oui-builder --check PASS byte-identical, IEEE redistribution text rechecked at the recorded URL, git diff --check PASS; release spacenetmon 44,222,328 bytes. Caveats: Linux-host unit/integration evidence only, no Windows/macOS runtime validation or full GUI smoke, active-port evidence remains NG03, graph/details remain NG04, vendor is registrant evidence rather than identity proof, mDNS model evidence depends on advertisements, and static/leak/CPU/security gates remain dedicated quality rows. |
 | NG03 | Add passive and opt-in active LAN discovery | done | 5 | Implemented passive-first opt-in LAN discovery: first-use consent modal plus Settings Network controls/status, per-interface scan switches, manual Scan now/Stop and off/5/15/30/60-minute scheduling, offline retention/export/clear; bounded scanner accepts only directly attached RFC1918/IPv4-link-local/ULA/IPv6-link-local networks at one /24-equivalent or less per interface, refuses public/non-local targets, caps interfaces/targets/concurrency/rate/memory shape, uses unprivileged ICMPv4 echo where OS-permitted, short TCP connects to 22/80/443/445/548/631/9100/554, and interface-bound SSDP M-SEARCH; active evidence merges into inventory/classification/userdb persistence with fresh-evidence precedence. Final external verification round PASS: cargo fmt --check, run-capped workspace check, workspace tests 627 passed/0 failed/6 ignored, cargo check -p snm-fw --target x86_64-pc-windows-gnu, release build, and skip-safe Linux netns veth/TCP scanner test 1 passed in 16.92s; cgroup peak 3905MiB. Repair coverage fixed selection-before-cap ordering, netns-aware Unix getifaddrs enumeration, and daemon test SNM_DAEMON_STATE_DIR isolation. Caveats: Linux-host evidence only, Windows/macOS scanner runtime unvalidated, ICMPv6 unsupported, ICMPv4 depends on OS permission/helper, firewalled/sleeping devices can be missed, port/SSDP/type evidence is weak inference not identity proof, no real heterogeneous LAN or GUI smoke, same-namespace netns test is not cross-namespace ARP fidelity evidence. |
-| FD03 | Implement forwarding device rules editor enforcement and safe apply | pending | 0 |  |
+| FD03 | Implement forwarding device rules editor enforcement and safe apply | in_progress | 1 |  |
 | NG04 | Add Network graph tab layout drawing settings and details | in_progress | 4 | Paused behind prerequisite FD03. Existing uncommitted graph implementation is preserved and previously passed external verification before the forwarding-rule gap was found. Resume after FD03 to wire the graph node action to the real device-rule editor; zone prefill is not sufficient. |
 | NG05 | Finish network graph notifications tests and documentation | pending | 0 |  |
 | ME01 | Optimize memory use after all feature work | pending | 0 |  |
@@ -761,30 +761,107 @@ FD03 forwarding device rules are also a mandatory prerequisite requirement row b
 
 ### FD03
 
-Implement the authoritative FWD-05 device-rules requirement below. This row is a prerequisite for completing NG04: the graph's create-forwarding-rule action cannot be finished with a forwarding-zone prefill.
+Implement the authoritative expanded FWD-05 device-rules requirement below. This supersedes every earlier shorter or narrower FWD-05 interpretation. This row is a prerequisite for completing NG04: the graph's create-forwarding-rule action cannot be finished with a forwarding-zone prefill.
 
-A device rule is a forward-chain rule that applies to one named device on the network and decides whether that device's traffic may pass through this computer. It never applies to traffic to or from this computer itself. Device names come from DHCP leases, ARP/neighbour tables, ND and mDNS. Unknown devices are shown by address only.
+## 1. Purpose
 
-| ID | Requirement |
+A device rule controls what one device on your network can reach through this computer. It applies only when this computer routes, shares or bridges traffic for that device. Traffic to and from this computer itself is handled by the normal app and inbound rules. Forwarding is off by default, and the Forwarding view is hidden until it is on (FWD-01).
+
+## 2. Data model
+
+Stored in the admin-only policy database, not the user database.
+
+| Field | Detail |
 |---|---|
-| FWD-05.1 | **Fields:** device; direction (from the device by default, to the device, or both); action (allow, drop, reject); scope (everything, or limited by destination address or subnet, protocol and ports); input and output interface or zone; group; expiry (permanent, minutes or hours, until reboot); label. |
-| FWD-05.2 | **Identity:** match by MAC when the device is on a directly attached layer-2 segment, otherwise by IP address. A MAC rule survives an IP change. An IP rule warns that DHCP may give the address to another device. A device with a randomised MAC gets an IP rule, and the UI says why. |
-| FWD-05.3 | **Order of evaluation:** established and related traffic first, the ICMPv6 types IPv6 needs second (FWD-06), device rules third, the default forward policy last (FWD-03). |
-| FWD-05.4 | **Entry points:** the Network graph details panel (NG-13), a device row in the Forwarding view, and the Blocked view. Each opens the existing forward-rule editor with the device, interface and direction already filled in. |
-| FWD-05.5 | **Safety:** every device rule goes through the safe-apply preview with automatic rollback (FWD-16, IN-06). The preview warns if the rule could cut your management path, such as SSH, remote desktop or the app's own connection. |
-| FWD-05.6 | **Platforms:** Linux uses nftables rules in the project's own table. Windows uses the WFP forward layers, only when routing or Internet Connection Sharing is on. macOS uses the project's own `pf` anchor. If forwarding is off, the entry points are disabled with a hint. |
-| FWD-05.7 | **Display:** the rule list shows the device name as the label, with hit counters. The device's details panel has a "Rules for this device" section. Renaming the device does not change what the rule matches. |
-| FWD-05.8 | **Out of scope:** NAT or port forwarding (FWD-07), domain-based matching for forwarded traffic, and prompts for forwarded flows (FWD-12). |
-| FWD-05.9 | **Quarantine shortcut:** one action creates a drop rule for a device with a selectable expiry, default 1 hour. |
-| FWD-05.10 | **Tests:** rule generation for MAC and IP identity; direction from, to and both; evaluation order; expiry removal; safe-apply rollback when the rule would cut the management path; and a three-namespace test (FWD-18) with one blocked device and one allowed device. |
+| id | Stable rule id. |
+| device_ref | Device id from the Network graph model (NG-02) plus a snapshot of MAC and last known IPs, so the rule survives if the device record is forgotten. |
+| match_by | `mac` or `ip`, chosen at creation (see identity rules). |
+| direction | `from` (default), `to`, `both`. |
+| action | `allow`, `drop`, `reject`. |
+| scope | Optional destination address or subnet, protocol (TCP, UDP, ICMP, any), port list or ranges. Empty means everything. |
+| in_iface / out_iface or zone | Where the device was seen by default; the user may widen it to a zone. |
+| group | Rule group. Device rules go in a "Devices" group by default. |
+| expires | `never`, a timestamp, or `until_reboot`. |
+| label | Device name at creation. Display only; renaming never changes the match. |
+| created_by, created_at, note | For the audit log. |
+
+## 3. Identity
+
+- By MAC is preferred only when the device is on a directly attached layer-2 segment and has a stable MAC.
+- A MAC rule matches from-traffic whatever the device's IP and for both IPv4 and IPv6, including IPv6 privacy addresses.
+- MAC matching cannot be used if the MAC is locally administered/randomised, or if the device is behind another router, because then the MAC seen is the router's. In those cases the editor selects IP and explains why.
+- By IP matches the device's current address or addresses. The UI warns that DHCP can give the address to another device. Offer "reserve this address in your router" as advice text only; the app does not change the router.
+- Destination MAC is not available when traffic is forwarded toward a device, so `to` and `both` rules cannot rely on the MAC alone. For a MAC-identified device the daemon keeps a named set of that device's current IPv4 and IPv6 addresses, filled from the neighbour table, and the `to` rule matches that set. When the neighbour table changes, the set is updated without reloading the ruleset.
+
+## 4. Evaluation order in the forward chain
+
+1. Established and related traffic: accept.
+2. Required ICMPv6 types (neighbour discovery, router advertisement, packet too big and the like): accept (FWD-06).
+3. Device rules, in the order shown in the Rules list. First match wins. Within the list, allow rules that are more specific should sit above a broad drop; the editor shows a shadow warning if a rule can never match (the same check as the existing rules engine).
+4. Zone and general forward rules (FWD-04).
+5. Default forward policy (FWD-03, default accept).
+
+## 5. Entry points and flow
+
+- Network graph: click a device, then Create device rule in the existing action row (below the protection row).
+- Forwarding view: a device row has the same button.
+- Blocked view: a blocked forwarded flow offers Make a rule for this device.
+- The existing forward-rule editor opens with device, identity, interface and direction filled in. The user picks action, scope, group and expiry.
+- A preview shows the exact rule text, which devices or flows it affects, and a lockout warning if it could cut the management path (SSH, remote desktop, the GUI's own connection).
+- Safe apply: the rule applies, a countdown (default 30 s) asks for confirmation, and the daemon rolls back automatically if the user does not confirm (IN-06, FWD-16).
+- Quarantine shortcut: one button on a device creates a drop rule, direction both, scope everything, with an expiry picker (15 min, 1 h, 24 h, until I remove it). Default 1 hour. It still shows the preview.
+
+## 6. Platform behaviour
+
+- Linux uses nftables in the project table `inet spacenetmon`, forward chain. A from-rule by MAC is an `ether saddr` match plus the interface, for example (illustrative): `iifname "br0" ether saddr aa:bb:cc:dd:ee:ff drop`. A to-rule uses the device address set, for example `oifname "br0" ip daddr @dev_<id> drop`. Expiry uses element timeouts on sets, or a daemon timer that removes the rule.
+- Windows uses the WFP forward layers, project provider and sublayer. Device rules are by IP address only because the forward layers do not match MAC addresses (Devin must verify this). Active only when routing or Internet Connection Sharing is on. Compile-checked only until validated on real hardware.
+- macOS uses the project's own `pf` anchor. Device rules are by IP address only because pf has no MAC match (Devin must verify this). Do not modify anchors that Internet Sharing uses. Not runtime-validated.
+- Where a platform cannot do something, the editor hides or disables that choice and says why, for example "MAC matching is not available on this system".
+
+## 7. Display
+
+- Rules list in the Forwarding view columns: label, direction, action, scope, interface or zone, group, expiry countdown, hits. Colour is not the only status marker.
+- Device details panel has a "Rules for this device" section listing its rules with enable, disable and delete.
+- Rule hit counters: the daemon reads counters at 5 s or slower (P-07).
+- Events: creating, changing, expiring and rolling back a device rule are logged in the audit log and the Events tab.
+
+## 8. Edge cases
+
+- Device not seen for a long time: the rule stays; the device is shown as offline.
+- Device record forgotten (NG-15): the rule stays and shows the stored label and MAC or IP.
+- MAC appears on a different interface: the rule's interface is part of the match; the UI notes "seen on another interface" and offers to widen it.
+- Two devices share an IP over time: an IP rule affects whoever holds the address. That is why the warning exists.
+- IPv6: a MAC rule covers all the device's IPv6 addresses for from-traffic. An IP rule must list each address.
+- Forwarding switched off: rules are kept but inactive, marked "inactive: forwarding is off".
+- Conflict with other firewalls (ufw, firewalld, Docker): shown read-only with a warning, as in FWD-08. Device rules never edit other tables.
+- Recovery: `--disable-all` removes all device rules' effect immediately.
+
+## 9. Out of scope
+
+NAT and port forwarding (FWD-07), domain-based matching for forwarded traffic, prompts for forwarded flows (FWD-12), router or switch configuration, and blocking a device at layer 2. This computer cannot stop a device from talking to others on the same switch.
+
+## 10. Limits to state in the UI
+
+A device rule can only control traffic that actually passes through this computer. If the device can reach the internet some other way (a different router, mobile data), this rule does not stop it.
+
+## 11. Acceptance criteria
+
+- A drop rule by MAC blocks the device's forwarded traffic on both IPv4 and IPv6 in a three-namespace test, while a second device is unaffected.
+- A to-rule follows the device when its IP changes; neighbour-table update changes the set without reloading the ruleset.
+- A rule that would cut the management path is flagged in the preview, and the safe-apply rollback removes it if unconfirmed.
+- Expiry removes the rule at the right time and logs it.
+- A randomised-MAC device cannot get a MAC rule; the editor falls back to IP and says why.
+- Windows and macOS show only the choices they support.
+- Idle cost: no extra timers when no device rules exist.
+
+Items for Devin to verify before building: whether `ether saddr` matches reliably in the forward hook for the interfaces in use, MAC matching limits on WFP and pf, and how the existing `FirewallForwardedDeviceRow` and forward-rule editor can be reused.
 
 Implementation boundaries and integration notes:
 
-- Do not narrow this to the interim source-only accept/drop/reject design. FWD-05.1 requires direction, optional destination/protocol/port scope, input/output interface or zone, group, expiry and label.
 - Preserve the existing uncommitted NG04 Network graph implementation; it is paused dependent work, not unrelated debris. Do not revert it. You may modify its forwarding-rule callback/details integration because FWD-05.4 explicitly requires that entry point, but do not commit unrelated unfinished graph polish as though FD03 completed NG04.
 - Reuse existing forwarding zones, rule-group/expiry/safe-apply/audit IPC patterns where they fit rather than inventing a second architecture. If an "existing forward-rule editor" does not actually exist yet, FD03 must create it; a zone editor is not a substitute.
-- Device identity is network evidence, not proof of physical identity. Implement MAC-vs-IP identity selection, randomized-MAC fallback explanation, DHCP-reassignment warning, direction semantics, and label/display behavior exactly and honestly.
-- Linux enforcement must remain inside the owned nftables table/chain and preserve the exact evaluation order in FWD-05.3. Windows/macOS code must be compile-checked where possible and explicitly labelled when routing/ICS/pf support cannot be runtime-validated in this Linux environment. Never claim untested cross-platform runtime enforcement.
-- The safe-apply preview/rollback and management-path warning are mandatory, not optional UI polish. Expiry removal must be daemon-enforced even if the GUI is closed.
-- NAT/port forwarding, forwarded-flow prompting, and domain matching remain out of scope. Do not silently weaken threat/adblock/TLS/input/output enforcement.
+- Device identity is network evidence, not proof of physical identity. Implement the MAC/IP selection, randomized-MAC explanation, DHCP-reassignment warning, interface-widening warning, direction semantics, and label/display behavior exactly and honestly.
+- Linux enforcement must remain inside the owned nftables table/chain and preserve the exact evaluation order above. Windows/macOS code must be compile-checked where possible and explicitly labelled when routing/ICS/pf support cannot be runtime-validated in this Linux environment. Never claim untested cross-platform runtime enforcement.
+- Safe-apply preview/rollback and management-path warnings are mandatory, not optional UI polish. Expiry removal must be daemon-enforced even if the GUI is closed. There must be no extra timers when no device rules exist.
+- NAT/port forwarding, forwarded-flow prompting, domain matching, router/switch configuration, and layer-2 blocking remain out of scope. Do not silently weaken threat/adblock/TLS/input/output enforcement.
 - Add focused validation/render/order/expiry/persistence tests and the required three-namespace blocked-vs-allowed device coverage where practical. Document exact platform limitations and test topology in README/HANDOVER and the commit body.
