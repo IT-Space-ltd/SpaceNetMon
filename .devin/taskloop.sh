@@ -236,6 +236,9 @@ run_finalizer() {
         done|blocked|blocked-manual)
             echo "taskloop: $id finished with status $status"
             return 0 ;;
+        in_progress)
+            echo "taskloop: finalize review returned $id to implementation; it will resume in the next sequential iteration"
+            return 0 ;;
         *)
             echo "taskloop: finalize agent returned without completing status transition for $id (status=$status)" >&2
             return 3 ;;

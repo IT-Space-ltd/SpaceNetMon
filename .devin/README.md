@@ -52,7 +52,7 @@ If `devin` is not on PATH, the loop automatically uses the Devin CLI bundled wit
 
 ## Terminal row states
 
-`verify` means implementation is ready for the external verification phase. `finalize` means verification passed and the final review/commit phase is pending. `done` means implementation and verification are complete. `blocked` means the task could not be completed in this environment. `blocked-manual` means the implementation artifacts (for example a validation checklist) are complete and committed, but a human must perform the remaining runtime validation on real Windows/macOS hardware. The loop treats `done`, `blocked`, and `blocked-manual` as terminal for the current row and continues with later rows.
+`verify` means implementation is ready for the external verification phase. `finalize` means verification passed and the final review/commit phase is pending. A finalize review may honestly return the row to `in_progress` when it finds a substantive missing requirement; the loop then resumes implementation rather than treating that as a workflow failure. `done` means implementation and verification are complete. `blocked` means the task could not be completed in this environment. `blocked-manual` means the implementation artifacts (for example a validation checklist) are complete and committed, but a human must perform the remaining runtime validation on real Windows/macOS hardware. The loop treats `done`, `blocked`, and `blocked-manual` as terminal for the current row and continues with later rows.
 
 ## Quality gates
 
