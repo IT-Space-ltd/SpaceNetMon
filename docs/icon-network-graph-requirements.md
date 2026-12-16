@@ -65,18 +65,22 @@ Missing: a device model with types, an IEEE vendor (OUI) table, gateway detectio
 | NG-17 | Budgets: at most 64 probes in flight and 200 packets per second, a /24 sweep in about 30 s or less, memory 5 MB, no work when the tab is hidden and active mode is off. |
 | NG-18 | Tests: classification table, OUI lookup, randomised-MAC detection, scan-target validation (property test that public ranges are refused), layout determinism, parser tests for each OS output, a Linux network-namespace test for the scanner. |
 
-### FWD-05 authoritative scope: device access rules
+### FWD-05: Device rules
 
-FWD-05 was previously referenced by NG-13 without a definition. For this queue it means **ordered per-source forwarding access rules**, not merely preparing a forwarding-zone form and not destination-NAT/port forwarding.
+A device rule is a forward-chain rule that applies to one named device on the network and decides whether that device's traffic may pass through this computer. It never applies to traffic to or from this computer itself. Device names come from DHCP leases, ARP/neighbour tables, ND and mDNS. Unknown devices are shown by address only.
 
-Required minimum semantics:
-
-- Add a bounded core forwarding-access-rule model (at most 128 rules) with stable id, enabled flag, user-visible name/note, action `accept`/`drop`/`reject`, and a source matcher reusing the existing forwarded-source grammar: exact IPv4/IPv6 address or network-base CIDR, optionally pinned by ingress interface and/or on-link MAC. Validate canonical and unsafe values. UI and documentation must state that IP/MAC identity is spoofable network evidence, not proof of physical device identity.
-- Rules are ordered first-match and apply only to routed/forwarded traffic. On Linux they render after the existing established/related acceptance and routed-threat jump and before the configurable forwarding-policy tail; no match falls through to that policy. This preserves existing established-flow behavior: rules affect new/non-established traffic and do not retroactively kill already established flows. Do not claim otherwise.
-- `accept` is only a forwarding-policy verdict. It must not bypass threat, adblock, TLS, input, or output enforcement and must never create NAT, port forwarding, or broader local access.
-- Persist rules through the daemon policy database with audit and backward-compatible IPC/configuration. Linux nftables renders/enforces them atomically, exposes bounded per-rule counters where implementable, and cleanup/recovery removes owned artifacts. Windows/macOS may implement compile-checked support or explicit stored-unenforced status where backend support is absent; fake runtime enforcement claims are prohibited.
-- The Firewall forwarding UI needs a real rule list/editor with add/edit/enable/disable/delete/reorder, validation errors, and counter/status visibility where implemented. The Network graph node action opens that editor prefilled from the selected device using the best current IP plus ingress interface/MAC evidence when available, but it must never silently apply a firewall change; the user reviews and saves explicitly. When forwarding is disabled or unsupported, the action is hidden or disabled with a direct explanation.
-- Cover validation, canonicalization, ordering, persistence, rendering, and UI logic in tests. Add Linux network-namespace evidence for a new forwarded flow accepted/dropped according to rule order and for input/output non-interference where practical; compile-check Windows/macOS backend changes without runtime claims. Document exact semantics and caveats in README/HANDOVER.
+| ID | Requirement |
+|---|---|
+| FWD-05.1 | **Fields:** device; direction (from the device by default, to the device, or both); action (allow, drop, reject); scope (everything, or limited by destination address or subnet, protocol and ports); input and output interface or zone; group; expiry (permanent, minutes or hours, until reboot); label. |
+| FWD-05.2 | **Identity:** match by MAC when the device is on a directly attached layer-2 segment, otherwise by IP address. A MAC rule survives an IP change. An IP rule warns that DHCP may give the address to another device. A device with a randomised MAC gets an IP rule, and the UI says why. |
+| FWD-05.3 | **Order of evaluation:** established and related traffic first, the ICMPv6 types IPv6 needs second (FWD-06), device rules third, the default forward policy last (FWD-03). |
+| FWD-05.4 | **Entry points:** the Network graph details panel (NG-13), a device row in the Forwarding view, and the Blocked view. Each opens the existing forward-rule editor with the device, interface and direction already filled in. |
+| FWD-05.5 | **Safety:** every device rule goes through the safe-apply preview with automatic rollback (FWD-16, IN-06). The preview warns if the rule could cut your management path, such as SSH, remote desktop or the app's own connection. |
+| FWD-05.6 | **Platforms:** Linux uses nftables rules in the project's own table. Windows uses the WFP forward layers, only when routing or Internet Connection Sharing is on. macOS uses the project's own `pf` anchor. If forwarding is off, the entry points are disabled with a hint. |
+| FWD-05.7 | **Display:** the rule list shows the device name as the label, with hit counters. The device's details panel has a "Rules for this device" section. Renaming the device does not change what the rule matches. |
+| FWD-05.8 | **Out of scope:** NAT or port forwarding (FWD-07), domain-based matching for forwarded traffic, and prompts for forwarded flows (FWD-12). |
+| FWD-05.9 | **Quarantine shortcut:** one action creates a drop rule for a device with a selectable expiry, default 1 hour. |
+| FWD-05.10 | **Tests:** rule generation for MAC and IP identity; direction from, to and both; evaluation order; expiry removal; safe-apply rollback when the rule would cut the management path; and a three-namespace test (FWD-18) with one blocked device and one allowed device. |
 
 ## Queue rows
 | ID | Task | Status | Attempts | Notes |
