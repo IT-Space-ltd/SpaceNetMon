@@ -7,7 +7,7 @@
 !ifndef VERSION
 !define VERSION "1.0.0"
 !endif
-!define PAYLOAD_DIR "dist/windows/payload"
+!define PAYLOAD_DIR "dist\windows\payload"
 
 Name "${PRODUCT} ${VERSION} (unsigned)"
 OutFile "dist/windows/NetMoninstall.exe"
@@ -42,7 +42,7 @@ Section "Install Space Net Monitor" SecMain
     Sleep 1500
 
     SetOutPath "$INSTDIR"
-    File /r "${PAYLOAD_DIR}/*.*"
+    File /r "${PAYLOAD_DIR}\*.*"
     File "spacenetmon.ico"
 
     WriteUninstaller "$INSTDIR\uninstall.exe"
