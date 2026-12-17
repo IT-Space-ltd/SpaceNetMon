@@ -1,7 +1,13 @@
 use super::{AssistantTypeError, validate_lower_key};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter};
+use sha2::{Digest, Sha256};
+use snm_core::{
+    AdblockStatus, DaemonStatus, FeatureState, FirewallDaemonStatus, FirewallRule,
+    ForwardedDeviceRuleExpiry, RuleAction, RuleDirection, RuleLifetime, RulePriority,
+    TlsInspectionAction, TlsInspectionScopeKind, TlsInspectionStatus,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter, Write as _};
 
 pub type FactMap = BTreeMap<FactKey, FactValue>;
 
@@ -125,6 +131,1707 @@ impl FactSnapshot {
     }
 }
 
+pub const MAX_FACT_TEXT_CHARS: usize = 256;
+pub const MAX_COLLECTED_FIREWALL_RULES: usize = 1024;
+pub const MAX_COLLECTED_RULE_GROUPS: usize = 128;
+pub const MAX_COLLECTED_INBOUND_SERVICES: usize = 128;
+pub const MAX_COLLECTED_BLOCKED_EVENTS: usize = 512;
+pub const MAX_COLLECTED_FORWARDED_RULES: usize = 256;
+pub const MAX_COLLECTED_FORWARDED_TALKERS: usize = 128;
+pub const MAX_COLLECTED_DNS_BYPASS_EXCEPTIONS: usize = 64;
+pub const MAX_COLLECTED_THREAT_INDICATOR_HITS: usize = 1024;
+pub const MAX_COLLECTED_FORWARDED_OBSERVATIONS: usize = 256;
+pub const MAX_COLLECTED_ADBLOCK_LISTS: usize = 256;
+pub const MAX_COLLECTED_ADBLOCK_QUERIES: usize = 500;
+pub const MAX_COLLECTED_PERSONAL_LIST_LINES: usize = 1024;
+pub const MAX_COLLECTED_SCORECARD_ITEMS: usize = 1000;
+pub const MAX_COLLECTED_NETWORK_DEVICES: usize = 512;
+pub const MAX_COLLECTED_TLS_SCOPE_ENTRIES: usize = 256;
+pub const MAX_COLLECTED_TLS_FLOWS: usize = 256;
+
+/// The daemon has an audit table, but the current versioned IPC enum has no
+/// read-only audit command or audit wire type. Collectors therefore always
+/// mark [`FactSource::DaemonAudit`] unavailable instead of reading privileged
+/// files directly or inventing a new polling path.
+pub const DAEMON_AUDIT_IPC_AVAILABLE: bool = false;
+
+/// Deterministically sanitizes an untrusted display string before it becomes
+/// an assistant fact. ASCII/Unicode control characters are removed, all
+/// whitespace is collapsed to single spaces, and very long values are clipped
+/// by character count. The function is deliberately lossy for display text;
+/// machine identifiers used for correlation are retained in separate exact
+/// fields and must not be shown to users without their own UI escaping.
+pub fn sanitize_fact_text(value: &str) -> String {
+    let mut output = String::with_capacity(value.len().min(MAX_FACT_TEXT_CHARS));
+    let mut output_chars = 0_usize;
+    let mut whitespace = false;
+    let mut truncated = false;
+    for character in value.trim().chars() {
+        if character.is_control() {
+            whitespace |= character.is_whitespace();
+            continue;
+        }
+        if character.is_whitespace() {
+            whitespace = true;
+            continue;
+        }
+        let separator = usize::from(whitespace && !output.is_empty());
+        if output_chars + separator + 1 > MAX_FACT_TEXT_CHARS {
+            truncated = true;
+            break;
+        }
+        if separator == 1 {
+            output.push(' ');
+            output_chars += 1;
+        }
+        whitespace = false;
+        output.push(character);
+        output_chars += 1;
+    }
+    if truncated {
+        while output_chars + 3 > MAX_FACT_TEXT_CHARS {
+            output.pop();
+            output_chars = output_chars.saturating_sub(1);
+        }
+        output.push_str("...");
+    }
+    output
+}
+
+fn sanitize_optional(value: Option<&str>) -> String {
+    value.map(sanitize_fact_text).unwrap_or_default()
+}
+
+fn sanitize_list(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    values
+        .into_iter()
+        .map(|value| sanitize_fact_text(&value))
+        .filter(|value| !value.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn scope_token(collection: &str, identity: &str) -> String {
+    let digest = Sha256::digest(
+        [collection.as_bytes(), &[0], identity.as_bytes()]
+            .concat()
+            .as_slice(),
+    );
+    let mut token = String::with_capacity(32);
+    for byte in digest.iter().take(16) {
+        let _ = write!(token, "{byte:02x}");
+    }
+    token
+}
+
+/// Builds the deterministic scoped key used for one field of one collected
+/// entity. The scope token is a truncated SHA-256 digest of the collection
+/// and stable identity; the exact identity is always emitted as a separate
+/// fact so findings never need to reverse the hash. Truncation is a collision
+/// mitigation measure, not a security boundary.
+pub fn scoped_fact_key(
+    collection: &str,
+    identity: &str,
+    field: &str,
+) -> Result<FactKey, AssistantTypeError> {
+    validate_lower_key(collection, "fact collection", 32)?;
+    validate_lower_key(field, "fact field", 72)?;
+    FactKey::new(format!(
+        "{}.{}.{}",
+        collection,
+        scope_token(collection, identity),
+        field
+    ))
+}
+
+fn singleton_fact_key(collection: &str, field: &str) -> Result<FactKey, AssistantTypeError> {
+    validate_lower_key(collection, "fact collection", 32)?;
+    validate_lower_key(field, "fact field", 72)?;
+    FactKey::new(format!("{collection}.status.{field}"))
+}
+
+fn push_fact(
+    facts: &mut Vec<Fact>,
+    key: Result<FactKey, AssistantTypeError>,
+    value: FactValue,
+    source: FactSource,
+    observed_at: UnixMillis,
+) {
+    if let Ok(key) = key {
+        facts.push(Fact::new(key, value, source, observed_at));
+    }
+}
+
+fn push_singleton(
+    facts: &mut Vec<Fact>,
+    collection: &str,
+    field: &str,
+    value: FactValue,
+    source: FactSource,
+    observed_at: UnixMillis,
+) {
+    push_fact(
+        facts,
+        singleton_fact_key(collection, field),
+        value,
+        source,
+        observed_at,
+    );
+}
+
+fn push_scoped(
+    facts: &mut Vec<Fact>,
+    collection: &str,
+    identity: &str,
+    field: &str,
+    value: FactValue,
+    source: FactSource,
+    observed_at: UnixMillis,
+) {
+    push_fact(
+        facts,
+        scoped_fact_key(collection, identity, field),
+        value,
+        source,
+        observed_at,
+    );
+}
+
+fn integer(value: u64) -> FactValue {
+    FactValue::Integer(value.min(i64::MAX as u64) as i64)
+}
+
+fn integer_usize(value: usize) -> FactValue {
+    integer(value.min(i64::MAX as usize) as u64)
+}
+
+fn signed_integer(value: i64) -> FactValue {
+    FactValue::Integer(value)
+}
+
+fn boolean(value: bool) -> FactValue {
+    FactValue::Boolean(value)
+}
+
+fn text(value: impl Into<String>) -> FactValue {
+    FactValue::Text(value.into())
+}
+
+fn timestamp_ms(value: u64) -> FactValue {
+    FactValue::TimestampUnixMs(value.min(i64::MAX as u64) as i64)
+}
+
+fn timestamp_seconds(value: i64) -> FactValue {
+    FactValue::TimestampUnixMs(value.saturating_mul(1000))
+}
+
+fn port_ranges_text(ranges: &[snm_core::PortRange]) -> Vec<String> {
+    ranges
+        .iter()
+        .map(|range| {
+            if range.start == range.end {
+                range.start.to_string()
+            } else {
+                format!("{}-{}", range.start, range.end)
+            }
+        })
+        .collect()
+}
+
+fn truncated_count(total: usize, retained: usize) -> FactValue {
+    integer_usize(total.saturating_sub(retained))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FactCollectorInput<'a> {
+    pub firewall_status: Option<&'a FirewallDaemonStatus>,
+    pub adblock_status: Option<&'a AdblockStatus>,
+    pub daemon_status: Option<&'a DaemonStatus>,
+    pub tls_status: Option<&'a TlsInspectionStatus>,
+    pub scorecard_items: Option<&'a [crate::scorecard::ScoredItem]>,
+    pub network_inventory: Option<&'a crate::network::NetworkInventory>,
+}
+
+impl FactCollectorInput<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.firewall_status.is_none()
+            && self.adblock_status.is_none()
+            && self.daemon_status.is_none()
+            && self.tls_status.is_none()
+            && self.scorecard_items.is_none()
+            && self.network_inventory.is_none()
+    }
+}
+
+/// Collects a bounded, deterministic snapshot from references already held by
+/// the application. This function performs no IPC, filesystem access, network
+/// access, or daemon polling. Callers are responsible for invoking it on a
+/// worker thread with data obtained by the existing refresh workers.
+pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) -> FactSnapshot {
+    let mut facts = Vec::new();
+    let mut unavailable_sources = Vec::new();
+
+    if let Some(status) = input.firewall_status {
+        collect_firewall_status_facts(status, collected_at, &mut facts);
+    } else {
+        unavailable_sources.extend([
+            FactSource::FirewallRules,
+            FactSource::FirewallStatus,
+            FactSource::DnsBypassConfig,
+            FactSource::ForwardedDeviceRules,
+            FactSource::ThreatIndicatorHits,
+        ]);
+    }
+
+    if let Some(status) = input.adblock_status {
+        collect_adblock_facts(status, collected_at, &mut facts);
+    } else {
+        unavailable_sources.extend([FactSource::AdblockStatus, FactSource::AdblockRecentQueries]);
+    }
+
+    if let Some(status) = input.daemon_status {
+        collect_daemon_status_facts(status, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::DaemonStatus);
+    }
+
+    if let Some(status) = input.tls_status {
+        collect_tls_facts(status, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::TlsInspectionStatus);
+    }
+
+    if let Some(items) = input.scorecard_items {
+        collect_scorecard_facts(items, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::Scorecard);
+    }
+
+    if let Some(inventory) = input.network_inventory {
+        collect_network_inventory_facts(inventory, collected_at, &mut facts);
+    } else {
+        unavailable_sources.push(FactSource::NetworkInventory);
+    }
+
+    unavailable_sources.push(FactSource::DaemonAudit);
+    FactSnapshot::new(collected_at, facts, unavailable_sources)
+}
+
+fn rule_action_text(action: RuleAction) -> &'static str {
+    match action {
+        RuleAction::Allow => "allow",
+        RuleAction::Block => "block",
+        RuleAction::Reject => "reject",
+        RuleAction::Prompt => "prompt",
+    }
+}
+
+fn rule_direction_text(direction: RuleDirection) -> &'static str {
+    match direction {
+        RuleDirection::Outbound => "outbound",
+        RuleDirection::Inbound => "inbound",
+        RuleDirection::Both => "both",
+    }
+}
+
+fn rule_priority_text(priority: RulePriority) -> &'static str {
+    match priority {
+        RulePriority::Normal => "normal",
+        RulePriority::High => "high",
+    }
+}
+
+fn rule_lifetime_text(lifetime: &RuleLifetime) -> String {
+    match lifetime {
+        RuleLifetime::Permanent => "permanent".into(),
+        RuleLifetime::Once => "once".into(),
+        RuleLifetime::UntilAppExits => "until_app_exits".into(),
+        RuleLifetime::UntilReboot => "until_reboot".into(),
+        RuleLifetime::Timed { seconds } => format!("timed:{seconds}"),
+    }
+}
+
+fn forwarded_expiry_text(expiry: &ForwardedDeviceRuleExpiry) -> String {
+    match expiry {
+        ForwardedDeviceRuleExpiry::Never => "never".into(),
+        ForwardedDeviceRuleExpiry::UntilReboot => "until_reboot".into(),
+        ForwardedDeviceRuleExpiry::At { unix_ms } => format!("at:{unix_ms}"),
+    }
+}
+
+fn collect_firewall_status_facts(
+    status: &FirewallDaemonStatus,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    for (field, value) in [
+        ("enabled", boolean(status.enabled)),
+        ("active", boolean(status.active)),
+        ("backend", text(sanitize_fact_text(&status.backend))),
+        (
+            "input_policy",
+            text(sanitize_fact_text(&status.input_policy)),
+        ),
+        ("mode", text(sanitize_fact_text(&status.mode))),
+        ("rule_count", integer_usize(status.rule_count)),
+        (
+            "inbound_service_count",
+            integer_usize(status.inbound_service_count),
+        ),
+        ("prompt_fail_open", boolean(status.prompt_fail_open)),
+        (
+            "prompt_timeout_seconds",
+            integer(u64::from(status.prompt_timeout_seconds)),
+        ),
+        ("forwarding_detected", boolean(status.forwarding_detected)),
+        ("forwarding_enabled", boolean(status.forwarding.enabled)),
+        ("forwarding_policy", text(status.forwarding.policy.as_str())),
+        (
+            "forwarding_traffic_available",
+            boolean(status.forwarding_traffic.available),
+        ),
+        (
+            "forwarding_traffic_sample_pending",
+            boolean(status.forwarding_traffic.sample_pending),
+        ),
+        (
+            "forwarding_top_talker_set_full",
+            boolean(status.forwarding_traffic.top_talker_set_full),
+        ),
+        (
+            "threat_firewall_enabled",
+            boolean(status.threat_firewall_enabled),
+        ),
+        (
+            "threat_firewall_active",
+            boolean(status.threat_firewall_active),
+        ),
+        (
+            "threat_firewall_indicators",
+            integer_usize(status.threat_firewall_indicators),
+        ),
+        ("dns_bypass_enabled", boolean(status.dns_bypass_enabled)),
+        ("dns_bypass_active", boolean(status.dns_bypass_active)),
+        (
+            "dns_bypass_exception_count",
+            integer_usize(status.dns_bypass_exceptions),
+        ),
+        ("last_error", text(sanitize_fact_text(&status.last_error))),
+        (
+            "warnings",
+            FactValue::TextList(sanitize_list(status.warnings.clone())),
+        ),
+    ] {
+        push_singleton(
+            facts,
+            "firewall",
+            field,
+            value,
+            FactSource::FirewallStatus,
+            observed_at,
+        );
+    }
+
+    for (field, value) in [
+        ("config_enabled", boolean(status.dns_bypass.enabled)),
+        (
+            "config_block_public_doh",
+            boolean(status.dns_bypass.block_public_doh),
+        ),
+        (
+            "config_exception_count",
+            integer_usize(status.dns_bypass.exceptions.len()),
+        ),
+    ] {
+        push_singleton(
+            facts,
+            "dns_bypass",
+            field,
+            value,
+            FactSource::DnsBypassConfig,
+            observed_at,
+        );
+    }
+    let exception_total = status.dns_bypass.exceptions.len();
+    let exceptions = status
+        .dns_bypass
+        .exceptions
+        .iter()
+        .take(MAX_COLLECTED_DNS_BYPASS_EXCEPTIONS)
+        .collect::<Vec<_>>();
+    push_singleton(
+        facts,
+        "dns_bypass",
+        "exception_rows_truncated",
+        truncated_count(exception_total, exceptions.len()),
+        FactSource::DnsBypassConfig,
+        observed_at,
+    );
+    for exception in exceptions {
+        for (field, value) in [
+            ("destination", text(exception.clone())),
+            ("display", text(sanitize_fact_text(exception))),
+        ] {
+            push_scoped(
+                facts,
+                "dns_bypass_exception",
+                exception,
+                field,
+                value,
+                FactSource::DnsBypassConfig,
+                observed_at,
+            );
+        }
+    }
+
+    let precedence_positions = snm_core::ordered_firewall_rules(&status.rules)
+        .into_iter()
+        .enumerate()
+        .map(|(index, rule)| (rule.id.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut rules = status.rules.iter().collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.id.cmp(&right.id));
+    let rule_total = rules.len();
+    rules.truncate(MAX_COLLECTED_FIREWALL_RULES);
+    push_singleton(
+        facts,
+        "firewall",
+        "rule_rows_truncated",
+        truncated_count(rule_total, rules.len()),
+        FactSource::FirewallRules,
+        observed_at,
+    );
+    for rule in rules {
+        collect_firewall_rule_facts(
+            rule,
+            precedence_positions.get(rule.id.as_str()).copied(),
+            observed_at,
+            facts,
+        );
+    }
+
+    let mut groups = status.rule_groups.iter().collect::<Vec<_>>();
+    groups.sort_by(|left, right| left.name.cmp(&right.name));
+    let group_total = groups.len();
+    groups.truncate(MAX_COLLECTED_RULE_GROUPS);
+    push_singleton(
+        facts,
+        "firewall",
+        "rule_group_rows_truncated",
+        truncated_count(group_total, groups.len()),
+        FactSource::FirewallRules,
+        observed_at,
+    );
+    for group in groups {
+        for (field, value) in [
+            ("name", text(group.name.clone())),
+            ("display", text(sanitize_fact_text(&group.name))),
+            ("enabled", boolean(group.enabled)),
+            ("built_in", boolean(group.built_in)),
+            ("protected", boolean(group.protected)),
+            ("note", text(sanitize_fact_text(&group.note))),
+        ] {
+            push_scoped(
+                facts,
+                "rule_group",
+                &group.name,
+                field,
+                value,
+                FactSource::FirewallRules,
+                observed_at,
+            );
+        }
+    }
+
+    let mut services = status.inbound_services.iter().collect::<Vec<_>>();
+    services.sort_by(|left, right| left.id.cmp(&right.id));
+    let service_total = services.len();
+    services.truncate(MAX_COLLECTED_INBOUND_SERVICES);
+    push_singleton(
+        facts,
+        "firewall",
+        "inbound_service_rows_truncated",
+        truncated_count(service_total, services.len()),
+        FactSource::FirewallStatus,
+        observed_at,
+    );
+    for service in services {
+        let source = match &service.source {
+            snm_core::InboundSource::Anyone => "anyone".to_string(),
+            snm_core::InboundSource::Lan => "lan".to_string(),
+            snm_core::InboundSource::Cidr { cidr } => format!("cidr:{cidr}"),
+        };
+        for (field, value) in [
+            ("id", text(service.id.clone())),
+            ("display", text(sanitize_fact_text(&service.name))),
+            ("enabled", boolean(service.enabled)),
+            (
+                "ports",
+                FactValue::TextList(port_ranges_text(&service.ports)),
+            ),
+            ("protocol", text(service.protocol.clone())),
+            ("source", text(source)),
+            (
+                "interface",
+                text(sanitize_optional(service.interface.as_deref())),
+            ),
+        ] {
+            push_scoped(
+                facts,
+                "inbound_service",
+                &service.id,
+                field,
+                value,
+                FactSource::FirewallStatus,
+                observed_at,
+            );
+        }
+    }
+
+    let mut blocked = status.blocked.iter().collect::<Vec<_>>();
+    blocked.sort_by(|left, right| {
+        right
+            .time_unix_ms
+            .cmp(&left.time_unix_ms)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let blocked_total = blocked.len();
+    blocked.truncate(MAX_COLLECTED_BLOCKED_EVENTS);
+    push_singleton(
+        facts,
+        "firewall",
+        "blocked_rows_truncated",
+        truncated_count(blocked_total, blocked.len()),
+        FactSource::FirewallStatus,
+        observed_at,
+    );
+    for event in blocked {
+        for (field, value) in [
+            ("id", text(event.id.clone())),
+            ("time", timestamp_ms(event.time_unix_ms)),
+            (
+                "process_display",
+                text(sanitize_fact_text(&event.process_name)),
+            ),
+            ("pid", integer(event.pid.map_or(0, u64::from))),
+            ("has_pid", boolean(event.pid.is_some())),
+            (
+                "process_path_present",
+                boolean(
+                    event
+                        .process_path
+                        .as_deref()
+                        .is_some_and(|path| !path.is_empty()),
+                ),
+            ),
+            ("source", text(event.source.clone())),
+            (
+                "source_port",
+                integer(event.source_port.map_or(0, u64::from)),
+            ),
+            ("has_source_port", boolean(event.source_port.is_some())),
+            ("destination", text(sanitize_fact_text(&event.destination))),
+            (
+                "destination_port",
+                integer(event.destination_port.map_or(0, u64::from)),
+            ),
+            (
+                "has_destination_port",
+                boolean(event.destination_port.is_some()),
+            ),
+            ("protocol", text(event.protocol.clone())),
+            ("direction", text(event.direction.clone())),
+            ("rule_id", text(event.rule_id.clone().unwrap_or_default())),
+            ("decision_kind", text(event.decision_kind.clone())),
+            ("decision_subject", text(event.decision_subject.clone())),
+            (
+                "decision_rule_action",
+                text(event.decision_rule_action.clone()),
+            ),
+            (
+                "decision_rule_group",
+                text(sanitize_fact_text(&event.decision_rule_group)),
+            ),
+            ("count", integer(u64::from(event.count))),
+        ] {
+            push_scoped(
+                facts,
+                "blocked_connection",
+                &event.id,
+                field,
+                value,
+                FactSource::FirewallStatus,
+                observed_at,
+            );
+        }
+    }
+
+    let mut device_rules = status.forwarding.device_rules.iter().collect::<Vec<_>>();
+    device_rules.sort_by(|left, right| left.id.cmp(&right.id));
+    let device_rule_total = device_rules.len();
+    device_rules.truncate(MAX_COLLECTED_FORWARDED_RULES);
+    push_singleton(
+        facts,
+        "firewall",
+        "forwarded_rule_rows_truncated",
+        truncated_count(device_rule_total, device_rules.len()),
+        FactSource::ForwardedDeviceRules,
+        observed_at,
+    );
+    for rule in device_rules {
+        for (field, value) in [
+            ("id", text(rule.id.clone())),
+            ("device_ref", text(rule.device_ref.clone())),
+            ("display", text(sanitize_fact_text(&rule.label))),
+            (
+                "device_mac",
+                text(rule.device_mac.clone().unwrap_or_default()),
+            ),
+            ("device_ips", FactValue::TextList(rule.device_ips.clone())),
+            ("match_by", text(rule.match_by.as_str())),
+            ("direction", text(rule.direction.as_str())),
+            ("action", text(rule.action.as_str())),
+            (
+                "destination",
+                text(rule.destination.clone().unwrap_or_default()),
+            ),
+            ("protocol", text(rule.protocol.clone().unwrap_or_default())),
+            (
+                "remote_ports",
+                FactValue::TextList(port_ranges_text(&rule.remote_ports)),
+            ),
+            (
+                "interface",
+                text(rule.interface.clone().unwrap_or_default()),
+            ),
+            ("zone_id", text(rule.zone_id.clone().unwrap_or_default())),
+            ("group", text(rule.group.clone())),
+            ("expiry", text(forwarded_expiry_text(&rule.expiry))),
+            ("enabled", boolean(rule.enabled)),
+            ("created", timestamp_ms(rule.created_unix_ms)),
+            ("note", text(sanitize_fact_text(&rule.note))),
+            ("hit_count", integer(rule.hit_count)),
+            ("last_hit", timestamp_ms(rule.last_hit_unix_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "forwarded_device_rule",
+                &rule.id,
+                field,
+                value,
+                FactSource::ForwardedDeviceRules,
+                observed_at,
+            );
+        }
+    }
+
+    let mut talkers = status
+        .forwarding_traffic
+        .top_talkers
+        .iter()
+        .collect::<Vec<_>>();
+    talkers.sort_by(|left, right| {
+        left.address
+            .cmp(&right.address)
+            .then_with(|| left.family.cmp(&right.family))
+    });
+    let talker_total = talkers.len();
+    talkers.truncate(MAX_COLLECTED_FORWARDED_TALKERS);
+    push_singleton(
+        facts,
+        "firewall",
+        "forwarded_talker_rows_truncated",
+        truncated_count(talker_total, talkers.len()),
+        FactSource::FirewallStatus,
+        observed_at,
+    );
+    for talker in talkers {
+        let identity = format!("{}|{}", talker.family, talker.address);
+        for (field, value) in [
+            ("address", text(talker.address.clone())),
+            ("family", text(talker.family.clone())),
+            ("packets", integer(talker.packets)),
+            ("bytes", integer(talker.bytes)),
+            ("expires_seconds", integer(talker.expires_seconds)),
+        ] {
+            push_scoped(
+                facts,
+                "forwarded_talker",
+                &identity,
+                field,
+                value,
+                FactSource::FirewallStatus,
+                observed_at,
+            );
+        }
+    }
+
+    let mut hits = status.threat_indicator_hits.iter().collect::<Vec<_>>();
+    hits.sort_by(|left, right| {
+        left.kind
+            .cmp(&right.kind)
+            .then_with(|| left.value.cmp(&right.value))
+    });
+    let hit_total = hits.len();
+    hits.truncate(MAX_COLLECTED_THREAT_INDICATOR_HITS);
+    push_singleton(
+        facts,
+        "firewall",
+        "threat_indicator_hit_rows_truncated",
+        truncated_count(hit_total, hits.len()),
+        FactSource::ThreatIndicatorHits,
+        observed_at,
+    );
+    for hit in hits {
+        let identity = format!("{}:{}", hit.kind, hit.value);
+        for (field, value) in [
+            ("kind", text(hit.kind.clone())),
+            ("value", text(hit.value.clone())),
+            ("count_since_previous_status", integer(hit.count)),
+            ("last", timestamp_ms(hit.last_unix_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "threat_indicator_hit",
+                &identity,
+                field,
+                value,
+                FactSource::ThreatIndicatorHits,
+                observed_at,
+            );
+        }
+    }
+
+    let mut observations = status.new_forwarded_devices.iter().collect::<Vec<_>>();
+    observations.sort_by(|left, right| {
+        right
+            .first_seen_unix_ms
+            .cmp(&left.first_seen_unix_ms)
+            .then_with(|| left.address.cmp(&right.address))
+            .then_with(|| left.family.cmp(&right.family))
+    });
+    let observation_total = observations.len();
+    observations.truncate(MAX_COLLECTED_FORWARDED_OBSERVATIONS);
+    push_singleton(
+        facts,
+        "firewall",
+        "forwarded_observation_rows_truncated",
+        truncated_count(observation_total, observations.len()),
+        FactSource::FirewallStatus,
+        observed_at,
+    );
+    for device in observations {
+        let identity = format!("{}|{}", device.family, device.address);
+        for (field, value) in [
+            ("address", text(device.address.clone())),
+            ("family", text(device.family.clone())),
+            ("first_seen", timestamp_ms(device.first_seen_unix_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "forwarded_observation",
+                &identity,
+                field,
+                value,
+                FactSource::FirewallStatus,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn covered_port_count(ranges: &[snm_core::PortRange]) -> u64 {
+    let mut normalized = ranges
+        .iter()
+        .filter(|range| range.start <= range.end)
+        .map(|range| (range.start, range.end))
+        .collect::<Vec<_>>();
+    normalized.sort_unstable();
+    let mut count = 0_u64;
+    let mut current: Option<(u16, u16)> = None;
+    for (start, end) in normalized {
+        match current {
+            Some((current_start, current_end))
+                if u32::from(start) <= u32::from(current_end) + 1 =>
+            {
+                current = Some((current_start, current_end.max(end)));
+            }
+            Some((current_start, current_end)) => {
+                count += u64::from(current_end - current_start) + 1;
+                current = Some((start, end));
+            }
+            None => current = Some((start, end)),
+        }
+    }
+    if let Some((start, end)) = current {
+        count += u64::from(end - start) + 1;
+    }
+    count
+}
+
+fn effective_rule_ports(rule: &FirewallRule) -> Vec<snm_core::PortRange> {
+    let mut ports = rule.remote_ports.clone();
+    if let Some(port) = rule.remote_port
+        && !ports
+            .iter()
+            .any(|range| range.start == port && range.end == port)
+    {
+        ports.push(snm_core::PortRange::single(port));
+    }
+    ports
+}
+
+fn collect_firewall_rule_facts(
+    rule: &FirewallRule,
+    precedence_index: Option<usize>,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    let effective_ports = effective_rule_ports(rule);
+    let timed_seconds = match &rule.lifetime {
+        RuleLifetime::Timed { seconds } => *seconds,
+        _ => 0,
+    };
+    for (field, value) in [
+        ("id", text(rule.id.clone())),
+        ("display", text(sanitize_fact_text(&rule.id))),
+        ("enabled", boolean(rule.enabled)),
+        ("action", text(rule_action_text(rule.action))),
+        ("direction", text(rule_direction_text(rule.direction))),
+        ("program", text(rule.program.clone().unwrap_or_default())),
+        ("has_program", boolean(rule.program.is_some())),
+        (
+            "program_display",
+            text(sanitize_optional(rule.program.as_deref())),
+        ),
+        (
+            "program_sha256",
+            text(rule.program_sha256.clone().unwrap_or_default()),
+        ),
+        (
+            "program_sha256_present",
+            boolean(rule.program_sha256.is_some()),
+        ),
+        (
+            "program_script",
+            text(rule.program_script.clone().unwrap_or_default()),
+        ),
+        ("has_program_script", boolean(rule.program_script.is_some())),
+        (
+            "program_script_display",
+            text(sanitize_optional(rule.program_script.as_deref())),
+        ),
+        (
+            "program_script_sha256",
+            text(rule.program_script_sha256.clone().unwrap_or_default()),
+        ),
+        (
+            "program_script_sha256_present",
+            boolean(rule.program_script_sha256.is_some()),
+        ),
+        (
+            "remote_host",
+            text(rule.remote_host.clone().unwrap_or_default()),
+        ),
+        ("has_remote_host", boolean(rule.remote_host.is_some())),
+        (
+            "remote_host_display",
+            text(sanitize_optional(rule.remote_host.as_deref())),
+        ),
+        (
+            "remote_port",
+            integer(rule.remote_port.map_or(0, u64::from)),
+        ),
+        ("has_remote_port", boolean(rule.remote_port.is_some())),
+        (
+            "remote_ports",
+            FactValue::TextList(port_ranges_text(&effective_ports)),
+        ),
+        (
+            "remote_port_range_count",
+            integer_usize(effective_ports.len()),
+        ),
+        (
+            "remote_port_covered_count",
+            integer(covered_port_count(&effective_ports)),
+        ),
+        ("protocol", text(rule.protocol.clone().unwrap_or_default())),
+        ("has_protocol", boolean(rule.protocol.is_some())),
+        ("user", text(rule.user.clone().unwrap_or_default())),
+        ("has_user", boolean(rule.user.is_some())),
+        (
+            "interface",
+            text(rule.interface.clone().unwrap_or_default()),
+        ),
+        ("has_interface", boolean(rule.interface.is_some())),
+        ("lifetime", text(rule_lifetime_text(&rule.lifetime))),
+        ("lifetime_seconds", integer(timed_seconds)),
+        ("priority", text(rule_priority_text(rule.priority))),
+        (
+            "precedence_index",
+            integer_usize(precedence_index.unwrap_or(usize::MAX)),
+        ),
+        ("has_precedence_index", boolean(precedence_index.is_some())),
+        ("group", text(rule.group.clone())),
+        ("group_display", text(sanitize_fact_text(&rule.group))),
+        ("note", text(sanitize_fact_text(&rule.note))),
+        ("created", timestamp_ms(rule.created_unix_ms)),
+        ("hit_count", integer(rule.hit_count)),
+        ("lifetime_hit_baseline", integer(rule.lifetime_hit_baseline)),
+        ("last_hit", timestamp_ms(rule.last_hit_unix_ms)),
+    ] {
+        push_scoped(
+            facts,
+            "firewall_rule",
+            &rule.id,
+            field,
+            value,
+            FactSource::FirewallRules,
+            observed_at,
+        );
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct QueryAggregateKey {
+    domain: String,
+    result: String,
+    list_id: Option<u32>,
+    pattern: String,
+}
+
+impl QueryAggregateKey {
+    fn identity(&self) -> String {
+        let list_id = self.list_id.map(|id| id.to_string()).unwrap_or_default();
+        [
+            self.domain.as_str(),
+            self.result.as_str(),
+            list_id.as_str(),
+            self.pattern.as_str(),
+        ]
+        .iter()
+        .map(|part| format!("{}:{}", part.len(), part))
+        .collect()
+    }
+}
+
+#[derive(Default)]
+struct QueryAggregate {
+    count: u64,
+    count_last_hour: u64,
+    count_last_24h: u64,
+    first_seen_unix_ms: u64,
+    last_seen_unix_ms: u64,
+    query_types: BTreeSet<String>,
+    client_process_names: BTreeSet<String>,
+    client_exe_present: bool,
+}
+
+impl QueryAggregate {
+    fn new(time_unix_ms: u64) -> Self {
+        Self {
+            first_seen_unix_ms: time_unix_ms,
+            last_seen_unix_ms: time_unix_ms,
+            ..Self::default()
+        }
+    }
+}
+
+fn unix_ms_i64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
+}
+
+fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts: &mut Vec<Fact>) {
+    for (field, value) in [
+        ("enabled", boolean(status.enabled)),
+        ("resolver_running", boolean(status.resolver_running)),
+        ("paused_until", timestamp_ms(status.paused_until_unix_ms)),
+        ("listen_port", integer(u64::from(status.listen_port))),
+        (
+            "bound_addresses",
+            FactValue::TextList(status.bound_addresses.clone()),
+        ),
+        ("upstreams", FactValue::TextList(status.upstreams.clone())),
+        ("query_log_mode", text(status.query_log_mode.clone())),
+        (
+            "encrypted_dns_enabled",
+            boolean(status.encrypted_dns.enabled),
+        ),
+        (
+            "encrypted_dns_active",
+            boolean(status.encrypted_dns_status.active),
+        ),
+        (
+            "encrypted_dns_last_server",
+            text(sanitize_fact_text(&status.encrypted_dns_status.last_server)),
+        ),
+        (
+            "encrypted_dns_failures_total",
+            integer(status.encrypted_dns_status.encrypted_failures_total),
+        ),
+        (
+            "encrypted_dns_last_error",
+            text(sanitize_fact_text(&status.encrypted_dns_status.last_error)),
+        ),
+        (
+            "upstream_errors_total",
+            integer(status.stats.upstream_errors_total),
+        ),
+        ("queries_total", integer(status.stats.queries_total)),
+        ("blocked_total", integer(status.stats.blocked_total)),
+        (
+            "last_error",
+            text(sanitize_optional(status.last_error.as_deref())),
+        ),
+    ] {
+        push_singleton(
+            facts,
+            "adblock",
+            field,
+            value,
+            FactSource::AdblockStatus,
+            observed_at,
+        );
+    }
+
+    let mut lists = status.lists.iter().collect::<Vec<_>>();
+    lists.sort_by_key(|list| list.list_id);
+    let list_total = lists.len();
+    lists.truncate(MAX_COLLECTED_ADBLOCK_LISTS);
+    push_singleton(
+        facts,
+        "adblock",
+        "list_rows_truncated",
+        truncated_count(list_total, lists.len()),
+        FactSource::AdblockStatus,
+        observed_at,
+    );
+    for list in lists {
+        let identity = list.list_id.to_string();
+        for (field, value) in [
+            ("list_id", integer(u64::from(list.list_id))),
+            ("name", text(list.name.clone())),
+            ("display", text(sanitize_fact_text(&list.name))),
+            ("license", text(sanitize_fact_text(&list.license))),
+            ("category", text(sanitize_fact_text(&list.category))),
+            ("enabled", boolean(list.enabled)),
+            ("url", text(list.url.clone().unwrap_or_default())),
+            ("domain_rules", integer(u64::from(list.domain_rules))),
+            ("network_rules", integer(u64::from(list.network_rules))),
+            (
+                "unsupported_lines",
+                integer(u64::from(list.unsupported_lines)),
+            ),
+            ("updated", timestamp_ms(list.updated_unix_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "adblock_list",
+                &identity,
+                field,
+                value,
+                FactSource::AdblockStatus,
+                observed_at,
+            );
+        }
+    }
+
+    let hour_cutoff = observed_at.0.saturating_sub(60 * 60 * 1000);
+    let day_cutoff = observed_at.0.saturating_sub(24 * 60 * 60 * 1000);
+    let query_total = status.recent_queries.len();
+    let mut query_entries = status.recent_queries.iter().collect::<Vec<_>>();
+    query_entries.sort_by(|left, right| {
+        right
+            .time_unix_ms
+            .cmp(&left.time_unix_ms)
+            .then_with(|| left.name.cmp(&right.name))
+            .then_with(|| left.result.cmp(&right.result))
+            .then_with(|| left.list_id.cmp(&right.list_id))
+            .then_with(|| left.matched_pattern.cmp(&right.matched_pattern))
+            .then_with(|| left.query_type.cmp(&right.query_type))
+            .then_with(|| left.client_addr.cmp(&right.client_addr))
+            .then_with(|| left.client_pid.cmp(&right.client_pid))
+            .then_with(|| left.client_process_name.cmp(&right.client_process_name))
+            .then_with(|| left.client_exe.cmp(&right.client_exe))
+    });
+    query_entries.truncate(MAX_COLLECTED_ADBLOCK_QUERIES);
+    push_singleton(
+        facts,
+        "adblock",
+        "recent_query_rows_truncated",
+        truncated_count(query_total, query_entries.len()),
+        FactSource::AdblockRecentQueries,
+        observed_at,
+    );
+    let mut aggregates = BTreeMap::<QueryAggregateKey, QueryAggregate>::new();
+    for entry in query_entries {
+        let domain = entry.name.trim().trim_end_matches('.').to_ascii_lowercase();
+        if domain.is_empty() {
+            continue;
+        }
+        let key = QueryAggregateKey {
+            domain,
+            result: entry.result.clone(),
+            list_id: entry.list_id,
+            pattern: entry.matched_pattern.clone().unwrap_or_default(),
+        };
+        let aggregate = aggregates
+            .entry(key)
+            .or_insert_with(|| QueryAggregate::new(entry.time_unix_ms));
+        aggregate.count = aggregate.count.saturating_add(1);
+        let time = unix_ms_i64(entry.time_unix_ms);
+        if time >= hour_cutoff && time <= observed_at.0 {
+            aggregate.count_last_hour = aggregate.count_last_hour.saturating_add(1);
+        }
+        if time >= day_cutoff && time <= observed_at.0 {
+            aggregate.count_last_24h = aggregate.count_last_24h.saturating_add(1);
+        }
+        aggregate.first_seen_unix_ms = aggregate.first_seen_unix_ms.min(entry.time_unix_ms);
+        aggregate.last_seen_unix_ms = aggregate.last_seen_unix_ms.max(entry.time_unix_ms);
+        if !entry.query_type.trim().is_empty() {
+            aggregate.query_types.insert(entry.query_type.clone());
+        }
+        if let Some(process) = entry.client_process_name.as_deref() {
+            let process = sanitize_fact_text(process);
+            if !process.is_empty() {
+                aggregate.client_process_names.insert(process);
+            }
+        }
+        aggregate.client_exe_present |= entry
+            .client_exe
+            .as_deref()
+            .is_some_and(|exe| !exe.is_empty());
+    }
+
+    let aggregate_total = aggregates.len();
+    let aggregate_rows = aggregates.into_iter().collect::<Vec<_>>();
+    let retained = aggregate_rows.len().min(MAX_COLLECTED_ADBLOCK_QUERIES);
+    push_singleton(
+        facts,
+        "adblock",
+        "query_aggregate_rows_truncated",
+        truncated_count(aggregate_total, retained),
+        FactSource::AdblockRecentQueries,
+        observed_at,
+    );
+    for (key, aggregate) in aggregate_rows
+        .into_iter()
+        .take(MAX_COLLECTED_ADBLOCK_QUERIES)
+    {
+        let identity = key.identity();
+        for (field, value) in [
+            ("domain", text(key.domain.clone())),
+            ("domain_display", text(sanitize_fact_text(&key.domain))),
+            ("result", text(key.result.clone())),
+            ("list_id", integer(key.list_id.map_or(0, u64::from))),
+            ("has_list_id", boolean(key.list_id.is_some())),
+            ("matched_pattern", text(sanitize_fact_text(&key.pattern))),
+            ("count", integer(aggregate.count)),
+            ("count_last_hour", integer(aggregate.count_last_hour)),
+            ("count_last_24h", integer(aggregate.count_last_24h)),
+            ("first_seen", timestamp_ms(aggregate.first_seen_unix_ms)),
+            ("last_seen", timestamp_ms(aggregate.last_seen_unix_ms)),
+            (
+                "query_types",
+                FactValue::TextList(aggregate.query_types.iter().cloned().collect()),
+            ),
+            (
+                "client_process_names",
+                FactValue::TextList(aggregate.client_process_names.iter().cloned().collect()),
+            ),
+            ("client_exe_present", boolean(aggregate.client_exe_present)),
+        ] {
+            push_scoped(
+                facts,
+                "adblock_query",
+                &identity,
+                field,
+                value,
+                FactSource::AdblockRecentQueries,
+                observed_at,
+            );
+        }
+    }
+
+    collect_personal_list_facts(
+        "adblock_allow_entry",
+        "allow_entry_rows_truncated",
+        &status.personal_allow_content,
+        observed_at,
+        facts,
+    );
+    collect_personal_list_facts(
+        "adblock_block_entry",
+        "block_entry_rows_truncated",
+        &status.personal_block_content,
+        observed_at,
+        facts,
+    );
+}
+
+fn collect_personal_list_facts(
+    collection: &str,
+    truncated_field: &str,
+    content: &str,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    let mut rows = content
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let line = line.trim();
+            (!line.is_empty() && !line.starts_with('!') && !line.starts_with('#'))
+                .then_some((index + 1, line.to_string()))
+        })
+        .collect::<Vec<_>>();
+    let total = rows.len();
+    rows.truncate(MAX_COLLECTED_PERSONAL_LIST_LINES);
+    push_singleton(
+        facts,
+        "adblock",
+        truncated_field,
+        truncated_count(total, rows.len()),
+        FactSource::AdblockStatus,
+        observed_at,
+    );
+    for (line_number, line) in rows {
+        let identity = format!("{line_number}:{line}");
+        for (field, value) in [
+            ("line_number", integer_usize(line_number)),
+            ("raw", text(line.clone())),
+            ("raw_display", text(sanitize_fact_text(&line))),
+            ("normalized", text(line.to_ascii_lowercase())),
+        ] {
+            push_scoped(
+                facts,
+                collection,
+                &identity,
+                field,
+                value,
+                FactSource::AdblockStatus,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn collect_daemon_status_facts(
+    status: &DaemonStatus,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    for (field, value) in [
+        (
+            "protocol_version",
+            integer(u64::from(status.protocol_version)),
+        ),
+        (
+            "daemon_version",
+            text(sanitize_fact_text(&status.daemon_version)),
+        ),
+        ("started", timestamp_ms(status.started_unix_ms)),
+        ("uptime_seconds", integer(status.uptime_seconds)),
+        ("protection", text(status.protection.label())),
+        (
+            "protection_detail",
+            text(sanitize_fact_text(feature_state_detail(&status.protection))),
+        ),
+        ("dns_state", text(status.dns.state.label())),
+        ("dns_detail", text(sanitize_fact_text(&status.dns.detail))),
+        ("firewall_state", text(status.firewall.state.label())),
+        (
+            "firewall_detail",
+            text(sanitize_fact_text(&status.firewall.detail)),
+        ),
+        ("pid", integer(u64::from(status.pid))),
+    ] {
+        push_singleton(
+            facts,
+            "daemon",
+            field,
+            value,
+            FactSource::DaemonStatus,
+            observed_at,
+        );
+    }
+}
+
+fn tls_action_text(action: TlsInspectionAction) -> &'static str {
+    match action {
+        TlsInspectionAction::Inspect => "inspect",
+        TlsInspectionAction::PassThrough => "pass_through",
+        TlsInspectionAction::Block => "block",
+    }
+}
+
+fn tls_scope_kind_text(kind: TlsInspectionScopeKind) -> &'static str {
+    match kind {
+        TlsInspectionScopeKind::Domain => "domain",
+        TlsInspectionScopeKind::Application => "application",
+    }
+}
+
+fn collect_tls_facts(status: &TlsInspectionStatus, observed_at: UnixMillis, facts: &mut Vec<Fact>) {
+    let never_intercept = status.config.effective_never_intercept();
+    for (field, value) in [
+        ("enabled", boolean(status.enabled)),
+        (
+            "implementation_available",
+            boolean(status.implementation_available),
+        ),
+        ("proxy_running", boolean(status.proxy_running)),
+        ("transparent_active", boolean(status.transparent_active)),
+        ("forwarded_active", boolean(status.forwarded_active)),
+        ("ca_present", boolean(status.ca_present)),
+        ("ca_created", timestamp_ms(status.ca_created_unix_ms)),
+        ("ca_expires", timestamp_ms(status.ca_expires_unix_ms)),
+        (
+            "ca_days_remaining",
+            signed_integer(status.ca_days_remaining),
+        ),
+        (
+            "active_inspected_connections",
+            integer(u64::from(status.active_inspected_connections)),
+        ),
+        ("inspected_total", integer(status.inspected_total)),
+        ("passed_through_total", integer(status.passed_through_total)),
+        ("blocked_total", integer(status.blocked_total)),
+        (
+            "never_intercept_total",
+            integer(status.never_intercept_total),
+        ),
+        ("last_error", text(sanitize_fact_text(&status.last_error))),
+        (
+            "effective_never_intercept",
+            FactValue::TextList(never_intercept),
+        ),
+    ] {
+        push_singleton(
+            facts,
+            "tls",
+            field,
+            value,
+            FactSource::TlsInspectionStatus,
+            observed_at,
+        );
+    }
+
+    let mut scopes = status.config.scope.iter().collect::<Vec<_>>();
+    scopes.sort_by(|left, right| left.id.cmp(&right.id));
+    let scope_total = scopes.len();
+    scopes.truncate(MAX_COLLECTED_TLS_SCOPE_ENTRIES);
+    push_singleton(
+        facts,
+        "tls",
+        "scope_rows_truncated",
+        truncated_count(scope_total, scopes.len()),
+        FactSource::TlsInspectionStatus,
+        observed_at,
+    );
+    for scope in scopes {
+        for (field, value) in [
+            ("id", text(scope.id.clone())),
+            ("enabled", boolean(scope.enabled)),
+            ("kind", text(tls_scope_kind_text(scope.kind))),
+            ("action", text(tls_action_text(scope.action))),
+            ("value", text(scope.value.clone())),
+            ("value_display", text(sanitize_fact_text(&scope.value))),
+            ("ports", FactValue::TextList(port_ranges_text(&scope.ports))),
+            ("note", text(sanitize_fact_text(&scope.note))),
+        ] {
+            push_scoped(
+                facts,
+                "tls_scope",
+                &scope.id,
+                field,
+                value,
+                FactSource::TlsInspectionStatus,
+                observed_at,
+            );
+        }
+    }
+
+    let mut flows = status.recent_flows.iter().collect::<Vec<_>>();
+    flows.sort_by(|left, right| {
+        right
+            .time_unix_ms
+            .cmp(&left.time_unix_ms)
+            .then_with(|| left.remote.cmp(&right.remote))
+            .then_with(|| left.host.cmp(&right.host))
+            .then_with(|| left.port.cmp(&right.port))
+            .then_with(|| left.state.cmp(&right.state))
+            .then_with(|| left.detail.cmp(&right.detail))
+    });
+    let flow_total = flows.len();
+    flows.truncate(MAX_COLLECTED_TLS_FLOWS);
+    push_singleton(
+        facts,
+        "tls",
+        "flow_rows_truncated",
+        truncated_count(flow_total, flows.len()),
+        FactSource::TlsInspectionStatus,
+        observed_at,
+    );
+    for flow in flows {
+        let identity = format!(
+            "{}|{}|{}|{}|{}",
+            flow.time_unix_ms, flow.remote, flow.host, flow.port, flow.state
+        );
+        for (field, value) in [
+            ("remote", text(flow.remote.clone())),
+            ("host", text(flow.host.clone())),
+            ("host_display", text(sanitize_fact_text(&flow.host))),
+            ("port", integer(u64::from(flow.port))),
+            ("state", text(flow.state.clone())),
+            ("detail", text(sanitize_fact_text(&flow.detail))),
+            ("time", timestamp_ms(flow.time_unix_ms)),
+        ] {
+            push_scoped(
+                facts,
+                "tls_flow",
+                &identity,
+                field,
+                value,
+                FactSource::TlsInspectionStatus,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn collect_scorecard_facts(
+    items: &[crate::scorecard::ScoredItem],
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    let mut factor_rows = crate::scorecard::FACTORS.iter().collect::<Vec<_>>();
+    factor_rows.sort_by(|left, right| left.id.cmp(right.id));
+    for factor in factor_rows {
+        for (field, value) in [
+            ("id", text(factor.id)),
+            ("title", text(sanitize_fact_text(factor.title))),
+        ] {
+            push_scoped(
+                facts,
+                "scorecard_factor",
+                factor.id,
+                field,
+                value,
+                FactSource::Scorecard,
+                observed_at,
+            );
+        }
+    }
+
+    let mut rows = items.iter().collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.item_key.cmp(&right.item_key));
+    let total = rows.len();
+    rows.truncate(MAX_COLLECTED_SCORECARD_ITEMS);
+    push_singleton(
+        facts,
+        "scorecard",
+        "item_rows_truncated",
+        truncated_count(total, rows.len()),
+        FactSource::Scorecard,
+        observed_at,
+    );
+    for item in rows {
+        let active_factor_ids = item
+            .result
+            .hits
+            .iter()
+            .map(|hit| hit.id.to_string())
+            .collect::<Vec<_>>();
+        let inactive_factor_ids = item
+            .result
+            .not_checked
+            .iter()
+            .map(|hit| hit.id.to_string())
+            .collect::<Vec<_>>();
+        let band = match item.result.band {
+            crate::scorecard::ScoreBand::Low => "low",
+            crate::scorecard::ScoreBand::Review => "review",
+            crate::scorecard::ScoreBand::HighAttention => "high_attention",
+        };
+        for (field, value) in [
+            ("item_key", text(item.item_key.clone())),
+            ("app_key", text(item.app_key.clone())),
+            ("host_key", text(item.host_key.clone())),
+            ("app_display", text(sanitize_fact_text(&item.app_name))),
+            (
+                "destination_display",
+                text(sanitize_fact_text(&item.destination)),
+            ),
+            ("exe", text(item.exe.clone())),
+            ("remote_ip", text(item.remote_ip.clone())),
+            ("proto", text(item.proto.clone())),
+            (
+                "ports",
+                FactValue::IntegerList(item.ports.iter().map(|port| i64::from(*port)).collect()),
+            ),
+            ("country", text(item.country.clone())),
+            ("asn", text(sanitize_fact_text(&item.asn))),
+            ("service", text(sanitize_fact_text(&item.service))),
+            ("first_seen", timestamp_seconds(item.first_seen)),
+            ("last_seen", timestamp_seconds(item.last_seen)),
+            (
+                "rule_score",
+                signed_integer(i64::from(item.result.rule_score)),
+            ),
+            (
+                "attention_score",
+                signed_integer(i64::from(item.result.attention_score)),
+            ),
+            ("band", text(band)),
+            (
+                "main_factor_id",
+                text(
+                    item.result
+                        .hits
+                        .first()
+                        .map(|hit| hit.id)
+                        .unwrap_or_default(),
+                ),
+            ),
+            (
+                "main_factor_points",
+                signed_integer(
+                    item.result
+                        .hits
+                        .first()
+                        .map_or(0, |hit| i64::from(hit.points)),
+                ),
+            ),
+            ("main_reason", text(sanitize_fact_text(&item.main_reason()))),
+            ("active_factor_ids", FactValue::TextList(active_factor_ids)),
+            (
+                "inactive_factor_ids",
+                FactValue::TextList(inactive_factor_ids),
+            ),
+            ("decision", signed_integer(i64::from(item.decision))),
+            (
+                "learning_status",
+                text(sanitize_fact_text(&item.learning_status)),
+            ),
+            ("suggestion", text(sanitize_fact_text(&item.suggestion))),
+        ] {
+            push_scoped(
+                facts,
+                "scorecard_item",
+                &item.item_key,
+                field,
+                value,
+                FactSource::Scorecard,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn collect_network_inventory_facts(
+    inventory: &crate::network::NetworkInventory,
+    observed_at: UnixMillis,
+    facts: &mut Vec<Fact>,
+) {
+    push_singleton(
+        facts,
+        "network",
+        "device_count",
+        integer_usize(inventory.devices.len()),
+        FactSource::NetworkInventory,
+        observed_at,
+    );
+    let mut devices = inventory.devices.iter().collect::<Vec<_>>();
+    devices.sort_by(|left, right| left.id.cmp(&right.id));
+    let total = devices.len();
+    devices.truncate(MAX_COLLECTED_NETWORK_DEVICES);
+    push_singleton(
+        facts,
+        "network",
+        "device_rows_truncated",
+        truncated_count(total, devices.len()),
+        FactSource::NetworkInventory,
+        observed_at,
+    );
+    for device in devices {
+        for (field, value) in [
+            ("id", text(device.id.clone())),
+            ("display", text(sanitize_fact_text(&device.display_name()))),
+            (
+                "ipv4_addresses",
+                FactValue::TextList(device.ipv4_addresses.clone()),
+            ),
+            (
+                "ipv6_addresses",
+                FactValue::TextList(device.ipv6_addresses.clone()),
+            ),
+            ("mac", text(device.mac.clone())),
+            ("vendor", text(sanitize_fact_text(&device.vendor))),
+            ("hostname", text(sanitize_fact_text(&device.hostname))),
+            ("mdns_name", text(sanitize_fact_text(&device.mdns_name))),
+            ("mdns_model", text(sanitize_fact_text(&device.mdns_model))),
+            (
+                "mdns_services",
+                FactValue::TextList(sanitize_list(device.mdns_services.clone())),
+            ),
+            (
+                "open_ports",
+                FactValue::IntegerList(
+                    device
+                        .open_ports
+                        .iter()
+                        .map(|port| i64::from(*port))
+                        .collect(),
+                ),
+            ),
+            ("open_port_count", integer_usize(device.open_ports.len())),
+            ("ssdp_server", text(sanitize_fact_text(&device.ssdp_server))),
+            ("ssdp_type", text(sanitize_fact_text(&device.ssdp_type))),
+            ("interface", text(device.interface.clone())),
+            ("kind", text(device.kind.as_str())),
+            (
+                "user_kind",
+                text(
+                    device
+                        .user_kind
+                        .map(|kind| kind.as_str())
+                        .unwrap_or_default(),
+                ),
+            ),
+            ("confidence", integer(u64::from(device.confidence))),
+            ("first_seen", timestamp_seconds(device.first_seen)),
+            ("last_seen", timestamp_seconds(device.last_seen)),
+            ("online", boolean(device.online)),
+            ("user_label", text(sanitize_fact_text(&device.user_label))),
+            (
+                "has_user_label",
+                boolean(!device.user_label.trim().is_empty()),
+            ),
+            ("gateway", boolean(device.gateway)),
+            ("cluster", text(device.cluster.clone())),
+        ] {
+            push_scoped(
+                facts,
+                "network_device",
+                &device.id,
+                field,
+                value,
+                FactSource::NetworkInventory,
+                observed_at,
+            );
+        }
+    }
+}
+
+fn feature_state_detail(state: &FeatureState) -> &str {
+    match state {
+        FeatureState::Disabled | FeatureState::Enabled => "",
+        FeatureState::Degraded(detail) | FeatureState::Failed(detail) => detail,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +1889,488 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.facts, vec![fact]);
         assert_eq!(first.unavailable_sources, vec![FactSource::DaemonAudit]);
+    }
+
+    fn entity_value<'a>(
+        snapshot: &'a FactSnapshot,
+        collection: &str,
+        identity: &str,
+        field: &str,
+    ) -> Option<&'a FactValue> {
+        let key = scoped_fact_key(collection, identity, field).expect("valid scoped fact key");
+        snapshot
+            .facts
+            .iter()
+            .find(|fact| fact.key == key)
+            .map(|fact| &fact.value)
+    }
+
+    fn singleton_value<'a>(
+        snapshot: &'a FactSnapshot,
+        collection: &str,
+        field: &str,
+    ) -> Option<&'a FactValue> {
+        let key = FactKey::new(format!("{collection}.status.{field}")).expect("valid fact key");
+        snapshot
+            .facts
+            .iter()
+            .find(|fact| fact.key == key)
+            .map(|fact| &fact.value)
+    }
+
+    #[test]
+    fn sanitization_strips_controls_collapses_whitespace_and_caps_length() {
+        assert_eq!(
+            sanitize_fact_text("  line\nwith \u{7}control\tcharacters  "),
+            "line with control characters"
+        );
+        let long = sanitize_fact_text(&"x".repeat(MAX_FACT_TEXT_CHARS + 20));
+        assert_eq!(long.chars().count(), MAX_FACT_TEXT_CHARS);
+        assert!(long.ends_with("..."));
+        let exact = sanitize_fact_text(&"x".repeat(MAX_FACT_TEXT_CHARS));
+        assert_eq!(exact.chars().count(), MAX_FACT_TEXT_CHARS);
+        assert!(!exact.ends_with("..."));
+        let whitespace_boundary = sanitize_fact_text(&format!("{} y", "x".repeat(255)));
+        assert_eq!(whitespace_boundary.chars().count(), MAX_FACT_TEXT_CHARS);
+        assert!(whitespace_boundary.ends_with("..."));
+    }
+
+    #[test]
+    fn empty_input_marks_every_fact_source_unavailable() {
+        let snapshot = collect_facts(FactCollectorInput::default(), UnixMillis(1));
+        assert!(snapshot.facts.is_empty());
+        assert_eq!(
+            snapshot.unavailable_sources,
+            vec![
+                FactSource::FirewallRules,
+                FactSource::FirewallStatus,
+                FactSource::AdblockStatus,
+                FactSource::AdblockRecentQueries,
+                FactSource::DaemonStatus,
+                FactSource::TlsInspectionStatus,
+                FactSource::DnsBypassConfig,
+                FactSource::ForwardedDeviceRules,
+                FactSource::Scorecard,
+                FactSource::ThreatIndicatorHits,
+                FactSource::NetworkInventory,
+                FactSource::DaemonAudit,
+            ]
+        );
+        assert!(!DAEMON_AUDIT_IPC_AVAILABLE);
+    }
+
+    fn collector_rule(id: &str, priority: RulePriority, note: &str) -> FirewallRule {
+        FirewallRule {
+            id: id.into(),
+            enabled: true,
+            action: RuleAction::Allow,
+            direction: RuleDirection::Outbound,
+            remote_host: Some("example.com".into()),
+            remote_ports: vec![snm_core::PortRange::single(443)],
+            protocol: Some("tcp".into()),
+            lifetime: RuleLifetime::Permanent,
+            priority,
+            group: "User rules".into(),
+            note: note.into(),
+            created_unix_ms: 100,
+            hit_count: 0,
+            ..FirewallRule::default()
+        }
+    }
+
+    #[test]
+    fn effective_rule_ports_include_legacy_single_port_once() {
+        let mut rule = collector_rule("rule-legacy", RulePriority::Normal, "");
+        rule.remote_ports.clear();
+        rule.remote_port = Some(443);
+        assert_eq!(
+            effective_rule_ports(&rule).as_slice(),
+            &[snm_core::PortRange::single(443)]
+        );
+        rule.remote_ports = vec![snm_core::PortRange::single(443)];
+        assert_eq!(
+            effective_rule_ports(&rule).as_slice(),
+            &[snm_core::PortRange::single(443)]
+        );
+    }
+
+    #[test]
+    fn covered_port_count_unions_overlapping_ranges() {
+        let ranges = [
+            snm_core::PortRange { start: 80, end: 90 },
+            snm_core::PortRange { start: 85, end: 95 },
+            snm_core::PortRange {
+                start: 100,
+                end: 100,
+            },
+        ];
+        assert_eq!(covered_port_count(&ranges), 17);
+    }
+
+    #[test]
+    fn firewall_collection_is_deterministic_sanitized_and_scoped() {
+        let first_status = FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            rules: vec![
+                collector_rule("rule-b", RulePriority::Normal, "second"),
+                collector_rule("rule-a", RulePriority::High, "line\nwith \u{7}control"),
+            ],
+            ..FirewallDaemonStatus::default()
+        };
+        let mut second_status = first_status.clone();
+        second_status.rules.reverse();
+
+        let first = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(&first_status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(10_000),
+        );
+        let second = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(&second_status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(10_000),
+        );
+
+        assert_eq!(first, second);
+        assert_eq!(
+            singleton_value(&first, "firewall", "enabled"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(&first, "firewall_rule", "rule-a", "note"),
+            Some(&FactValue::Text("line with control".into()))
+        );
+        assert_eq!(
+            entity_value(&first, "firewall_rule", "rule-a", "precedence_index"),
+            Some(&FactValue::Integer(0))
+        );
+        assert_eq!(
+            entity_value(&first, "firewall_rule", "rule-b", "precedence_index"),
+            Some(&FactValue::Integer(1))
+        );
+        assert_eq!(
+            entity_value(&first, "firewall_rule", "rule-a", "has_remote_host"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &first,
+                "firewall_rule",
+                "rule-a",
+                "remote_port_covered_count"
+            ),
+            Some(&FactValue::Integer(1))
+        );
+        assert!(
+            !first
+                .unavailable_sources
+                .contains(&FactSource::FirewallRules)
+        );
+        assert!(first.unavailable_sources.contains(&FactSource::DaemonAudit));
+    }
+
+    fn adblock_status_with_queries(
+        recent_queries: Vec<snm_core::AdblockQueryLogEntry>,
+    ) -> AdblockStatus {
+        AdblockStatus {
+            enabled: true,
+            resolver_running: true,
+            paused_until_unix_ms: 0,
+            listen_port: 53,
+            bound_addresses: vec!["127.0.0.1".into()],
+            upstreams: vec!["192.0.2.53".into()],
+            blocked_answer: "refused".into(),
+            query_log_mode: "full".into(),
+            encrypted_dns: snm_core::EncryptedDnsConfig::default(),
+            encrypted_dns_status: snm_core::EncryptedDnsRuntimeStatus::default(),
+            lan_dns: snm_core::LanDnsRuntimeStatus::default(),
+            domain_rule_count: 1,
+            network_rule_count: 0,
+            unsupported_lines: 0,
+            lists: Vec::new(),
+            stats: snm_core::AdblockStats::default(),
+            recent_queries,
+            personal_allow_content: "@@||broad.example^\n! comment\n".into(),
+            personal_block_content: String::new(),
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn adblock_queries_aggregate_bounded_process_evidence_and_windows() {
+        let observed_at = UnixMillis(2_000_000_000);
+        let query = |time_unix_ms| snm_core::AdblockQueryLogEntry {
+            time_unix_ms,
+            name: "Tracker.Example.".into(),
+            query_type: "A".into(),
+            result: "blocked".into(),
+            matched_pattern: Some("||tracker.example^".into()),
+            list_id: Some(2),
+            client_addr: Some("127.0.0.1:5353".into()),
+            client_pid: Some(4242),
+            client_process_name: Some("browser\ninjected".into()),
+            client_exe: Some("/usr/bin/browser".into()),
+        };
+        let status = adblock_status_with_queries(vec![
+            query(1_999_000_000),
+            query(1_970_000_000),
+            query(1_000),
+        ]);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                adblock_status: Some(&status),
+                ..FactCollectorInput::default()
+            },
+            observed_at,
+        );
+        let key = QueryAggregateKey {
+            domain: "tracker.example".into(),
+            result: "blocked".into(),
+            list_id: Some(2),
+            pattern: "||tracker.example^".into(),
+        };
+        let identity = key.identity();
+
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query", &identity, "count"),
+            Some(&FactValue::Integer(3))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query", &identity, "count_last_hour"),
+            Some(&FactValue::Integer(1))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query", &identity, "count_last_24h"),
+            Some(&FactValue::Integer(2))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "adblock_query",
+                &identity,
+                "client_process_names"
+            ),
+            Some(&FactValue::TextList(vec!["browser injected".into()]))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "adblock_query", &identity, "client_exe_present"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::AdblockRecentQueries)
+        );
+    }
+
+    #[test]
+    fn daemon_tls_and_network_collectors_emit_typed_sanitized_rows() {
+        let daemon = DaemonStatus {
+            protocol_version: 1,
+            daemon_version: "test-daemon".into(),
+            started_unix_ms: 1_000,
+            uptime_seconds: 42,
+            protection: FeatureState::Enabled,
+            dns: snm_core::CapabilityStatus {
+                name: "dns".into(),
+                state: FeatureState::Enabled,
+                detail: String::new(),
+            },
+            firewall: snm_core::CapabilityStatus {
+                name: "firewall".into(),
+                state: FeatureState::Degraded("backend\nwarning".into()),
+                detail: "detail".into(),
+            },
+            pid: 1234,
+        };
+        let mut tls_config = snm_core::TlsInspectionConfig::default();
+        tls_config.scope.push(snm_core::TlsInspectionScopeEntry {
+            id: "scope-a".into(),
+            enabled: true,
+            kind: TlsInspectionScopeKind::Domain,
+            action: TlsInspectionAction::Inspect,
+            value: "example.com".into(),
+            ..snm_core::TlsInspectionScopeEntry::default()
+        });
+        let tls = TlsInspectionStatus {
+            enabled: true,
+            config: tls_config,
+            recent_flows: vec![snm_core::TlsFlowDecision {
+                remote: "192.0.2.10:4444".into(),
+                host: "example.com".into(),
+                port: 443,
+                state: "inspected".into(),
+                detail: "line\nbreak".into(),
+                time_unix_ms: 2_000,
+            }],
+            ..TlsInspectionStatus::default()
+        };
+        let inventory = crate::network::NetworkInventory {
+            devices: vec![crate::network::NetworkDevice {
+                id: "mac:aa:bb:cc:dd:ee:ff".into(),
+                ipv4_addresses: vec!["192.0.2.20".into()],
+                user_label: "Kitchen\nTV".into(),
+                open_ports: vec![80, 443],
+                first_seen: 50,
+                last_seen: 100,
+                online: true,
+                ..crate::network::NetworkDevice::default()
+            }],
+            ..crate::network::NetworkInventory::default()
+        };
+
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                daemon_status: Some(&daemon),
+                tls_status: Some(&tls),
+                network_inventory: Some(&inventory),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(100_000),
+        );
+
+        assert_eq!(
+            singleton_value(&snapshot, "daemon", "uptime_seconds"),
+            Some(&FactValue::Integer(42))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "tls_scope", "scope-a", "action"),
+            Some(&FactValue::Text("inspect".into()))
+        );
+        let flow_identity = "2000|192.0.2.10:4444|example.com|443|inspected";
+        assert_eq!(
+            entity_value(&snapshot, "tls_flow", flow_identity, "detail"),
+            Some(&FactValue::Text("line break".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_device",
+                "mac:aa:bb:cc:dd:ee:ff",
+                "display"
+            ),
+            Some(&FactValue::Text("Kitchen TV".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "network_device",
+                "mac:aa:bb:cc:dd:ee:ff",
+                "open_port_count"
+            ),
+            Some(&FactValue::Integer(2))
+        );
+    }
+
+    #[test]
+    fn tls_flow_cap_keeps_newest_rows_and_reports_omission_count() {
+        let tls = TlsInspectionStatus {
+            recent_flows: (0..(MAX_COLLECTED_TLS_FLOWS + 4))
+                .map(|index| snm_core::TlsFlowDecision {
+                    remote: "192.0.2.10:4444".into(),
+                    host: format!("host-{index}.example"),
+                    port: 443,
+                    state: "inspected".into(),
+                    detail: String::new(),
+                    time_unix_ms: index as u64,
+                })
+                .collect(),
+            ..TlsInspectionStatus::default()
+        };
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                tls_status: Some(&tls),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(100_000),
+        );
+        let newest_time = (MAX_COLLECTED_TLS_FLOWS + 3) as u64;
+        let newest_identity = format!(
+            "{}|192.0.2.10:4444|host-{}.example|443|inspected",
+            newest_time,
+            MAX_COLLECTED_TLS_FLOWS + 3
+        );
+
+        assert_eq!(
+            singleton_value(&snapshot, "tls", "flow_rows_truncated"),
+            Some(&FactValue::Integer(4))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "tls_flow", &newest_identity, "host"),
+            Some(&FactValue::Text(format!(
+                "host-{}.example",
+                MAX_COLLECTED_TLS_FLOWS + 3
+            )))
+        );
+    }
+
+    #[test]
+    fn scorecard_items_expose_typed_factor_and_decision_facts() {
+        let item = crate::scorecard::ScoredItem {
+            item_key: "app|host".into(),
+            app_key: "app".into(),
+            host_key: "host".into(),
+            app_name: "Example App".into(),
+            exe: "/opt/example".into(),
+            destination: "host.example".into(),
+            remote_ip: "192.0.2.10".into(),
+            proto: "tcp".into(),
+            ports: vec![443],
+            country: "US".into(),
+            asn: "Example ASN".into(),
+            service: "https".into(),
+            first_seen: 90,
+            last_seen: 100,
+            conn: crate::models::Connection::default(),
+            result: crate::scorecard::ScoreResult {
+                rule_score: 40,
+                attention_score: 55,
+                band: crate::scorecard::ScoreBand::Review,
+                hits: vec![crate::scorecard::FactorHit {
+                    id: "S04",
+                    points: 10,
+                    text: "new destination".into(),
+                    link: None,
+                    inactive: false,
+                }],
+                not_checked: Vec::new(),
+                unusualness: None,
+            },
+            learning_status: "ready".into(),
+            decision: 1,
+            suggestion: String::new(),
+            features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+        };
+        let items = [item];
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                scorecard_items: Some(&items),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(100_000),
+        );
+
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "band"),
+            Some(&FactValue::Text("review".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "main_factor_id"),
+            Some(&FactValue::Text("S04".into()))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "decision"),
+            Some(&FactValue::Integer(1))
+        );
+        assert!(
+            !snapshot
+                .unavailable_sources
+                .contains(&FactSource::Scorecard)
+        );
     }
 }

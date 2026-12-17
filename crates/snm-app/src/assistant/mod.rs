@@ -8,7 +8,10 @@ pub mod ui_glue;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
-pub use facts::{Fact, FactKey, FactMap, FactSnapshot, FactSource, FactValue, UnixMillis};
+pub use facts::{
+    DAEMON_AUDIT_IPC_AVAILABLE, Fact, FactCollectorInput, FactKey, FactMap, FactSnapshot,
+    FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text, scoped_fact_key,
+};
 pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
 pub use playbooks::PlaybookReference;
 pub use review::{
