@@ -1,18 +1,49 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
+use crossbeam_channel::{Receiver, Sender, bounded};
+use snm_core::cache::LruCache;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const MAX_NOTIFICATION_KEYS: usize = 4096;
+const MAX_NOTIFICATION_BACKLOG: usize = 16;
+
+struct NotificationRequest {
+    title: String,
+    message: String,
+}
+
+fn notification_channel() -> (Sender<NotificationRequest>, Receiver<NotificationRequest>) {
+    bounded(MAX_NOTIFICATION_BACKLOG)
+}
+
+fn notification_worker_tx() -> &'static Sender<NotificationRequest> {
+    static TX: LazyLock<Sender<NotificationRequest>> = LazyLock::new(|| {
+        let (tx, rx) = notification_channel();
+        std::thread::Builder::new()
+            .name("spacenetmon-notifier".into())
+            .spawn(move || {
+                while let Ok(request) = rx.recv() {
+                    let _ = notify_rust::Notification::new()
+                        .appname("Space Net Monitor")
+                        .summary(&request.title)
+                        .body(&request.message)
+                        .show();
+                }
+            })
+            .ok();
+        tx
+    });
+    &TX
+}
 
 pub struct Notifier {
-    last: Mutex<HashMap<String, (Instant, Duration)>>,
+    last: Mutex<LruCache<String, (Instant, Duration)>>,
     cooldown: Duration,
 }
 
 impl Default for Notifier {
     fn default() -> Self {
         Self {
-            last: Mutex::new(HashMap::new()),
+            last: Mutex::new(LruCache::new(MAX_NOTIFICATION_KEYS)),
             cooldown: Duration::from_secs(300),
         }
     }
@@ -30,9 +61,6 @@ impl Notifier {
         if last.len() >= MAX_NOTIFICATION_KEYS {
             last.retain(|_, (instant, key_cooldown)| instant.elapsed() < *key_cooldown);
         }
-        if last.len() >= MAX_NOTIFICATION_KEYS {
-            last.clear();
-        }
         last.insert(key.to_string(), (Instant::now(), cooldown));
         true
     }
@@ -47,15 +75,19 @@ impl Notifier {
         if !self.claim_key_with_cooldown(key, cooldown) {
             return false;
         }
-        let title = title.to_string();
-        let message = message.to_string();
-        std::thread::spawn(move || {
-            let _ = notify_rust::Notification::new()
-                .appname("Space Net Monitor")
-                .summary(&title)
-                .body(&message)
-                .show();
-        });
+        let request = NotificationRequest {
+            title: title.to_string(),
+            message: message.to_string(),
+        };
+        if notification_worker_tx().try_send(request).is_err() {
+            // A wedged desktop notification service must not turn each accepted
+            // cooldown key into another blocked thread. Drop this replaceable
+            // notification, undo the cooldown claim, and let a later event retry.
+            if let Ok(mut last) = self.last.lock() {
+                last.remove(key);
+            }
+            return false;
+        }
         true
     }
 
@@ -84,8 +116,30 @@ mod tests {
             assert!(notifier.claim_key_with_cooldown(&format!("key-{index}"), notifier.cooldown));
         }
         assert!(notifier.claim_key_with_cooldown("overflow-key", notifier.cooldown));
+        let last = notifier.last.lock().expect("notifier mutex poisoned");
+        assert!(last.len() <= MAX_NOTIFICATION_KEYS);
+        assert!(last.peek("key-0").is_none());
+        assert!(last.peek("overflow-key").is_some());
+    }
+
+    #[test]
+    fn desktop_notification_backlog_is_bounded() {
+        let (tx, _rx) = notification_channel();
+        for index in 0..MAX_NOTIFICATION_BACKLOG {
+            assert!(
+                tx.try_send(NotificationRequest {
+                    title: format!("title-{index}"),
+                    message: "message".into(),
+                })
+                .is_ok()
+            );
+        }
         assert!(
-            notifier.last.lock().expect("notifier mutex poisoned").len() <= MAX_NOTIFICATION_KEYS
+            tx.try_send(NotificationRequest {
+                title: "overflow".into(),
+                message: "message".into(),
+            })
+            .is_err()
         );
     }
 

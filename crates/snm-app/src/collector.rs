@@ -1,13 +1,18 @@
 use crate::db::Db;
 use crate::models::{Connection, LanDeviceInfo, NetworkInterfaceInfo, Snapshot};
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{Sender, bounded};
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
+use snm_core::cache::LruCache;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use sysinfo::{Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+const DNS_MEMORY_ENTRIES: usize = 2000;
+const DNS_PENDING_ENTRIES: usize = 512;
+const DNS_PENDING_RETRY: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct DnsMemoryEntry {
@@ -141,8 +146,8 @@ fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalization
 
 pub struct Collector {
     db: Arc<Db>,
-    dns_memory: HashMap<IpAddr, DnsMemoryEntry>,
-    dns_pending: HashSet<IpAddr>,
+    dns_memory: LruCache<IpAddr, DnsMemoryEntry>,
+    dns_pending: LruCache<IpAddr, Instant>,
     dns_tx: Sender<IpAddr>,
     system: System,
     networks: Networks,
@@ -168,7 +173,7 @@ pub fn interface_is_selected(selection: &str, name: &str) -> bool {
 
 impl Collector {
     pub fn new(db: Arc<Db>) -> Self {
-        let (dns_tx, dns_rx) = unbounded::<IpAddr>();
+        let (dns_tx, dns_rx) = bounded::<IpAddr>(DNS_PENDING_ENTRIES);
         for _ in 0..2 {
             let rx = dns_rx.clone();
             let db = Arc::clone(&db);
@@ -185,8 +190,8 @@ impl Collector {
         let process_config = ProcessNormalizationConfig::load(&db);
         Self {
             db,
-            dns_memory: HashMap::new(),
-            dns_pending: HashSet::new(),
+            dns_memory: LruCache::new(DNS_MEMORY_ENTRIES),
+            dns_pending: LruCache::new(DNS_PENDING_ENTRIES),
             dns_tx,
             system: System::new().expect("sysinfo system initialization failed"),
             networks,
@@ -206,7 +211,7 @@ impl Collector {
     }
 
     fn host(&mut self, ip: IpAddr) -> String {
-        if let Some(hit) = self.dns_memory.get(&ip) {
+        if let Some(hit) = self.dns_memory.get_cloned(&ip) {
             let ttl = if hit.positive {
                 Duration::from_secs(24 * 60 * 60)
             } else {
@@ -219,6 +224,7 @@ impl Collector {
                     ip.to_string()
                 };
             }
+            self.dns_memory.remove(&ip);
         }
         let ip_string = ip.to_string();
         let now_ts = now_unix();
@@ -226,9 +232,6 @@ impl Collector {
             && dns_entry_fresh(&cached_host, ts, now_ts)
         {
             let positive = !cached_host.is_empty();
-            if self.dns_memory.len() > 2000 {
-                self.dns_memory.clear();
-            }
             self.dns_memory.insert(
                 ip,
                 DnsMemoryEntry {
@@ -237,10 +240,19 @@ impl Collector {
                     at: Instant::now(),
                 },
             );
+            self.dns_pending.remove(&ip);
             return if positive { cached_host } else { ip_string };
         }
-        if self.dns_pending.insert(ip) {
-            let _ = self.dns_tx.send(ip);
+        // Reverse lookups are slow and may fail permanently for randomized or
+        // short-lived addresses. Pending state is therefore both bounded and
+        // retryable; if the bounded worker queue is full we simply try again on
+        // a later snapshot instead of queueing unbounded work.
+        let retry_due = self
+            .dns_pending
+            .peek(&ip)
+            .is_none_or(|queued_at| queued_at.elapsed() >= DNS_PENDING_RETRY);
+        if retry_due && self.dns_tx.try_send(ip).is_ok() {
+            self.dns_pending.insert(ip, Instant::now());
         }
         ip_string
     }
@@ -751,7 +763,11 @@ pub fn collector_loop(db: Arc<Db>, tx: Sender<Snapshot>, control: Arc<crate::Con
                 .map(|interface| interface.clone())
                 .unwrap_or_default();
             let snapshot = collector.snapshot(show_listen, &selected_interface);
-            let _ = tx.send(snapshot);
+            // Snapshots are replaceable state, not a queue of events. If the UI
+            // is suspended or overloaded, dropping the oldest sampling tick is
+            // preferable to unbounded channel growth; the next tick carries a
+            // complete fresh snapshot.
+            let _ = tx.try_send(snapshot);
         }
         let configured_interval = control
             .interval_ms

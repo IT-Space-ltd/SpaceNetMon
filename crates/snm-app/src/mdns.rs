@@ -26,6 +26,7 @@ const SERVICE_TYPES: &[&str] = &[
 ];
 
 const MDNS_RETENTION_SECS: u64 = 15 * 60;
+const MAX_MDNS_DEVICES: usize = 1024;
 
 #[derive(Clone, Debug, Default)]
 pub struct MdnsDevice {
@@ -94,7 +95,14 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
         .copied()
         .filter(|address| is_lan_address(*address))
     {
-        let entry = guard.entry(address.to_string()).or_default();
+        let key = address.to_string();
+        if !guard.contains_key(&key) && guard.len() >= MAX_MDNS_DEVICES {
+            evict_oldest_inventory_entry(&mut guard);
+        }
+        if guard.len() >= MAX_MDNS_DEVICES && !guard.contains_key(&key) {
+            continue;
+        }
+        let entry = guard.entry(key).or_default();
         if !name.is_empty() {
             entry.name = name.clone();
         }
@@ -169,6 +177,17 @@ fn is_lan_address(address: IpAddr) -> bool {
         IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
         IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
     }
+}
+
+fn evict_oldest_inventory_entry(guard: &mut HashMap<String, MdnsDevice>) {
+    let Some(oldest) = guard
+        .iter()
+        .min_by_key(|(_, device)| device.last_seen)
+        .map(|(key, _)| key.clone())
+    else {
+        return;
+    };
+    guard.remove(&oldest);
 }
 
 fn prune_inventory(inventory: &SharedMdnsInventory) {
@@ -281,6 +300,37 @@ mod tests {
         record_service(&inventory, &info);
         let guard = inventory.lock().unwrap();
         assert_eq!(guard["192.168.1.60"].model, "AppleTV3,2");
+    }
+
+    #[test]
+    fn full_inventory_evicts_oldest_device_incrementally() {
+        let mut inventory = HashMap::new();
+        inventory.insert(
+            "192.168.1.10".into(),
+            MdnsDevice {
+                last_seen: 1,
+                ..MdnsDevice::default()
+            },
+        );
+        let now = now_unix();
+        for index in 1..MAX_MDNS_DEVICES {
+            inventory.insert(
+                format!(
+                    "10.{}.{}.{}",
+                    (index / 65536) % 256,
+                    (index / 256) % 256,
+                    index % 256
+                ),
+                MdnsDevice {
+                    last_seen: now,
+                    ..MdnsDevice::default()
+                },
+            );
+        }
+        assert_eq!(inventory.len(), MAX_MDNS_DEVICES);
+        evict_oldest_inventory_entry(&mut inventory);
+        assert_eq!(inventory.len(), MAX_MDNS_DEVICES - 1);
+        assert!(!inventory.contains_key("192.168.1.10"));
     }
 
     #[test]

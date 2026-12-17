@@ -1,6 +1,6 @@
 # Memory leak gate
 
-Date: 2026-12-13T02:07:01Z
+Date: 2026-12-17T03:31:37Z
 
 Valgrind Memcheck runs one package at a time through .devin/run-capped.sh with a single test thread: Memcheck serializes every guest thread onto one emulated CPU, so parallel test threads starve in-process loopback peers and turn fixed test timeouts into flakes. Definite and indirect leaks fail; still-reachable dependency/test-harness retention is reported but not automatically fatal. GUI coverage is excluded unless QL02 demonstrates it fits the memory cap.
 
@@ -9,55 +9,72 @@ Valgrind Memcheck runs one package at a time through .devin/run-capped.sh with a
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
-     Running unittests src/lib.rs (target/debug/deps/snm_core-889956ee515f550b)
-==659519== Memcheck, a memory error detector
-==659519== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==659519== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==659519== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_core-889956ee515f550b --test-threads=1
-==659519== 
+    Finished `test` profile [unoptimized] target(s) in 0.26s
+     Running unittests src/lib.rs (target/debug/deps/snm_core-942a32d09c479fd7)
+==2432347== Memcheck, a memory error detector
+==2432347== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==2432347== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==2432347== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_core-942a32d09c479fd7 --test-threads=1
+==2432347==
 
-running 21 tests
+running 38 tests
+test cache::tests::full_cache_evicts_least_recently_used_entry_incrementally ... ok
+test cache::tests::retain_does_not_clear_unrelated_entries ... ok
+test cache::tests::zero_capacity_never_stores_entries ... ok
 test filter::tests::compiled_index_release_performance_300k_domains ... ignored, release-build performance acceptance check
 test filter::tests::hosts_file_entries_are_exact_only ... ok
+test filter::tests::mapped_compiled_index_roundtrips_and_matches_memory_decisions ... ok
 test filter::tests::network_ranges_are_merged_and_binary_searchable ... ok
+test filter::tests::parser_fuzz_generated_text_never_panics_and_keeps_counts_bounded ... ok
 test filter::tests::plain_and_adblock_domain_rules_match_subdomains ... ok
 test filter::tests::precedence_is_safety_personal_allow_personal_block_exception_then_lists ... ok
 test filter::tests::redundant_child_exact_entries_are_dropped ... ok
-test filter::tests::reference_cross_check_for_generated_names ... ok
+test filter::tests::reference_cross_check_for_one_million_generated_names ... ok
 test filter::tests::underscore_names_and_network_entries_are_accepted ... ok
 test filter::tests::unicode_bom_crlf_and_single_label_list_entries_are_normalized ... ok
+test tests::forwarded_device_rule_normalize_preserves_snapshot_and_defaults_devices_group ... ok
+test tests::forwarded_device_rule_validation_is_explicit_about_identity_and_scope ... ok
+test tests::forwarded_device_shadow_detection_is_conservative_and_ordered ... ok
 test tests::forwarded_tls_device_entries_accept_interface_and_mac_pins ... ok
 test tests::forwarded_tls_devices_are_exact_ip_networks ... ok
+test tests::forwarded_tls_platform_boundaries_are_explicit_and_host_independent ... ok
+test tests::forwarding_config_rejects_duplicate_or_missing_device_rule_references ... ok
 test tests::forwarding_zone_validation_rejects_bad_names_and_duplicate_names ... ok
 test tests::forwarding_zone_validation_rejects_empty_enabled_zone_and_duplicate_interfaces ... ok
+test tests::inbound_presets_are_disabled_lan_scoped_and_cover_the_documented_services ... ok
+test tests::input_policy_supports_exactly_the_three_documented_forms ... ok
+test tests::lan_dns_validation_rejects_open_and_overlapping_configuration ... ok
 test tests::threat_firewall_validation_and_canonicalization_are_bounded ... ok
 test tests::threat_forward_exceptions_use_the_pinned_forwarded_source_grammar ... ok
 test tests::tls_application_identity_fields_are_validated ... ok
 test tests::tls_application_scope_can_pin_interpreted_script_identity ... ok
 test tests::tls_application_scope_hash_pins_must_match_exactly ... ok
 test tests::tls_config_validation_and_never_intercept_matching ... ok
+test tests::tls_lan_proxy_config_defaults_for_old_peers_and_rejects_transparent_port_overlap ... ok
+test tests::tls_lan_proxy_enablement_requires_exact_private_bindings_sources_and_acknowledgement ... ok
+test tests::tls_lan_proxy_sources_are_private_canonical_and_bounded ... ok
 test tests::tls_scope_entry_matching_uses_domain_or_exact_application_identity ... ok
+test tests::tls_status_missing_implementation_field_defaults_to_legacy_available ... ok
 test tests::transparent_tls_validation_accepts_explicitly_ported_application_scope ... ok
 
-test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.32s
+test result: ok. 37 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 333.66s
 
-==659519== 
-==659519== HEAP SUMMARY:
-==659519==     in use at exit: 596 bytes in 3 blocks
-==659519==   total heap usage: 732,323 allocs, 732,320 frees, 189,245,326 bytes allocated
-==659519== 
-==659519== LEAK SUMMARY:
-==659519==    definitely lost: 0 bytes in 0 blocks
-==659519==    indirectly lost: 0 bytes in 0 blocks
-==659519==      possibly lost: 48 bytes in 1 blocks
-==659519==    still reachable: 548 bytes in 2 blocks
-==659519==         suppressed: 0 bytes in 0 blocks
-==659519== Reachable blocks (those to which a pointer was found) are not shown.
-==659519== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==659519== 
-==659519== For lists of detected and suppressed errors, rerun with: -s
-==659519== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==2432347==
+==2432347== HEAP SUMMARY:
+==2432347==     in use at exit: 620 bytes in 4 blocks
+==2432347==   total heap usage: 3,136,102 allocs, 3,136,098 frees, 184,557,136 bytes allocated
+==2432347==
+==2432347== LEAK SUMMARY:
+==2432347==    definitely lost: 0 bytes in 0 blocks
+==2432347==    indirectly lost: 0 bytes in 0 blocks
+==2432347==      possibly lost: 48 bytes in 1 blocks
+==2432347==    still reachable: 572 bytes in 3 blocks
+==2432347==         suppressed: 0 bytes in 0 blocks
+==2432347== Reachable blocks (those to which a pointer was found) are not shown.
+==2432347== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==2432347==
+==2432347== For lists of detected and suppressed errors, rerun with: -s
+==2432347== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-ipc
@@ -65,13 +82,13 @@ test result: ok. 20 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; fin
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
-     Running unittests src/lib.rs (target/debug/deps/snm_ipc-522fd426b1152fc1)
-==659642== Memcheck, a memory error detector
-==659642== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==659642== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==659642== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_ipc-522fd426b1152fc1 --test-threads=1
-==659642== 
+    Finished `test` profile [unoptimized] target(s) in 0.09s
+     Running unittests src/lib.rs (target/debug/deps/snm_ipc-81af98efe45686ab)
+==2436075== Memcheck, a memory error detector
+==2436075== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==2436075== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==2436075== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_ipc-81af98efe45686ab --test-threads=1
+==2436075==
 
 running 2 tests
 test tests::oversized_length_is_rejected ... ok
@@ -79,22 +96,22 @@ test tests::request_envelope_roundtrip ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
-==659642== 
-==659642== HEAP SUMMARY:
-==659642==     in use at exit: 596 bytes in 3 blocks
-==659642==   total heap usage: 230 allocs, 227 frees, 33,376 bytes allocated
-==659642== 
-==659642== LEAK SUMMARY:
-==659642==    definitely lost: 0 bytes in 0 blocks
-==659642==    indirectly lost: 0 bytes in 0 blocks
-==659642==      possibly lost: 48 bytes in 1 blocks
-==659642==    still reachable: 548 bytes in 2 blocks
-==659642==         suppressed: 0 bytes in 0 blocks
-==659642== Reachable blocks (those to which a pointer was found) are not shown.
-==659642== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==659642== 
-==659642== For lists of detected and suppressed errors, rerun with: -s
-==659642== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==2436075==
+==2436075== HEAP SUMMARY:
+==2436075==     in use at exit: 596 bytes in 3 blocks
+==2436075==   total heap usage: 230 allocs, 227 frees, 33,378 bytes allocated
+==2436075==
+==2436075== LEAK SUMMARY:
+==2436075==    definitely lost: 0 bytes in 0 blocks
+==2436075==    indirectly lost: 0 bytes in 0 blocks
+==2436075==      possibly lost: 48 bytes in 1 blocks
+==2436075==    still reachable: 548 bytes in 2 blocks
+==2436075==         suppressed: 0 bytes in 0 blocks
+==2436075== Reachable blocks (those to which a pointer was found) are not shown.
+==2436075== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==2436075==
+==2436075== For lists of detected and suppressed errors, rerun with: -s
+==2436075== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-dns
@@ -102,38 +119,55 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
-     Running unittests src/lib.rs (target/debug/deps/snm_dns-61727f3f5b6608b6)
-==659695== Memcheck, a memory error detector
-==659695== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==659695== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==659695== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_dns-61727f3f5b6608b6 --test-threads=1
-==659695== 
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/snm_dns-5a9ceafcbd2fbf58)
+==2436126== Memcheck, a memory error detector
+==2436126== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==2436126== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
+==2436126== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_dns-5a9ceafcbd2fbf58 --test-threads=1
+==2436126==
 
-running 34 tests
+running 51 tests
 test encrypted::tests::cloudflare_doh_roundtrip ... ignored, requires network access to Cloudflare
 test encrypted::tests::cloudflare_dot_roundtrip ... ignored, requires network access to Cloudflare
+test encrypted::tests::doh_server_that_never_responds_times_out_boundedly ... ok
+test encrypted::tests::dot_server_that_never_responds_fails_within_bounded_timeout ... ok
 test encrypted::tests::encrypted_exceptions_match_exact_names_and_subdomains_only ... ok
 test encrypted::tests::encrypted_failover_uses_secondary_resolver ... ignored, requires network access to Cloudflare
+test resolver::tests::answer_cache_evicts_least_recently_used_name_at_hard_cap ... ok
+test resolver::tests::answer_cache_ttl_pruning_removes_expired_entries_without_clearing_live_ones ... ok
 test resolver::tests::answer_observer_fires_only_when_the_snapshot_changes ... ok
 test resolver::tests::authenticated_answer_observations_are_canonicalized_and_bounded ... ok
 test resolver::tests::blocked_a_query_gets_zero_address_response ... ok
 test resolver::tests::captive_portal_mode_temporarily_uses_plaintext_network_dns ... ok
+test resolver::tests::clearing_doh_bypass_index_restores_normal_decisions ... ok
+test resolver::tests::client_exe_path_reads_proc_exe ... ok
+test resolver::tests::client_identity_resolves_only_for_logged_queries ... ok
 test resolver::tests::cname_target_is_checked_in_upstream_response ... ok
+test resolver::tests::dns_answer_addresses_have_per_name_incremental_cap ... ok
+test resolver::tests::doh_bypass_domains_block_and_report_dns_bypass_origin ... ok
 test resolver::tests::encrypted_dns_exceptions_use_plaintext_without_counting_as_fallback ... ok
 test resolver::tests::encrypted_failure_does_not_fall_back_to_plaintext_by_default ... ok
 test resolver::tests::explicit_plaintext_fallback_is_used_after_encrypted_failure ... ok
 test resolver::tests::filtering_can_be_disabled_while_resolver_stays_active_for_encrypted_dns ... ok
 test resolver::tests::fixed_buffer_normalization_lowercases_without_allocation ... ok
 test resolver::tests::local_exceptions_prefer_discovered_network_dns_over_static_fallback ... ok
+test resolver::tests::manual_encrypted_test_captive_portal_skips_the_network_probe ... ok
+test resolver::tests::manual_encrypted_test_does_not_fall_back_unless_explicitly_enabled ... ok
+test resolver::tests::manual_encrypted_test_exception_skips_the_network_probe ... ok
+test resolver::tests::manual_encrypted_test_uses_explicit_plaintext_fallback_and_reports_it ... ok
 test resolver::tests::negative_answers_evict_correlations_immediately ... ok
 test resolver::tests::nxdomain_mode_is_selectable ... ok
+test resolver::tests::personal_allow_is_an_explicit_exception_to_doh_bypass_domains ... ok
 test resolver::tests::personal_allow_is_an_explicit_exception_to_threat_domains ... ok
 test resolver::tests::query_log_respects_blocked_only_mode ... ok
+test resolver::tests::safety_and_subscription_allows_do_not_override_doh_bypass_domains ... ok
 test resolver::tests::subscription_allow_does_not_override_threat_domains ... ok
 test resolver::tests::successful_answers_feed_the_firewall_correlation_snapshot ... ok
+test resolver::tests::tcp_client_socket_resolves_own_pid ... ok
 test resolver::tests::threat_cname_target_is_checked_in_upstream_response ... ok
 test resolver::tests::threat_domains_block_even_when_adblock_filtering_is_disabled ... ok
+test resolver::tests::udp_client_socket_resolves_own_pid ... ok
 test resolver::tests::udp_resolver_serves_blocked_query_on_loopback ... ok
 test system::tests::default_route_interfaces_are_parsed ... ok
 test system::tests::missing_backup_recovery_is_idempotent ... ok
@@ -146,24 +180,24 @@ test system::tests::resolved_links_are_parsed ... ok
 test system::tests::tiny_base64_decoder_handles_windows_names ... ok
 test tests::recovery_is_idempotent ... ok
 
-test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.96s
+test result: ok. 48 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 29.42s
 
-==659695== 
-==659695== HEAP SUMMARY:
-==659695==     in use at exit: 596 bytes in 3 blocks
-==659695==   total heap usage: 4,891 allocs, 4,888 frees, 713,920,696 bytes allocated
-==659695== 
-==659695== LEAK SUMMARY:
-==659695==    definitely lost: 0 bytes in 0 blocks
-==659695==    indirectly lost: 0 bytes in 0 blocks
-==659695==      possibly lost: 48 bytes in 1 blocks
-==659695==    still reachable: 548 bytes in 2 blocks
-==659695==         suppressed: 0 bytes in 0 blocks
-==659695== Reachable blocks (those to which a pointer was found) are not shown.
-==659695== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==659695== 
-==659695== For lists of detected and suppressed errors, rerun with: -s
-==659695== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==2436126==
+==2436126== HEAP SUMMARY:
+==2436126==     in use at exit: 48,457 bytes in 34 blocks
+==2436126==   total heap usage: 115,915 allocs, 115,881 frees, 1,176,560,488 bytes allocated
+==2436126==
+==2436126== LEAK SUMMARY:
+==2436126==    definitely lost: 0 bytes in 0 blocks
+==2436126==    indirectly lost: 0 bytes in 0 blocks
+==2436126==      possibly lost: 27,856 bytes in 3 blocks
+==2436126==    still reachable: 20,601 bytes in 31 blocks
+==2436126==         suppressed: 0 bytes in 0 blocks
+==2436126== Reachable blocks (those to which a pointer was found) are not shown.
+==2436126== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==2436126==
+==2436126== For lists of detected and suppressed errors, rerun with: -s
+==2436126== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## snm-fw
@@ -171,20 +205,9 @@ test result: ok. 31 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; fin
 - result: PASS
 
 ```text
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
-     Running unittests src/lib.rs (target/debug/deps/snm_fw-59e2e244ffefd358)
-==660139== Memcheck, a memory error detector
-==660139== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
-==660139== Using Valgrind-3.26.0 and LibVEX; rerun with -h for copyright info
-==660139== Command: /home/szefi/Documents/Github/SpaceNetMon/target/debug/deps/snm_fw-59e2e244ffefd358 --test-threads=1
-==660139== 
-
-running 59 tests
-test linux::tests::applying_owned_table_in_namespace_leaves_other_tables_unchanged ... ok
-test linux::tests::block_log_marks_are_stable_across_rule_ordering ... ok
-test linux::tests::dns_observed_hostnames_expand_exactly_and_wildcards_include_subdomains ... ok
-test linux::tests::documented_destination_and_deny_precedence_is_rendered ... ok
-test linux::tests::essential_dns_upstreams_are_accepted_before_fallbacks ... ok
+test linux::tests::forwarding_accounting_renders_bounded_dynamic_sets_and_named_zone_counters ... ok
+test linux::tests::forwarding_counter_parsers_read_zone_packets_bytes_and_talker_elements ... ok
+test linux::tests::forwarding_script_defines_empty_neighbour_sets_and_ordered_rules ... ok
 test linux::tests::forwarding_zones_render_locked_established_icmpv6_and_default_policy ... ok
 test linux::tests::generated_script_is_scoped_to_own_table ... ok
 test linux::tests::inbound_block_rules_use_the_inbound_logging_queue ... ok
@@ -212,26 +235,50 @@ test macos::tests::active_main_rule_detection_matches_only_the_owned_anchor ... 
 test macos::tests::documented_rule_precedence_is_rendered ... ok
 test macos::tests::essential_dns_upstreams_use_exact_protocols_and_ports ... ok
 test macos::tests::expands_observed_dns_answers_only ... ok
+test macos::tests::forwarded_device_pf_rules_render_ip_only_and_reject_mac_matching ... ok
 test macos::tests::forwarding_policy_tail_uses_the_non_local_destination_boundary ... ok
 test macos::tests::inbound_rules_are_directional_and_include_ipv6_lan_sources ... ok
+test macos::tests::ipport_table_polling_round_robins_bounded_slices ... ok
 test macos::tests::ipport_tables_are_bounded_and_truncation_is_reported ... ok
 test macos::tests::mac_pinned_routed_exceptions_are_skipped_fail_closed ... ok
 test macos::tests::main_anchor_block_is_inserted_replaced_and_removed ... ok
+test macos::tests::nested_pf_network_counters_reconstruct_covering_cidr_hits ... ok
 test macos::tests::numeric_threat_indicators_render_as_tables_with_direction_scope ... ok
+test macos::tests::overlapping_network_indicators_stay_separate_pf_table_entries ... ok
+test macos::tests::parses_documented_pfctl_interleaved_match_counter_layout ... ok
 test macos::tests::parses_pfctl_label_counter_rows ... ok
+test macos::tests::parses_pfctl_verbose_table_entry_counters ... ok
 test macos::tests::pf_enable_reference_tokens_and_markers_are_parsed ... ok
+test macos::tests::pf_hit_tracker_baselines_keys_independently_for_round_robin_samples ... ok
+test macos::tests::pf_hit_tracker_baselines_then_reports_deltas_and_reset_suffixes ... ok
+test macos::tests::pf_hit_tracker_preserves_baselines_for_unsampled_round_robin_keys ... ok
+test macos::tests::pf_table_outputs_become_canonical_per_indicator_snapshots ... ok
 test macos::tests::rejects_interface_and_cidr_injection ... ok
 test macos::tests::renders_macos_rules_and_rejects_application_scope ... ok
 test macos::tests::renders_user_scope_and_inbound_interface_scope ... ok
 test macos::tests::routed_threat_exceptions_render_only_when_the_forward_tail_accepts ... ok
 test macos::tests::rule_lines_carry_deterministic_shared_counter_labels ... ok
+test macos::tests::same_start_pf_prefixes_attribute_parent_before_child ... ok
 test macos::tests::threat_drops_sit_between_priority_bands_and_before_inbound_rules ... ok
 test macos::tests::unexpressible_rule_forms_fail_with_precise_reasons ... ok
+test macos::tests::unsampled_ipport_ports_are_omitted_not_zeroed ... ok
 test tests::noop_firewall_can_be_repeatedly_cleared ... ok
+test tls_process::tests::interpreter_script_args_require_exact_pinnable_script_identity ... ok
+test tls_process::tests::macos_libproc_network_order_fields_decode_to_host_values ... ok
+test tls_process::tests::tcp_flow_pid_selection_requires_the_exact_four_tuple ... ok
+test tls_process::tests::windows_verbatim_identity_paths_normalize_without_changing_unc_targets ... ok
+test windows_plan::tests::classification_drop_correlates_aggregated_network_to_original_indicators ... ok
+test windows_plan::tests::classification_drop_correlates_ipport_and_covering_indicators ... ok
+test windows_plan::tests::classification_drop_ignores_non_drops_and_non_threat_owners ... ok
+test windows_plan::tests::classification_drop_uses_local_address_only_as_forward_fallback ... ok
+test windows_plan::tests::classification_network_drop_uses_event_port_for_all_covering_indicators ... ok
 test windows_plan::tests::disabled_or_empty_threat_config_plans_no_filters ... ok
 test windows_plan::tests::enforcement_is_bounded_and_truncation_is_reported ... ok
 test windows_plan::tests::exceptions_render_only_when_the_forward_tail_accepts ... ok
 test windows_plan::tests::filter_keys_are_deterministic_and_direction_unique ... ok
+test windows_plan::tests::forwarded_device_both_rule_plans_distinct_directions_and_ordered_weights ... ok
+test windows_plan::tests::forwarded_device_from_rule_plans_one_source_filter_per_interface ... ok
+test windows_plan::tests::forwarded_device_windows_support_rejects_unavailable_match_forms ... ok
 test windows_plan::tests::invalid_configs_fail_instead_of_planning ... ok
 test windows_plan::tests::ipport_indicators_match_peer_port_at_ale_and_destination_at_forward ... ok
 test windows_plan::tests::ips_and_cidrs_aggregate_into_direction_triples ... ok
@@ -240,24 +287,24 @@ test windows_plan::tests::outbound_reject_resolves_to_ale_block_but_inbound_reje
 test windows_plan::tests::program_sha256_pins_verify_against_executable_content ... ok
 test windows_plan::tests::unexpressible_rule_forms_fail_with_precise_reasons ... ok
 
-test result: ok. 59 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.90s
+test result: ok. 95 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.48s
 
-==660139== 
-==660139== HEAP SUMMARY:
-==660139==     in use at exit: 596 bytes in 3 blocks
-==660139==   total heap usage: 263,377 allocs, 263,374 frees, 20,387,700 bytes allocated
-==660139== 
-==660139== LEAK SUMMARY:
-==660139==    definitely lost: 0 bytes in 0 blocks
-==660139==    indirectly lost: 0 bytes in 0 blocks
-==660139==      possibly lost: 48 bytes in 1 blocks
-==660139==    still reachable: 548 bytes in 2 blocks
-==660139==         suppressed: 0 bytes in 0 blocks
-==660139== Reachable blocks (those to which a pointer was found) are not shown.
-==660139== To see them, rerun with: --leak-check=full --show-leak-kinds=all
-==660139== 
-==660139== For lists of detected and suppressed errors, rerun with: -s
-==660139== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
+==2436572==
+==2436572== HEAP SUMMARY:
+==2436572==     in use at exit: 596 bytes in 3 blocks
+==2436572==   total heap usage: 268,773 allocs, 268,770 frees, 21,145,684 bytes allocated
+==2436572==
+==2436572== LEAK SUMMARY:
+==2436572==    definitely lost: 0 bytes in 0 blocks
+==2436572==    indirectly lost: 0 bytes in 0 blocks
+==2436572==      possibly lost: 48 bytes in 1 blocks
+==2436572==    still reachable: 548 bytes in 2 blocks
+==2436572==         suppressed: 0 bytes in 0 blocks
+==2436572== Reachable blocks (those to which a pointer was found) are not shown.
+==2436572== To see them, rerun with: --leak-check=full --show-leak-kinds=all
+==2436572==
+==2436572== For lists of detected and suppressed errors, rerun with: -s
+==2436572== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
 ```
 
 ## Findings and triage

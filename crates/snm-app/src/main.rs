@@ -11,7 +11,7 @@ use snm_app::{
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
 use collector::{collector_loop, fmt_rate};
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{Sender, bounded};
 use db::Db;
 use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
@@ -26,11 +26,13 @@ use snm_app_ui::{
     NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
     SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
+use snm_core::cache::LruCache;
 use snm_core::{
     EncryptedDnsConfig, EncryptedDnsProtocol, EncryptedDnsServer, FirewallPromptDecision,
     PromptDestinationScope, PromptDuration, PromptPortScope, TlsInspectionStatus,
     cloudflare_encrypted_dns_servers, quad9_encrypted_dns_servers,
 };
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::error::Error;
@@ -1974,23 +1976,30 @@ struct MapPointInfo {
 
 /// Per-feed security rows: `(source, total, enabled, matches, last_used)`.
 type BlacklistFeedStats = Rc<Vec<(String, usize, usize, i64, i64)>>;
-/// Canonical `(kind, enforcement value)` -> enabled feed-row ids used to map
-/// kernel-attributed threat hits back to blacklist entries.
-type ThreatIndicatorRowMap = Rc<HashMap<(String, String), Vec<i64>>>;
-/// Cached blacklist snapshot handed to each render pass.
+/// Cached blacklist snapshot handed to each render pass. The final entry is
+/// the single canonical threat-indicator index used both for hit accounting
+/// and source attribution.
 type BlacklistData = (
     Rc<Vec<BlacklistEntry>>,
     Rc<BlacklistMatcher>,
     BlacklistFeedStats,
-    ThreatIndicatorRowMap,
     Arc<firewall_ui::ThreatIndicatorSourceMap>,
 );
+
+const DOMAIN_CATALOG_CACHE_ENTRIES: usize = 4096;
+const PROCESS_CATALOG_CACHE_ENTRIES: usize = 2048;
+const PORT_CATALOG_CACHE_ENTRIES: usize = 1024;
+const IDENTITY_CACHE_ENTRIES: usize = 2048;
+const CONNECTION_ACTIVITY_ENTRIES: usize = 16_384;
+const CONNECTION_MODEL_ROWS: usize = 2048;
+const APP_MODEL_ROWS: usize = 1024;
+const APP_MODEL_OVERFLOW_ENTRY: &str = "__spacenetmon_app_model_overflow__";
 
 struct AppState {
     rows: HashMap<String, Connection>,
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
     lan_devices: Vec<crate::models::LanDeviceInfo>,
-    activity: HashMap<String, ConnectionActivity>,
+    activity: LruCache<String, ConnectionActivity>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
@@ -2005,16 +2014,15 @@ struct AppState {
     blacklists: Rc<Vec<BlacklistEntry>>,
     blacklist_matcher: Rc<BlacklistMatcher>,
     blacklist_feed_stats: BlacklistFeedStats,
-    threat_indicator_rows: ThreatIndicatorRowMap,
     threat_indicator_sources: Arc<firewall_ui::ThreatIndicatorSourceMap>,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
     cloud_apps: HashMap<String, Vec<String>>,
-    domain_catalog_cache: HashMap<String, Option<CatalogMatch>>,
-    process_catalog_cache: RefCell<HashMap<String, Option<CatalogMatch>>>,
-    port_catalog_cache: RefCell<HashMap<String, Option<CatalogMatch>>>,
-    identity_cache: RefCell<HashMap<String, crate::identify::ItemIdentity>>,
+    domain_catalog_cache: LruCache<String, Option<CatalogMatch>>,
+    process_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
+    port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
+    identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
@@ -2083,7 +2091,7 @@ impl AppState {
             rows: HashMap::new(),
             interfaces: Vec::new(),
             lan_devices: Vec::new(),
-            activity: HashMap::new(),
+            activity: LruCache::new(CONNECTION_ACTIVITY_ENTRIES),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
@@ -2098,16 +2106,15 @@ impl AppState {
             blacklists: Rc::new(Vec::new()),
             blacklist_matcher: Rc::new(BlacklistMatcher::default()),
             blacklist_feed_stats: Rc::new(Vec::new()),
-            threat_indicator_rows: Rc::new(HashMap::new()),
             threat_indicator_sources: Arc::new(HashMap::new()),
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
             cloud_apps: HashMap::new(),
-            domain_catalog_cache: HashMap::new(),
-            process_catalog_cache: RefCell::new(HashMap::new()),
-            port_catalog_cache: RefCell::new(HashMap::new()),
-            identity_cache: RefCell::new(HashMap::new()),
+            domain_catalog_cache: LruCache::new(DOMAIN_CATALOG_CACHE_ENTRIES),
+            process_catalog_cache: RefCell::new(LruCache::new(PROCESS_CATALOG_CACHE_ENTRIES)),
+            port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
+            identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
@@ -2169,17 +2176,16 @@ impl AppState {
     }
 
     fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
-        if db.blacklist_revision() != self.blacklist_revision {
+        let revision = db.blacklist_revision();
+        if revision != self.blacklist_revision {
             let mut matcher = BlacklistMatcher::default();
             let mut preview = Vec::new();
             let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
-            let mut threat_indicator_rows = HashMap::<(String, String), Vec<i64>>::new();
             let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
             let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
             let mut after_id = 0_i64;
-            let mut ordinal = 0_usize;
             loop {
-                let entries = db.blacklists_after_id(after_id, 1000);
+                let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
                 let Some(last) = entries.last() else {
                     break;
                 };
@@ -2189,8 +2195,11 @@ impl AppState {
                     let needed = 500 - preview.len();
                     preview.extend(entries.iter().take(needed).cloned());
                 }
-                for entry in &entries {
-                    let stat = feed_stats.entry(entry.source.clone()).or_default();
+                for entry in entries {
+                    let stat = match feed_stats.get_mut(&entry.source) {
+                        Some(stat) => stat,
+                        None => feed_stats.entry(entry.source.clone()).or_default(),
+                    };
                     stat.0 += 1;
                     if entry.enabled {
                         stat.1 += 1;
@@ -2199,31 +2208,33 @@ impl AppState {
                         // that form rather than the stored text.
                         if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value)
                         {
-                            threat_indicator_rows
-                                .entry((entry.kind.clone(), key.clone()))
-                                .or_default()
-                                .push(entry.id);
-                            let sources = threat_indicator_sources
+                            let indicator = threat_indicator_sources
                                 .entry((entry.kind.clone(), key))
                                 .or_default();
-                            let interned = threat_source_interner
-                                .entry(entry.source.clone())
-                                .or_insert_with(|| Arc::from(entry.source.as_str()))
-                                .clone();
-                            if !sources
+                            indicator.row_ids.push(entry.id);
+                            let interned =
+                                if let Some(existing) = threat_source_interner.get(&entry.source) {
+                                    Arc::clone(existing)
+                                } else {
+                                    let interned: Arc<str> = Arc::from(entry.source.as_str());
+                                    threat_source_interner
+                                        .insert(entry.source.clone(), Arc::clone(&interned));
+                                    interned
+                                };
+                            if !indicator
+                                .sources
                                 .iter()
-                                .any(|source| source.as_ref() == entry.source.as_str())
+                                .any(|source| &**source == entry.source.as_str())
                             {
-                                sources.push(interned);
+                                indicator.sources.push(interned);
                             }
                         }
                     }
                     stat.2 += entry.usage_count;
                     stat.3 = stat.3.max(entry.last_used);
-                    matcher.add_entry(entry, ordinal);
-                    ordinal += 1;
+                    matcher.add_entry(entry);
                 }
-                if count < 1000 {
+                if count < db::BLACKLIST_SCAN_BATCH_ROWS {
                     break;
                 }
             }
@@ -2237,9 +2248,8 @@ impl AppState {
             );
             self.blacklists = Rc::new(preview);
             self.blacklist_matcher = Rc::new(matcher.finish());
-            self.threat_indicator_rows = Rc::new(threat_indicator_rows);
             self.threat_indicator_sources = Arc::new(threat_indicator_sources);
-            self.blacklist_revision = db.blacklist_revision();
+            self.blacklist_revision = revision;
             #[cfg(target_os = "linux")]
             unsafe {
                 libc::malloc_trim(0);
@@ -2249,7 +2259,6 @@ impl AppState {
             Rc::clone(&self.blacklists),
             Rc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
-            Rc::clone(&self.threat_indicator_rows),
             Arc::clone(&self.threat_indicator_sources),
         )
     }
@@ -2400,27 +2409,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     let flow_state = crate::flow::new_shared_state();
     crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
     let lan_discovery_state = network::discovery::start_lan_discovery_worker(Arc::clone(&db));
-    let (snapshot_tx, snapshot_source_rx) = unbounded::<Snapshot>();
-    let (snapshot_event_tx, snapshot_rx) = unbounded::<Snapshot>();
-    let (security_tx, security_source_rx) = unbounded::<(String, Result<String, String>)>();
-    let (security_event_tx, security_rx) = unbounded::<(String, Result<String, String>)>();
-    let (adblock_tx, adblock_source_rx) = unbounded::<AdblockUiMessage>();
-    let (adblock_event_tx, adblock_rx) = unbounded::<AdblockUiMessage>();
+    let (snapshot_tx, snapshot_source_rx) = bounded::<Snapshot>(2);
+    let (snapshot_event_tx, snapshot_rx) = bounded::<Snapshot>(2);
+    let (security_tx, security_source_rx) = bounded::<(String, Result<String, String>)>(8);
+    let (security_event_tx, security_rx) = bounded::<(String, Result<String, String>)>(8);
+    let (adblock_tx, adblock_source_rx) = bounded::<AdblockUiMessage>(32);
+    let (adblock_event_tx, adblock_rx) = bounded::<AdblockUiMessage>(32);
     start_adblock_status_worker(adblock_tx.clone());
-    let (firewall_tx, firewall_source_rx) = unbounded::<FirewallUiMessage>();
-    let (firewall_event_tx, firewall_rx) = unbounded::<FirewallUiMessage>();
+    let (firewall_tx, firewall_source_rx) = bounded::<FirewallUiMessage>(32);
+    let (firewall_event_tx, firewall_rx) = bounded::<FirewallUiMessage>(32);
     firewall_ui::start_status_worker(firewall_tx.clone());
     firewall_ui::start_threat_sync_worker(Arc::clone(&db), firewall_tx.clone());
     firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
-    let (geo_tx, geo_source_rx) = unbounded::<Result<String, String>>();
-    let (geo_event_tx, geo_rx) = unbounded::<Result<String, String>>();
+    let (geo_tx, geo_source_rx) = bounded::<Result<String, String>>(4);
+    let (geo_event_tx, geo_rx) = bounded::<Result<String, String>>(4);
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
-    let (scorecard_event_tx, scorecard_rx) = unbounded::<scorecard::ScorecardRunResult>();
+    let (scorecard_event_tx, scorecard_rx) = bounded::<scorecard::ScorecardRunResult>(2);
     let (network_graph_layout_tx, network_graph_layout_source_rx) =
         network::graph::start_layout_worker();
     let (network_graph_layout_event_tx, network_graph_layout_rx) =
-        unbounded::<network::graph::GraphLayoutResult>();
+        bounded::<network::graph::GraphLayoutResult>(2);
     *NETWORK_GRAPH_LAYOUT_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(network_graph_layout_tx);
@@ -2866,7 +2875,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let (tray_command_tx, tray_command_rx) = unbounded::<tray::TrayCommand>();
+    let (tray_command_tx, tray_command_rx) = bounded::<tray::TrayCommand>(32);
     let tray = Rc::new(tray::new_tray(tray_command_tx, tray_backend)?);
     start_tray_command_forwarder(
         tray_command_rx,
@@ -3710,6 +3719,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
             if let Some(entry) = state.visible_apps.get(index as usize).cloned() {
+                if entry == APP_MODEL_OVERFLOW_ENTRY {
+                    return;
+                }
                 if let Some(conn_key) = entry.strip_prefix("child::").map(|v| v.to_string()) {
                     if let Some(conn) = state
                         .rows
@@ -3779,6 +3791,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app_name) = state.visible_apps.get(index as usize).cloned() else {
                 return;
             };
+            if app_name == APP_MODEL_OVERFLOW_ENTRY {
+                return;
+            }
             let mut copied = false;
             state.selected_app = Some(app_name.clone());
             match action.as_str() {
@@ -7467,10 +7482,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             let indicator_rows = state.borrow_mut().blacklist_data(&db).3;
                             let mut uses = Vec::new();
                             for hit in &status.threat_indicator_hits {
-                                if let Some(ids) =
+                                if let Some(indicator) =
                                     indicator_rows.get(&(hit.kind.clone(), hit.value.clone()))
                                 {
-                                    for id in ids {
+                                    for id in &indicator.row_ids {
                                         uses.push((
                                             *id,
                                             hit.count,
@@ -8505,6 +8520,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         now,
                     );
                     state.network_devices = inventory.devices.clone();
+                    {
+                        let state = &mut *state;
+                        prune_network_graph_manual_positions(
+                            &mut state.network_graph_manual_positions,
+                            &state.network_devices,
+                        );
+                    }
                     if network_device_notifications_enabled(&db) {
                         let join_events = state.network_device_joins.observe_inventory(&inventory);
                         for event in join_events {
@@ -8612,7 +8634,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .unwrap_or(0)
                             .clamp(0, 3);
                         let chart_history = if chart_range_index > 0 {
-                            longterm_chart_history(&db, chart_range_index)
+                            Cow::Owned(longterm_chart_history(&db, chart_range_index))
                         } else {
                             chart_visible_history(&state)
                         };
@@ -9084,7 +9106,7 @@ fn submit_scorecard_run(
         .map(|conn| {
             let (first_seen, last_seen) = state
                 .activity
-                .get(&conn.key)
+                .peek(&conn.key)
                 .map(|activity| {
                     (
                         instant_to_unix(activity.first_seen),
@@ -9106,7 +9128,7 @@ fn submit_scorecard_run(
         live_connections,
         resort,
     };
-    if tx.send(request).is_ok() {
+    if tx.try_send(request).is_ok() {
         state.scorecard_in_flight = true;
         state.scorecard_last_submitted_at = Some(std::time::Instant::now());
         true
@@ -9419,7 +9441,7 @@ fn open_scorecard_item_details(
     };
     let active_minutes = capture
         .conn_minute_activity
-        .get(&conn.key)
+        .peek(&conn.key)
         .map(|minutes| minutes.len())
         .unwrap_or(0);
     drop(capture);
@@ -9716,18 +9738,21 @@ fn network_inventory_signature(
 fn update_connection_activity(state: &mut AppState, rows: &HashMap<String, Connection>) {
     let now = std::time::Instant::now();
     for conn in rows.values() {
-        state
-            .activity
-            .entry(conn.key.clone())
-            .and_modify(|activity| {
+        if state.activity.contains_key(&conn.key) {
+            if let Some(activity) = state.activity.get_mut(&conn.key) {
                 activity.last_seen = now;
                 activity.conn = conn.clone();
-            })
-            .or_insert_with(|| ConnectionActivity {
-                first_seen: now,
-                last_seen: now,
-                conn: conn.clone(),
-            });
+            }
+        } else {
+            state.activity.insert(
+                conn.key.clone(),
+                ConnectionActivity {
+                    first_seen: now,
+                    last_seen: now,
+                    conn: conn.clone(),
+                },
+            );
+        }
     }
     let cutoff = std::time::Duration::from_secs(2 * 60 * 60 + 300);
     state
@@ -9746,7 +9771,7 @@ fn connection_active_in_zoom(state: &AppState, conn: &Connection) -> bool {
             .capture_state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(minutes) = capture.conn_minute_activity.get(&conn.key) {
+        if let Some(minutes) = capture.conn_minute_activity.peek(&conn.key) {
             return minutes.keys().any(|minute| {
                 let minute_start = (*minute * 60) as i64;
                 minute_start <= end_unix && minute_start + 60 >= start_unix
@@ -9755,7 +9780,7 @@ fn connection_active_in_zoom(state: &AppState, conn: &Connection) -> bool {
     }
     state
         .activity
-        .get(&conn.key)
+        .peek(&conn.key)
         .is_some_and(|activity| activity.first_seen <= end && activity.last_seen >= start)
 }
 
@@ -9794,9 +9819,9 @@ fn longterm_chart_history(db: &Db, range_index: i32) -> History {
     history
 }
 
-fn chart_visible_history(state: &AppState) -> History {
-    let mut history = History::new();
+fn chart_visible_history(state: &AppState) -> Cow<'_, History> {
     if let Some((start, end)) = state.zoom_range {
+        let mut history = History::new();
         for sample in state
             .history
             .iter()
@@ -9809,9 +9834,12 @@ fn chart_visible_history(state: &AppState) -> History {
         {
             history.push_back(sample);
         }
-        history
+        Cow::Owned(history)
     } else {
-        state.history.clone()
+        // The unzoomed live chart can render directly from the canonical
+        // bounded ring. Cloning up to ten thousand samples on every UI pass
+        // was pure transient allocator churn.
+        Cow::Borrowed(&state.history)
     }
 }
 
@@ -9851,7 +9879,13 @@ fn load_persisted_history(state: &mut AppState, db: &Db) {
     let retention = history_retention_secs(db);
     let cutoff = now_unix().saturating_sub(retention);
     state.history = History::new();
-    for sample in db.traffic_samples_since(cutoff) {
+    // The live in-memory ring is deliberately a two-hour chart cache even
+    // when connection/activity persistence retains weeks of samples. Loading
+    // the whole retained per-second series here only created a startup spike;
+    // the first live push would immediately discard everything older than
+    // the ring window. Long-term chart ranges read hourly buckets on demand.
+    let live_chart_cutoff = now_unix().saturating_sub(2 * 60 * 60 + 300);
+    for sample in db.traffic_samples_since(cutoff.max(live_chart_cutoff)) {
         state.history.push_back(crate::chart::TrafficSample {
             rx: sample.rx,
             tx: sample.tx,
@@ -9885,7 +9919,7 @@ fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Conne
             .filter_map(|conn| {
                 capture
                     .conn_bytes
-                    .get(&conn.key)
+                    .peek(&conn.key)
                     .map(|bytes| (conn.key.clone(), bytes.clone()))
             })
             .collect::<HashMap<String, crate::capture::ByteCounts>>()
@@ -9896,7 +9930,7 @@ fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Conne
         connections,
         |key| {
             activity
-                .get(key)
+                .peek(key)
                 .map(|item| instant_to_unix(item.first_seen))
         },
         Some(&capture_bytes),
@@ -9967,7 +10001,7 @@ fn update_intelligence_map(
         entry.0 += 1;
         let (first, last) = state
             .activity
-            .get(&conn.key)
+            .peek(&conn.key)
             .map(|a| {
                 let now_inst = std::time::Instant::now();
                 let now_ts = now_unix();
@@ -10247,7 +10281,7 @@ Click a blue endpoint for details. Positions use country-level centroids, not ex
         let now_ts = now_unix();
         let acts: Vec<_> = lan_conns
             .iter()
-            .filter_map(|c| state.activity.get(&c.key))
+            .filter_map(|c| state.activity.peek(&c.key))
             .collect();
         let first = acts
             .iter()
@@ -10424,6 +10458,42 @@ fn decode_embedded_feed(compressed: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
+fn seed_embedded_blacklist_feed(
+    db: &Db,
+    compressed: &[u8],
+    source: &str,
+) -> Result<(bool, usize), String> {
+    use std::io::BufRead;
+
+    const INSERT_BATCH_ROWS: usize = 8192;
+
+    let mut reader = std::io::BufReader::new(flate2::read::GzDecoder::new(compressed));
+    let mut parser = security::IndicatorParser::default();
+    let mut line = String::new();
+    let mut entries = Vec::with_capacity(INSERT_BATCH_ROWS);
+    let mut saw_indicators = false;
+    let mut inserted = 0usize;
+    loop {
+        line.clear();
+        let bytes = reader.read_line(&mut line).map_err(|err| err.to_string())?;
+        if bytes == 0 {
+            break;
+        }
+        parser.parse_line_unduplicated(&line, &mut entries);
+        if entries.len() >= INSERT_BATCH_ROWS {
+            saw_indicators = true;
+            inserted += db.add_blacklist_entries(&entries, source);
+            entries.clear();
+            std::thread::yield_now();
+        }
+    }
+    if !entries.is_empty() {
+        saw_indicators = true;
+        inserted += db.add_blacklist_entries(&entries, source);
+    }
+    Ok((saw_indicators, inserted))
+}
+
 fn seed_bundled_default_feeds(db: &Db) -> (Vec<String>, usize) {
     let mut seeded_feeds = Vec::new();
     let mut indicator_count = 0;
@@ -10434,10 +10504,10 @@ fn seed_bundled_default_feeds(db: &Db) -> (Vec<String>, usize) {
         let Some(compressed) = feed.bundled else {
             continue;
         };
-        match decode_embedded_feed(compressed) {
-            Ok(text) => {
-                let entries = parse_indicators(&text);
-                if entries.is_empty() {
+        match seed_embedded_blacklist_feed(db, compressed, feed.url) {
+            Ok((saw_indicators, inserted)) => {
+                indicator_count += inserted;
+                if !saw_indicators {
                     db.log_event(
                         "security",
                         &format!(
@@ -10446,10 +10516,6 @@ fn seed_bundled_default_feeds(db: &Db) -> (Vec<String>, usize) {
                         ),
                     );
                     continue;
-                }
-                for chunk in entries.chunks(1000) {
-                    indicator_count += db.add_blacklist_entries(chunk, feed.url);
-                    std::thread::yield_now();
                 }
                 seeded_feeds.push(format!("{} ({})", feed.name, feed.license));
             }
@@ -10480,14 +10546,29 @@ fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
 }
 
+fn parse_indicators_streaming(text: &str) -> impl Iterator<Item = security::ParsedIndicator> + '_ {
+    let mut lines = text.lines();
+    let mut parser = security::IndicatorParser::default();
+    let mut pending = Vec::new();
+    std::iter::from_fn(move || {
+        loop {
+            if let Some(row) = pending.pop() {
+                return Some(row);
+            }
+            let line = lines.next()?;
+            parser.parse_line_unduplicated(line, &mut pending);
+            pending.reverse();
+        }
+    })
+}
+
 fn refresh_blacklist_text(db: &Db, text: &str, source: &str) -> String {
-    let entries = parse_indicators(text);
-    if entries.is_empty() {
+    let mut entries = parse_indicators_streaming(text).peekable();
+    if entries.peek().is_none() {
         return format!("No supported indicators found in {source}; existing entries were kept");
     }
-    let parsed = entries.len();
-    let added = db.replace_blacklist_source(&entries, source);
-    format!("Updated {added} indicators from {source} ({parsed} supported entries)")
+    let added = db.replace_blacklist_source(entries, source);
+    format!("Updated {added} indicators from {source} ({added} supported entries)")
 }
 
 fn start_blacklist_updates(
@@ -10854,7 +10935,7 @@ fn ensure_network_graph_layout(app: &AppWindow, state: &mut AppState) {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     if let Some(sender) = sender
-        && sender.send(request).is_ok()
+        && sender.try_send(request).is_ok()
     {
         state.network_graph_layout_in_flight = true;
         app.set_network_graph_status_text(
@@ -11061,7 +11142,7 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 }
                 let bytes = capture
                     .conn_bytes
-                    .get(&conn.key)
+                    .peek(&conn.key)
                     .map(|bytes| bytes.rx.saturating_add(bytes.tx))
                     .unwrap_or(0);
                 let entry = observations.entry(conn.remote_ip.clone()).or_default();
@@ -11134,6 +11215,17 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
                 .into(),
         );
     }
+}
+
+fn prune_network_graph_manual_positions(
+    positions: &mut BTreeMap<String, network::graph::GraphPosition>,
+    devices: &[network::NetworkDevice],
+) {
+    let valid_count = devices.len().saturating_add(1);
+    let mut valid_ids = HashSet::with_capacity(valid_count);
+    valid_ids.insert(network::graph::INTERNET_NODE_ID);
+    valid_ids.extend(devices.iter().map(|device| device.id.as_str()));
+    positions.retain(|id, _| valid_ids.contains(id.as_str()));
 }
 
 fn persist_network_graph_positions(db: &Db, state: &AppState) {
@@ -12446,6 +12538,65 @@ fn hide_tray_panel(panel: &TrayPanel) {
     panel.set_open_progress(0.0);
 }
 
+fn cap_connection_model_rows(conn_rows: &mut Vec<ConnRow>, visible: &mut Vec<VisibleConn>) {
+    if conn_rows.len() <= CONNECTION_MODEL_ROWS {
+        return;
+    }
+    let hidden = conn_rows.len() - (CONNECTION_MODEL_ROWS - 1);
+    conn_rows.truncate(CONNECTION_MODEL_ROWS - 1);
+    visible.truncate(CONNECTION_MODEL_ROWS - 1);
+    conn_rows.push(ConnRow {
+        key: "__spacenetmon_connection_model_overflow__".into(),
+        label: format!("+{hidden} row(s) hidden by the bounded connection model").into(),
+        proto: "".into(),
+        local: "".into(),
+        ip: "".into(),
+        port: "".into(),
+        service: "memory cap".into(),
+        country: "".into(),
+        asn: "".into(),
+        state: format!("first {} rows retained", CONNECTION_MODEL_ROWS - 1).into(),
+        depth: 0,
+        is_group: false,
+        group_kind: -1,
+        expanded: false,
+        count: 0,
+        tone: 2,
+        selected: false,
+        icon: icons::letter_tile_icon("more connections"),
+        category_icon: icons::category_icon("other"),
+    });
+    visible.push(VisibleConn {
+        is_group: false,
+        key: "__spacenetmon_connection_model_overflow__".into(),
+        app: String::new(),
+        group_kind: -1,
+        conn: None,
+    });
+}
+
+fn cap_app_model_rows(app_rows: &mut Vec<AppRow>, visible_entries: &mut Vec<String>) {
+    if app_rows.len() <= APP_MODEL_ROWS {
+        return;
+    }
+    let hidden = app_rows.len() - (APP_MODEL_ROWS - 1);
+    app_rows.truncate(APP_MODEL_ROWS - 1);
+    visible_entries.truncate(APP_MODEL_ROWS - 1);
+    app_rows.push(AppRow {
+        app: format!("+{hidden} row(s) hidden by the bounded application model").into(),
+        conns: "".into(),
+        dests: "".into(),
+        ports: "memory cap".into(),
+        volume: format!("first {} rows retained", APP_MODEL_ROWS - 1).into(),
+        selected: false,
+        icon: icons::letter_tile_icon("more applications"),
+        is_child: false,
+        expandable: false,
+        expanded: false,
+    });
+    visible_entries.push(APP_MODEL_OVERFLOW_ENTRY.into());
+}
+
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
@@ -12504,6 +12655,12 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     state
         .child_order
         .retain(|key, _| current_group_keys.contains(key));
+    // Expansion state is useful only while its group still exists. Retiring
+    // stale keys here keeps these UI indexes proportional to the visible
+    // model instead of accumulating ephemeral destinations indefinitely.
+    state
+        .collapsed_apps
+        .retain(|key| current_group_keys.contains(key));
     let group_positions = state
         .group_order
         .iter()
@@ -12673,6 +12830,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             }
         }
     }
+    cap_connection_model_rows(&mut conn_rows, &mut visible);
     state.visible_conns = visible;
     set_model(app, "conn_rows", conn_rows, AppWindow::set_conn_rows);
 
@@ -12809,6 +12967,9 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     state
         .app_order
         .retain(|name| current_app_names.contains(name));
+    state
+        .expanded_apps
+        .retain(|name| current_app_names.contains(name));
     for item in &summaries {
         if !state.app_order.contains(&item.0) {
             state.app_order.push(item.0.clone());
@@ -12874,6 +13035,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             }
         }
     }
+    cap_app_model_rows(&mut app_rows, &mut visible_app_entries);
     state.visible_apps = visible_app_entries;
     set_model(app, "app_rows", app_rows, AppWindow::set_app_rows);
 
@@ -13543,7 +13705,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         .unwrap_or(0)
         .clamp(0, 3);
     let chart_history = if chart_range_index > 0 {
-        longterm_chart_history(db, chart_range_index)
+        Cow::Owned(longterm_chart_history(db, chart_range_index))
     } else {
         chart_visible_history(state)
     };
@@ -13854,6 +14016,10 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                     "Drag on the Overview chart to select a period. This view then shows sockets observed during that period. Reset zoom from the chart header.",
                 ),
                 detail_row(
+                    "Memory cap",
+                    "At most 2,048 table rows are kept in the live UI model; extreme connection bursts end in an explicit overflow row rather than unbounded UI memory growth. Counts and totals still reflect all visible sockets.",
+                ),
+                detail_row(
                     "Search tokens",
                     "Combine plain text with tokens such as app:firefox host:example.com port:443 proto:tcp service:https pid:1234 lan:true. Tokens are ANDed.",
                 ),
@@ -13880,6 +14046,10 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "Icons",
                     "Icons are resolved locally in this order: the installed operating-system/desktop-entry/bundle icon, a bundled catalog brand mark when one exists and brand logos are enabled, a category or process-type glyph, then a colored letter tile. Linux follows the active freedesktop icon theme in the background, including Flatpak/Snap/AppImage integration locations; Windows Store and macOS .app bundle lookup are best-effort. Settings → Data & storage can prefer built-in icons for a uniform look or hide third-party brand logos. Runtime icon resolution never uses the network; run `spacenetmon --icon-report` or open Settings → Data & storage for coverage and fallback details. Brand marks remain trademarks of their owners and only identify the software being run.",
+                ),
+                detail_row(
+                    "Memory cap",
+                    "At most 1,024 application-table rows are kept in the live UI model; extreme expansion ends in an explicit overflow row rather than unbounded UI memory growth.",
                 ),
                 detail_section("Actions"),
                 detail_row(
@@ -14313,7 +14483,7 @@ fn format_unix_time(ts: i64) -> String {
 fn connection_observation(state: &AppState, conn: &Connection) -> ConnectionObservation {
     let (first_seen, last_seen) = state
         .activity
-        .get(&conn.key)
+        .peek(&conn.key)
         .map(|activity| {
             (
                 format_unix_time(instant_to_unix(activity.first_seen)),
@@ -14328,7 +14498,7 @@ fn connection_observation(state: &AppState, conn: &Connection) -> ConnectionObse
     let exact = capture.conn_bytes.contains_key(&conn.key);
     let active_minutes = capture
         .conn_minute_activity
-        .get(&conn.key)
+        .peek(&conn.key)
         .map(|minutes| minutes.len())
         .unwrap_or(0);
     let measurement = if exact {
@@ -14355,7 +14525,7 @@ fn lookup_connection_capture_bytes(state: &AppState, key: &str) -> crate::captur
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .conn_bytes
-        .get(key)
+        .peek(key)
         .cloned()
         .unwrap_or_default()
 }
@@ -14365,16 +14535,13 @@ fn cached_domain_lookup(state: &mut AppState, host: &str) -> Option<CatalogMatch
     if normalized.is_empty() || normalized == "-" {
         return None;
     }
-    if let Some(cached) = state.domain_catalog_cache.get(&normalized) {
-        return cached.clone();
+    if let Some(cached) = state.domain_catalog_cache.get_cloned(&normalized) {
+        return cached;
     }
     let found = state.catalog.lookup_domain(&normalized);
     // Catalog lookups are negative-cache heavy because most destinations are
-    // unknown. Keep even that cache bounded so long-running tray sessions do
-    // not grow without limit; clearing is cheaper than unbounded memory use.
-    if state.domain_catalog_cache.len() >= 4096 {
-        state.domain_catalog_cache.clear();
-    }
+    // unknown. Incremental LRU eviction keeps hot names resident without the
+    // periodic hit-loss caused by clearing the whole cache.
     state.domain_catalog_cache.insert(normalized, found.clone());
     found
 }
@@ -14436,7 +14603,7 @@ fn lookup_connection_capture_metadata(state: &AppState, key: &str) -> crate::cap
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .conn_metadata
-        .get(key)
+        .peek(key)
         .cloned()
         .unwrap_or_default()
 }
@@ -14451,19 +14618,17 @@ fn cached_identity(
     if key == "0:" {
         return crate::identify::collect_identity(pid, app_name, exe);
     }
-    if let Some(identity) = state.identity_cache.borrow().get(&key) {
-        return identity.clone();
+    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&key) {
+        return identity;
     }
     let identity = crate::identify::collect_identity(pid, app_name, exe);
-    let mut cache = state.identity_cache.borrow_mut();
     // Process IDs and executable paths churn on long-running systems. Identity
-    // data is only a lookup accelerator, so cap it rather than retaining every
-    // process ever seen for the lifetime of the tray-resident GUI.
-    if cache.len() >= 2048 {
-        cache.clear();
-    }
-    cache.insert(key, identity.clone());
-    drop(cache);
+    // data is only a lookup accelerator, so incremental LRU eviction keeps it
+    // bounded without dropping every warm process entry at once.
+    state
+        .identity_cache
+        .borrow_mut()
+        .insert(key, identity.clone());
     identity
 }
 
@@ -14480,7 +14645,7 @@ fn lookup_process_catalog_match(
         return Some(found);
     }
     let key = identity.strongest_key();
-    let cached = state.process_catalog_cache.borrow().get(&key).cloned();
+    let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
     let found = if let Some(cached) = cached {
         cached
     } else {
@@ -14502,12 +14667,10 @@ fn lookup_process_catalog_match(
         if found.is_none() {
             found = state.catalog.lookup_process(app_name, exe);
         }
-        let mut cache = state.process_catalog_cache.borrow_mut();
-        if cache.len() >= 2048 {
-            cache.clear();
-        }
-        cache.insert(key.clone(), found.clone());
-        drop(cache);
+        state
+            .process_catalog_cache
+            .borrow_mut()
+            .insert(key.clone(), found.clone());
         found
     };
     let mut found = found?;
@@ -14533,16 +14696,14 @@ fn lookup_process_catalog_match(
 
 fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
     let key = format!("{port}/{}", protocol.to_lowercase());
-    if let Some(cached) = state.port_catalog_cache.borrow().get(&key) {
-        return cached.clone();
+    if let Some(cached) = state.port_catalog_cache.borrow_mut().get_cloned(&key) {
+        return cached;
     }
     let found = state.catalog.lookup_port(port, protocol);
-    let mut cache = state.port_catalog_cache.borrow_mut();
-    if cache.len() >= 1024 {
-        cache.clear();
-    }
-    cache.insert(key, found.clone());
-    drop(cache);
+    state
+        .port_catalog_cache
+        .borrow_mut()
+        .insert(key, found.clone());
     found
 }
 
@@ -16087,10 +16248,10 @@ fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon:
             exact_flows += usize::from(capture.conn_bytes.contains_key(&conn.key));
             active_capture_minutes += capture
                 .conn_minute_activity
-                .get(&conn.key)
+                .peek(&conn.key)
                 .map(|minutes| minutes.len())
                 .unwrap_or(0);
-            if let Some(metadata) = capture.conn_metadata.get(&conn.key) {
+            if let Some(metadata) = capture.conn_metadata.peek(&conn.key) {
                 for (target, value) in [
                     (&mut tls_names, &metadata.tls_sni),
                     (&mut http_hosts, &metadata.http_host),
@@ -16130,7 +16291,7 @@ fn show_app_details(app: &AppWindow, state: &mut AppState, app_name: &str, icon:
     states.dedup();
     let activity_times = conns
         .iter()
-        .filter_map(|conn| state.activity.get(&conn.key))
+        .filter_map(|conn| state.activity.peek(&conn.key))
         .flat_map(|activity| {
             [
                 instant_to_unix(activity.first_seen),
@@ -16494,16 +16655,18 @@ where
             .or_insert_with(|| Rc::new(Rc::new(VecModel::<T>::default())) as Rc<dyn std::any::Any>);
         entry.downcast_ref::<Rc<VecModel<T>>>().unwrap().clone()
     });
-    for (index, row) in rows.iter().enumerate() {
+    let row_count = rows.len();
+    for (index, row) in rows.into_iter().enumerate() {
         if index < model.row_count() {
-            if model.row_data(index).as_ref() != Some(row) {
-                model.set_row_data(index, row.clone());
+            let changed = model.row_data(index).as_ref() != Some(&row);
+            if changed {
+                model.set_row_data(index, row);
             }
         } else {
-            model.push(row.clone());
+            model.push(row);
         }
     }
-    while model.row_count() > rows.len() {
+    while model.row_count() > row_count {
         model.remove(model.row_count() - 1);
     }
     setter(app, ModelRc::from(model));
@@ -16609,7 +16772,7 @@ fn group_label(state: &AppState, fallback_key: &str, conns: &[Connection]) -> St
 fn connection_last_seen(state: &AppState, conn: &Connection) -> std::time::Instant {
     state
         .activity
-        .get(&conn.key)
+        .peek(&conn.key)
         .map(|activity| activity.last_seen)
         .unwrap_or_else(std::time::Instant::now)
 }
@@ -16693,6 +16856,98 @@ mod tests {
             personal_block_content: String::new(),
             last_error: None,
         }
+    }
+
+    #[test]
+    fn connection_model_cap_retains_bounded_rows_with_explicit_overflow() {
+        let row = ConnRow {
+            key: "row".into(),
+            label: "row".into(),
+            proto: "".into(),
+            local: "".into(),
+            ip: "".into(),
+            port: "".into(),
+            service: "".into(),
+            country: "".into(),
+            asn: "".into(),
+            state: "".into(),
+            depth: 0,
+            is_group: false,
+            group_kind: -1,
+            expanded: false,
+            count: 0,
+            tone: 0,
+            selected: false,
+            icon: icons::letter_tile_icon("row"),
+            category_icon: icons::category_icon("other"),
+        };
+        let mut rows = vec![row; CONNECTION_MODEL_ROWS + 3];
+        let mut visible = vec![
+            VisibleConn {
+                is_group: false,
+                key: "row".into(),
+                app: String::new(),
+                group_kind: -1,
+                conn: None,
+            };
+            CONNECTION_MODEL_ROWS + 3
+        ];
+        cap_connection_model_rows(&mut rows, &mut visible);
+        assert_eq!(rows.len(), CONNECTION_MODEL_ROWS);
+        assert_eq!(visible.len(), CONNECTION_MODEL_ROWS);
+        assert!(rows.last().is_some_and(|row| row.service == "memory cap"));
+        assert!(
+            rows.last()
+                .is_some_and(|row| row.label.contains("4 row(s) hidden"))
+        );
+    }
+
+    #[test]
+    fn application_model_cap_retains_bounded_rows_with_explicit_overflow() {
+        let row = AppRow {
+            app: "row".into(),
+            conns: "".into(),
+            dests: "".into(),
+            ports: "".into(),
+            volume: "".into(),
+            selected: false,
+            icon: icons::letter_tile_icon("row"),
+            is_child: false,
+            expandable: false,
+            expanded: false,
+        };
+        let mut rows = vec![row; APP_MODEL_ROWS + 3];
+        let mut visible = vec!["row".to_string(); APP_MODEL_ROWS + 3];
+        cap_app_model_rows(&mut rows, &mut visible);
+        assert_eq!(rows.len(), APP_MODEL_ROWS);
+        assert_eq!(visible.len(), APP_MODEL_ROWS);
+        assert!(rows.last().is_some_and(|row| row.ports == "memory cap"));
+        assert!(
+            rows.last()
+                .is_some_and(|row| row.app.contains("4 row(s) hidden"))
+        );
+        assert_eq!(
+            visible.last().map(String::as_str),
+            Some(APP_MODEL_OVERFLOW_ENTRY)
+        );
+    }
+
+    #[test]
+    fn network_graph_manual_positions_are_pruned_with_device_retention() {
+        let position = network::graph::GraphPosition { x: 10.0, y: 20.0 };
+        let mut positions = BTreeMap::from([
+            ("active".to_string(), position),
+            ("stale".to_string(), position),
+            (network::graph::INTERNET_NODE_ID.to_string(), position),
+        ]);
+        let devices = vec![network::NetworkDevice {
+            id: "active".into(),
+            ..Default::default()
+        }];
+        prune_network_graph_manual_positions(&mut positions, &devices);
+        assert!(positions.contains_key("active"));
+        assert!(positions.contains_key(network::graph::INTERNET_NODE_ID));
+        assert!(!positions.contains_key("stale"));
     }
 
     #[test]

@@ -16,6 +16,7 @@
 use nfq::{Queue, Verdict};
 use snm_core::{
     FirewallBlockedConnection, ThreatFirewallConfig, ThreatIndicatorHit, ThreatIndicatorIndex,
+    cache::LruCache,
 };
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -33,6 +34,7 @@ const QUEUE_MAX_LEN: u32 = 256;
 const EVENT_THROTTLE_SECS: u64 = 60;
 const EVENT_THROTTLE_KEEP_SECS: u64 = 600;
 const MAX_BLOCKED_EVENTS: usize = 200;
+const MAX_THREAT_LOG_KEYS: usize = 4096;
 
 #[derive(Clone, Debug)]
 struct ThreatFlow {
@@ -173,7 +175,7 @@ struct ThreatHitShared {
     index: Mutex<ThreatIndicatorIndex>,
     hits: Mutex<IndicatorHitDeltas>,
     events: Mutex<Vec<FirewallBlockedConnection>>,
-    logged: Mutex<HashMap<String, Instant>>,
+    logged: Mutex<LruCache<String, Instant>>,
     next_event_id: AtomicU64,
 }
 
@@ -183,6 +185,18 @@ fn queue_direction(queue_num: u16) -> ThreatDirection {
         THREAT_FORWARD_QUEUE_NUM => ThreatDirection::Forwarded,
         _ => ThreatDirection::Outbound,
     }
+}
+
+fn threat_log_insert(logged: &mut LruCache<String, Instant>, key: String, now: Instant) -> bool {
+    logged.retain(|_, at| at.elapsed() < Duration::from_secs(EVENT_THROTTLE_KEEP_SECS));
+    if logged
+        .get(&key)
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(EVENT_THROTTLE_SECS))
+    {
+        return false;
+    }
+    logged.insert(key, now);
+    true
 }
 
 fn record_threat_event(
@@ -197,14 +211,9 @@ fn record_threat_event(
         let Ok(mut logged) = shared.logged.lock() else {
             return;
         };
-        logged.retain(|_, at| at.elapsed() < Duration::from_secs(EVENT_THROTTLE_KEEP_SECS));
-        if logged
-            .get(&throttle_key)
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(EVENT_THROTTLE_SECS))
-        {
+        if !threat_log_insert(&mut logged, throttle_key, now) {
             return;
         }
-        logged.insert(throttle_key, now);
     }
     let indicators = covering
         .iter()
@@ -336,7 +345,7 @@ impl ThreatHitEngine {
             index: Mutex::new(ThreatIndicatorIndex::default()),
             hits: Mutex::new(HashMap::new()),
             events: Mutex::new(Vec::new()),
-            logged: Mutex::new(HashMap::new()),
+            logged: Mutex::new(LruCache::new(MAX_THREAT_LOG_KEYS)),
             next_event_id: AtomicU64::new(1),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -484,6 +493,23 @@ mod tests {
         assert_eq!(found, vec![("cidr", "10.9.9.9".to_string())]);
         let found = index.covering("2001:db8::5".parse().unwrap(), 0);
         assert_eq!(found, vec![("cidr", "2001:db8::5".to_string())]);
+    }
+
+    #[test]
+    fn threat_event_log_cache_has_incremental_cap() {
+        let now = Instant::now();
+        let mut logged = LruCache::new(MAX_THREAT_LOG_KEYS);
+        for index in 0..MAX_THREAT_LOG_KEYS + 2 {
+            assert!(threat_log_insert(&mut logged, format!("flow-{index}"), now));
+        }
+        assert_eq!(logged.len(), MAX_THREAT_LOG_KEYS);
+        assert!(logged.peek("flow-0").is_none());
+        assert!(logged.peek("flow-1").is_none());
+        assert!(
+            logged
+                .peek(&format!("flow-{}", MAX_THREAT_LOG_KEYS + 1))
+                .is_some()
+        );
     }
 
     #[test]

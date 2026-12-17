@@ -3,11 +3,12 @@ use hickory_proto::op::{Message, MessageType, ResponseCode};
 use hickory_proto::rr::rdata::{A, AAAA};
 use hickory_proto::rr::{RData, Record, RecordType};
 use serde::{Deserialize, Serialize};
+use snm_core::cache::LruCache;
 use snm_core::filter::{
     CompiledDomainIndex, DomainDecision, DomainMatchMeta, DomainVerdict, FilterRuleOrigin,
 };
 use snm_core::{EncryptedDnsConfig, EncryptedDnsRuntimeStatus};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -304,6 +305,7 @@ impl DnsStatistics {
 
 pub type DnsAnswerSnapshot = snm_core::DnsAnswerSnapshot;
 const MAX_DNS_ANSWER_NAMES: usize = 4096;
+const MAX_DNS_ADDRESSES_PER_NAME: usize = 64;
 
 /// Address family selected for a partial negative-answer eviction. A NODATA
 /// answer to an A query invalidates only IPv4 correlations; the name may
@@ -314,19 +316,26 @@ pub enum AnswerFamily {
     V6,
 }
 
-#[derive(Default)]
 struct DnsAnswerCache {
-    entries: BTreeMap<String, BTreeMap<IpAddr, u64>>,
-    insertion_order: VecDeque<String>,
+    entries: LruCache<String, BTreeMap<IpAddr, u64>>,
     revision: u64,
+}
+
+impl Default for DnsAnswerCache {
+    fn default() -> Self {
+        Self {
+            entries: LruCache::new(MAX_DNS_ANSWER_NAMES),
+            revision: 0,
+        }
+    }
 }
 
 impl DnsAnswerCache {
     fn prune_expired(&mut self, now: u64) -> bool {
         let before = self
             .entries
-            .values()
-            .map(|addresses| addresses.len())
+            .iter()
+            .map(|(_, addresses)| addresses.len())
             .sum::<usize>();
         self.entries.retain(|_, addresses| {
             addresses.retain(|_, expires| *expires > now);
@@ -334,8 +343,8 @@ impl DnsAnswerCache {
         });
         let after = self
             .entries
-            .values()
-            .map(|addresses| addresses.len())
+            .iter()
+            .map(|(_, addresses)| addresses.len())
             .sum::<usize>();
         before != after
     }
@@ -345,9 +354,10 @@ impl DnsAnswerCache {
     /// only addresses of that family. Returns whether the snapshot changed.
     fn evict(&mut self, name: &str, family: Option<AnswerFamily>) -> bool {
         let changed = match family {
-            None => self.entries.remove(name).is_some(),
+            None => self.entries.remove(&name.to_string()).is_some(),
             Some(family) => {
-                let Some(addresses) = self.entries.get_mut(name) else {
+                let key = name.to_string();
+                let Some(addresses) = self.entries.peek_mut(&key) else {
                     return false;
                 };
                 let before = addresses.len();
@@ -357,7 +367,7 @@ impl DnsAnswerCache {
                 });
                 let removed = addresses.len() != before;
                 if addresses.is_empty() {
-                    self.entries.remove(name);
+                    self.entries.remove(&key);
                 }
                 removed
             }
@@ -376,25 +386,28 @@ impl DnsAnswerCache {
                 continue;
             }
             if !self.entries.contains_key(name) {
-                while self.entries.len() >= MAX_DNS_ANSWER_NAMES {
-                    if self.prune_expired(now) {
-                        continue;
-                    }
-                    let Some(oldest) = self.insertion_order.pop_front() else {
-                        break;
-                    };
-                    self.entries.remove(&oldest);
-                }
-                if self.entries.len() >= MAX_DNS_ANSWER_NAMES {
-                    continue;
-                }
-                self.insertion_order.push_back(name.clone());
+                // A full cache evicts exactly one least-recently-used name.
+                // That is a snapshot change even before the new observation is
+                // inserted, so firewall correlation cannot keep stale answers.
+                changed |= self.entries.len() >= self.entries.capacity();
+                self.entries.insert(name.clone(), BTreeMap::new());
             }
-            let addresses = self.entries.entry(name.clone()).or_default();
+            let Some(addresses) = self.entries.get_mut(name) else {
+                continue;
+            };
             let replace = addresses
                 .get(address)
                 .is_none_or(|existing| *existing < *expires);
             if replace {
+                if !addresses.contains_key(address)
+                    && addresses.len() >= MAX_DNS_ADDRESSES_PER_NAME
+                    && let Some((evict_address, _)) = addresses
+                        .iter()
+                        .min_by_key(|(_, address_expires)| **address_expires)
+                        .map(|(candidate, address_expires)| (*candidate, *address_expires))
+                {
+                    addresses.remove(&evict_address);
+                }
                 addresses.insert(*address, *expires);
                 changed = true;
             }
@@ -453,7 +466,7 @@ fn now_unix_ms() -> u64 {
 /// answer snapshot. See [`FilterRuntime::set_answer_observer`].
 pub type AnswerObserver = Arc<dyn Fn() + Send + Sync>;
 
-type SocketPidCache = Arc<Mutex<HashMap<(SocketAddr, bool), (Instant, Option<u32>)>>>;
+type SocketPidCache = Arc<Mutex<LruCache<(SocketAddr, bool), (Instant, Option<u32>)>>>;
 
 #[derive(Clone)]
 pub struct FilterRuntime {
@@ -496,7 +509,7 @@ impl FilterRuntime {
             filtering_enabled: Arc::new(AtomicBool::new(true)),
             paused_until_unix_ms: Arc::new(AtomicU64::new(0)),
             dns_bypass_upstream_mark: Arc::new(AtomicU32::new(0)),
-            socket_pid_cache: Arc::new(Mutex::new(HashMap::new())),
+            socket_pid_cache: Arc::new(Mutex::new(LruCache::new(512))),
         }
     }
 
@@ -514,7 +527,7 @@ impl FilterRuntime {
     /// datagram.
     fn lookup_socket_pid(&self, peer: SocketAddr, udp: bool) -> Option<u32> {
         const TTL: Duration = Duration::from_secs(3);
-        if let Ok(cache) = self.socket_pid_cache.lock()
+        if let Ok(mut cache) = self.socket_pid_cache.lock()
             && let Some((at, pid)) = cache.get(&(peer, udp))
             && at.elapsed() < TTL
         {
@@ -525,9 +538,6 @@ impl FilterRuntime {
         #[cfg(not(target_os = "linux"))]
         let pid: Option<u32> = None;
         if let Ok(mut cache) = self.socket_pid_cache.lock() {
-            if cache.len() >= 512 {
-                cache.clear();
-            }
             cache.insert((peer, udp), (Instant::now(), pid));
         }
         pid
@@ -2323,6 +2333,104 @@ mod tests {
         .expect("threat CNAME should be blocked");
         assert_eq!(filtered.1, "evil.test");
         assert_eq!(filtered.2, u32::MAX);
+    }
+
+    #[test]
+    fn answer_cache_evicts_least_recently_used_name_at_hard_cap() {
+        let mut cache = DnsAnswerCache::default();
+        let expires = now_unix_ms() + 60_000;
+        let observations = (0..MAX_DNS_ANSWER_NAMES)
+            .map(|index| {
+                (
+                    format!("name-{index}.example.test"),
+                    IpAddr::V4(Ipv4Addr::new(192, 0, 2, (index % 250) as u8)),
+                    expires,
+                )
+            })
+            .collect::<Vec<_>>();
+        cache.record_batch(&observations);
+        assert_eq!(cache.entries.len(), MAX_DNS_ANSWER_NAMES);
+
+        // Refresh the first name, then insert one new name. Exactly the oldest
+        // untouched entry (name-1) must leave the cache; the rest must remain.
+        cache.record_batch(&[observations[0].clone()]);
+        cache.record_batch(&[(
+            "new.example.test".to_string(),
+            IpAddr::V4(Ipv4Addr::new(192, 0, 2, 251)),
+            expires,
+        )]);
+        assert_eq!(cache.entries.len(), MAX_DNS_ANSWER_NAMES);
+        assert!(
+            cache
+                .entries
+                .peek(&"name-0.example.test".to_string())
+                .is_some()
+        );
+        assert!(
+            cache
+                .entries
+                .peek(&"name-1.example.test".to_string())
+                .is_none()
+        );
+        assert!(
+            cache
+                .entries
+                .peek(&"new.example.test".to_string())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn answer_cache_ttl_pruning_removes_expired_entries_without_clearing_live_ones() {
+        let mut cache = DnsAnswerCache::default();
+        let now = now_unix_ms();
+        cache.entries.insert(
+            "expired.example.test".to_string(),
+            BTreeMap::from([(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), now)]),
+        );
+        cache.entries.insert(
+            "live.example.test".to_string(),
+            BTreeMap::from([(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)), now + 60_000)]),
+        );
+        assert!(cache.prune_expired(now));
+        assert!(
+            cache
+                .entries
+                .peek(&"expired.example.test".to_string())
+                .is_none()
+        );
+        assert!(
+            cache
+                .entries
+                .peek(&"live.example.test".to_string())
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn dns_answer_addresses_have_per_name_incremental_cap() {
+        let mut cache = DnsAnswerCache::default();
+        let expires = now_unix_ms() + 60_000;
+        for index in 0..MAX_DNS_ADDRESSES_PER_NAME + 2 {
+            assert!(cache.record_batch(&[(
+                "many.example.test".into(),
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, index as u8)),
+                expires,
+            )]));
+        }
+        let (_, snapshot) = cache.snapshot();
+        let addresses = snapshot
+            .get("many.example.test")
+            .expect("capped answer entry");
+        assert_eq!(addresses.len(), MAX_DNS_ADDRESSES_PER_NAME);
+        assert!(!addresses.contains(&IpAddr::V4(Ipv4Addr::new(192, 0, 2, 0))));
+        assert!(!addresses.contains(&IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
+        assert!(addresses.contains(&IpAddr::V4(Ipv4Addr::new(
+            192,
+            0,
+            2,
+            (MAX_DNS_ADDRESSES_PER_NAME + 1) as u8
+        ))));
     }
 
     #[test]

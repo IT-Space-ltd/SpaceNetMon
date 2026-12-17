@@ -1,5 +1,5 @@
 use crate::db::Db;
-use crossbeam_channel::unbounded;
+use crossbeam_channel::bounded;
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -816,7 +816,7 @@ fn run_one_scan(shared: &SharedLanDiscoveryState, settings: &LanDiscoverySetting
         );
     });
 
-    let (tx, rx) = unbounded::<ProbeTask>();
+    let (tx, rx) = bounded::<ProbeTask>(MAX_PROBES_IN_FLIGHT * 2);
     let budget = Arc::new(Mutex::new(ProbeBudget::new(
         MAX_PROBES_IN_FLIGHT,
         MAX_PROBES_PER_SECOND,

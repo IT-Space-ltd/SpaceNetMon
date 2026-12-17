@@ -1,5 +1,6 @@
 use crate::db::Db;
-use std::collections::{HashMap, VecDeque};
+use snm_core::cache::LruCache;
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -164,9 +165,18 @@ struct TemplateField {
 
 type TemplateKey = (IpAddr, u32, u16);
 
-#[derive(Default)]
+const FLOW_TEMPLATE_ENTRIES: usize = 1024;
+
 struct TemplateCache {
-    templates: HashMap<TemplateKey, Vec<TemplateField>>,
+    templates: LruCache<TemplateKey, Vec<TemplateField>>,
+}
+
+impl Default for TemplateCache {
+    fn default() -> Self {
+        Self {
+            templates: LruCache::new(FLOW_TEMPLATE_ENTRIES),
+        }
+    }
 }
 
 fn parse_flow_datagram(
@@ -321,8 +331,7 @@ fn parse_template_flowsets(
         } else if set_id > 255
             && let Some(template) = templates
                 .templates
-                .get(&(exporter, source_id, set_id))
-                .cloned()
+                .get_cloned(&(exporter, source_id, set_id))
         {
             let record_len = template.iter().map(|field| field.length).sum::<usize>();
             if record_len > 0 {
@@ -432,6 +441,25 @@ fn protocol_name(proto: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_cache_evicts_lru_entries_at_hard_cap() {
+        let mut cache = TemplateCache::default();
+        let exporter = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        for index in 0..FLOW_TEMPLATE_ENTRIES + 2 {
+            cache.templates.insert(
+                (exporter, 1, index as u16),
+                vec![TemplateField {
+                    field_type: 1,
+                    length: 4,
+                }],
+            );
+        }
+        assert_eq!(cache.templates.len(), FLOW_TEMPLATE_ENTRIES);
+        assert!(cache.templates.peek(&(exporter, 1, 0)).is_none());
+        assert!(cache.templates.peek(&(exporter, 1, 1)).is_none());
+        assert!(cache.templates.peek(&(exporter, 1, 2)).is_some());
+    }
 
     #[test]
     fn parses_netflow_v5_record() {

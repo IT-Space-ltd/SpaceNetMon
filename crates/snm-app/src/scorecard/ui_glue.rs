@@ -4,7 +4,7 @@ use crate::db::Db;
 use crate::geo::GeoResolver;
 use crate::models::Connection;
 use crate::security::BlacklistMatcher;
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -720,17 +720,15 @@ fn computer_learning_status(
 fn compile_blacklist(db: &Db) -> BlacklistMatcher {
     let mut matcher = BlacklistMatcher::default();
     let mut after_id = 0_i64;
-    let mut ordinal = 0_usize;
     loop {
-        let entries = db.blacklists_after_id(after_id, 1000);
+        let entries = db.blacklists_after_id(after_id, crate::db::BLACKLIST_SCAN_BATCH_ROWS);
         let Some(last) = entries.last() else { break };
         after_id = last.id;
         let count = entries.len();
-        for entry in &entries {
-            matcher.add_entry(entry, ordinal);
-            ordinal = ordinal.saturating_add(1);
+        for entry in entries {
+            matcher.add_entry(entry);
         }
-        if count < 1000 {
+        if count < crate::db::BLACKLIST_SCAN_BATCH_ROWS {
             break;
         }
     }
@@ -767,8 +765,8 @@ pub fn start_worker(
     db: Arc<Db>,
     capture_state: SharedCaptureState,
 ) -> (Sender<ScorecardRunRequest>, Receiver<ScorecardRunResult>) {
-    let (request_tx, request_rx) = unbounded::<ScorecardRunRequest>();
-    let (result_tx, result_rx) = unbounded::<ScorecardRunResult>();
+    let (request_tx, request_rx) = bounded::<ScorecardRunRequest>(1);
+    let (result_tx, result_rx) = bounded::<ScorecardRunResult>(2);
     std::thread::spawn(move || {
         let mut resources: Option<WorkerResources> = None;
         while let Ok(first_request) = request_rx.recv() {
@@ -801,7 +799,7 @@ fn capture_bytes_for(
         .filter_map(|conn| {
             capture
                 .conn_bytes
-                .get(&conn.key)
+                .peek(&conn.key)
                 .map(|bytes| (conn.key.clone(), (bytes.rx, bytes.tx)))
         })
         .collect()
@@ -858,7 +856,7 @@ fn run_scoring(
         learning_enabled,
     };
 
-    let mut newest = HashMap::<String, (i64, Connection)>::new();
+    let mut newest = HashMap::<String, (i64, &Connection)>::new();
     for observation in &observations {
         if let Some(key) = item_key_for_connection(observation.conn) {
             newest
@@ -866,10 +864,10 @@ fn run_scoring(
                 .and_modify(|(seen, conn)| {
                     if observation.last_seen > *seen {
                         *seen = observation.last_seen;
-                        *conn = observation.conn.clone();
+                        *conn = observation.conn;
                     }
                 })
-                .or_insert_with(|| (observation.last_seen, observation.conn.clone()));
+                .or_insert_with(|| (observation.last_seen, observation.conn));
         }
     }
 
@@ -889,7 +887,7 @@ fn run_scoring(
             let decision = context.feedback.unwrap_or(-1);
             let conn = newest
                 .get(&context.item_key)
-                .map(|(_, conn)| conn.clone())
+                .map(|entry| (*entry.1).clone())
                 .unwrap_or_else(|| Connection {
                     key: context.item_key.clone(),
                     app: context.app_name.clone(),

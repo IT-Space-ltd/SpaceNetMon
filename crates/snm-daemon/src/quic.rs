@@ -26,6 +26,7 @@
 
 use crate::tls_proxy::TlsProxyStats;
 use nfq::{Queue, Verdict};
+use snm_core::cache::LruCache;
 use snm_core::{TlsApplicationIdentity, TlsInspectionConfig};
 use snm_dns::resolver::FilterRuntime;
 use std::collections::HashMap;
@@ -464,7 +465,7 @@ struct DecidedFlow {
 
 struct ClassifierState {
     pending: HashMap<QuicFlowKey, PendingFlow>,
-    decided: HashMap<QuicFlowKey, DecidedFlow>,
+    decided: LruCache<QuicFlowKey, DecidedFlow>,
 }
 
 /// The outcome of classifying one datagram against flow state.
@@ -589,9 +590,6 @@ impl ClassifierState {
     fn remember(&mut self, flow: QuicFlowKey, allow: bool) {
         if self.decided.len() >= MAX_DECIDED_FLOWS {
             self.sweep_stale();
-            if self.decided.len() >= MAX_DECIDED_FLOWS {
-                self.decided.clear();
-            }
         }
         self.decided.insert(
             flow,
@@ -952,7 +950,7 @@ impl QuicClassifier {
                 .spawn(move || {
                     let mut state = ClassifierState {
                         pending: HashMap::new(),
-                        decided: HashMap::new(),
+                        decided: LruCache::new(MAX_DECIDED_FLOWS),
                     };
                     loop {
                         if stop.load(Ordering::SeqCst) {

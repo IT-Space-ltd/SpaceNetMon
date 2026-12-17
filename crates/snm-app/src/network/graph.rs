@@ -1,5 +1,5 @@
 use super::{NetworkDevice, THIS_COMPUTER_ID};
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -297,8 +297,8 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
 /// Starts the one-shot layout worker. It blocks on requests and therefore
 /// performs no timer/polling work while the graph tab is hidden.
 pub fn start_layout_worker() -> (Sender<GraphLayoutRequest>, Receiver<GraphLayoutResult>) {
-    let (request_tx, request_rx) = unbounded::<GraphLayoutRequest>();
-    let (result_tx, result_rx) = unbounded::<GraphLayoutResult>();
+    let (request_tx, request_rx) = bounded::<GraphLayoutRequest>(1);
+    let (result_tx, result_rx) = bounded::<GraphLayoutResult>(2);
     std::thread::spawn(move || {
         while let Ok(first) = request_rx.recv() {
             let mut request = first;

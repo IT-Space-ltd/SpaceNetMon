@@ -1,4 +1,4 @@
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -202,7 +202,7 @@ impl LegacyTray {
             .check()?;
         conn.flush()?;
 
-        let (frame_tx, frame_rx) = unbounded();
+        let (frame_tx, frame_rx) = bounded(2);
         let thread_conn = Arc::clone(&conn);
         let thread = std::thread::Builder::new()
             .name("spacenetmon-xembed-tray".into())
@@ -224,9 +224,12 @@ impl LegacyTray {
     }
 
     pub fn update_icon(&self, rgba: Vec<u8>, width: u32, height: u32) {
+        // Icon frames are replaceable. If the X event thread is congested,
+        // dropping this frame is better than buffering a growing sequence of
+        // stale images; a later frame carries the complete current icon.
         if self
             .frame_tx
-            .send(LegacyIconFrame {
+            .try_send(LegacyIconFrame {
                 rgba,
                 width,
                 height,

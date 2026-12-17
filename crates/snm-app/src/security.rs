@@ -1,78 +1,130 @@
 use crate::models::{BlacklistEntry, Connection};
 use fst::Map;
 use ipnet::IpNet;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::rc::Rc;
 
-pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
-    let mut output = Vec::new();
-    let mut seen = HashSet::new();
-    for original_line in text.lines() {
+pub type ParsedIndicator = (&'static str, String);
+
+#[derive(Default)]
+pub struct IndicatorParser {
+    seen: HashSet<(&'static str, String)>,
+}
+
+impl IndicatorParser {
+    pub fn parse_line(&mut self, original_line: &str, output: &mut Vec<ParsedIndicator>) {
+        self.parse_line_inner(original_line, output, true);
+    }
+
+    pub fn parse_line_unduplicated(
+        &mut self,
+        original_line: &str,
+        output: &mut Vec<ParsedIndicator>,
+    ) {
+        self.parse_line_inner(original_line, output, false);
+    }
+
+    fn parse_line_inner(
+        &mut self,
+        original_line: &str,
+        output: &mut Vec<ParsedIndicator>,
+        deduplicate: bool,
+    ) {
         let line = original_line.split('#').next().unwrap_or_default().trim();
         if line.is_empty() || line.starts_with("//") {
-            continue;
+            return;
         }
-        let parts = line.split_whitespace().collect::<Vec<_>>();
-        let candidates: Vec<&str> = if parts.len() > 1 && parts[0].parse::<IpAddr>().is_ok() {
-            parts[1..].to_vec()
-        } else {
-            vec![parts[0]]
+        let mut parts = line.split_whitespace();
+        let Some(first) = parts.next() else {
+            return;
         };
-        for candidate in candidates {
-            let candidate = normalize_indicator_candidate(candidate);
-            if candidate.is_empty() || candidate.eq_ignore_ascii_case("localhost") {
-                continue;
+        if first.parse::<IpAddr>().is_ok()
+            && let Some(second) = parts.next()
+        {
+            self.parse_candidate(second, output, deduplicate);
+            for candidate in parts {
+                self.parse_candidate(candidate, output, deduplicate);
             }
-            if let Some((kind, value)) = classify_indicator(&candidate)
-                && seen.insert((kind.clone(), value.clone()))
-            {
-                output.push((kind, value));
-            }
+        } else {
+            self.parse_candidate(first, output, deduplicate);
         }
+    }
+
+    fn parse_candidate(
+        &mut self,
+        candidate: &str,
+        output: &mut Vec<ParsedIndicator>,
+        deduplicate: bool,
+    ) {
+        let candidate = normalize_indicator_candidate(candidate);
+        if candidate.is_empty() || candidate.as_ref() == "localhost" {
+            return;
+        }
+        let Some((kind, value)) = classify_indicator(candidate.as_ref()) else {
+            return;
+        };
+        if !deduplicate || self.seen.insert((kind, value.clone())) {
+            output.push((kind, value));
+        }
+    }
+}
+
+pub fn parse_indicators(text: &str) -> Vec<(String, String)> {
+    let mut output = Vec::new();
+    let mut parsed = Vec::new();
+    let mut parser = IndicatorParser::default();
+    for line in text.lines() {
+        parser.parse_line(line, &mut parsed);
+        output.extend(
+            parsed
+                .drain(..)
+                .map(|(kind, value)| (kind.to_string(), value)),
+        );
     }
     output
 }
 
-fn normalize_indicator_candidate(value: &str) -> String {
+fn normalize_indicator_candidate(value: &str) -> Cow<'_, str> {
     let mut value = value
         .trim()
         .trim_end_matches('.')
         .trim_start_matches("*.")
         .trim_start_matches("||")
-        .trim_end_matches('^')
-        .to_string();
+        .trim_end_matches('^');
     if let Some(rest) = value
         .strip_prefix("http://")
         .or_else(|| value.strip_prefix("https://"))
     {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let without_user = authority.rsplit('@').next().unwrap_or_default();
-        value = without_user.to_string();
+        value = authority.rsplit('@').next().unwrap_or_default();
     }
     if let Some((host, _port)) = value.rsplit_once(':')
         && !host.contains(':')
         && host.parse::<std::net::IpAddr>().is_err()
         && host.contains('.')
     {
-        value = host.to_string();
+        value = host;
     }
-    value
-        .trim_matches(|c| c == '"' || c == '\'' || c == '%')
-        .to_lowercase()
+    let value = value.trim_matches(|c| c == '"' || c == '\'' || c == '%');
+    if value.is_ascii() && !value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Borrowed(value)
+    } else {
+        Cow::Owned(value.to_lowercase())
+    }
 }
 
-fn classify_indicator(value: &str) -> Option<(String, String)> {
-    let lower = value.to_lowercase();
-    if let Ok(network) = lower.parse::<IpNet>() {
-        return Some(("cidr".into(), network.to_string()));
+fn classify_indicator(value: &str) -> Option<ParsedIndicator> {
+    if let Ok(network) = value.parse::<IpNet>() {
+        return Some(("cidr", network.to_string()));
     }
-    if let Ok(ip) = lower.parse::<IpAddr>() {
-        return Some(("ip".into(), ip.to_string()));
+    if let Ok(ip) = value.parse::<IpAddr>() {
+        return Some(("ip", ip.to_string()));
     }
-    if let Some((host, port)) = parse_ip_port(&lower) {
+    if let Some((host, port)) = parse_ip_port(value) {
         return Some((
-            "ipport".into(),
+            "ipport",
             if host.is_ipv6() {
                 format!("[{host}]:{port}")
             } else {
@@ -80,14 +132,14 @@ fn classify_indicator(value: &str) -> Option<(String, String)> {
             },
         ));
     }
-    let valid_domain = lower
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        && lower.contains('.')
-        && !lower.starts_with('.')
-        && !lower.ends_with('.')
-        && lower.len() <= 253;
-    valid_domain.then(|| ("domain".into(), lower))
+    let valid_domain = value
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        && value.contains('.')
+        && !value.starts_with('.')
+        && !value.ends_with('.')
+        && value.len() <= 253;
+    valid_domain.then(|| ("domain", value.to_string()))
 }
 
 fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
@@ -141,13 +193,12 @@ pub struct BlacklistMatcher {
     ipports: HashMap<(IpAddr, u16), MatchMeta>,
     cidrs: Vec<(IpNet, MatchMeta)>,
     sources: HashMap<String, Rc<str>>,
+    source_ranges: Vec<(i64, i64, Rc<str>)>,
 }
 
 #[derive(Clone)]
 struct MatchMeta {
     id: i64,
-    ordinal: usize,
-    source: Rc<str>,
 }
 
 pub struct BlacklistMatch {
@@ -161,8 +212,8 @@ impl BlacklistMatcher {
     #[cfg(test)]
     pub fn compile(entries: &[BlacklistEntry]) -> Self {
         let mut matcher = Self::default();
-        for (ordinal, entry) in entries.iter().enumerate() {
-            matcher.add_entry(entry, ordinal);
+        for entry in entries {
+            matcher.add_entry(entry.clone());
         }
         matcher.finish()
     }
@@ -170,40 +221,44 @@ impl BlacklistMatcher {
     pub fn finish(mut self) -> Self {
         self.pending_domains
             .sort_unstable_by(|(value_a, meta_a), (value_b, meta_b)| {
-                value_a
-                    .cmp(value_b)
-                    .then_with(|| meta_a.ordinal.cmp(&meta_b.ordinal))
+                value_a.cmp(value_b).then_with(|| meta_a.id.cmp(&meta_b.id))
             });
         self.pending_domains
             .dedup_by(|next, previous| next.0 == previous.0);
         self.pending_domains.shrink_to_fit();
 
-        self.domain_meta = Vec::with_capacity(self.pending_domains.len());
-        let mut rows = Vec::with_capacity(self.pending_domains.len());
+        let mut domain_meta = Vec::with_capacity(self.pending_domains.len());
+        let mut builder = fst::MapBuilder::memory();
+        let mut valid = true;
         for (value, meta) in std::mem::take(&mut self.pending_domains) {
-            let index = self.domain_meta.len() as u64;
-            self.domain_meta.push(meta);
-            rows.push((value.into_bytes(), index));
+            let index = domain_meta.len() as u64;
+            domain_meta.push(meta);
+            if builder.insert(value, index).is_err() {
+                valid = false;
+                break;
+            }
         }
-        self.domain_meta.shrink_to_fit();
-        self.domains = Map::from_iter(rows).unwrap_or_default();
+        if valid {
+            domain_meta.shrink_to_fit();
+            self.domain_meta = domain_meta;
+            self.domains = builder.into_map();
+        }
         self
     }
 
-    /// Add one row incrementally. `ordinal` preserves the original database
-    /// ordering when callers stream rows instead of materializing them all.
-    pub fn add_entry(&mut self, entry: &BlacklistEntry, ordinal: usize) {
+    /// Add one row incrementally. Database row ids define priority, so callers
+    /// must stream rows in ascending id order just as the database returns them.
+    /// Consuming the row lets already-normalized feed domains move into the
+    /// pending index without copying hundreds of thousands of strings.
+    pub fn add_entry(&mut self, entry: BlacklistEntry) {
         if !entry.enabled {
             return;
         }
-        let meta = MatchMeta {
-            id: entry.id,
-            ordinal,
-            source: self.intern_source(&entry.source),
-        };
+        self.record_source(entry.id, &entry.source);
+        let meta = MatchMeta { id: entry.id };
         match entry.kind.as_str() {
             "domain" => {
-                let value = normalize_domain(&entry.value);
+                let value = normalize_domain_owned(entry.value);
                 if !value.is_empty() {
                     self.pending_domains.push((value, meta));
                 }
@@ -227,22 +282,48 @@ impl BlacklistMatcher {
         }
     }
 
-    fn intern_source(&mut self, source: &str) -> Rc<str> {
-        if let Some(existing) = self.sources.get(source) {
-            return Rc::clone(existing);
+    fn record_source(&mut self, id: i64, source: &str) {
+        let interned = if let Some(existing) = self.sources.get(source) {
+            Rc::clone(existing)
+        } else {
+            let interned: Rc<str> = Rc::from(source);
+            self.sources
+                .insert(source.to_string(), Rc::clone(&interned));
+            interned
+        };
+        if let Some((_, end, range_source)) = self.source_ranges.last_mut()
+            && id > *end
+            && Rc::ptr_eq(range_source, &interned)
+        {
+            *end = id;
+            return;
         }
-        let interned: Rc<str> = Rc::from(source);
-        self.sources
-            .insert(source.to_string(), Rc::clone(&interned));
-        interned
+        self.source_ranges.push((id, id, interned));
     }
 
-    fn make_match(kind: &'static str, value: &str, meta: &MatchMeta) -> BlacklistMatch {
+    fn source_for_id(&self, id: i64) -> &str {
+        self.source_ranges
+            .binary_search_by(|(start, end, _)| {
+                if id < *start {
+                    std::cmp::Ordering::Greater
+                } else if id > *end {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .ok()
+            .and_then(|index| self.source_ranges.get(index))
+            .map(|(_, _, source)| source.as_ref())
+            .unwrap_or_default()
+    }
+
+    fn make_match(&self, kind: &'static str, value: &str, meta: &MatchMeta) -> BlacklistMatch {
         BlacklistMatch {
             id: meta.id,
             kind,
             value: value.to_string(),
-            source: meta.source.to_string(),
+            source: self.source_for_id(meta.id).to_string(),
         }
     }
 
@@ -256,34 +337,27 @@ impl BlacklistMatcher {
             Cidr(String, MatchMeta),
         }
         impl Hit {
-            fn ordinal(&self) -> usize {
+            fn id(&self) -> i64 {
                 match self {
                     Self::Domain(_, meta)
                     | Self::Ip(_, meta)
                     | Self::IpPort(_, meta)
-                    | Self::Cidr(_, meta) => meta.ordinal,
+                    | Self::Cidr(_, meta) => meta.id,
                 }
             }
-            fn finish(self) -> BlacklistMatch {
+            fn finish(self, matcher: &BlacklistMatcher) -> BlacklistMatch {
                 match self {
-                    Self::Domain(value, meta) => {
-                        BlacklistMatcher::make_match("domain", &value, &meta)
-                    }
-                    Self::Ip(value, meta) => BlacklistMatcher::make_match("ip", &value, &meta),
-                    Self::IpPort(value, meta) => {
-                        BlacklistMatcher::make_match("ipport", &value, &meta)
-                    }
-                    Self::Cidr(value, meta) => BlacklistMatcher::make_match("cidr", &value, &meta),
+                    Self::Domain(value, meta) => matcher.make_match("domain", &value, &meta),
+                    Self::Ip(value, meta) => matcher.make_match("ip", &value, &meta),
+                    Self::IpPort(value, meta) => matcher.make_match("ipport", &value, &meta),
+                    Self::Cidr(value, meta) => matcher.make_match("cidr", &value, &meta),
                 }
             }
         }
 
         let mut best: Option<Hit> = None;
         let mut consider = |hit: Hit| {
-            if best
-                .as_ref()
-                .is_none_or(|current| hit.ordinal() < current.ordinal())
-            {
+            if best.as_ref().is_none_or(|current| hit.id() < current.id()) {
                 best = Some(hit);
             }
         };
@@ -325,7 +399,7 @@ impl BlacklistMatcher {
                 }
             }
         }
-        best.map(Hit::finish)
+        best.map(|hit| hit.finish(self))
     }
 }
 
@@ -335,6 +409,24 @@ fn normalize_domain(value: &str) -> String {
         .trim_end_matches('.')
         .trim_start_matches("*.")
         .to_lowercase()
+}
+
+fn normalize_domain_owned(value: String) -> String {
+    let normalized = value.trim().trim_end_matches('.').trim_start_matches("*.");
+    let already_lowercase = if normalized.is_ascii() {
+        !normalized.bytes().any(|byte| byte.is_ascii_uppercase())
+    } else {
+        normalized.chars().all(|ch| {
+            let mut lowercase = ch.to_lowercase();
+            lowercase.next() == Some(ch) && lowercase.next().is_none()
+        })
+    };
+    let already_normalized = normalized.len() == value.len() && already_lowercase;
+    if already_normalized {
+        value
+    } else {
+        normalized.to_lowercase()
+    }
 }
 
 #[cfg(test)]
@@ -462,6 +554,30 @@ under_score.example
             .expect("domain and IP both match");
         assert_eq!(hit.id, 3);
         assert_eq!(hit.kind, "domain");
+    }
+
+    #[test]
+    fn matcher_reports_first_duplicate_rows_compressed_source() {
+        let entry = |id: i64, source: &str| BlacklistEntry {
+            id,
+            kind: "domain".into(),
+            value: "example.com".into(),
+            source: source.into(),
+            enabled: true,
+            usage_count: 0,
+            last_used: 0,
+        };
+        let entries = vec![entry(2, "first"), entry(5, "second")];
+        let matcher = BlacklistMatcher::compile(&entries);
+        let conn = Connection {
+            remote_host: "www.example.com".into(),
+            ..Default::default()
+        };
+        let hit = matcher
+            .match_entry(&conn)
+            .expect("duplicate domain matches");
+        assert_eq!(hit.id, 2);
+        assert_eq!(hit.source, "first");
     }
 
     #[test]

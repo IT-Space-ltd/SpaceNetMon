@@ -1621,7 +1621,16 @@ fn rendered_ruleset_text(status: &snm_core::FirewallDaemonStatus) -> String {
     }
 }
 
-pub type ThreatIndicatorSourceMap = HashMap<(String, String), Vec<Arc<str>>>;
+/// Canonical enabled threat-indicator metadata shared by hit accounting and
+/// user-facing decision explanations. Keeping row ids and source labels in one
+/// index avoids duplicating large feed-size key sets in the UI process.
+#[derive(Clone, Debug, Default)]
+pub struct ThreatIndicatorInfo {
+    pub row_ids: Vec<i64>,
+    pub sources: Vec<Arc<str>>,
+}
+
+pub type ThreatIndicatorSourceMap = HashMap<(String, String), ThreatIndicatorInfo>;
 
 /// Canonical user-facing wording for an exact firewall-rule decision. All
 /// surfaces use this helper so they cannot drift into different taxonomies.
@@ -1657,7 +1666,7 @@ fn threat_indicator_decision_text(
         };
         let mut sources = threat_sources
             .get(&(kind.to_string(), value.to_string()))
-            .cloned()
+            .map(|info| info.sources.clone())
             .unwrap_or_default();
         sources.sort();
         sources.dedup();
@@ -6926,7 +6935,10 @@ mod tests {
         let mut sources = ThreatIndicatorSourceMap::new();
         sources.insert(
             ("ip".into(), "192.0.2.10".into()),
-            vec!["https://example.test/threat.txt".into()],
+            ThreatIndicatorInfo {
+                sources: vec!["https://example.test/threat.txt".into()],
+                ..ThreatIndicatorInfo::default()
+            },
         );
         let event = fw07_blocked_event("threat_indicator", "ip:192.0.2.10", None);
         let text = blocked_decision_explanation(&status, &event, &sources);

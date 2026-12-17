@@ -1,4 +1,5 @@
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use snm_core::cache::LruCache;
 use std::collections::HashMap;
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -295,21 +296,22 @@ impl IconCache {
             if pid == 0 {
                 return String::new();
             }
-            if let Some((cached, at)) = self.resolved_process_paths.get(&pid)
+            if let Some((cached, at)) = self.resolved_process_paths.get_mut(&pid)
                 && at.elapsed() < Duration::from_secs(60)
             {
-                return cached.clone().unwrap_or_default();
+                let cached = cached.clone().unwrap_or_default();
+                *at = Instant::now();
+                return cached;
             }
             let resolved = query_windows_process_executable(pid);
-            if self.resolved_process_paths.len() >= 512 {
-                let cutoff = Instant::now()
-                    .checked_sub(Duration::from_secs(60))
-                    .unwrap_or_else(Instant::now);
-                self.resolved_process_paths
-                    .retain(|_, (_, at)| *at >= cutoff);
-                if self.resolved_process_paths.len() >= 512 {
-                    self.resolved_process_paths.clear();
-                }
+            if self.resolved_process_paths.len() >= 512
+                && let Some(oldest_pid) = self
+                    .resolved_process_paths
+                    .iter()
+                    .min_by_key(|(_, (_, at))| *at)
+                    .map(|(pid, _)| *pid)
+            {
+                self.resolved_process_paths.remove(&oldest_pid);
             }
             self.resolved_process_paths
                 .insert(pid, (resolved.clone(), Instant::now()));
@@ -658,23 +660,67 @@ pub fn category_icon(category: &str) -> Image {
     category_icon_by_id(id)
 }
 
+#[derive(Clone)]
+struct OptionalImageEntry {
+    image: Option<Image>,
+    inserted: Instant,
+}
+
+/// Small decoded-SVG cache used by category and network-device glyphs. Outer
+/// `None` means no usable cache entry; inner `None` is a negative decode/pack
+/// result that expires so a corrected pack or newly available asset is retried.
+struct OptionalImageCache {
+    entries: LruCache<String, OptionalImageEntry>,
+    negative_ttl: Duration,
+}
+
+impl OptionalImageCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: LruCache::new(capacity),
+            negative_ttl: NEGATIVE_CACHE_TTL,
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Option<Image>> {
+        let negative_ttl = self.negative_ttl;
+        let outcome = self.entries.get(key).map(|entry| {
+            let expired_negative =
+                entry.image.is_none() && entry.inserted.elapsed() >= negative_ttl;
+            (entry.image.clone(), expired_negative)
+        });
+        match outcome {
+            Some((_, true)) => {
+                self.entries.remove(key);
+                None
+            }
+            Some((image, false)) => Some(image),
+            None => None,
+        }
+    }
+
+    fn insert(&mut self, key: &str, image: Option<Image>) {
+        self.entries.insert(
+            key.to_string(),
+            OptionalImageEntry {
+                image,
+                inserted: Instant::now(),
+            },
+        );
+    }
+}
+
 fn cached_bundled_icon(id: &str) -> Option<Image> {
     thread_local! {
-        static PACK_CACHE: std::cell::RefCell<HashMap<String, Option<Image>>> =
-            std::cell::RefCell::new(HashMap::new());
+        static PACK_CACHE: std::cell::RefCell<OptionalImageCache> =
+            std::cell::RefCell::new(OptionalImageCache::new(96));
     }
     PACK_CACHE.with(|cache| {
-        if let Some(image) = cache.borrow().get(id) {
-            return image.clone();
+        if let Some(image) = cache.borrow_mut().get(id) {
+            return image;
         }
         let image = load_bundled_icon(id);
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 96
-            && let Some(oldest) = cache.keys().next().cloned()
-        {
-            cache.remove(&oldest);
-        }
-        cache.insert(id.to_string(), image.clone());
+        cache.borrow_mut().insert(id, image.clone());
         image
     })
 }
@@ -685,21 +731,17 @@ pub fn category_icon_by_id(id: &str) -> Image {
 
 fn embedded_svg_icon(bytes: &[u8], fallback_id: &str) -> Image {
     thread_local! {
-        static EMBEDDED_SVG_CACHE: std::cell::RefCell<HashMap<String, Option<Image>>> =
-            std::cell::RefCell::new(HashMap::new());
+        static EMBEDDED_SVG_CACHE: std::cell::RefCell<OptionalImageCache> =
+            std::cell::RefCell::new(OptionalImageCache::new(32));
     }
     EMBEDDED_SVG_CACHE.with(|cache| {
-        if let Some(image) = cache.borrow().get(fallback_id) {
-            return image
-                .clone()
-                .unwrap_or_else(|| category_icon_by_id(fallback_id));
+        if let Some(image) = cache.borrow_mut().get(fallback_id) {
+            return image.unwrap_or_else(|| category_icon_by_id(fallback_id));
         }
         let image = Image::load_from_data(bytes, Some("svg"))
             .ok()
             .and_then(non_empty_image);
-        cache
-            .borrow_mut()
-            .insert(fallback_id.to_string(), image.clone());
+        cache.borrow_mut().insert(fallback_id, image.clone());
         image.unwrap_or_else(|| category_icon_by_id(fallback_id))
     })
 }
@@ -959,13 +1001,11 @@ fn plist_string_value(text: &str, key: &str) -> Option<String> {
 
 fn macos_bundle_identity(exe: &str) -> Option<String> {
     let bundle = enclosing_app_bundle(exe)?;
-    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Option<String>>>> =
+    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<LruCache<String, Option<String>>>> =
         std::sync::OnceLock::new();
-    let identities = IDENTITIES.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
-    if let Some(cached) = identities
-        .lock()
-        .ok()
-        .and_then(|entries| entries.get(&bundle).cloned())
+    let identities = IDENTITIES.get_or_init(|| std::sync::Mutex::new(LruCache::new(512)));
+    if let Ok(mut entries) = identities.lock()
+        && let Some(cached) = entries.get_cloned(&bundle)
     {
         return cached;
     }
@@ -974,9 +1014,6 @@ fn macos_bundle_identity(exe: &str) -> Option<String> {
         .ok()
         .and_then(|text| plist_string_value(&text, "CFBundleIdentifier"));
     if let Ok(mut entries) = identities.lock() {
-        if entries.len() >= 512 {
-            entries.clear();
-        }
         entries.insert(bundle, identity.clone());
     }
     identity
@@ -2762,6 +2799,24 @@ mod tests {
     fn same_pixels(left: &Image, right: &Image) -> bool {
         left.to_rgba8().expect("left pixels").as_slice()
             == right.to_rgba8().expect("right pixels").as_slice()
+    }
+
+    #[test]
+    fn optional_image_cache_evicts_lru_and_expires_negative_entries() {
+        let mut cache = OptionalImageCache::new(2);
+        cache.insert("positive", Some(Image::default()));
+        cache.insert("negative", None);
+        assert!(matches!(cache.get("positive"), Some(Some(_))));
+        cache.insert("new", Some(Image::default()));
+        assert!(matches!(cache.get("positive"), Some(Some(_))));
+        assert_eq!(cache.entries.len(), 2);
+        assert!(cache.get("negative").is_none());
+
+        let mut expiry_cache = OptionalImageCache::new(2);
+        expiry_cache.negative_ttl = Duration::ZERO;
+        expiry_cache.insert("missing", None);
+        assert!(expiry_cache.get("missing").is_none());
+        assert!(!expiry_cache.entries.contains_key("missing"));
     }
 
     #[test]

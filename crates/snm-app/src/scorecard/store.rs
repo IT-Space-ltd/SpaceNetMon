@@ -22,6 +22,10 @@ const DEFAULT_RETENTION_DAYS: i64 = 90;
 const VALID_RETENTION_DAYS: [i64; 3] = [30, 90, 180];
 const MAX_BEHAVIOUR_ROWS: i64 = 300_000;
 const MAX_STARTS: usize = 16;
+const MAX_ACTIVE_INGEST_CONNECTIONS: usize = 8192;
+const MAX_PENDING_DAILY_KEYS: usize = 4096;
+const MAX_PENDING_HOUR_KEYS: usize = 4096;
+const MAX_PENDING_START_KEYS: usize = 4096;
 const HOUR_DECAY: f64 = 0.98;
 const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -163,6 +167,9 @@ pub fn ingest<FirstSeen, GeoLookup>(
         let first_seen = first_seen_unix(&conn.key).unwrap_or(ts).max(0);
 
         if !ingestor.connections.contains_key(&conn.key) {
+            if ingestor.connections.len() >= MAX_ACTIVE_INGEST_CONNECTIONS {
+                continue;
+            }
             let (country, asn_org) = geo_lookup(&conn.remote_ip);
             let day = unix_day(first_seen);
             let key = DailyKey {
@@ -173,6 +180,11 @@ pub fn ingest<FirstSeen, GeoLookup>(
                 proto,
             };
             let hour = local_hour(first_seen);
+            if !ingestor.pending.daily.contains_key(&key)
+                && ingestor.pending.daily.len() >= MAX_PENDING_DAILY_KEYS
+            {
+                continue;
+            }
             let pending = ingestor
                 .pending
                 .daily
@@ -193,17 +205,22 @@ pub fn ingest<FirstSeen, GeoLookup>(
             if !asn_org.is_empty() {
                 pending.asn_org = sanitize_network_name(&asn_org);
             }
-            *ingestor
-                .pending
-                .hours
-                .entry((app_key.clone(), hour))
-                .or_insert(0) += 1;
-            ingestor
-                .pending
-                .starts
-                .entry((app_key, host_key))
-                .or_default()
-                .push(first_seen);
+            let hour_key = (app_key.clone(), hour);
+            if ingestor.pending.hours.contains_key(&hour_key)
+                || ingestor.pending.hours.len() < MAX_PENDING_HOUR_KEYS
+            {
+                *ingestor.pending.hours.entry(hour_key).or_insert(0) += 1;
+            }
+            let starts_key = (app_key, host_key);
+            if ingestor.pending.starts.contains_key(&starts_key)
+                || ingestor.pending.starts.len() < MAX_PENDING_START_KEYS
+            {
+                let starts = ingestor.pending.starts.entry(starts_key).or_default();
+                if starts.len() >= MAX_STARTS {
+                    starts.remove(0);
+                }
+                starts.push(first_seen);
+            }
             ingestor.connections.insert(
                 conn.key.clone(),
                 ActiveConnection {
@@ -218,6 +235,11 @@ pub fn ingest<FirstSeen, GeoLookup>(
 
         if let Some(active) = ingestor.connections.get_mut(&conn.key) {
             let last_ts = ts.max(active.first_seen);
+            if !ingestor.pending.daily.contains_key(&active.key)
+                && ingestor.pending.daily.len() >= MAX_PENDING_DAILY_KEYS
+            {
+                continue;
+            }
             let pending = ingestor
                 .pending
                 .daily
@@ -950,6 +972,79 @@ mod tests {
             _ => unreachable!(),
         };
         db.with_connection(|conn| conn.query_row(sql, [], |row| row.get(0)).unwrap_or(0))
+    }
+
+    #[test]
+    fn pending_ingest_state_has_explicit_bounds() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let connections = (0..MAX_PENDING_DAILY_KEYS + 8)
+            .map(|index| {
+                connection(
+                    &format!("c{index}"),
+                    &format!("host-{index}.example"),
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        ingest_one(&db, &mut ingestor, &connections, TS, None);
+        assert!(ingestor.pending.daily.len() <= MAX_PENDING_DAILY_KEYS);
+        assert!(ingestor.pending.hours.len() <= MAX_PENDING_HOUR_KEYS);
+        assert!(ingestor.pending.starts.len() <= MAX_PENDING_START_KEYS);
+        assert!(ingestor.connections.len() <= MAX_ACTIVE_INGEST_CONNECTIONS);
+        assert!(
+            ingestor
+                .pending
+                .starts
+                .values()
+                .all(|starts| starts.len() <= MAX_STARTS)
+        );
+    }
+
+    #[test]
+    fn active_ingest_connections_have_hard_cap() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let connections = (0..MAX_ACTIVE_INGEST_CONNECTIONS + 8)
+            .map(|index| {
+                connection(
+                    &format!("same-flow-{index}"),
+                    "repeated.example",
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        ingest_one(&db, &mut ingestor, &connections, TS, None);
+        assert_eq!(ingestor.connections.len(), MAX_ACTIVE_INGEST_CONNECTIONS);
+    }
+
+    #[test]
+    fn pending_start_vectors_keep_only_recent_bounded_samples() {
+        let db = Db::open_in_memory().unwrap();
+        enable_learning(&db);
+        let mut ingestor = ScorecardIngestor::new();
+        let connections = (0..MAX_STARTS + 8)
+            .map(|index| {
+                connection(
+                    &format!("repeat-{index}"),
+                    "repeated.example",
+                    "203.0.113.10",
+                    443,
+                )
+            })
+            .collect::<Vec<_>>();
+        ingest_one(&db, &mut ingestor, &connections, TS, None);
+        assert!(
+            ingestor
+                .pending
+                .starts
+                .values()
+                .all(|starts| starts.len() <= MAX_STARTS)
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use rcgen::{
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
 use serde::{Deserialize, Serialize};
+use snm_core::cache::LruCache;
 use snm_core::{
     TlsInspectionConfig, TlsInspectionStatus, tls_domain_matches, tls_scope_entry_matches,
 };
@@ -45,7 +46,7 @@ pub struct TlsLeafIssuer {
     ca_key_pem: String,
     config: TlsInspectionConfig,
     stats: Arc<TlsProxyStats>,
-    cache: Arc<Mutex<std::collections::HashMap<String, CachedLeaf>>>,
+    cache: Arc<Mutex<LruCache<String, CachedLeaf>>>,
 }
 
 impl std::fmt::Debug for TlsLeafIssuer {
@@ -75,7 +76,7 @@ impl TlsLeafIssuer {
                 .map(tls_application_identity_key)
                 .unwrap_or_default()
         );
-        if let Ok(cache) = self.cache.lock()
+        if let Ok(mut cache) = self.cache.lock()
             && let Some(cached) = cache.get(&cache_key)
             && cached.expires > Instant::now()
         {
@@ -97,9 +98,6 @@ impl TlsLeafIssuer {
                 .map_err(|e| format!("cannot load generated TLS leaf: {e}"))?,
         );
         if let Ok(mut cache) = self.cache.lock() {
-            if cache.len() >= 256 {
-                cache.clear();
-            }
             cache.insert(
                 cache_key,
                 CachedLeaf {
@@ -138,7 +136,7 @@ pub(crate) fn test_leaf_issuer() -> (TlsLeafIssuer, String, String, String) {
             ca_key_pem: ca.key_pem,
             config,
             stats,
-            cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            cache: Arc::new(Mutex::new(LruCache::new(256))),
         },
         ca.cert_pem,
         leaf_cert.pem(),
@@ -615,7 +613,7 @@ impl TlsInspectionManager {
                 ca_key_pem: ca.key_pem.clone(),
                 config: self.config.clone(),
                 stats: Arc::clone(&self.stats),
-                cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+                cache: Arc::new(Mutex::new(LruCache::new(256))),
             })
     }
 

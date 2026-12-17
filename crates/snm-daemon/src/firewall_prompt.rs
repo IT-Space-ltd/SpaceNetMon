@@ -11,7 +11,7 @@ use nfq::{Queue, Verdict};
 use sha2::{Digest, Sha256};
 use snm_core::{
     FirewallBlockedConnection, FirewallPrompt, FirewallPromptDecision, FirewallRule,
-    PromptDuration, RuleAction,
+    PromptDuration, RuleAction, cache::LruCache,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -26,6 +26,7 @@ pub const PROGRAM_RULE_QUEUE_NUM: u16 = snm_fw::linux::PROGRAM_RULE_QUEUE_NUM;
 pub const MAX_PENDING_PROMPTS: usize = 100;
 const ONCE_DECISION_TTL: Duration = Duration::from_secs(60);
 const MAX_CACHED_DECISIONS: usize = 1024;
+const MAX_BLOCKED_LOG_KEYS: usize = 4096;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct FlowKey {
@@ -383,7 +384,7 @@ struct PromptShared {
     pending: Mutex<HashMap<String, PendingPrompt>>,
     decisions: Mutex<Vec<CachedDecision>>,
     blocked_events: Mutex<Vec<FirewallBlockedConnection>>,
-    blocked_logged: Mutex<HashMap<String, Instant>>,
+    blocked_logged: Mutex<LruCache<String, Instant>>,
     rule_hits: Mutex<HashMap<String, FirewallRuleHit>>,
     program_rules: Mutex<HashMap<u32, FirewallRule>>,
     prompt_rules: Mutex<HashMap<u32, FirewallRule>>,
@@ -462,6 +463,18 @@ struct BlockedDecisionEvidence<'a> {
     subject: &'a str,
 }
 
+fn blocked_log_insert(logged: &mut LruCache<String, Instant>, key: String, now: Instant) -> bool {
+    logged.retain(|_, at| at.elapsed() < Duration::from_secs(10 * 60));
+    if logged
+        .get(&key)
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
+    {
+        return false;
+    }
+    logged.insert(key, now);
+    true
+}
+
 impl PromptShared {
     fn record_rule_hit(&self, rule_id: &str) {
         let now = crate::state::now_unix_ms();
@@ -487,15 +500,13 @@ impl PromptShared {
     ) {
         let throttle_key = format!("{}|{reason}", flow.text());
         let now = Instant::now();
-        if let Ok(mut logged) = self.blocked_logged.lock() {
-            logged.retain(|_, at| at.elapsed() < Duration::from_secs(10 * 60));
-            if logged
-                .get(&throttle_key)
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(60))
-            {
-                return;
-            }
-            logged.insert(throttle_key, now);
+        let should_log = self
+            .blocked_logged
+            .lock()
+            .map(|mut logged| blocked_log_insert(&mut logged, throttle_key, now))
+            .unwrap_or(true);
+        if !should_log {
+            return;
         }
         let decision_rule_action = decision
             .rule
@@ -667,7 +678,7 @@ impl FirewallPromptEngine {
             pending: Mutex::new(HashMap::new()),
             decisions: Mutex::new(Vec::new()),
             blocked_events: Mutex::new(Vec::new()),
-            blocked_logged: Mutex::new(HashMap::new()),
+            blocked_logged: Mutex::new(LruCache::new(MAX_BLOCKED_LOG_KEYS)),
             rule_hits: Mutex::new(HashMap::new()),
             program_rules: Mutex::new(HashMap::new()),
             prompt_rules: Mutex::new(HashMap::new()),
@@ -1474,6 +1485,27 @@ impl Drop for FirewallBlockLogEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_log_throttle_cache_has_incremental_cap() {
+        let now = Instant::now();
+        let mut logged = LruCache::new(MAX_BLOCKED_LOG_KEYS);
+        for index in 0..MAX_BLOCKED_LOG_KEYS + 2 {
+            assert!(blocked_log_insert(
+                &mut logged,
+                format!("flow-{index}"),
+                now
+            ));
+        }
+        assert_eq!(logged.len(), MAX_BLOCKED_LOG_KEYS);
+        assert!(logged.peek("flow-0").is_none());
+        assert!(logged.peek("flow-1").is_none());
+        assert!(
+            logged
+                .peek(&format!("flow-{}", MAX_BLOCKED_LOG_KEYS + 1))
+                .is_some()
+        );
+    }
 
     #[test]
     fn program_rule_identity_and_hash_pin_are_distinguished() {

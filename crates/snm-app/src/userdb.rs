@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const LOCAL_CACHE_ENTRIES: usize = 4096;
+const LOCAL_CACHE_RETENTION_SECS: i64 = 90 * 24 * 60 * 60;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS user_note (
     item_key TEXT PRIMARY KEY,
@@ -412,9 +415,20 @@ impl UserDb {
     }
 
     pub fn cache_local(&self, item_key: &str, systemd_description: &str, man_summary: &str) {
-        let _ = self.lock().execute(
+        let ts = now();
+        let conn = self.lock();
+        let _ = conn.execute(
             "INSERT OR REPLACE INTO local_cache (item_key,systemd_description,man_summary,collected_at) VALUES (?1,?2,?3,?4)",
-            params![item_key, systemd_description, man_summary, now()],
+            params![item_key, systemd_description, man_summary, ts],
+        );
+        let cutoff = ts.saturating_sub(LOCAL_CACHE_RETENTION_SECS);
+        let _ = conn.execute(
+            "DELETE FROM local_cache WHERE collected_at < ?1",
+            params![cutoff],
+        );
+        let _ = conn.execute(
+            "DELETE FROM local_cache WHERE item_key IN (SELECT item_key FROM local_cache ORDER BY collected_at DESC,rowid DESC LIMIT -1 OFFSET ?1)",
+            params![LOCAL_CACHE_ENTRIES as i64],
         );
     }
 
@@ -941,6 +955,34 @@ mod tests {
             db.upsert_network_devices(chunk);
         }
         assert_eq!(db.network_devices().len(), MAX_NETWORK_DEVICES);
+    }
+
+    #[test]
+    fn local_identity_cache_has_time_and_count_bounds() {
+        let db = UserDb::open_in_memory().expect("memory userdb");
+        db.cache_local("old-item", "old description", "old summary");
+        let old_ts = now() - LOCAL_CACHE_RETENTION_SECS - 1;
+        db.lock()
+            .execute(
+                "UPDATE local_cache SET collected_at=?1 WHERE item_key='old-item'",
+                params![old_ts],
+            )
+            .expect("age cache row");
+        db.cache_local("new-item", "new description", "new summary");
+        assert!(db.local_cache("old-item").is_none());
+        assert!(db.local_cache("new-item").is_some());
+
+        for index in 0..LOCAL_CACHE_ENTRIES + 2 {
+            db.cache_local(&format!("item-{index}"), "description", "summary");
+        }
+        let count = db
+            .lock()
+            .query_row("SELECT COUNT(*) FROM local_cache", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap_or(0);
+        assert!(count <= LOCAL_CACHE_ENTRIES as i64);
+        assert!(db.local_cache("item-0").is_none());
     }
 
     #[test]

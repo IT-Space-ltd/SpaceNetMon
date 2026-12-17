@@ -1,5 +1,6 @@
 use crate::models::Connection;
 use libloading::Library;
+use snm_core::cache::LruCache;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::{CStr, CString};
 use std::io::{Read, Write};
@@ -248,6 +249,10 @@ const TCP_FLAG_SYN: u8 = 0x02;
 const TCP_FLAG_RST: u8 = 0x04;
 const TCP_FLOW_LIMIT: usize = 2048;
 const TCP_FLOW_IDLE_SECS: u64 = 300;
+const CAPTURE_CONN_STATE_ENTRIES: usize = 8192;
+const CAPTURE_APP_STATE_ENTRIES: usize = 1024;
+const PASSIVE_DNS_ENTRIES: usize = 4096;
+const CAPTURE_MAINTENANCE_SECS: u64 = 300;
 const TCP_STREAM_PREFIX_LIMIT: usize = 16 * 1024;
 const TCP_STREAM_BUFFERED_BYTES: usize = 16 * 1024;
 const TCP_STREAM_BUFFERED_SEGMENTS: usize = 16;
@@ -422,7 +427,6 @@ struct TcpFlowState {
     last_seen: u64,
 }
 
-#[derive(Default)]
 pub struct CaptureState {
     pub status: String,
     pub library_version: String,
@@ -432,15 +436,41 @@ pub struct CaptureState {
     pub dns_answers: u64,
     sockets_exact: HashMap<FlowKey, SocketIdentity>,
     sockets_local: HashMap<(u8, u16), Vec<SocketIdentity>>,
-    pub conn_bytes: HashMap<String, ByteCounts>,
+    pub conn_bytes: LruCache<String, ByteCounts>,
     pub app_bytes: HashMap<String, ByteCounts>,
-    pub conn_metadata: HashMap<String, FlowMetadata>,
-    pub conn_minute_activity: HashMap<String, HashMap<u64, ByteCounts>>,
-    pub passive_dns: HashMap<IpAddr, PassiveDnsEntry>,
+    pub conn_metadata: LruCache<String, FlowMetadata>,
+    pub conn_minute_activity: LruCache<String, HashMap<u64, ByteCounts>>,
+    pub passive_dns: LruCache<IpAddr, PassiveDnsEntry>,
     tcp_flows: HashMap<FlowKey, TcpFlowState>,
     pub anomalies: VecDeque<String>,
+    last_maintenance_unix: u64,
     anomaly_keys: HashSet<String>,
     privileged_prompt_blocked: bool,
+}
+
+impl Default for CaptureState {
+    fn default() -> Self {
+        Self {
+            status: String::new(),
+            library_version: String::new(),
+            devices: Vec::new(),
+            packets: 0,
+            matched_packets: 0,
+            dns_answers: 0,
+            sockets_exact: HashMap::new(),
+            sockets_local: HashMap::new(),
+            conn_bytes: LruCache::new(CAPTURE_CONN_STATE_ENTRIES),
+            app_bytes: HashMap::new(),
+            conn_metadata: LruCache::new(CAPTURE_CONN_STATE_ENTRIES),
+            conn_minute_activity: LruCache::new(CAPTURE_CONN_STATE_ENTRIES),
+            passive_dns: LruCache::new(PASSIVE_DNS_ENTRIES),
+            tcp_flows: HashMap::new(),
+            anomalies: VecDeque::new(),
+            anomaly_keys: HashSet::new(),
+            privileged_prompt_blocked: false,
+            last_maintenance_unix: 0,
+        }
+    }
 }
 
 pub type SharedCaptureState = Arc<Mutex<CaptureState>>;
@@ -456,6 +486,13 @@ fn lock_state(state: &SharedCaptureState) -> std::sync::MutexGuard<'_, CaptureSt
     state
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn capture_lru_entry<'a, V: Default>(cache: &'a mut LruCache<String, V>, key: &str) -> &'a mut V {
+    if !cache.contains_key(key) {
+        cache.insert(key.to_string(), V::default());
+    }
+    cache.get_mut(key).expect("capture cache entry inserted")
 }
 
 fn set_status(state: &SharedCaptureState, status: impl Into<String>) {
@@ -505,6 +542,11 @@ pub fn update_socket_map(state: &SharedCaptureState, rows: &HashMap<String, Conn
     let mut guard = lock_state(state);
     guard.sockets_exact = exact;
     guard.sockets_local = local;
+    // Metadata is only display/correlation state for live rows. Byte and
+    // minute counters instead stay in their bounded LRU caches for a churn-
+    // bounded tail so scorecard/zoom evidence does not disappear the instant a
+    // socket closes.
+    guard.conn_metadata.retain(|key, _| rows.contains_key(key));
 }
 
 pub fn start_capture_worker(control: Arc<crate::ControlState>, state: SharedCaptureState) {
@@ -1197,11 +1239,7 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                     }
                 }
                 if let Some(value) = sni {
-                    guard
-                        .conn_metadata
-                        .entry(identity.key.clone())
-                        .or_default()
-                        .tls_sni = value;
+                    capture_lru_entry(&mut guard.conn_metadata, &identity.key).tls_sni = value;
                 }
                 if tls_prefix_seen && matches!(parsed.dport, 80 | 8000 | 8080 | 8081) {
                     push_anomaly(
@@ -1224,7 +1262,7 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                             ),
                         );
                     }
-                    let metadata = guard.conn_metadata.entry(identity.key.clone()).or_default();
+                    let metadata = capture_lru_entry(&mut guard.conn_metadata, &identity.key);
                     if !observed.http_host.is_empty() {
                         metadata.http_host = observed.http_host;
                     }
@@ -1238,13 +1276,15 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
             }
         }
         {
-            let conn_entry = guard.conn_bytes.entry(identity.key.clone()).or_default();
+            let conn_entry = capture_lru_entry(&mut guard.conn_bytes, &identity.key);
             if incoming {
                 conn_entry.rx = conn_entry.rx.saturating_add(parsed.ip_len as u64);
             } else {
                 conn_entry.tx = conn_entry.tx.saturating_add(parsed.ip_len as u64);
             }
         }
+        if guard.app_bytes.contains_key(&identity.app)
+            || guard.app_bytes.len() < CAPTURE_APP_STATE_ENTRIES
         {
             let app_entry = guard.app_bytes.entry(identity.app).or_default();
             if incoming {
@@ -1253,19 +1293,21 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                 app_entry.tx = app_entry.tx.saturating_add(parsed.ip_len as u64);
             }
         }
-        let minute = now / 60;
-        let minute_entry = guard
-            .conn_minute_activity
-            .entry(identity.key)
-            .or_default()
-            .entry(minute)
-            .or_default();
-        if incoming {
-            minute_entry.rx = minute_entry.rx.saturating_add(parsed.ip_len as u64);
-        } else {
-            minute_entry.tx = minute_entry.tx.saturating_add(parsed.ip_len as u64);
+        {
+            let minute = now / 60;
+            let minute_entry = capture_lru_entry(&mut guard.conn_minute_activity, &identity.key)
+                .entry(minute)
+                .or_default();
+            if incoming {
+                minute_entry.rx = minute_entry.rx.saturating_add(parsed.ip_len as u64);
+            } else {
+                minute_entry.tx = minute_entry.tx.saturating_add(parsed.ip_len as u64);
+            }
         }
-        if guard.packets.is_multiple_of(4096) {
+        if guard.packets.is_multiple_of(4096)
+            || now.saturating_sub(guard.last_maintenance_unix) >= CAPTURE_MAINTENANCE_SECS
+        {
+            guard.last_maintenance_unix = now;
             let cutoff_minute = now.saturating_sub(24 * 60 * 60) / 60;
             guard.conn_minute_activity.retain(|_, minutes| {
                 minutes.retain(|minute, _| *minute >= cutoff_minute);
@@ -1274,6 +1316,7 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
             guard
                 .tcp_flows
                 .retain(|_, flow| now.saturating_sub(flow.last_seen) <= TCP_FLOW_IDLE_SECS);
+            guard.passive_dns.retain(|_, entry| entry.expires_at > now);
         }
     }
     if parsed.proto == 6 && (parsed.sport == 53 || parsed.dport == 53) && !dns_stream_handled {
@@ -1308,9 +1351,6 @@ fn process_packet_locked(guard: &mut CaptureState, packet: &[u8], datalink: c_in
                 parsed.src, parsed.dst, parsed.dport
             ),
         );
-    }
-    if guard.passive_dns.len() > 4096 {
-        guard.passive_dns.retain(|_, entry| entry.expires_at > now);
     }
 }
 
@@ -1943,7 +1983,7 @@ pub fn apply_capture_hostnames(rows: &mut HashMap<String, Connection>, state: &S
         return;
     }
     for conn in rows.values_mut() {
-        let Some(metadata) = guard.conn_metadata.get(&conn.key) else {
+        let Some(metadata) = guard.conn_metadata.peek(&conn.key) else {
             continue;
         };
         let observed = if !metadata.tls_sni.is_empty() {
@@ -1967,7 +2007,7 @@ pub fn apply_passive_dns_names(rows: &mut HashMap<String, Connection>, state: &S
         let Ok(ip) = conn.remote_ip.parse::<IpAddr>() else {
             continue;
         };
-        if let Some(entry) = guard.passive_dns.get(&ip)
+        if let Some(entry) = guard.passive_dns.peek(&ip)
             && entry.expires_at > now
         {
             conn.remote_host = entry.name.clone();
@@ -2188,6 +2228,70 @@ mod tests {
     }
 
     #[test]
+    fn closed_connection_metadata_is_retired_while_bounded_history_remains() {
+        let row = tcp_connection_row("c-close", 12345, "1.1.1.1", 443);
+        let state = state_with_connections(vec![row]);
+        process_packets(
+            &state,
+            &[(
+                client_packet(12345, [1, 1, 1, 1], 443, 100, 0x18, b"x"),
+                DLT_EN10MB,
+            )],
+        );
+        assert!(lock_state(&state).conn_bytes.contains_key("c-close"));
+
+        update_socket_map(&state, &HashMap::new());
+        let guard = lock_state(&state);
+        // Byte/minute evidence is historical and remains in the bounded LRU
+        // tail; only live-row display metadata is retired immediately.
+        assert!(guard.conn_bytes.contains_key("c-close"));
+        assert!(!guard.conn_metadata.contains_key("c-close"));
+        assert!(guard.conn_minute_activity.contains_key("c-close"));
+        assert!(guard.app_bytes.contains_key("test-app"));
+    }
+
+    #[test]
+    fn connection_byte_lru_eviction_is_incremental() {
+        let mut cache: LruCache<String, ByteCounts> = LruCache::new(2);
+        capture_lru_entry(&mut cache, "a").rx = 1;
+        capture_lru_entry(&mut cache, "b").rx = 2;
+        capture_lru_entry(&mut cache, "a").tx = 1;
+        capture_lru_entry(&mut cache, "c").rx = 3;
+        assert!(cache.peek("a").is_some());
+        assert!(cache.peek("b").is_none());
+        assert!(cache.peek("c").is_some());
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn passive_dns_cache_has_hard_incremental_cap() {
+        let state = new_shared_state();
+        let mut guard = lock_state(&state);
+        for index in 0..PASSIVE_DNS_ENTRIES + 2 {
+            guard.passive_dns.insert(
+                IpAddr::from([10, 250, (index / 250) as u8, (index % 250) as u8]),
+                PassiveDnsEntry {
+                    name: format!("host-{index}.example"),
+                    expires_at: now_unix() + 300,
+                },
+            );
+        }
+        assert_eq!(guard.passive_dns.len(), PASSIVE_DNS_ENTRIES);
+        assert!(
+            guard
+                .passive_dns
+                .peek(&IpAddr::from([10, 250, 0, 0]))
+                .is_none()
+        );
+        assert!(
+            guard
+                .passive_dns
+                .peek(&IpAddr::from([10, 250, 1, 2]))
+                .is_some()
+        );
+    }
+
+    #[test]
     fn fragmented_tls_client_hello_yields_sni_after_reassembly() {
         let state = state_with_connections(vec![tcp_connection_row("c1", 12345, "1.1.1.1", 443)]);
         let hello = test_client_hello(b"fragmented.example");
@@ -2229,7 +2333,7 @@ mod tests {
         assert_eq!(
             guard
                 .conn_metadata
-                .get("c1")
+                .peek("c1")
                 .map(|meta| meta.tls_sni.as_str()),
             Some("fragmented.example")
         );
@@ -2270,7 +2374,7 @@ mod tests {
         assert_eq!(
             guard
                 .conn_metadata
-                .get("c1")
+                .peek("c1")
                 .map(|meta| meta.tls_sni.as_str()),
             Some("reordered.example")
         );
@@ -2313,7 +2417,7 @@ mod tests {
             )],
         );
         let guard = lock_state(&state);
-        let metadata = guard.conn_metadata.get("c1").expect("metadata");
+        let metadata = guard.conn_metadata.peek("c1").expect("metadata");
         assert_eq!(metadata.http_host, "split.example");
         assert_eq!(metadata.user_agent, "SpaceNetTest/2.0");
     }
@@ -2344,7 +2448,7 @@ mod tests {
         assert_eq!(
             guard
                 .conn_metadata
-                .get("c1")
+                .peek("c1")
                 .map(|meta| meta.tls_sni.as_str()),
             Some("retransmit.example")
         );
@@ -2441,7 +2545,7 @@ mod tests {
         assert_eq!(
             guard
                 .passive_dns
-                .get(&IpAddr::from([10, 20, 30, 40]))
+                .peek(&IpAddr::from([10, 20, 30, 40]))
                 .map(|entry| entry.name.as_str()),
             Some("parts.example")
         );
@@ -2475,14 +2579,14 @@ mod tests {
         assert_eq!(
             guard
                 .passive_dns
-                .get(&IpAddr::from([10, 0, 0, 1]))
+                .peek(&IpAddr::from([10, 0, 0, 1]))
                 .map(|entry| entry.name.as_str()),
             Some("first.example")
         );
         assert_eq!(
             guard
                 .passive_dns
-                .get(&IpAddr::from([10, 0, 0, 2]))
+                .peek(&IpAddr::from([10, 0, 0, 2]))
                 .map(|entry| entry.name.as_str()),
             Some("second.example")
         );
@@ -2503,7 +2607,7 @@ mod tests {
         assert_eq!(
             guard
                 .passive_dns
-                .get(&IpAddr::from([10, 9, 9, 9]))
+                .peek(&IpAddr::from([10, 9, 9, 9]))
                 .map(|entry| entry.name.as_str()),
             Some("unmatched.example")
         );
@@ -2554,7 +2658,7 @@ mod tests {
         assert_eq!(
             guard
                 .conn_metadata
-                .get("c1")
+                .peek("c1")
                 .map(|meta| meta.tls_sni.as_str()),
             Some("single.example")
         );

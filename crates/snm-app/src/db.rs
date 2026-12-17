@@ -2,7 +2,7 @@ use crate::models::{
     BlacklistEntry, Event, Favorite, HistoryExport, StoredConnectionActivity, StoredHourlyTraffic,
     StoredTrafficSample,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -130,6 +130,8 @@ fn now() -> i64 {
         .unwrap_or_default()
         .as_secs() as i64
 }
+
+pub const BLACKLIST_SCAN_BATCH_ROWS: usize = 8192;
 
 impl Db {
     pub fn open() -> rusqlite::Result<Self> {
@@ -426,21 +428,66 @@ impl Db {
         Self::bump_blacklist_revision_tx(&conn);
     }
 
-    pub fn add_blacklist_entries(&self, entries: &[(String, String)], source: &str) -> usize {
+    pub fn add_blacklist_entries<K, V>(&self, entries: &[(K, V)], source: &str) -> usize
+    where
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        const VALUES_ROWS_PER_STATEMENT: usize = 500;
+
+        fn insert_sql(row_count: usize) -> String {
+            let mut sql = String::from(
+                "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES ",
+            );
+            for row in 0..row_count {
+                if row > 0 {
+                    sql.push(',');
+                }
+                sql.push_str("(?,?,?,1)");
+            }
+            sql
+        }
+
+        fn execute_chunk<K, V>(
+            stmt: &mut rusqlite::Statement<'_>,
+            entries: &[(K, V)],
+            source: &str,
+        ) -> usize
+        where
+            K: AsRef<str>,
+            V: AsRef<str>,
+        {
+            let mut values = Vec::with_capacity(entries.len() * 3);
+            for (kind, value) in entries {
+                values.extend([kind.as_ref(), value.as_ref(), source]);
+            }
+            stmt.execute(params_from_iter(values)).unwrap_or(0)
+        }
+
+        if entries.is_empty() {
+            return 0;
+        }
         let mut conn = self.lock();
         let Ok(tx) = conn.transaction() else { return 0 };
         let mut added = 0usize;
-        let mut stmt = match tx.prepare(
-            "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)",
-        ) {
+        let full_sql = insert_sql(VALUES_ROWS_PER_STATEMENT);
+        let mut full_stmt = match tx.prepare(&full_sql) {
             Ok(stmt) => stmt,
             Err(_) => return 0,
         };
-        for (kind, value) in entries {
-            let changed = stmt.execute(params![kind, value, source]).unwrap_or(0);
-            added += changed;
+        for chunk in entries.chunks(VALUES_ROWS_PER_STATEMENT) {
+            if chunk.len() == VALUES_ROWS_PER_STATEMENT {
+                added += execute_chunk(&mut full_stmt, chunk, source);
+            } else {
+                let remainder_sql = insert_sql(chunk.len());
+                let mut remainder_stmt = match tx.prepare(&remainder_sql) {
+                    Ok(stmt) => stmt,
+                    Err(_) => return 0,
+                };
+                added += execute_chunk(&mut remainder_stmt, chunk, source);
+            }
         }
-        drop(stmt);
+        drop(full_stmt);
         let _ = tx.commit();
         added
     }
@@ -506,42 +553,120 @@ impl Db {
             .unwrap_or_default()
     }
 
-    pub fn replace_blacklist_source(&self, entries: &[(String, String)], source: &str) -> usize {
+    pub fn replace_blacklist_source<I, K, V>(&self, entries: I, source: &str) -> usize
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        const VALUES_ROWS_PER_STATEMENT: usize = 500;
+
+        fn insert_sql(row_count: usize) -> String {
+            let mut sql = String::from("INSERT OR IGNORE INTO temp_blacklist_refresh VALUES ");
+            for row in 0..row_count {
+                if row > 0 {
+                    sql.push(',');
+                }
+                sql.push_str("(?,?)");
+            }
+            sql
+        }
+
+        fn execute_chunk<K, V>(stmt: &mut rusqlite::Statement<'_>, entries: &[(K, V)]) -> bool
+        where
+            K: AsRef<str>,
+            V: AsRef<str>,
+        {
+            let mut values = Vec::with_capacity(entries.len() * 2);
+            for (kind, value) in entries {
+                values.extend([kind.as_ref(), value.as_ref()]);
+            }
+            stmt.execute(params_from_iter(values)).is_ok()
+        }
+
         let mut conn = self.lock();
         let Ok(tx) = conn.transaction() else { return 0 };
-        let wanted = entries
-            .iter()
-            .cloned()
-            .collect::<std::collections::HashSet<_>>();
-        if let Ok(mut stmt) = tx.prepare(
-            "INSERT INTO blacklists (kind,value,source,enabled) VALUES (?1,?2,?3,1)
-             ON CONFLICT(kind,value,source) DO UPDATE SET enabled=1",
-        ) {
-            for (kind, value) in entries {
-                let _ = stmt.execute(params![kind, value, source]);
+        if tx
+            .execute_batch(
+                "DROP TABLE IF EXISTS temp_blacklist_refresh;
+                 CREATE TEMP TABLE temp_blacklist_refresh (
+                     kind TEXT NOT NULL,
+                     value TEXT NOT NULL,
+                     PRIMARY KEY(kind, value)
+                 )",
+            )
+            .is_err()
+        {
+            return 0;
+        }
+        let full_sql = insert_sql(VALUES_ROWS_PER_STATEMENT);
+        let mut full_stmt = match tx.prepare(&full_sql) {
+            Ok(stmt) => stmt,
+            Err(_) => return 0,
+        };
+        let mut batch = Vec::with_capacity(VALUES_ROWS_PER_STATEMENT);
+        for entry in entries {
+            batch.push(entry);
+            if batch.len() == VALUES_ROWS_PER_STATEMENT {
+                if !execute_chunk(&mut full_stmt, &batch) {
+                    return 0;
+                }
+                batch.clear();
             }
         }
-        let existing = tx
-            .prepare("SELECT id,kind,value FROM blacklists WHERE source=?1")
-            .and_then(|mut stmt| {
-                let rows = stmt.query_map(params![source], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                })?;
-                Ok(rows.flatten().collect::<Vec<_>>())
+        if !batch.is_empty() {
+            let remainder_sql = insert_sql(batch.len());
+            let mut remainder_stmt = match tx.prepare(&remainder_sql) {
+                Ok(stmt) => stmt,
+                Err(_) => return 0,
+            };
+            if !execute_chunk(&mut remainder_stmt, &batch) {
+                return 0;
+            }
+        }
+        drop(batch);
+        drop(full_stmt);
+        let wanted = tx
+            .query_row("SELECT COUNT(*) FROM temp_blacklist_refresh", [], |row| {
+                row.get::<_, i64>(0)
             })
-            .unwrap_or_default();
-        for (id, kind, value) in existing {
-            if !wanted.contains(&(kind, value)) {
-                let _ = tx.execute("DELETE FROM blacklists WHERE id=?1", params![id]);
-            }
+            .unwrap_or(0);
+        let inserted = match tx.execute(
+            "INSERT OR IGNORE INTO blacklists (kind,value,source,enabled)
+             SELECT kind,value,?1,1 FROM temp_blacklist_refresh ORDER BY rowid",
+            params![source],
+        ) {
+            Ok(count) => count,
+            Err(_) => return 0,
+        };
+        let reenabled = match tx.execute(
+            "UPDATE blacklists SET enabled=1
+             WHERE source=?1 AND enabled=0 AND EXISTS (
+                 SELECT 1 FROM temp_blacklist_refresh refresh
+                 WHERE refresh.kind=blacklists.kind AND refresh.value=blacklists.value
+             )",
+            params![source],
+        ) {
+            Ok(count) => count,
+            Err(_) => return 0,
+        };
+        let deleted = match tx.execute(
+            "DELETE FROM blacklists
+             WHERE source=?1 AND NOT EXISTS (
+                 SELECT 1 FROM temp_blacklist_refresh refresh
+                 WHERE refresh.kind=blacklists.kind AND refresh.value=blacklists.value
+             )",
+            params![source],
+        ) {
+            Ok(count) => count,
+            Err(_) => return 0,
+        };
+        let _ = tx.execute("DROP TABLE temp_blacklist_refresh", []);
+        if inserted + reenabled + deleted > 0 {
+            Self::bump_blacklist_revision_tx(&tx);
         }
-        Self::bump_blacklist_revision_tx(&tx);
         let _ = tx.commit();
-        wanted.len()
+        usize::try_from(wanted).unwrap_or(usize::MAX)
     }
 
     pub fn record_traffic_sample(&self, ts: i64, rx: f64, tx: f64, retention_secs: i64) {
@@ -903,4 +1028,62 @@ pub fn db_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".spacenetmon")
         .join("spacenetmon.db")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_blacklist_entries_batches_and_ignores_duplicates() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let entries = (0..1201)
+            .map(|index| ("domain".to_string(), format!("domain{index}.example")))
+            .collect::<Vec<_>>();
+        assert_eq!(db.add_blacklist_entries(&entries, "test"), 1201);
+        assert_eq!(db.add_blacklist_entries(&entries, "test"), 0);
+        let rows = db.blacklists_after_id(0, 2000);
+        assert_eq!(rows.len(), 1201);
+        assert!(rows.windows(2).all(|pair| pair[0].id < pair[1].id));
+    }
+
+    #[test]
+    fn replace_blacklist_source_replaces_rows_and_reenables_matches() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let initial = vec![
+            ("domain".to_string(), "keep.example".to_string()),
+            ("domain".to_string(), "stale.example".to_string()),
+        ];
+        assert_eq!(db.add_blacklist_entries(&initial, "test"), 2);
+        let keep_id = db
+            .blacklists_after_id(0, 10)
+            .into_iter()
+            .find(|entry| entry.value == "keep.example")
+            .expect("initial keep row exists")
+            .id;
+        db.set_blacklist_enabled(keep_id, false);
+
+        let replacement = vec![
+            ("domain", "keep.example"),
+            ("domain", "new.example"),
+            ("domain", "new.example"),
+        ];
+        assert_eq!(db.replace_blacklist_source(replacement, "test"), 2);
+        let rows = db.blacklists_after_id(0, 10);
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|entry| entry.enabled && entry.value != "stale.example")
+        );
+        assert!(
+            rows.iter()
+                .any(|entry| entry.value == "keep.example" && entry.id == keep_id)
+        );
+        assert!(rows.iter().any(|entry| entry.value == "new.example"));
+
+        let revision = db.blacklist_revision();
+        let unchanged = vec![("domain", "keep.example"), ("domain", "new.example")];
+        assert_eq!(db.replace_blacklist_source(unchanged, "test"), 2);
+        assert_eq!(db.blacklist_revision(), revision);
+    }
 }
