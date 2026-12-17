@@ -4,6 +4,7 @@ pub mod playbooks;
 pub mod review;
 pub mod rules_policy;
 pub mod store;
+pub mod threats_dns_network_tls;
 pub mod thresholds;
 pub mod ui_glue;
 
@@ -30,6 +31,10 @@ pub use store::{
     ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCacheEntry, AssistantCoverage, AssistantDismissal,
     AssistantFeedback, AssistantFindingState, AssistantPruneStats, CacheKey, DismissalScope,
     FeedbackVote,
+};
+pub use threats_dns_network_tls::{
+    ThreatsDnsNetworkTlsContext, ThreatsDnsNetworkTlsEvaluation,
+    deferred_threats_dns_network_tls_cards, evaluate_threats_dns_network_tls,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
