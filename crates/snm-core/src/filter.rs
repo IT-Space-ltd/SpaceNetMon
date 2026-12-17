@@ -1535,7 +1535,7 @@ mod tests {
                 0 => format!("{label}.example.com"),
                 1 => format!("deep.{label}.tracking.test"),
                 2 => format!("x.{label}.wild.test"),
-                3 if case % 97 == 0 => "exact-only.test".to_string(),
+                3 if case.is_multiple_of(97) => "exact-only.test".to_string(),
                 4 => format!("{label}.under_score.test"),
                 5 => format!("www.{label}.invalid"),
                 6 => format!("{label}.notexample.com"),

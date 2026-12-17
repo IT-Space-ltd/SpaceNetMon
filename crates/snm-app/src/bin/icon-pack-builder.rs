@@ -456,10 +456,12 @@ fn load_archive(
     Ok(bytes)
 }
 
+type TarEntries = Vec<(String, Vec<u8>)>;
+
 fn read_tar_gz(
     archive: &[u8],
     mut include: impl FnMut(&str) -> bool,
-) -> Result<Vec<(String, Vec<u8>)>, Box<dyn Error>> {
+) -> Result<TarEntries, Box<dyn Error>> {
     let mut decoder = GzDecoder::new(archive);
     let mut entries = Vec::new();
     let mut long_name = None::<String>;

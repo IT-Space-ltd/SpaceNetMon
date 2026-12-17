@@ -9738,11 +9738,9 @@ fn network_inventory_signature(
 fn update_connection_activity(state: &mut AppState, rows: &HashMap<String, Connection>) {
     let now = std::time::Instant::now();
     for conn in rows.values() {
-        if state.activity.contains_key(&conn.key) {
-            if let Some(activity) = state.activity.get_mut(&conn.key) {
-                activity.last_seen = now;
-                activity.conn = conn.clone();
-            }
+        if let Some(activity) = state.activity.get_mut(&conn.key) {
+            activity.last_seen = now;
+            activity.conn = conn.clone();
         } else {
             state.activity.insert(
                 conn.key.clone(),

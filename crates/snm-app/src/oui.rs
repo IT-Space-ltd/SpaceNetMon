@@ -90,10 +90,10 @@ impl OuiTable {
                 return Err(format!("OUI entry {index} has bits outside its prefix"));
             }
             let key = (entry.prefix, entry.prefix_bits);
-            if let Some(old_key) = previous {
-                if key <= old_key {
-                    return Err("OUI table entries are not strictly sorted".into());
-                }
+            if let Some(old_key) = previous
+                && key <= old_key
+            {
+                return Err("OUI table entries are not strictly sorted".into());
             }
             previous = Some(key);
             let end = usize::try_from(entry.vendor_offset)

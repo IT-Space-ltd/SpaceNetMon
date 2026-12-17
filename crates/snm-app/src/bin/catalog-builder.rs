@@ -228,6 +228,12 @@ struct CoreImportStats {
     aliases: usize,
 }
 
+struct CoreCatalog {
+    entries: Vec<EntrySpec>,
+    identifiers: Vec<CoreIdentifierSpec>,
+    aliases: Vec<CoreAliasSpec>,
+}
+
 #[derive(Debug)]
 struct CoreIdentifierSpec {
     entry_name: String,
@@ -520,7 +526,7 @@ fn parse_core_aliases(
 fn load_core_catalog(
     sources: &Path,
     pack_icon_ids: &HashSet<String>,
-) -> Result<(Vec<EntrySpec>, Vec<CoreIdentifierSpec>, Vec<CoreAliasSpec>), Box<dyn Error>> {
+) -> Result<CoreCatalog, Box<dyn Error>> {
     let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
     let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
     let aliases_text = fs::read_to_string(sources.join("core-process-aliases.tsv"))?;
@@ -529,7 +535,11 @@ fn load_core_catalog(
     validate_entry_icons(&entries, pack_icon_ids)?;
     let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
     let aliases = parse_core_aliases(&aliases_text, &names)?;
-    Ok((entries, identifiers, aliases))
+    Ok(CoreCatalog {
+        entries,
+        identifiers,
+        aliases,
+    })
 }
 
 fn import_core_entries(
@@ -537,21 +547,22 @@ fn import_core_entries(
     sources: &Path,
     pack_icon_ids: &HashSet<String>,
 ) -> Result<CoreImportStats, Box<dyn Error>> {
-    let (entries, identifiers, aliases) = load_core_catalog(sources, pack_icon_ids)?;
+    let catalog = load_core_catalog(sources, pack_icon_ids)?;
     let stats = CoreImportStats {
-        entries: entries.len(),
-        icon_mapped: entries
+        entries: catalog.entries.len(),
+        icon_mapped: catalog
+            .entries
             .iter()
             .filter(|entry| !entry.icon.is_empty())
             .count(),
-        aliases: aliases.len(),
+        aliases: catalog.aliases.len(),
     };
     let mut entry_ids = HashMap::new();
-    for entry in &entries {
+    for entry in &catalog.entries {
         insert_entry(conn, entry, &[])?;
         entry_ids.insert(normalize(&entry.name), conn.last_insert_rowid());
     }
-    for identifier in identifiers {
+    for identifier in catalog.identifiers {
         let entry_id = *entry_ids.get(&identifier.entry_name).ok_or_else(|| {
             format!(
                 "internal catalog error: missing inserted entry {}",
@@ -563,7 +574,7 @@ fn import_core_entries(
             params![entry_id, identifier.id_type, identifier.value, identifier.protocol, identifier.platform],
         )?;
     }
-    for alias in aliases {
+    for alias in catalog.aliases {
         let entry_id = *entry_ids.get(&alias.entry_name).ok_or_else(|| {
             format!(
                 "internal catalog error: missing inserted entry {}",

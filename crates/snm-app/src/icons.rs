@@ -68,23 +68,12 @@ impl Default for IconPreferences {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct IconLookupHints {
     pub catalog_icon: Option<String>,
     pub category: Option<String>,
     pub service_name: Option<String>,
     pub preferences: IconPreferences,
-}
-
-impl Default for IconLookupHints {
-    fn default() -> Self {
-        Self {
-            catalog_icon: None,
-            category: None,
-            service_name: None,
-            preferences: IconPreferences::default(),
-        }
-    }
 }
 
 #[derive(Default)]

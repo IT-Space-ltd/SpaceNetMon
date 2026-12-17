@@ -87,7 +87,7 @@ fn read_header(buf: &[u8], offset: usize) -> Option<RawRtMsghdr> {
 fn sockaddr_slots(block: &[u8], addrs: i32) -> Option<[Option<SockaddrSlot>; RTAX_MAX]> {
     let mut slots = [None; RTAX_MAX];
     let mut offset = 0_usize;
-    for index in 0..RTAX_MAX {
+    for (index, slot) in slots.iter_mut().enumerate() {
         if addrs & (1 << index) == 0 {
             continue;
         }
@@ -96,7 +96,7 @@ fn sockaddr_slots(block: &[u8], addrs: i32) -> Option<[Option<SockaddrSlot>; RTA
         }
         let len = block[offset] as usize;
         let family = block[offset + 1];
-        slots[index] = Some(SockaddrSlot {
+        *slot = Some(SockaddrSlot {
             offset,
             len,
             family,

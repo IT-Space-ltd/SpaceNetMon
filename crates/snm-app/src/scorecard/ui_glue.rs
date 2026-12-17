@@ -1264,7 +1264,7 @@ mod tests {
             hour: 12,
         });
         let (rows, _) = build_table_rows(
-            &[scored.clone()],
+            std::slice::from_ref(&scored),
             "",
             0,
             false,
@@ -1298,7 +1298,7 @@ mod tests {
         scored.decision = 0;
         let band_before = scored.band_index();
         let (rows, _) = build_table_rows(
-            &[scored.clone()],
+            std::slice::from_ref(&scored),
             "",
             0,
             false,

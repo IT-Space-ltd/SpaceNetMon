@@ -1788,7 +1788,7 @@ mod tests {
     fn insufficient_decisions_do_not_persist_a_fake_model() {
         let db = Db::open_in_memory().unwrap();
         for index in 0..29 {
-            write_decision(&db, index, index % 2 == 0);
+            write_decision(&db, index, index.is_multiple_of(2));
         }
         assert_eq!(
             load_or_train_preference_model(&db, 100),

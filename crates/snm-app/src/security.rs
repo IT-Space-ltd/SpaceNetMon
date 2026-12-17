@@ -145,18 +145,13 @@ fn classify_indicator(value: &str) -> Option<ParsedIndicator> {
 fn parse_ip_port(value: &str) -> Option<(IpAddr, u16)> {
     if let Some(rest) = value.strip_prefix('[') {
         let (host, port) = rest.split_once("]:")?;
-        return host
-            .parse::<IpAddr>()
-            .ok()
-            .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)));
+        return host.parse::<IpAddr>().ok().zip(port.parse::<u16>().ok());
     }
     let (host, port) = value.rsplit_once(':')?;
     if host.contains(':') {
         return None;
     }
-    host.parse::<IpAddr>()
-        .ok()
-        .and_then(|ip| port.parse::<u16>().ok().map(|port| (ip, port)))
+    host.parse::<IpAddr>().ok().zip(port.parse::<u16>().ok())
 }
 
 /// Canonical enforcement-snapshot form of a numeric indicator, matching the
@@ -617,7 +612,7 @@ under_score.example
             matcher.match_entry(&conn).map(|hit| hit.value),
             Some("example.com".into())
         );
-        assert!(matcher.domains.get("example.com").is_some());
-        assert!(matcher.domains.get("disabled.example").is_none());
+        assert!(matcher.domains.contains_key("example.com"));
+        assert!(!matcher.domains.contains_key("disabled.example"));
     }
 }

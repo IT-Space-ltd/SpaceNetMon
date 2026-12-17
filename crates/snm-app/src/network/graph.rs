@@ -247,7 +247,7 @@ pub fn compute_layout(request: &GraphLayoutRequest) -> GraphLayoutResult {
                 ring_members = cluster_ring_capacity(radius, spread);
             }
             let fraction = (in_ring as f32 + 1.0) / (ring_members as f32 + 1.0);
-            let stagger = if ring % 2 == 0 {
+            let stagger = if ring.is_multiple_of(2) {
                 0.0
             } else {
                 spread / (ring_members as f32 + 1.0) * 0.5
@@ -677,7 +677,7 @@ mod tests {
     fn edge_geometry_and_traffic_width_are_bounded() {
         let edge = edge_geometry(0.0, 0.0, 30.0, 40.0);
         assert!((edge.length - 50.0).abs() < f32::EPSILON);
-        assert!((edge.angle_degrees - 53.130102).abs() < 0.01);
+        assert!((edge.angle_degrees - 53.13).abs() < 0.01);
         assert!(traffic_thickness(1, 0) < traffic_thickness(12, 0));
         assert!(traffic_thickness(1, 100) < traffic_thickness(1, 10_000_000));
         assert!(traffic_thickness(100, u64::MAX) <= 7.0);

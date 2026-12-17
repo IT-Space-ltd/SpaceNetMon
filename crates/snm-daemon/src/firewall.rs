@@ -4856,13 +4856,13 @@ mod tests {
     fn forwarded_device_rule_change_events_cover_create_change_delete_and_order() {
         let first = test_forwarded_device_rule("one");
         let second = test_forwarded_device_rule("two");
-        let created = forwarded_device_rule_change_events(&[], &[first.clone()]);
+        let created = forwarded_device_rule_change_events(&[], std::slice::from_ref(&first));
         assert!(created[0].contains("was created"), "{created:?}");
         let mut changed = first.clone();
         changed.action = snm_core::ForwardedDeviceRuleAction::Allow;
-        let events = forwarded_device_rule_change_events(&[first.clone()], &[changed]);
+        let events = forwarded_device_rule_change_events(std::slice::from_ref(&first), &[changed]);
         assert!(events[0].contains("was changed"), "{events:?}");
-        let events = forwarded_device_rule_change_events(&[first.clone()], &[]);
+        let events = forwarded_device_rule_change_events(std::slice::from_ref(&first), &[]);
         assert!(events[0].contains("was deleted"), "{events:?}");
         let events =
             forwarded_device_rule_change_events(&[first.clone(), second.clone()], &[second, first]);

@@ -2428,8 +2428,9 @@ mod tests {
         let hello = test_client_hello(b"retransmit.example");
         let split = 24;
         let first = client_packet(12345, [1, 1, 1, 1], 443, 7000, 0x18, &hello[..split]);
-        process_packets(&state, &[(first.clone(), DLT_EN10MB)]);
-        process_packets(&state, &[(first, DLT_EN10MB)]);
+        let first_packet = [(first, DLT_EN10MB)];
+        process_packets(&state, &first_packet);
+        process_packets(&state, &first_packet);
         process_packets(
             &state,
             &[(

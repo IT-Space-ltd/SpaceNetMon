@@ -5165,7 +5165,7 @@ pub fn wire(
                 &format!("forwarded-ip:{address}"),
                 &format!("Forwarded device {address}"),
                 "",
-                &[address.clone()],
+                std::slice::from_ref(&address),
                 "",
                 false,
             );
@@ -5206,7 +5206,7 @@ pub fn wire(
                 &format!("forwarded-ip:{address}"),
                 &format!("Forwarded device {address}"),
                 "",
-                &[address.clone()],
+                std::slice::from_ref(&address),
                 "",
                 false,
             );
