@@ -427,7 +427,7 @@ fn sha256_file_path(path: &str) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 /// Explicit-proxy local-process attribution on Windows/macOS. The socket

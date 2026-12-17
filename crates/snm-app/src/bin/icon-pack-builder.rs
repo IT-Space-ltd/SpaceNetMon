@@ -434,11 +434,12 @@ fn load_archive(
         if cache.exists() {
             std::fs::read(&cache)?
         } else {
-            let response = ureq::get(url)
-                .timeout(std::time::Duration::from_secs(120))
+            let response = snm_app::http::agent(std::time::Duration::from_secs(120))
+                .get(url)
                 .call()?;
             let mut bytes = Vec::new();
             response
+                .into_body()
                 .into_reader()
                 .take(128 * 1024 * 1024)
                 .read_to_end(&mut bytes)?;
@@ -446,7 +447,7 @@ fn load_archive(
             bytes
         }
     };
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = snm_core::hex_lower(Sha256::digest(&bytes));
     if digest != expected_sha256 {
         return Err(format!(
             "{name} archive sha256 mismatch: got {digest}, expected pinned {expected_sha256}"

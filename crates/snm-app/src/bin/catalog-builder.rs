@@ -1159,7 +1159,7 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
             hasher.update(b"\n");
         }
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(snm_core::hex_lower(hasher.finalize()))
 }
 
 fn entry_table_has_icon(conn: &Connection) -> rusqlite::Result<bool> {

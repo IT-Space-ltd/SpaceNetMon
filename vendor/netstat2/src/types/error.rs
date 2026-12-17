@@ -38,11 +38,11 @@ pub enum Error {
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[error("NetLink Error")]
-    NetLinkPacketError(netlink_packet_core::error::ErrorMessage),
+    NetLinkPacketError(netlink_packet_core::ErrorMessage),
     
     #[cfg(any(target_os = "linux", target_os = "android"))]
     #[error("NetLink Decode Error")]
-    NetLinkPacketDecodeError(#[from] netlink_packet_utils::errors::DecodeError),
+    NetLinkPacketDecodeError(#[from] netlink_packet_core::DecodeError),
 
     #[error("Found unknown protocol {0}")]
     UnknownProtocol(u8),

@@ -567,7 +567,7 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
             hasher.update(b"\n");
         }
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 fn open_valid_catalog(path: &Path) -> Option<Connection> {
@@ -646,6 +646,8 @@ fn catalog_path(file_name: &str) -> Option<PathBuf> {
         candidates.push(dir.join("assets").join(file_name));
         candidates.push(dir.join("../assets").join(file_name));
         candidates.push(dir.join("../../assets").join(file_name));
+        candidates.push(dir.join("../Resources/catalog").join(file_name));
+        candidates.push(dir.join("../share/spacenetmon/catalog").join(file_name));
     }
     candidates.into_iter().find(|path| path.exists())
 }

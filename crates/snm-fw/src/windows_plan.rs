@@ -527,7 +527,7 @@ fn sha256_file_hex(path: &str) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 fn canonical_network(network: IpNet) -> String {
@@ -1120,7 +1120,7 @@ mod tests {
         let program = directory.path().join("tool.exe");
         std::fs::write(&program, b"portable executable bytes").unwrap();
         let program = program.to_string_lossy().to_string();
-        let expected = format!("{:x}", sha2::Sha256::digest(b"portable executable bytes"));
+        let expected = snm_core::hex_lower(sha2::Sha256::digest(b"portable executable bytes"));
         let mut pinned = rule(RuleAction::Block, RuleDirection::Outbound);
         pinned.program = Some(program.clone());
         assert!(windows_program_pin_error(&pinned).is_none());

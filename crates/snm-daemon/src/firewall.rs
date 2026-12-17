@@ -550,7 +550,7 @@ impl FirewallExecutor for PlatformFirewallExecutor {
             }
             return warnings;
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         return Vec::new();
         #[cfg(target_os = "windows")]
         {
@@ -1064,7 +1064,7 @@ fn forwarding_detected() -> bool {
             let enabled = unsafe {
                 let count = (*table).NumEntries as usize;
                 let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), count);
-                rows.iter().any(|row| row.ForwardingEnabled)
+                rows.iter().any(|row| row.ForwardingEnabled != 0)
             };
             unsafe {
                 FreeMibTable(table.cast());

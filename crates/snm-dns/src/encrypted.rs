@@ -34,8 +34,15 @@ fn root_store() -> RootCertStore {
     roots
 }
 
+#[allow(deprecated)]
+fn ring_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 fn tls_config(alpn: &[u8]) -> Arc<ClientConfig> {
-    let mut config = ClientConfig::builder()
+    let mut config = ClientConfig::builder_with_provider(ring_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .expect("ring provider supports the default TLS versions")
         .with_root_certificates(root_store())
         .with_no_client_auth();
     config.alpn_protocols = vec![alpn.to_vec()];

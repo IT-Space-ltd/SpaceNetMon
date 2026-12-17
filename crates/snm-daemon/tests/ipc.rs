@@ -4329,14 +4329,12 @@ fn netns_until_app_exits_program_rule_expires_after_script_process_exit() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn pinned python script");
-    let executable_hash = format!(
-        "{:x}",
-        sha2::Sha256::digest(std::fs::read(&python).expect("read python executable"))
-    );
-    let script_hash = format!(
-        "{:x}",
-        sha2::Sha256::digest(std::fs::read(&script).expect("read python script"))
-    );
+    let executable_hash = snm_core::hex_lower(sha2::Sha256::digest(
+        std::fs::read(&python).expect("read python executable"),
+    ));
+    let script_hash = snm_core::hex_lower(sha2::Sha256::digest(
+        std::fs::read(&script).expect("read python script"),
+    ));
     let rule = snm_core::FirewallRule {
         id: "until-script-block".into(),
         enabled: true,
@@ -4456,10 +4454,9 @@ fn netns_program_rule_blocks_matching_executable_and_changed_pin_prompts() {
         .into_owned();
     let hash = {
         use sha2::{Digest, Sha256};
-        format!(
-            "{:x}",
-            Sha256::digest(std::fs::read(&program).expect("read test executable"))
-        )
+        snm_core::hex_lower(Sha256::digest(
+            std::fs::read(&program).expect("read test executable"),
+        ))
     };
     let mut program_rule = snm_core::FirewallRule {
         id: "program-block".into(),

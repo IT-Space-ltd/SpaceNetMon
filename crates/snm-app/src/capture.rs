@@ -82,7 +82,7 @@ impl PcapLibrary {
         };
         let mut errors = Vec::new();
         for name in names {
-            match unsafe { Library::new(name) } {
+            match unsafe { Library::new(*name) } {
                 Ok(lib) => return unsafe { Self::from_library(lib) },
                 Err(error) => errors.push(format!("{name}: {error}")),
             }

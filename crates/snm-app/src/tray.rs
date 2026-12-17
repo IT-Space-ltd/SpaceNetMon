@@ -39,6 +39,7 @@ pub struct TrayMenuTextState {
     pub scorecard_review_detail: String,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrayCommand {
     TogglePanel {

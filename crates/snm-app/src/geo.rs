@@ -128,12 +128,13 @@ fn current_and_previous_month() -> Vec<(i32, u32)> {
 }
 
 fn download_gzip(url: &str, destination: &PathBuf) -> Result<usize, String> {
-    let response = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(90))
+    let response = crate::http::agent(std::time::Duration::from_secs(90))
+        .get(url)
         .call()
         .map_err(|err| err.to_string())?;
     let mut compressed = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take(30 * 1024 * 1024)
         .read_to_end(&mut compressed)

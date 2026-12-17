@@ -66,7 +66,7 @@ pub fn get_icon(ext: &str, size: i32) -> Result<Vec<u8>, Error> {
     };
     unsafe {
         GetObjectW(
-            icon_info.hbmColor,
+            icon_info.hbmColor.into(),
             mem::size_of_val(&bmp_color) as i32,
             Some(&mut bmp_color as *mut _ as *mut _),
         )
@@ -83,7 +83,7 @@ pub fn get_icon(ext: &str, size: i32) -> Result<Vec<u8>, Error> {
     };
     unsafe {
         GetObjectW(
-            icon_info.hbmMask,
+            icon_info.hbmMask.into(),
             mem::size_of_val(&bmp_mask) as i32,
             Some(&mut bmp_mask as *mut _ as *mut _),
         )

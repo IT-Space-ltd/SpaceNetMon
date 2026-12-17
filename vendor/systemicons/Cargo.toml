@@ -1,8 +1,9 @@
 # Vendored copy of https://github.com/uriegel/systemicons v0.9.13 (MIT).
 # The Linux module and its GTK/gio/glib 0.18 dependency stack were removed;
 # SpaceNetMon only enables this crate on Windows/macOS, where the upstream
-# Linux deps could never be compiled anyway. Windows/macOS code is
-# byte-identical to upstream except for the SpaceNetMon exact-size Windows extraction patch.
+# Linux deps could never be compiled anyway. Windows/macOS code carries
+# SpaceNetMon compatibility fixes for current windows-rs/Objective-C APIs plus the
+# exact-size Windows extraction patch.
 
 [package]
 name = "systemicons"
@@ -17,14 +18,13 @@ license = "MIT"
 repository = "https://github.com/uriegel/systemicons"
 
 [target.'cfg(target_os="windows")'.dependencies]
-windows = { version = "0.58.0", features = [
+windows = { version = "0.101.0", features = [
     "Win32_UI_Shell",
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem",
 ] }
-image = { version = "0.25.5", default-features = false, features = ["ico"] }
+image = { version = "0.25.10", default-features = false, features = ["ico"] }
 
 [target.'cfg(target_os="macos")'.dependencies]
-cocoa = "0.26.0"
 objc = "0.2.7"
