@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  GIT_DEFAULT_HASH: sha256
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: "2"
 
@@ -31,6 +32,8 @@ jobs:
       publish: ${{ steps.meta.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Resolve and validate release version
         id: meta
         shell: bash
@@ -80,6 +83,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install Linux GUI build dependencies
         run: |
           sudo apt-get update
@@ -114,6 +119,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: linux-*
@@ -164,6 +171,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install NSIS
         shell: pwsh
         run: choco install nsis --version 3.13.0 --no-progress -y
@@ -210,6 +219,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Configure Rust targets
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
@@ -275,6 +286,8 @@ jobs:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Build and package in FreeBSD
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
@@ -326,6 +339,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
