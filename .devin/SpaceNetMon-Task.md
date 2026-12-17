@@ -1135,8 +1135,6 @@ CI must not download the model. Real-model artifacts/evaluation remain AI14 evid
 
 ### HF101
 
-### HF101
-
 Port the released 1.0.1 hotfix into the 2.0 branch and take its constraints into account in the remaining Assistant work.
 
 Source: hotfix commit `808c10d92607232997caf40a6e3e2566fe8350542282f03c5486f6a0ed340c63` on branch `hotfix/1.0.1`, tagged `v1.0.1`. Prefer a careful cherry-pick/port of that commit rather than merging unrelated branch state. Preserve all AI01+ Assistant work when resolving conflicts.
