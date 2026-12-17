@@ -3,7 +3,7 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
 use snm_app::{
-    ControlState, adblock_client, attention, capture, catalog, chart, collector, db,
+    ControlState, adblock_client, assistant, attention, capture, catalog, chart, collector, db,
     firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
     scorecard, security, userdb,
 };
@@ -2358,6 +2358,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         crate::capture::run_capture_helper(port, &args[3])?;
         return Ok(());
     }
+
+    assistant::embedded_playbooks()?;
 
     let db = Arc::new(Db::open()?);
     db.seed_services()?;

@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "catalog-builder"
 path = "src/bin/catalog-builder.rs"
 
+[[bin]]
+name = "playbook-lint"
+path = "src/bin/playbook-lint.rs"
+
 [dependencies]
 snm-core = { path = "../snm-core" }
 snm-ipc = { path = "../snm-ipc" }

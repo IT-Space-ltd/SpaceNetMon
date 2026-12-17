@@ -1,0 +1,880 @@
+=== PB-R01 ===
+title: Unused rule
+severity_hint: low
+fires_when: The rule has had no hit for the unused-rule threshold and is older than 14 days.
+not_when: The rule is temporary; the firewall was off for most of the period; the rule is in a group marked "keep" by the user.
+meaning: The rule sample-rule has not matched any traffic for 45 days.
+why: Rules nobody uses make the list harder to read and can hide mistakes. It may be left over from an app or service you no longer use.
+if_allowed_label: If you keep it as it is
+if_allowed: Nothing changes. The rule stays and keeps waiting for matching traffic.
+if_blocked_label: If you change or remove it
+if_blocked: Removing it shortens the list. If matching traffic ever returns, your default policy decides what happens.
+if_ignored_label: If you ignore this
+if_ignored: The rule stays. It does no harm, but the list may keep growing.
+step 1: Open the rule and check the app or destination it was made for.
+step 2: If you still use that app or service, keep the rule.
+step 3: If you do not, disable it first and delete it later if nothing breaks.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id,rule_name
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open rule editor (rule_id). Offer Disable and Delete.
+=== PB-R02 ===
+title: Duplicate rule
+severity_hint: low
+fires_when: Two rules have the same action, direction, protocol, ports, app and destination.
+not_when: The rules are in different groups that the user marked as separate.
+meaning: The rules sample-rule and other-rule do exactly the same thing.
+why: Two copies can drift apart when you edit only one of them. Later you may not know which one is in charge.
+if_allowed_label: If you keep it as it is
+if_allowed: Both stay. Traffic is treated the same as today.
+if_blocked_label: If you change or remove it
+if_blocked: Removing one copy keeps the same behaviour and makes the list clearer.
+if_ignored_label: If you ignore this
+if_ignored: Nothing breaks now. A later edit to one copy could cause confusing results.
+step 1: Compare the two rules side by side.
+step 2: Keep the one with the better note or group.
+step 3: Delete the other.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id,other_rule_id
+adjust 1 actions: compare,delete
+adjust 1 instruction: Open rule editor for sample-rule; offer Delete for the second rule.
+=== PB-R03 ===
+title: Shadowed rule
+severity_hint: medium
+fires_when: A higher-priority rule matches everything the rule matches, so the rule can never apply.
+not_when: The higher-priority rule is temporary and about to expire.
+meaning: The rule sample-rule never takes effect because shadow-rule matches the same traffic first.
+why: You may think sample-rule protects or allows something, but it does not. This is a common source of surprises.
+if_allowed_label: If you keep it as it is
+if_allowed: The rules stay as they are. The earlier rule keeps deciding for this traffic.
+if_blocked_label: If you change or remove it
+if_blocked: Changing the order or narrowing the earlier rule lets sample-rule work as intended.
+if_ignored_label: If you ignore this
+if_ignored: The unused rule still looks active in the list and gives a false sense of control.
+step 1: Decide which of the two rules you actually want to apply.
+step 2: Move that rule up, or make the other one more specific.
+step 3: Delete the rule that is no longer needed.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id,shadow_rule_id
+adjust 1 actions: show_priority_controls
+adjust 1 instruction: Open rule editor for sample-rule; show priority controls.
+=== PB-R04 ===
+title: Allow-any rule
+severity_hint: high
+fires_when: An enabled allow rule has no app, no destination and no port limit in the given direction.
+not_when: The rule is the default "allow outgoing" rule shipped by the app and the user has not edited it.
+meaning: The rule sample-rule allows all outgoing traffic with no limits.
+why: A rule that allows everything can make the rules after it pointless. Unwanted connections go through without a prompt.
+if_allowed_label: If you keep it as it is
+if_allowed: Every outgoing connection that reaches this rule is allowed. Other rules after it may never apply.
+if_blocked_label: If you change or remove it
+if_blocked: Narrowing it to one app, port or destination lets other rules and prompts work again.
+if_ignored_label: If you ignore this
+if_ignored: The firewall behaves almost as if it were off for outgoing traffic.
+step 1: Open the rule and check who created it and why.
+step 2: Limit it to the app, port or destination you really need.
+step 3: Check that your daily apps still work.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_scope
+adjust 1 instruction: Open rule editor for sample-rule; prefill an app or port limit field.
+=== PB-R05 ===
+title: Inbound service open to all interfaces
+severity_hint: high
+fires_when: An enabled inbound allow rule opens a port with no interface or source limit.
+not_when: The port is on a loopback interface only; the rule is limited to a trusted local zone.
+meaning: Port 5900/tcp accepts connections from every network this computer is on.
+why: Any device on those networks, including public Wi-Fi, can try to reach this service. Services can have bugs or weak logins.
+if_allowed_label: If you keep it as it is
+if_allowed: Anyone who can reach this computer can connect to this port.
+if_blocked_label: If you change or remove it
+if_blocked: Limiting the rule to one interface or address range keeps the service for the people who need it.
+if_ignored_label: If you ignore this
+if_ignored: The port stays reachable from every network you join.
+step 1: Check which service uses port 5900.
+step 2: If you do not need it from outside, remove the rule.
+step 3: If you do, limit it to your home network or one address.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id,rule_name
+adjust 1 actions: edit_interface,edit_source
+adjust 1 instruction: Open rule editor for sample-rule; prefill the interface and source fields.
+=== PB-R06 ===
+title: Default policy is allow
+severity_hint: medium
+fires_when: The default policy for incoming (or outgoing) traffic is set to allow.
+not_when: The user has accepted this finding for 30 days or forever.
+meaning: The default for outgoing traffic is to allow whatever no rule covers.
+why: New or unknown traffic goes through without a decision from you. Only rules you wrote can stop it.
+if_allowed_label: If you keep it as it is
+if_allowed: New outgoing connections work without asking. Nothing changes.
+if_blocked_label: If you change or remove it
+if_blocked: Setting the default to block or ask stops unknown traffic until you decide. Some apps may need new rules.
+if_ignored_label: If you ignore this
+if_ignored: Unknown traffic stays allowed and you only notice it after the fact.
+step 1: Review your current allow rules and make sure the important ones exist.
+step 2: Change the default for outgoing traffic to ask or block.
+step 3: Watch the prompts for a day and add rules you need.
+adjust 1 target: firewall_default_policy_settings
+adjust 1 prefill_keys: direction
+adjust 1 actions: edit_default_policy
+adjust 1 instruction: Open firewall default policy settings.
+=== PB-R07 ===
+title: Firewall is off
+severity_hint: high
+fires_when: The firewall status shows it is disabled.
+not_when: The user turned it off less than 10 minutes ago on purpose (a timed pause).
+meaning: The firewall has been turned off since 2026-12-17 12:00.
+why: None of your rules apply while it is off. Traffic is not filtered, and no prompts appear.
+if_allowed_label: If you keep it as it is
+if_allowed: Keeping it off means no filtering at all, on any network.
+if_blocked_label: If you change or remove it
+if_blocked: Turning it on again brings your rules back.
+if_ignored_label: If you ignore this
+if_ignored: The computer stays unprotected by the firewall.
+step 1: Check whether you turned it off on purpose.
+step 2: If not, turn it on.
+step 3: If you needed a pause, use a timed pause next time.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: enable_firewall
+adjust 1 instruction: Open firewall on/off control.
+=== PB-R08 ===
+title: Firewall service is not running
+severity_hint: high
+fires_when: The background service (daemon) is unreachable or reports an error.
+not_when: The app has just started and the service is still connecting (first 30 seconds).
+meaning: The SpaceNetMon background service has not been reachable since 2026-12-17 12:00.
+why: Rules can only be changed and enforced through that service. The app may show old information.
+if_allowed_label: If you keep it as it is
+if_allowed: Nothing is enforced by this app until the service is back.
+if_blocked_label: If you change or remove it
+if_blocked: Restarting the service restores filtering and live updates.
+if_ignored_label: If you ignore this
+if_ignored: Your settings may look active but are not applied.
+step 1: Restart the service from the system service manager.
+step 2: If it fails to start, check the log for the reason.
+step 3: Reinstall the service if the problem stays.
+adjust 1 target: firewall_service_status_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: open_service_status
+adjust 1 instruction: Open Settings, General, service status.
+=== PB-R09 ===
+title: Temporary rules expired
+severity_hint: low
+fires_when: One or more temporary rules expired since the last review and the traffic is now blocked or prompting again.
+not_when: The expired rules were deleted by the user.
+meaning: 7 temporary rules ran out, so those apps or sites are under your normal rules again.
+why: An app that used to work may now be blocked or ask again. That can look like a bug.
+if_allowed_label: If you keep it as it is
+if_allowed: Making a rule permanent keeps the connection working without asking again.
+if_blocked_label: If you change or remove it
+if_blocked: Leaving the rules expired keeps the stricter setting.
+if_ignored_label: If you ignore this
+if_ignored: Affected apps keep asking or stay blocked.
+step 1: Open the expired rules list.
+step 2: Make permanent the rules you still need.
+step 3: Remove the rest.
+adjust 1 target: firewall_rule_list_expired
+adjust 1 prefill_keys: 
+adjust 1 actions: review_expired_rules
+adjust 1 instruction: Open rule list filtered to expired rules.
+=== PB-R10 ===
+title: Priority conflict
+severity_hint: medium
+fires_when: Two rules with opposite actions (allow and block) match the same traffic and have the same priority.
+not_when: The two rules are in different zones that never overlap.
+meaning: The rules sample-rule and other-rule have the same priority but opposite actions.
+why: The order of equal rules may not be what you expect. The result may differ after a restart or an edit.
+if_allowed_label: If you keep it as it is
+if_allowed: The allow rule may win. Traffic you wanted blocked may go through.
+if_blocked_label: If you change or remove it
+if_blocked: The block rule may win. Traffic you wanted allowed may stop.
+if_ignored_label: If you ignore this
+if_ignored: The outcome is unclear and can change when rules are edited.
+step 1: Decide which rule should win.
+step 2: Give it a higher priority than the other.
+step 3: Test the affected app.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id,other_rule_id
+adjust 1 actions: show_priority_controls
+adjust 1 instruction: Open rule editor for sample-rule; show priority controls.
+=== PB-R11 ===
+title: Rule without a note
+severity_hint: low
+fires_when: A permanent rule has an empty note and is older than 7 days.
+not_when: The rule was created by a built-in profile or catalog entry that already explains it.
+meaning: The rule sample-rule has no note explaining why it exists.
+why: Months later it is hard to know if a rule is still needed. People often delete rules by mistake or keep them forever.
+if_allowed_label: If you keep it as it is
+if_allowed: Nothing changes in behaviour.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a note costs a few seconds and makes later clean-ups safe.
+if_ignored_label: If you ignore this
+if_ignored: The rule works the same. It is harder to review later.
+step 1: Open the rule.
+step 2: Write one short line: who it is for and why.
+step 3: Save.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: focus_note
+adjust 1 instruction: Open rule editor for sample-rule; focus the note field.
+=== PB-R12 ===
+title: Rule not in a group
+severity_hint: low
+fires_when: More than 10 rules have no group.
+not_when: The user has no groups at all and has dismissed this finding.
+meaning: 7 rules are not in any group.
+why: Groups let you switch several rules on or off together and keep the list tidy. A long flat list is easy to get wrong.
+if_allowed_label: If you keep it as it is
+if_allowed: Nothing changes in behaviour.
+if_blocked_label: If you change or remove it
+if_blocked: Putting rules in groups makes the list easier to read and change.
+if_ignored_label: If you ignore this
+if_ignored: The list works but stays harder to manage.
+step 1: Pick a few groups, for example Work, Games and Home.
+step 2: Drag or assign each rule to a group.
+step 3: Leave the rest as they are.
+adjust 1 target: firewall_rule_group_assignment
+adjust 1 prefill_keys: 
+adjust 1 actions: assign_groups
+adjust 1 instruction: Open rule list with a group assign action.
+=== PB-R13 ===
+title: Very broad port range
+severity_hint: medium
+fires_when: An enabled allow rule covers more than the broad-port-range threshold of ports.
+not_when: The rule is limited to one app and one destination.
+meaning: The rule sample-rule allows the port range 1000-2000.
+why: Wide ranges include ports you did not mean to open, and services may start on them later without you noticing.
+if_allowed_label: If you keep it as it is
+if_allowed: Every port in the range is allowed for this rule.
+if_blocked_label: If you change or remove it
+if_blocked: Using only the ports you need keeps the rule short and safe.
+if_ignored_label: If you ignore this
+if_ignored: The rule stays wider than needed.
+step 1: Check which ports the app really uses.
+step 2: Replace the range with those ports.
+step 3: Test the app.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: focus_ports
+adjust 1 instruction: Open rule editor for sample-rule; focus the ports field.
+=== PB-R14 ===
+title: Rule for an app that is gone
+severity_hint: low
+fires_when: An app-based rule points to a program file that no longer exists on this computer.
+not_when: The path is on a removable or network drive that is currently unavailable.
+meaning: The rule sample-rule is for a program that cannot be found at /opt/sample-app.
+why: If another program is later installed at that path, it would inherit the permission.
+if_allowed_label: If you keep it as it is
+if_allowed: The rule stays. Nothing uses it for now.
+if_blocked_label: If you change or remove it
+if_blocked: Deleting it removes the leftover permission.
+if_ignored_label: If you ignore this
+if_ignored: The rule stays and may apply to a different program later.
+step 1: Check that the program was really removed.
+step 2: If it moved, edit the path in the rule.
+step 3: If it is gone, delete the rule.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_path,delete
+adjust 1 instruction: Open rule editor for sample-rule; offer Edit path and Delete.
+=== PB-R15 ===
+title: Forwarded device without rules
+severity_hint: medium
+fires_when: Forwarding is on and a device on the local network has traffic forwarded but no device rule.
+not_when: Forwarding is off.
+meaning: Traffic from sample-device is forwarded through this computer, but you have no rules for that device.
+why: Forwarded traffic is not covered by the normal app rules. Without a device rule, the default applies.
+if_allowed_label: If you keep it as it is
+if_allowed: The device keeps using the network through this computer as it does now.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a device rule lets you limit what the device can reach.
+if_ignored_label: If you ignore this
+if_ignored: The device stays unmanaged.
+step 1: Check that you know sample-device.
+step 2: Create a device rule that allows only what it needs.
+step 3: Block or remove it if you do not recognise it.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: create_device_rule
+adjust 1 instruction: Open device rule editor for sample-device.
+=== PB-R16 ===
+title: High-risk service open
+severity_hint: high
+fires_when: An enabled inbound allow rule opens a port known for remote access or file sharing (for example 23, 445, 3389, 5900, 21).
+not_when: The rule is limited to loopback or a single trusted address.
+meaning: The rule sample-rule lets others connect to sample-service on port 5900.
+why: This kind of service is a common target for attacks and for password guessing. Opening it to a wide range of addresses is risky.
+if_allowed_label: If you keep it as it is
+if_allowed: Those who can reach this computer can try to log in to sample-service.
+if_blocked_label: If you change or remove it
+if_blocked: Closing it or limiting it to your own address removes most of the risk.
+if_ignored_label: If you ignore this
+if_ignored: The service stays open for anyone who can reach it.
+step 1: Check if you really use sample-service from outside.
+step 2: If not, delete the rule.
+step 3: If yes, limit it to the address you connect from and use a strong login.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_source
+adjust 1 instruction: Open rule editor for sample-rule; prefill the source address field.
+=== PB-T01 ===
+title: Connection to a listed bad address
+severity_hint: high
+fires_when: A connection went to an IP address that is on an enabled threat list.
+not_when: The address is on the user's allowlist; the match came from a list marked "low confidence" and happened once.
+meaning: sample-app connected to 192.0.2.10, which is on the list sample-list. This happened 7 times.
+why: Addresses on these lists have been reported for attacks, malware control or scams. A match does not prove harm, but it deserves a look.
+if_allowed_label: If you allow it
+if_allowed: The app keeps talking to 192.0.2.10. If the address is really harmful, data may leave or unwanted data may arrive.
+if_blocked_label: If you block it
+if_blocked: The app cannot reach 192.0.2.10. If the app needs it for a normal function, that function may stop.
+if_ignored_label: If you ignore this
+if_ignored: Connections to 192.0.2.10 continue and are only recorded.
+step 1: Check whether sample-app is a program you know and use.
+step 2: Block 192.0.2.10 for this app.
+step 3: If the app is unknown, consider removing it and running a security scan.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,ip
+adjust 1 actions: create_block_rule
+adjust 1 instruction: Open rule editor with a block rule prefilled for sample-app and 192.0.2.10.
+=== PB-T02 ===
+title: Lookup of a listed bad domain
+severity_hint: high
+fires_when: A DNS lookup matched a domain on an enabled threat or malware list.
+not_when: The domain is on the user's allowlist.
+meaning: Your computer looked up example.test, which is on the list sample-list. This happened 7 times.
+why: Malware and scams often use such domains. A lookup alone does not mean an infection, but it can be an early sign.
+if_allowed_label: If you allow it
+if_allowed: Lookups for example.test succeed, and the program may connect to it.
+if_blocked_label: If you block it
+if_blocked: Lookups for example.test fail, and the program cannot reach it.
+if_ignored_label: If you ignore this
+if_ignored: The domain stays reachable and lookups are only recorded.
+step 1: Check which app or device asked, if the log shows it.
+step 2: Block the domain.
+step 3: If it keeps appearing, scan that computer or device.
+adjust 1 target: adblock_custom_block_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: add_block_entry
+adjust 1 instruction: Open Adblock custom block list with example.test prefilled.
+=== PB-T03 ===
+title: Low scorecard result
+severity_hint: medium
+fires_when: A scorecard item is in the "poor" band, and the main reason is a single factor.
+not_when: The item has been marked as trusted by the user.
+meaning: sample-item got a low score of 35. The main reason is sample-factor.
+why: The score combines several signals about how the item behaves on the network. A low score means you should look more closely, not that harm is certain.
+if_allowed_label: If you allow it
+if_allowed: The item keeps its current access and its score may stay low.
+if_blocked_label: If you block it
+if_blocked: Restricting the item removes the behaviour behind the score, but may stop features you use.
+if_ignored_label: If you ignore this
+if_ignored: The score stays low and is shown in the Scorecard.
+step 1: Open the item in the Scorecard and read why it was scored this way.
+step 2: Decide if the behaviour is normal for this item.
+step 3: Restrict it or mark it as trusted.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: open_rule_editor
+adjust 1 instruction: Open Scorecard details for sample-item; offer a rule editor.
+=== PB-T04 ===
+title: Repeated blocked attempts
+severity_hint: medium
+fires_when: An app tried at least the repeated-blocks threshold of blocked connections to the same destination in 1 hour.
+not_when: The blocks came from the user's own deliberate block rule on a known tracker.
+meaning: sample-app tried 7 times in 10 minutes to reach destination.example.test, and each time it was blocked.
+why: Programs retry when they are blocked. Heavy retrying can mean the program really needs this connection, or that it is trying to reach something unwanted.
+if_allowed_label: If you allow it
+if_allowed: The program connects and stops retrying. You also allow whatever it wants to do there.
+if_blocked_label: If you block it
+if_blocked: The attempts continue to fail. Nothing reaches the destination.
+if_ignored_label: If you ignore this
+if_ignored: Blocks keep piling up in the log.
+step 1: Check whether you know what destination.example.test is.
+step 2: If it is a service you want, allow it for this app only.
+step 3: If not, keep the block and think about removing the app.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,destination
+adjust 1 actions: edit_rule
+adjust 1 instruction: Open rule editor for sample-app and destination.example.test.
+=== PB-T05 ===
+title: New app connecting out
+severity_hint: medium
+fires_when: An app that has never made a network connection before connects to an external address.
+not_when: The app is part of the operating system; the user installed or updated it in the last hour.
+meaning: sample-app connected to destination.example.test for the first time.
+why: New programs sometimes call home right after install. Some are harmless updates. Others send data you did not expect.
+if_allowed_label: If you allow it
+if_allowed: The program can connect to destination.example.test and later to other places if you allow more.
+if_blocked_label: If you block it
+if_blocked: The program cannot reach destination.example.test. It may not work online.
+if_ignored_label: If you ignore this
+if_ignored: The connection is recorded and the program continues.
+step 1: Check that you installed or updated sample-app.
+step 2: Look at the destination and its owner in the details.
+step 3: Allow only what the app needs.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,destination
+adjust 1 actions: edit_rule
+adjust 1 instruction: Open rule editor for sample-app; prefill destination.example.test.
+=== PB-T06 ===
+title: Unusual port
+severity_hint: medium
+fires_when: An app made an outgoing connection to a port that is not common for web, mail, DNS or messaging, and the app has not used it before.
+not_when: The port is in the app's known profile; the port is in the user's allowed list.
+meaning: sample-app connected to destination.example.test on port 5900, which is not a common port.
+why: Normal services use well-known ports. Unusual ports are used by games and tools, but also by some malware to avoid simple filters.
+if_allowed_label: If you allow it
+if_allowed: The program can use port 5900 to destination.example.test.
+if_blocked_label: If you block it
+if_blocked: The program cannot use that port. If it is a game or a tool, it may fail to connect.
+if_ignored_label: If you ignore this
+if_ignored: The connection is recorded and continues.
+step 1: Check if sample-app is a game, a tool or a program that you know uses custom ports.
+step 2: Allow the exact port only if you need it.
+step 3: Block it if you do not recognise the program.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,destination,port
+adjust 1 actions: edit_ports
+adjust 1 instruction: Open rule editor with a port rule for sample-app.
+=== PB-T07 ===
+title: Many destinations in a short time
+severity_hint: medium
+fires_when: An app contacted more than the many-destinations threshold of different hosts within 10 minutes.
+not_when: The app is a browser, a mail client or a known sync client.
+meaning: sample-app contacted 7 different hosts in 10 minutes.
+why: Browsers do this normally. A program that is not a browser doing it may be scanning, syncing a lot of data, or acting oddly.
+if_allowed_label: If you allow it
+if_allowed: The program continues to contact many hosts.
+if_blocked_label: If you block it
+if_blocked: A limit or block slows or stops this behaviour, and the program may lose some features.
+if_ignored_label: If you ignore this
+if_ignored: The activity is recorded.
+step 1: Open the app's connection list and look at the hosts.
+step 2: If they look like normal services, mark the app as trusted.
+step 3: If not, block the app and check it for problems.
+adjust 1 target: app_details
+adjust 1 prefill_keys: app
+adjust 1 actions: inspect_connections
+adjust 1 instruction: Open app details for sample-app.
+=== PB-T08 ===
+title: Known app talking to a new destination
+severity_hint: low
+fires_when: A trusted or known app contacts a destination it has never contacted in the past 30 days, and the destination is not in the app's catalog profile.
+not_when: The destination is a known CDN or update host for the app.
+meaning: sample-app is now contacting destination.example.test, which it did not use before.
+why: Apps change servers when they update. A new destination can also mean that the app, or a library inside it, changed in an unexpected way.
+if_allowed_label: If you allow it
+if_allowed: The app can use destination.example.test. Future connections to it are not flagged.
+if_blocked_label: If you block it
+if_blocked: The app cannot reach destination.example.test. The related function may fail.
+if_ignored_label: If you ignore this
+if_ignored: The new destination is recorded.
+step 1: Look up the destination owner in the details.
+step 2: If it matches the app's company, allow it.
+step 3: If it does not, block it and watch what the app does.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,destination
+adjust 1 actions: edit_rule
+adjust 1 instruction: Open rule editor for sample-app and destination.example.test.
+=== PB-T09 ===
+title: Unencrypted connection
+severity_hint: medium
+fires_when: An app sends data to an external host over a plain (not encrypted) protocol such as HTTP on port 80.
+not_when: The destination is on the local network; the app is a known updater that checks signatures.
+meaning: sample-app is talking to destination.example.test without encryption on port 5900.
+why: Anyone on the path (for example on public Wi-Fi) can read or change unencrypted data.
+if_allowed_label: If you allow it
+if_allowed: Data between sample-app and destination.example.test can be read or changed on the way.
+if_blocked_label: If you block it
+if_blocked: The app cannot use the plain connection. Newer apps usually switch to an encrypted one.
+if_ignored_label: If you ignore this
+if_ignored: Data keeps travelling without protection.
+step 1: Check if the site or service offers an encrypted address.
+step 2: Update the app or its settings to use it.
+step 3: Block the plain connection if the app keeps using it.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,destination,port
+adjust 1 actions: edit_rule
+adjust 1 instruction: Open rule editor for sample-app; prefill the destination and port.
+=== PB-T10 ===
+title: Inbound attempts from a listed address
+severity_hint: medium
+fires_when: Incoming connection attempts came from an address on a threat list and were blocked or dropped.
+not_when: The count is below 3 in the review window.
+meaning: 192.0.2.10, which is on the list sample-list, tried 7 times to connect to this computer.
+why: Listed addresses are often scanners or attack servers. Your firewall stopped the attempts, but repeated tries mean this computer is on someone's target list.
+if_allowed_label: If you allow it
+if_allowed: The address can reach any service you have opened.
+if_blocked_label: If you block it
+if_blocked: A specific block for 192.0.2.10 makes sure it stays blocked, even if you change rules later.
+if_ignored_label: If you ignore this
+if_ignored: The firewall keeps dropping the attempts as it does now.
+step 1: Check that you do not run public services on this computer.
+step 2: Add a block rule for 192.0.2.10.
+step 3: Close ports you do not need.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: ip
+adjust 1 actions: create_inbound_block_rule
+adjust 1 instruction: Open rule editor with an inbound block rule prefilled for 192.0.2.10.
+=== PB-T11 ===
+title: Program listening on all interfaces
+severity_hint: medium
+fires_when: A program listens on a port on all addresses (0.0.0.0 or ::) and is not in the user's known server list.
+not_when: The program only listens on loopback.
+meaning: sample-app is waiting for connections on port 5900 from all networks.
+why: Programs that listen can be reached by other devices. Many only need to be reachable from this computer.
+if_allowed_label: If you allow it
+if_allowed: Devices on your networks may connect to sample-app, if your firewall rules also allow it.
+if_blocked_label: If you block it
+if_blocked: Blocking incoming connections for sample-app makes it reachable only from this computer.
+if_ignored_label: If you ignore this
+if_ignored: The program keeps listening. Your firewall rules decide who can reach it.
+step 1: Check if you meant to run a server with sample-app.
+step 2: If not, add a block rule for incoming traffic to port 5900.
+step 3: If yes, limit it to your home network.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: app,port
+adjust 1 actions: create_inbound_block_rule
+adjust 1 instruction: Open rule editor for sample-app; prefill inbound and port 5900.
+=== PB-T12 ===
+title: Score got worse
+severity_hint: low
+fires_when: A scorecard item dropped by at least one band since the last review.
+not_when: The previous score is older than 30 days.
+meaning: The score of sample-item went from 80 to 35.
+why: A change often follows an update, a new setting or new network behaviour. It is useful to know what changed.
+if_allowed_label: If you allow it
+if_allowed: The item keeps its access while you look at what changed.
+if_blocked_label: If you block it
+if_blocked: Restricting the item stops the new behaviour but may also stop a useful feature.
+if_ignored_label: If you ignore this
+if_ignored: The new score stays and may drop further.
+step 1: Open the item in the Scorecard and look at the factors.
+step 2: Check if you updated or changed the item recently.
+step 3: Restrict or trust it based on what you find.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: open_details
+adjust 1 instruction: Open Scorecard details for sample-item.
+=== PB-D01 ===
+title: Block list is out of date
+severity_hint: low
+fires_when: An enabled list was last updated more than the stale-list threshold ago.
+not_when: The user has turned off automatic updates for that list on purpose.
+meaning: The list sample-list was last updated 45 days ago.
+why: New ad and tracking domains appear every day. An old list misses them.
+if_allowed_label: If you leave it as it is
+if_allowed: The list stays as it is. New trackers may get through.
+if_blocked_label: If you change it
+if_blocked: Updating the list brings it up to date.
+if_ignored_label: If you ignore this
+if_ignored: The list slowly gets less effective.
+step 1: Open the Adblock lists settings.
+step 2: Press Update now.
+step 3: Check that automatic updates are on.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: list_id,list_name
+adjust 1 actions: update_now,edit_updates
+adjust 1 instruction: Open Settings, Adblock lists, sample-list.
+=== PB-D02 ===
+title: List update failed
+severity_hint: medium
+fires_when: The last 3 update tries for an enabled list failed.
+not_when: The computer has been offline during the failures.
+meaning: The list sample-list could not be updated 3 times in a row. The reason was: sample reason.
+why: The list may have moved, the address may be wrong, or the network blocks it. Until it is fixed, the list gets older.
+if_allowed_label: If you leave it as it is
+if_allowed: The old copy stays in use.
+if_blocked_label: If you change it
+if_blocked: Fixing the address or choosing another list restores updates.
+if_ignored_label: If you ignore this
+if_ignored: The list becomes stale (see the out-of-date card).
+step 1: Open the list settings and check the address.
+step 2: Try Update now.
+step 3: If it still fails, replace the list.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: list_id,list_name
+adjust 1 actions: update_now,edit_address
+adjust 1 instruction: Open Settings, Adblock lists, sample-list.
+=== PB-D03 ===
+title: Heavy blocking of one domain
+severity_hint: low
+fires_when: One domain was blocked more than 200 times in 24 hours.
+not_when: The domain is on a known tracker list and the user has no allow rule for it.
+meaning: example.test was blocked 7 times in 24 hours.
+why: A lot of blocks means something keeps asking for it. That can be a tracker, an ad network, or a program that does not work without it.
+if_allowed_label: If you leave it as it is
+if_allowed: The domain is allowed, and the asking program works. You also allow what it tracks or shows.
+if_blocked_label: If you change it
+if_blocked: The block stays. If a site or app is broken, it may be because of this.
+if_ignored_label: If you ignore this
+if_ignored: Blocks keep being counted.
+step 1: Check if something you use is broken.
+step 2: If yes, allow example.test and see if it fixes it.
+step 3: If not, leave the block as it is.
+adjust 1 target: adblock_allow_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: add_allow_entry
+adjust 1 instruction: Open Adblock allow list with example.test prefilled.
+=== PB-D04 ===
+title: DNS bypass is active
+severity_hint: medium
+fires_when: An app sends DNS lookups directly to a resolver, instead of using the system or app resolver.
+not_when: DNS bypass protection is on and the lookup was redirected.
+meaning: sample-app uses its own DNS server 192.0.2.53 instead of the one this computer is set to.
+why: Lookups sent this way skip your block lists. Some apps do this to avoid filtering.
+if_allowed_label: If you leave it as it is
+if_allowed: The app can look up any domain, even ones you block.
+if_blocked_label: If you change it
+if_blocked: Blocking or redirecting the lookups makes the app use your resolver and your lists.
+if_ignored_label: If you ignore this
+if_ignored: The app skips your DNS filtering.
+step 1: Turn on DNS bypass protection, if it is off.
+step 2: Check that the app still works.
+step 3: If it breaks, add a rule only for that app.
+adjust 1 target: dns_bypass_settings
+adjust 1 prefill_keys: app,resolver
+adjust 1 actions: enable_dns_bypass_protection
+adjust 1 instruction: Open Settings, DNS bypass protection.
+=== PB-D05 ===
+title: Encrypted DNS is off
+severity_hint: low
+fires_when: Encrypted DNS is available in the app but disabled, and the system uses a plain DNS resolver.
+not_when: The user dismissed this finding or the network requires its own DNS.
+meaning: Your DNS lookups go to 192.0.2.53 without encryption.
+why: Anyone on the network path can see which sites you look up. Encrypted DNS hides that from them.
+if_allowed_label: If you leave it as it is
+if_allowed: Lookups stay readable on the network.
+if_blocked_label: If you change it
+if_blocked: Turning on encrypted DNS hides your lookups from other people on the network. The resolver you choose still sees them.
+if_ignored_label: If you ignore this
+if_ignored: Nothing changes.
+step 1: Open the encrypted DNS settings.
+step 2: Choose a resolver you trust.
+step 3: Check that browsing still works.
+adjust 1 target: encrypted_dns_settings
+adjust 1 prefill_keys: resolver
+adjust 1 actions: enable_encrypted_dns
+adjust 1 instruction: Open Settings, encrypted DNS.
+=== PB-D06 ===
+title: Allow list is too broad
+severity_hint: medium
+fires_when: An allow entry matches a whole top-level domain or a very short pattern.
+not_when: The pattern is a single full domain name.
+meaning: The allow entry *.example.test covers many domains.
+why: A broad entry lets through ads, trackers and bad domains that match it. It can undo your block lists.
+if_allowed_label: If you leave it as it is
+if_allowed: All matching domains are allowed.
+if_blocked_label: If you change it
+if_blocked: Replacing it with exact domains keeps what you need and blocks the rest.
+if_ignored_label: If you ignore this
+if_ignored: The block lists work less well than they should.
+step 1: Find which domains you actually need.
+step 2: Replace *.example.test with those exact domains.
+step 3: Test the sites.
+adjust 1 target: adblock_allow_list
+adjust 1 prefill_keys: pattern
+adjust 1 actions: edit_allow_entry
+adjust 1 instruction: Open Adblock allow list; edit *.example.test.
+=== PB-D07 ===
+title: Custom list has problems
+severity_hint: low
+fires_when: A custom list has more than 5 lines the app could not read.
+not_when: The list is empty.
+meaning: The list sample-list has 6 lines the app does not understand.
+why: Unreadable lines are skipped. That means some of the domains you wanted blocked are not blocked.
+if_allowed_label: If you leave it as it is
+if_allowed: The list stays as it is. Only the readable lines work.
+if_blocked_label: If you change it
+if_blocked: Fixing the lines makes the whole list work.
+if_ignored_label: If you ignore this
+if_ignored: Part of the list stays unused.
+step 1: Open the list and look at the lines marked as invalid.
+step 2: Correct them or remove them.
+step 3: Save and update the list.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: list_id,list_name
+adjust 1 actions: edit_list
+adjust 1 instruction: Open Settings, Adblock lists, sample-list.
+=== PB-D08 ===
+title: Resolver not reachable
+severity_hint: high
+fires_when: The configured DNS resolver failed to answer for the last 5 minutes while other traffic works.
+not_when: The computer is offline.
+meaning: The resolver 192.0.2.53 has not answered since 2026-12-17 12:00.
+why: Without DNS, names do not turn into addresses and most sites and apps stop working.
+if_allowed_label: If you leave it as it is
+if_allowed: Nothing changes. Lookups keep failing.
+if_blocked_label: If you change it
+if_blocked: Switching to another resolver restores lookups.
+if_ignored_label: If you ignore this
+if_ignored: Sites and apps stay broken.
+step 1: Check your internet connection.
+step 2: Switch to a backup resolver.
+step 3: Try the old one again later.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: resolver
+adjust 1 actions: choose_resolver
+adjust 1 instruction: Open Settings, resolver choice.
+=== PB-N01 ===
+title: New device on the network
+severity_hint: medium
+fires_when: The network inventory sees a device that was not seen before.
+not_when: The device was approved earlier under a different address.
+meaning: A new device appeared: sample-device at 192.0.2.10, made by Sample Vendor.
+why: You may know it (a new phone or TV) or not. Unknown devices on your network can see or reach other devices.
+if_allowed_label: If you trust it
+if_allowed: The device is marked as known and stops being flagged.
+if_blocked_label: If you restrict it
+if_blocked: Restricting it limits what it can reach through this computer, but not what it does on the rest of the network.
+if_ignored_label: If you ignore this
+if_ignored: The device stays listed as new.
+step 1: Check the name, address and vendor against your devices.
+step 2: If it is yours, give it a name.
+step 3: If not, change your Wi-Fi password and check your router.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,ip
+adjust 1 actions: name_device,restrict_device
+adjust 1 instruction: Open Network graph, device details for sample-device.
+=== PB-N02 ===
+title: Device with many open services
+severity_hint: medium
+fires_when: A scan or inventory shows a device with more than 5 open service ports.
+not_when: The device is a router, server or NAS the user marked as such.
+meaning: sample-device has 7 open service ports.
+why: Each open service can be a way in. Printers and cameras often have more open than needed.
+if_allowed_label: If you trust it
+if_allowed: The device stays as is and keeps all its services.
+if_blocked_label: If you restrict it
+if_blocked: Limiting access to the services you need reduces risk.
+if_ignored_label: If you ignore this
+if_ignored: The device keeps its services open to the network.
+step 1: Open the device details and see which services are open.
+step 2: Turn off the ones you do not use in the device's own settings.
+step 3: Check for updates for the device.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name
+adjust 1 actions: review_services
+adjust 1 instruction: Open Network graph, device details for sample-device.
+=== PB-N03 ===
+title: Unmanaged forwarded device
+severity_hint: medium
+fires_when: A device uses this computer as a gateway and is not in the device list.
+not_when: Forwarding is off.
+meaning: sample-device sends its traffic through this computer, but you did not add it as a managed device.
+why: Traffic from devices that are not managed does not follow your device rules.
+if_allowed_label: If you trust it
+if_allowed: The device keeps its current access.
+if_blocked_label: If you restrict it
+if_blocked: Adding it as a managed device lets you set rules for it.
+if_ignored_label: If you ignore this
+if_ignored: Its traffic is handled by the default setting.
+step 1: Check that you know the device.
+step 2: Add it as a managed device.
+step 3: Set its rules.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_id,device_name,address
+adjust 1 actions: create_device_rule
+adjust 1 instruction: Open device rule editor for sample-device.
+=== PB-N04 ===
+title: Two devices share an address
+severity_hint: medium
+fires_when: Two different hardware addresses claim the same IP at the same time.
+not_when: One of them was last seen more than 1 hour ago.
+meaning: sample-device and other-device both claim the address 192.0.2.10.
+why: It can be a simple setup mistake that breaks connections. It can also be a device pretending to be another one.
+if_allowed_label: If you trust it
+if_allowed: Both keep claiming the address, and connections may be unreliable.
+if_blocked_label: If you restrict it
+if_blocked: Giving one a different address, or blocking the unknown one, fixes it.
+if_ignored_label: If you ignore this
+if_ignored: The conflict stays and may cause outages.
+step 1: Check which of the two devices you recognise.
+step 2: Set a fixed address for it on your router.
+step 3: Investigate or remove the other.
+adjust 1 target: network_graph_highlight_devices
+adjust 1 prefill_keys: device_id,other_device_id,ip
+adjust 1 actions: highlight_devices
+adjust 1 instruction: Open Network graph with both devices highlighted.
+=== PB-N05 ===
+title: Device with unknown vendor
+severity_hint: low
+fires_when: A device has no vendor in the local vendor list and no user name.
+not_when: The device uses a random (private) hardware address, which phones do on purpose.
+meaning: The vendor of sample-device (02:00:00:00:00:01) is not known.
+why: Many phones hide their hardware address, so this can be normal. For a fixed device it makes it harder to know what it is.
+if_allowed_label: If you trust it
+if_allowed: You mark it as known and give it a name.
+if_blocked_label: If you restrict it
+if_blocked: You restrict it until you know what it is.
+if_ignored_label: If you ignore this
+if_ignored: It stays listed without a name.
+step 1: Compare it to your devices.
+step 2: If you find it, give it a name.
+step 3: If you cannot, treat it as new and restrict it.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,mac
+adjust 1 actions: name_device,restrict_device
+adjust 1 instruction: Open Network graph, device details for sample-device.
+=== PB-L01 ===
+title: Inspection is on without a trusted certificate
+severity_hint: high
+fires_when: TLS inspection is enabled but the local certificate is not installed in the system trust store.
+not_when: Inspection is off.
+meaning: TLS inspection has been on since 2026-12-17 12:00, but the local certificate is not trusted by this computer.
+why: Sites will show certificate errors, and apps may refuse to connect. People often click through these warnings, which is a bad habit.
+if_allowed_label: If you keep it on
+if_allowed: Inspection stays on. Many connections may fail.
+if_blocked_label: If you change it
+if_blocked: Installing the certificate, or turning inspection off, stops the errors.
+if_ignored_label: If you ignore this
+if_ignored: The warnings keep appearing.
+step 1: Open the TLS settings and check the certificate status.
+step 2: Install the certificate, or turn inspection off.
+step 3: Test a few sites.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: open_certificate_status
+adjust 1 instruction: Open Settings, TLS inspection.
+=== PB-L02 ===
+title: Sensitive site is being inspected
+severity_hint: high
+fires_when: Inspection is on for a domain in a sensitive category (banking, health, government, password manager).
+not_when: The user added this domain to the inspected list on purpose and confirmed the warning.
+meaning: TLS inspection is reading traffic to example.test, which is in the category banking.
+why: Inspection decrypts the traffic on this computer. For private sites, that creates a place where private data can be seen or leaked.
+if_allowed_label: If you keep it on
+if_allowed: The traffic stays inspected, and its content is visible to this app.
+if_blocked_label: If you change it
+if_blocked: Excluding the domain keeps its traffic private and unchanged.
+if_ignored_label: If you ignore this
+if_ignored: The domain stays inspected.
+step 1: Open the inspection list.
+step 2: Add example.test to the exclusions.
+step 3: Check that the site loads normally.
+adjust 1 target: tls_inspection_exclusions
+adjust 1 prefill_keys: domain,category
+adjust 1 actions: add_exclusion
+adjust 1 instruction: Open Settings, TLS inspection exclusions with example.test prefilled.
+=== PB-L03 ===
+title: Certificate errors
+severity_hint: medium
+fires_when: Inspection saw at least 5 certificate errors for one domain in 1 hour.
+not_when: The domain is already excluded from inspection.
+meaning: 7 certificate errors were seen for example.test.
+why: It can mean the site is wrongly set up, that the app does not trust the local certificate, or that someone tampers with the connection.
+if_allowed_label: If you keep it on
+if_allowed: The connections continue to fail or warn.
+if_blocked_label: If you change it
+if_blocked: Excluding the domain from inspection removes our part in the error. If it still fails, the problem is elsewhere.
+if_ignored_label: If you ignore this
+if_ignored: The errors keep appearing.
+step 1: Open the domain in a browser and read the error.
+step 2: If it is an app that pins its certificate, exclude it.
+step 3: If the browser also shows a real warning, do not continue and tell the site owner.
+adjust 1 target: tls_inspection_exclusions
+adjust 1 prefill_keys: domain
+adjust 1 actions: add_exclusion
+adjust 1 instruction: Open Settings, TLS inspection exclusions with example.test prefilled.

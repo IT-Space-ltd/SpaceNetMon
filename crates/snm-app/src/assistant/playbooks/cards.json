@@ -1,0 +1,1490 @@
+{
+  "schema_version": 1,
+  "cards": [
+    {
+      "id": "PB-R01",
+      "title": "Unused rule",
+      "severity_hint": "Low",
+      "vars": [
+        "rule_name",
+        "days"
+      ],
+      "fires_when": "The rule has had no hit for the unused-rule threshold and is older than 14 days.",
+      "not_when": "The rule is temporary; the firewall was off for most of the period; the rule is in a group marked \"keep\" by the user.",
+      "meaning": "The rule {rule_name} has not matched any traffic for {days} days.",
+      "why": "Rules nobody uses make the list harder to read and can hide mistakes. It may be left over from an app or service you no longer use.",
+      "if_allowed": "Nothing changes. The rule stays and keeps waiting for matching traffic.",
+      "if_blocked": "Removing it shortens the list. If matching traffic ever returns, your default policy decides what happens.",
+      "if_ignored": "The rule stays. It does no harm, but the list may keep growing.",
+      "steps": [
+        "Open the rule and check the app or destination it was made for.",
+        "If you still use that app or service, keep the rule.",
+        "If you do not, disable it first and delete it later if nothing breaks."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id",
+            "rule_name"
+          ],
+          "actions": [
+            "disable",
+            "delete"
+          ],
+          "instruction": "Open rule editor (rule_id). Offer Disable and Delete."
+        }
+      ]
+    },
+    {
+      "id": "PB-R02",
+      "title": "Duplicate rule",
+      "severity_hint": "Low",
+      "vars": [
+        "rule_name",
+        "other_rule_name"
+      ],
+      "fires_when": "Two rules have the same action, direction, protocol, ports, app and destination.",
+      "not_when": "The rules are in different groups that the user marked as separate.",
+      "meaning": "The rules {rule_name} and {other_rule_name} do exactly the same thing.",
+      "why": "Two copies can drift apart when you edit only one of them. Later you may not know which one is in charge.",
+      "if_allowed": "Both stay. Traffic is treated the same as today.",
+      "if_blocked": "Removing one copy keeps the same behaviour and makes the list clearer.",
+      "if_ignored": "Nothing breaks now. A later edit to one copy could cause confusing results.",
+      "steps": [
+        "Compare the two rules side by side.",
+        "Keep the one with the better note or group.",
+        "Delete the other."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id",
+            "other_rule_id"
+          ],
+          "actions": [
+            "compare",
+            "delete"
+          ],
+          "instruction": "Open rule editor for {rule_name}; offer Delete for the second rule."
+        }
+      ]
+    },
+    {
+      "id": "PB-R03",
+      "title": "Shadowed rule",
+      "severity_hint": "Medium",
+      "vars": [
+        "rule_name",
+        "shadow_rule_name"
+      ],
+      "fires_when": "A higher-priority rule matches everything the rule matches, so the rule can never apply.",
+      "not_when": "The higher-priority rule is temporary and about to expire.",
+      "meaning": "The rule {rule_name} never takes effect because {shadow_rule_name} matches the same traffic first.",
+      "why": "You may think {rule_name} protects or allows something, but it does not. This is a common source of surprises.",
+      "if_allowed": "The rules stay as they are. The earlier rule keeps deciding for this traffic.",
+      "if_blocked": "Changing the order or narrowing the earlier rule lets {rule_name} work as intended.",
+      "if_ignored": "The unused rule still looks active in the list and gives a false sense of control.",
+      "steps": [
+        "Decide which of the two rules you actually want to apply.",
+        "Move that rule up, or make the other one more specific.",
+        "Delete the rule that is no longer needed."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id",
+            "shadow_rule_id"
+          ],
+          "actions": [
+            "show_priority_controls"
+          ],
+          "instruction": "Open rule editor for {rule_name}; show priority controls."
+        }
+      ]
+    },
+    {
+      "id": "PB-R04",
+      "title": "Allow-any rule",
+      "severity_hint": "High",
+      "vars": [
+        "rule_name",
+        "direction"
+      ],
+      "fires_when": "An enabled allow rule has no app, no destination and no port limit in the given direction.",
+      "not_when": "The rule is the default \"allow outgoing\" rule shipped by the app and the user has not edited it.",
+      "meaning": "The rule {rule_name} allows all {direction} traffic with no limits.",
+      "why": "A rule that allows everything can make the rules after it pointless. Unwanted connections go through without a prompt.",
+      "if_allowed": "Every {direction} connection that reaches this rule is allowed. Other rules after it may never apply.",
+      "if_blocked": "Narrowing it to one app, port or destination lets other rules and prompts work again.",
+      "if_ignored": "The firewall behaves almost as if it were off for {direction} traffic.",
+      "steps": [
+        "Open the rule and check who created it and why.",
+        "Limit it to the app, port or destination you really need.",
+        "Check that your daily apps still work."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id"
+          ],
+          "actions": [
+            "edit_scope"
+          ],
+          "instruction": "Open rule editor for {rule_name}; prefill an app or port limit field."
+        }
+      ]
+    },
+    {
+      "id": "PB-R05",
+      "title": "Inbound service open to all interfaces",
+      "severity_hint": "High",
+      "vars": [
+        "rule_name",
+        "port",
+        "protocol"
+      ],
+      "fires_when": "An enabled inbound allow rule opens a port with no interface or source limit.",
+      "not_when": "The port is on a loopback interface only; the rule is limited to a trusted local zone.",
+      "meaning": "Port {port}/{protocol} accepts connections from every network this computer is on.",
+      "why": "Any device on those networks, including public Wi-Fi, can try to reach this service. Services can have bugs or weak logins.",
+      "if_allowed": "Anyone who can reach this computer can connect to this port.",
+      "if_blocked": "Limiting the rule to one interface or address range keeps the service for the people who need it.",
+      "if_ignored": "The port stays reachable from every network you join.",
+      "steps": [
+        "Check which service uses port {port}.",
+        "If you do not need it from outside, remove the rule.",
+        "If you do, limit it to your home network or one address."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id",
+            "rule_name"
+          ],
+          "actions": [
+            "edit_interface",
+            "edit_source"
+          ],
+          "instruction": "Open rule editor for {rule_name}; prefill the interface and source fields."
+        }
+      ]
+    },
+    {
+      "id": "PB-R06",
+      "title": "Default policy is allow",
+      "severity_hint": "Medium",
+      "vars": [
+        "direction"
+      ],
+      "fires_when": "The default policy for incoming (or outgoing) traffic is set to allow.",
+      "not_when": "The user has accepted this finding for 30 days or forever.",
+      "meaning": "The default for {direction} traffic is to allow whatever no rule covers.",
+      "why": "New or unknown traffic goes through without a decision from you. Only rules you wrote can stop it.",
+      "if_allowed": "New {direction} connections work without asking. Nothing changes.",
+      "if_blocked": "Setting the default to block or ask stops unknown traffic until you decide. Some apps may need new rules.",
+      "if_ignored": "Unknown traffic stays allowed and you only notice it after the fact.",
+      "steps": [
+        "Review your current allow rules and make sure the important ones exist.",
+        "Change the default for {direction} traffic to ask or block.",
+        "Watch the prompts for a day and add rules you need."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_default_policy_settings",
+          "prefill_keys": [
+            "direction"
+          ],
+          "actions": [
+            "edit_default_policy"
+          ],
+          "instruction": "Open firewall default policy settings."
+        }
+      ]
+    },
+    {
+      "id": "PB-R07",
+      "title": "Firewall is off",
+      "severity_hint": "High",
+      "vars": [
+        "since"
+      ],
+      "fires_when": "The firewall status shows it is disabled.",
+      "not_when": "The user turned it off less than 10 minutes ago on purpose (a timed pause).",
+      "meaning": "The firewall has been turned off since {since}.",
+      "why": "None of your rules apply while it is off. Traffic is not filtered, and no prompts appear.",
+      "if_allowed": "Keeping it off means no filtering at all, on any network.",
+      "if_blocked": "Turning it on again brings your rules back.",
+      "if_ignored": "The computer stays unprotected by the firewall.",
+      "steps": [
+        "Check whether you turned it off on purpose.",
+        "If not, turn it on.",
+        "If you needed a pause, use a timed pause next time."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_control_settings",
+          "prefill_keys": [],
+          "actions": [
+            "enable_firewall"
+          ],
+          "instruction": "Open firewall on/off control."
+        }
+      ]
+    },
+    {
+      "id": "PB-R08",
+      "title": "Firewall service is not running",
+      "severity_hint": "High",
+      "vars": [
+        "since"
+      ],
+      "fires_when": "The background service (daemon) is unreachable or reports an error.",
+      "not_when": "The app has just started and the service is still connecting (first 30 seconds).",
+      "meaning": "The SpaceNetMon background service has not been reachable since {since}.",
+      "why": "Rules can only be changed and enforced through that service. The app may show old information.",
+      "if_allowed": "Nothing is enforced by this app until the service is back.",
+      "if_blocked": "Restarting the service restores filtering and live updates.",
+      "if_ignored": "Your settings may look active but are not applied.",
+      "steps": [
+        "Restart the service from the system service manager.",
+        "If it fails to start, check the log for the reason.",
+        "Reinstall the service if the problem stays."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_service_status_settings",
+          "prefill_keys": [],
+          "actions": [
+            "open_service_status"
+          ],
+          "instruction": "Open Settings, General, service status."
+        }
+      ]
+    },
+    {
+      "id": "PB-R09",
+      "title": "Temporary rules expired",
+      "severity_hint": "Low",
+      "vars": [
+        "count"
+      ],
+      "fires_when": "One or more temporary rules expired since the last review and the traffic is now blocked or prompting again.",
+      "not_when": "The expired rules were deleted by the user.",
+      "meaning": "{count} temporary rules ran out, so those apps or sites are under your normal rules again.",
+      "why": "An app that used to work may now be blocked or ask again. That can look like a bug.",
+      "if_allowed": "Making a rule permanent keeps the connection working without asking again.",
+      "if_blocked": "Leaving the rules expired keeps the stricter setting.",
+      "if_ignored": "Affected apps keep asking or stay blocked.",
+      "steps": [
+        "Open the expired rules list.",
+        "Make permanent the rules you still need.",
+        "Remove the rest."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_list_expired",
+          "prefill_keys": [],
+          "actions": [
+            "review_expired_rules"
+          ],
+          "instruction": "Open rule list filtered to expired rules."
+        }
+      ]
+    },
+    {
+      "id": "PB-R10",
+      "title": "Priority conflict",
+      "severity_hint": "Medium",
+      "vars": [
+        "rule_name",
+        "other_rule_name"
+      ],
+      "fires_when": "Two rules with opposite actions (allow and block) match the same traffic and have the same priority.",
+      "not_when": "The two rules are in different zones that never overlap.",
+      "meaning": "The rules {rule_name} and {other_rule_name} have the same priority but opposite actions.",
+      "why": "The order of equal rules may not be what you expect. The result may differ after a restart or an edit.",
+      "if_allowed": "The allow rule may win. Traffic you wanted blocked may go through.",
+      "if_blocked": "The block rule may win. Traffic you wanted allowed may stop.",
+      "if_ignored": "The outcome is unclear and can change when rules are edited.",
+      "steps": [
+        "Decide which rule should win.",
+        "Give it a higher priority than the other.",
+        "Test the affected app."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id",
+            "other_rule_id"
+          ],
+          "actions": [
+            "show_priority_controls"
+          ],
+          "instruction": "Open rule editor for {rule_name}; show priority controls."
+        }
+      ]
+    },
+    {
+      "id": "PB-R11",
+      "title": "Rule without a note",
+      "severity_hint": "Low",
+      "vars": [
+        "rule_name"
+      ],
+      "fires_when": "A permanent rule has an empty note and is older than 7 days.",
+      "not_when": "The rule was created by a built-in profile or catalog entry that already explains it.",
+      "meaning": "The rule {rule_name} has no note explaining why it exists.",
+      "why": "Months later it is hard to know if a rule is still needed. People often delete rules by mistake or keep them forever.",
+      "if_allowed": "Nothing changes in behaviour.",
+      "if_blocked": "Adding a note costs a few seconds and makes later clean-ups safe.",
+      "if_ignored": "The rule works the same. It is harder to review later.",
+      "steps": [
+        "Open the rule.",
+        "Write one short line: who it is for and why.",
+        "Save."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id"
+          ],
+          "actions": [
+            "focus_note"
+          ],
+          "instruction": "Open rule editor for {rule_name}; focus the note field."
+        }
+      ]
+    },
+    {
+      "id": "PB-R12",
+      "title": "Rule not in a group",
+      "severity_hint": "Low",
+      "vars": [
+        "count"
+      ],
+      "fires_when": "More than 10 rules have no group.",
+      "not_when": "The user has no groups at all and has dismissed this finding.",
+      "meaning": "{count} rules are not in any group.",
+      "why": "Groups let you switch several rules on or off together and keep the list tidy. A long flat list is easy to get wrong.",
+      "if_allowed": "Nothing changes in behaviour.",
+      "if_blocked": "Putting rules in groups makes the list easier to read and change.",
+      "if_ignored": "The list works but stays harder to manage.",
+      "steps": [
+        "Pick a few groups, for example Work, Games and Home.",
+        "Drag or assign each rule to a group.",
+        "Leave the rest as they are."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_group_assignment",
+          "prefill_keys": [],
+          "actions": [
+            "assign_groups"
+          ],
+          "instruction": "Open rule list with a group assign action."
+        }
+      ]
+    },
+    {
+      "id": "PB-R13",
+      "title": "Very broad port range",
+      "severity_hint": "Medium",
+      "vars": [
+        "rule_name",
+        "port_range"
+      ],
+      "fires_when": "An enabled allow rule covers more than the broad-port-range threshold of ports.",
+      "not_when": "The rule is limited to one app and one destination.",
+      "meaning": "The rule {rule_name} allows the port range {port_range}.",
+      "why": "Wide ranges include ports you did not mean to open, and services may start on them later without you noticing.",
+      "if_allowed": "Every port in the range is allowed for this rule.",
+      "if_blocked": "Using only the ports you need keeps the rule short and safe.",
+      "if_ignored": "The rule stays wider than needed.",
+      "steps": [
+        "Check which ports the app really uses.",
+        "Replace the range with those ports.",
+        "Test the app."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id"
+          ],
+          "actions": [
+            "focus_ports"
+          ],
+          "instruction": "Open rule editor for {rule_name}; focus the ports field."
+        }
+      ]
+    },
+    {
+      "id": "PB-R14",
+      "title": "Rule for an app that is gone",
+      "severity_hint": "Low",
+      "vars": [
+        "rule_name",
+        "app_path"
+      ],
+      "fires_when": "An app-based rule points to a program file that no longer exists on this computer.",
+      "not_when": "The path is on a removable or network drive that is currently unavailable.",
+      "meaning": "The rule {rule_name} is for a program that cannot be found at {app_path}.",
+      "why": "If another program is later installed at that path, it would inherit the permission.",
+      "if_allowed": "The rule stays. Nothing uses it for now.",
+      "if_blocked": "Deleting it removes the leftover permission.",
+      "if_ignored": "The rule stays and may apply to a different program later.",
+      "steps": [
+        "Check that the program was really removed.",
+        "If it moved, edit the path in the rule.",
+        "If it is gone, delete the rule."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id"
+          ],
+          "actions": [
+            "edit_path",
+            "delete"
+          ],
+          "instruction": "Open rule editor for {rule_name}; offer Edit path and Delete."
+        }
+      ]
+    },
+    {
+      "id": "PB-R15",
+      "title": "Forwarded device without rules",
+      "severity_hint": "Medium",
+      "vars": [
+        "device_name"
+      ],
+      "fires_when": "Forwarding is on and a device on the local network has traffic forwarded but no device rule.",
+      "not_when": "Forwarding is off.",
+      "meaning": "Traffic from {device_name} is forwarded through this computer, but you have no rules for that device.",
+      "why": "Forwarded traffic is not covered by the normal app rules. Without a device rule, the default applies.",
+      "if_allowed": "The device keeps using the network through this computer as it does now.",
+      "if_blocked": "Adding a device rule lets you limit what the device can reach.",
+      "if_ignored": "The device stays unmanaged.",
+      "steps": [
+        "Check that you know {device_name}.",
+        "Create a device rule that allows only what it needs.",
+        "Block or remove it if you do not recognise it."
+      ],
+      "adjust": [
+        {
+          "target": "forwarded_device_rule_editor",
+          "prefill_keys": [
+            "device_name",
+            "address"
+          ],
+          "actions": [
+            "create_device_rule"
+          ],
+          "instruction": "Open device rule editor for {device_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-R16",
+      "title": "High-risk service open",
+      "severity_hint": "High",
+      "vars": [
+        "rule_name",
+        "port",
+        "service_name"
+      ],
+      "fires_when": "An enabled inbound allow rule opens a port known for remote access or file sharing (for example 23, 445, 3389, 5900, 21).",
+      "not_when": "The rule is limited to loopback or a single trusted address.",
+      "meaning": "The rule {rule_name} lets others connect to {service_name} on port {port}.",
+      "why": "This kind of service is a common target for attacks and for password guessing. Opening it to a wide range of addresses is risky.",
+      "if_allowed": "Those who can reach this computer can try to log in to {service_name}.",
+      "if_blocked": "Closing it or limiting it to your own address removes most of the risk.",
+      "if_ignored": "The service stays open for anyone who can reach it.",
+      "steps": [
+        "Check if you really use {service_name} from outside.",
+        "If not, delete the rule.",
+        "If yes, limit it to the address you connect from and use a strong login."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "rule_id"
+          ],
+          "actions": [
+            "edit_source"
+          ],
+          "instruction": "Open rule editor for {rule_name}; prefill the source address field."
+        }
+      ]
+    },
+    {
+      "id": "PB-T01",
+      "title": "Connection to a listed bad address",
+      "severity_hint": "High",
+      "vars": [
+        "app",
+        "ip",
+        "list_name",
+        "count"
+      ],
+      "fires_when": "A connection went to an IP address that is on an enabled threat list.",
+      "not_when": "The address is on the user's allowlist; the match came from a list marked \"low confidence\" and happened once.",
+      "meaning": "{app} connected to {ip}, which is on the list {list_name}. This happened {count} times.",
+      "why": "Addresses on these lists have been reported for attacks, malware control or scams. A match does not prove harm, but it deserves a look.",
+      "if_allowed": "The app keeps talking to {ip}. If the address is really harmful, data may leave or unwanted data may arrive.",
+      "if_blocked": "The app cannot reach {ip}. If the app needs it for a normal function, that function may stop.",
+      "if_ignored": "Connections to {ip} continue and are only recorded.",
+      "steps": [
+        "Check whether {app} is a program you know and use.",
+        "Block {ip} for this app.",
+        "If the app is unknown, consider removing it and running a security scan."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "ip"
+          ],
+          "actions": [
+            "create_block_rule"
+          ],
+          "instruction": "Open rule editor with a block rule prefilled for {app} and {ip}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T02",
+      "title": "Lookup of a listed bad domain",
+      "severity_hint": "High",
+      "vars": [
+        "domain",
+        "list_name",
+        "count"
+      ],
+      "fires_when": "A DNS lookup matched a domain on an enabled threat or malware list.",
+      "not_when": "The domain is on the user's allowlist.",
+      "meaning": "Your computer looked up {domain}, which is on the list {list_name}. This happened {count} times.",
+      "why": "Malware and scams often use such domains. A lookup alone does not mean an infection, but it can be an early sign.",
+      "if_allowed": "Lookups for {domain} succeed, and the program may connect to it.",
+      "if_blocked": "Lookups for {domain} fail, and the program cannot reach it.",
+      "if_ignored": "The domain stays reachable and lookups are only recorded.",
+      "steps": [
+        "Check which app or device asked, if the log shows it.",
+        "Block the domain.",
+        "If it keeps appearing, scan that computer or device."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_custom_block_list",
+          "prefill_keys": [
+            "domain"
+          ],
+          "actions": [
+            "add_block_entry"
+          ],
+          "instruction": "Open Adblock custom block list with {domain} prefilled."
+        }
+      ]
+    },
+    {
+      "id": "PB-T03",
+      "title": "Low scorecard result",
+      "severity_hint": "Medium",
+      "vars": [
+        "item",
+        "score",
+        "factor"
+      ],
+      "fires_when": "A scorecard item is in the \"poor\" band, and the main reason is a single factor.",
+      "not_when": "The item has been marked as trusted by the user.",
+      "meaning": "{item} got a low score of {score}. The main reason is {factor}.",
+      "why": "The score combines several signals about how the item behaves on the network. A low score means you should look more closely, not that harm is certain.",
+      "if_allowed": "The item keeps its current access and its score may stay low.",
+      "if_blocked": "Restricting the item removes the behaviour behind the score, but may stop features you use.",
+      "if_ignored": "The score stays low and is shown in the Scorecard.",
+      "steps": [
+        "Open the item in the Scorecard and read why it was scored this way.",
+        "Decide if the behaviour is normal for this item.",
+        "Restrict it or mark it as trusted."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "open_rule_editor"
+          ],
+          "instruction": "Open Scorecard details for {item}; offer a rule editor."
+        }
+      ]
+    },
+    {
+      "id": "PB-T04",
+      "title": "Repeated blocked attempts",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "destination",
+        "count",
+        "minutes"
+      ],
+      "fires_when": "An app tried at least the repeated-blocks threshold of blocked connections to the same destination in 1 hour.",
+      "not_when": "The blocks came from the user's own deliberate block rule on a known tracker.",
+      "meaning": "{app} tried {count} times in {minutes} minutes to reach {destination}, and each time it was blocked.",
+      "why": "Programs retry when they are blocked. Heavy retrying can mean the program really needs this connection, or that it is trying to reach something unwanted.",
+      "if_allowed": "The program connects and stops retrying. You also allow whatever it wants to do there.",
+      "if_blocked": "The attempts continue to fail. Nothing reaches the destination.",
+      "if_ignored": "Blocks keep piling up in the log.",
+      "steps": [
+        "Check whether you know what {destination} is.",
+        "If it is a service you want, allow it for this app only.",
+        "If not, keep the block and think about removing the app."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "destination"
+          ],
+          "actions": [
+            "edit_rule"
+          ],
+          "instruction": "Open rule editor for {app} and {destination}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T05",
+      "title": "New app connecting out",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "destination"
+      ],
+      "fires_when": "An app that has never made a network connection before connects to an external address.",
+      "not_when": "The app is part of the operating system; the user installed or updated it in the last hour.",
+      "meaning": "{app} connected to {destination} for the first time.",
+      "why": "New programs sometimes call home right after install. Some are harmless updates. Others send data you did not expect.",
+      "if_allowed": "The program can connect to {destination} and later to other places if you allow more.",
+      "if_blocked": "The program cannot reach {destination}. It may not work online.",
+      "if_ignored": "The connection is recorded and the program continues.",
+      "steps": [
+        "Check that you installed or updated {app}.",
+        "Look at the destination and its owner in the details.",
+        "Allow only what the app needs."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "destination"
+          ],
+          "actions": [
+            "edit_rule"
+          ],
+          "instruction": "Open rule editor for {app}; prefill {destination}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T06",
+      "title": "Unusual port",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "port",
+        "destination"
+      ],
+      "fires_when": "An app made an outgoing connection to a port that is not common for web, mail, DNS or messaging, and the app has not used it before.",
+      "not_when": "The port is in the app's known profile; the port is in the user's allowed list.",
+      "meaning": "{app} connected to {destination} on port {port}, which is not a common port.",
+      "why": "Normal services use well-known ports. Unusual ports are used by games and tools, but also by some malware to avoid simple filters.",
+      "if_allowed": "The program can use port {port} to {destination}.",
+      "if_blocked": "The program cannot use that port. If it is a game or a tool, it may fail to connect.",
+      "if_ignored": "The connection is recorded and continues.",
+      "steps": [
+        "Check if {app} is a game, a tool or a program that you know uses custom ports.",
+        "Allow the exact port only if you need it.",
+        "Block it if you do not recognise the program."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "destination",
+            "port"
+          ],
+          "actions": [
+            "edit_ports"
+          ],
+          "instruction": "Open rule editor with a port rule for {app}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T07",
+      "title": "Many destinations in a short time",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "count",
+        "minutes"
+      ],
+      "fires_when": "An app contacted more than the many-destinations threshold of different hosts within 10 minutes.",
+      "not_when": "The app is a browser, a mail client or a known sync client.",
+      "meaning": "{app} contacted {count} different hosts in {minutes} minutes.",
+      "why": "Browsers do this normally. A program that is not a browser doing it may be scanning, syncing a lot of data, or acting oddly.",
+      "if_allowed": "The program continues to contact many hosts.",
+      "if_blocked": "A limit or block slows or stops this behaviour, and the program may lose some features.",
+      "if_ignored": "The activity is recorded.",
+      "steps": [
+        "Open the app's connection list and look at the hosts.",
+        "If they look like normal services, mark the app as trusted.",
+        "If not, block the app and check it for problems."
+      ],
+      "adjust": [
+        {
+          "target": "app_details",
+          "prefill_keys": [
+            "app"
+          ],
+          "actions": [
+            "inspect_connections"
+          ],
+          "instruction": "Open app details for {app}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T08",
+      "title": "Known app talking to a new destination",
+      "severity_hint": "Low",
+      "vars": [
+        "app",
+        "destination"
+      ],
+      "fires_when": "A trusted or known app contacts a destination it has never contacted in the past 30 days, and the destination is not in the app's catalog profile.",
+      "not_when": "The destination is a known CDN or update host for the app.",
+      "meaning": "{app} is now contacting {destination}, which it did not use before.",
+      "why": "Apps change servers when they update. A new destination can also mean that the app, or a library inside it, changed in an unexpected way.",
+      "if_allowed": "The app can use {destination}. Future connections to it are not flagged.",
+      "if_blocked": "The app cannot reach {destination}. The related function may fail.",
+      "if_ignored": "The new destination is recorded.",
+      "steps": [
+        "Look up the destination owner in the details.",
+        "If it matches the app's company, allow it.",
+        "If it does not, block it and watch what the app does."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "destination"
+          ],
+          "actions": [
+            "edit_rule"
+          ],
+          "instruction": "Open rule editor for {app} and {destination}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T09",
+      "title": "Unencrypted connection",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "destination",
+        "port"
+      ],
+      "fires_when": "An app sends data to an external host over a plain (not encrypted) protocol such as HTTP on port 80.",
+      "not_when": "The destination is on the local network; the app is a known updater that checks signatures.",
+      "meaning": "{app} is talking to {destination} without encryption on port {port}.",
+      "why": "Anyone on the path (for example on public Wi-Fi) can read or change unencrypted data.",
+      "if_allowed": "Data between {app} and {destination} can be read or changed on the way.",
+      "if_blocked": "The app cannot use the plain connection. Newer apps usually switch to an encrypted one.",
+      "if_ignored": "Data keeps travelling without protection.",
+      "steps": [
+        "Check if the site or service offers an encrypted address.",
+        "Update the app or its settings to use it.",
+        "Block the plain connection if the app keeps using it."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "destination",
+            "port"
+          ],
+          "actions": [
+            "edit_rule"
+          ],
+          "instruction": "Open rule editor for {app}; prefill the destination and port."
+        }
+      ]
+    },
+    {
+      "id": "PB-T10",
+      "title": "Inbound attempts from a listed address",
+      "severity_hint": "Medium",
+      "vars": [
+        "ip",
+        "list_name",
+        "count"
+      ],
+      "fires_when": "Incoming connection attempts came from an address on a threat list and were blocked or dropped.",
+      "not_when": "The count is below 3 in the review window.",
+      "meaning": "{ip}, which is on the list {list_name}, tried {count} times to connect to this computer.",
+      "why": "Listed addresses are often scanners or attack servers. Your firewall stopped the attempts, but repeated tries mean this computer is on someone's target list.",
+      "if_allowed": "The address can reach any service you have opened.",
+      "if_blocked": "A specific block for {ip} makes sure it stays blocked, even if you change rules later.",
+      "if_ignored": "The firewall keeps dropping the attempts as it does now.",
+      "steps": [
+        "Check that you do not run public services on this computer.",
+        "Add a block rule for {ip}.",
+        "Close ports you do not need."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "ip"
+          ],
+          "actions": [
+            "create_inbound_block_rule"
+          ],
+          "instruction": "Open rule editor with an inbound block rule prefilled for {ip}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T11",
+      "title": "Program listening on all interfaces",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "port"
+      ],
+      "fires_when": "A program listens on a port on all addresses (0.0.0.0 or ::) and is not in the user's known server list.",
+      "not_when": "The program only listens on loopback.",
+      "meaning": "{app} is waiting for connections on port {port} from all networks.",
+      "why": "Programs that listen can be reached by other devices. Many only need to be reachable from this computer.",
+      "if_allowed": "Devices on your networks may connect to {app}, if your firewall rules also allow it.",
+      "if_blocked": "Blocking incoming connections for {app} makes it reachable only from this computer.",
+      "if_ignored": "The program keeps listening. Your firewall rules decide who can reach it.",
+      "steps": [
+        "Check if you meant to run a server with {app}.",
+        "If not, add a block rule for incoming traffic to port {port}.",
+        "If yes, limit it to your home network."
+      ],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": [
+            "app",
+            "port"
+          ],
+          "actions": [
+            "create_inbound_block_rule"
+          ],
+          "instruction": "Open rule editor for {app}; prefill inbound and port {port}."
+        }
+      ]
+    },
+    {
+      "id": "PB-T12",
+      "title": "Score got worse",
+      "severity_hint": "Low",
+      "vars": [
+        "item",
+        "old_score",
+        "new_score"
+      ],
+      "fires_when": "A scorecard item dropped by at least one band since the last review.",
+      "not_when": "The previous score is older than 30 days.",
+      "meaning": "The score of {item} went from {old_score} to {new_score}.",
+      "why": "A change often follows an update, a new setting or new network behaviour. It is useful to know what changed.",
+      "if_allowed": "The item keeps its access while you look at what changed.",
+      "if_blocked": "Restricting the item stops the new behaviour but may also stop a useful feature.",
+      "if_ignored": "The new score stays and may drop further.",
+      "steps": [
+        "Open the item in the Scorecard and look at the factors.",
+        "Check if you updated or changed the item recently.",
+        "Restrict or trust it based on what you find."
+      ],
+      "adjust": [
+        {
+          "target": "scorecard_details",
+          "prefill_keys": [
+            "item_key"
+          ],
+          "actions": [
+            "open_details"
+          ],
+          "instruction": "Open Scorecard details for {item}."
+        }
+      ]
+    },
+    {
+      "id": "PB-D01",
+      "title": "Block list is out of date",
+      "severity_hint": "Low",
+      "vars": [
+        "list_name",
+        "days"
+      ],
+      "fires_when": "An enabled list was last updated more than the stale-list threshold ago.",
+      "not_when": "The user has turned off automatic updates for that list on purpose.",
+      "meaning": "The list {list_name} was last updated {days} days ago.",
+      "why": "New ad and tracking domains appear every day. An old list misses them.",
+      "if_allowed": "The list stays as it is. New trackers may get through.",
+      "if_blocked": "Updating the list brings it up to date.",
+      "if_ignored": "The list slowly gets less effective.",
+      "steps": [
+        "Open the Adblock lists settings.",
+        "Press Update now.",
+        "Check that automatic updates are on."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_list_settings",
+          "prefill_keys": [
+            "list_id",
+            "list_name"
+          ],
+          "actions": [
+            "update_now",
+            "edit_updates"
+          ],
+          "instruction": "Open Settings, Adblock lists, {list_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-D02",
+      "title": "List update failed",
+      "severity_hint": "Medium",
+      "vars": [
+        "list_name",
+        "reason",
+        "attempts"
+      ],
+      "fires_when": "The last {attempts} update tries for an enabled list failed.",
+      "not_when": "The computer has been offline during the failures.",
+      "meaning": "The list {list_name} could not be updated {attempts} times in a row. The reason was: {reason}.",
+      "why": "The list may have moved, the address may be wrong, or the network blocks it. Until it is fixed, the list gets older.",
+      "if_allowed": "The old copy stays in use.",
+      "if_blocked": "Fixing the address or choosing another list restores updates.",
+      "if_ignored": "The list becomes stale (see the out-of-date card).",
+      "steps": [
+        "Open the list settings and check the address.",
+        "Try Update now.",
+        "If it still fails, replace the list."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_list_settings",
+          "prefill_keys": [
+            "list_id",
+            "list_name"
+          ],
+          "actions": [
+            "update_now",
+            "edit_address"
+          ],
+          "instruction": "Open Settings, Adblock lists, {list_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-D03",
+      "title": "Heavy blocking of one domain",
+      "severity_hint": "Low",
+      "vars": [
+        "domain",
+        "count",
+        "hours"
+      ],
+      "fires_when": "One domain was blocked more than 200 times in 24 hours.",
+      "not_when": "The domain is on a known tracker list and the user has no allow rule for it.",
+      "meaning": "{domain} was blocked {count} times in {hours} hours.",
+      "why": "A lot of blocks means something keeps asking for it. That can be a tracker, an ad network, or a program that does not work without it.",
+      "if_allowed": "The domain is allowed, and the asking program works. You also allow what it tracks or shows.",
+      "if_blocked": "The block stays. If a site or app is broken, it may be because of this.",
+      "if_ignored": "Blocks keep being counted.",
+      "steps": [
+        "Check if something you use is broken.",
+        "If yes, allow {domain} and see if it fixes it.",
+        "If not, leave the block as it is."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_allow_list",
+          "prefill_keys": [
+            "domain"
+          ],
+          "actions": [
+            "add_allow_entry"
+          ],
+          "instruction": "Open Adblock allow list with {domain} prefilled."
+        }
+      ]
+    },
+    {
+      "id": "PB-D04",
+      "title": "DNS bypass is active",
+      "severity_hint": "Medium",
+      "vars": [
+        "app",
+        "resolver"
+      ],
+      "fires_when": "An app sends DNS lookups directly to a resolver, instead of using the system or app resolver.",
+      "not_when": "DNS bypass protection is on and the lookup was redirected.",
+      "meaning": "{app} uses its own DNS server {resolver} instead of the one this computer is set to.",
+      "why": "Lookups sent this way skip your block lists. Some apps do this to avoid filtering.",
+      "if_allowed": "The app can look up any domain, even ones you block.",
+      "if_blocked": "Blocking or redirecting the lookups makes the app use your resolver and your lists.",
+      "if_ignored": "The app skips your DNS filtering.",
+      "steps": [
+        "Turn on DNS bypass protection, if it is off.",
+        "Check that the app still works.",
+        "If it breaks, add a rule only for that app."
+      ],
+      "adjust": [
+        {
+          "target": "dns_bypass_settings",
+          "prefill_keys": [
+            "app",
+            "resolver"
+          ],
+          "actions": [
+            "enable_dns_bypass_protection"
+          ],
+          "instruction": "Open Settings, DNS bypass protection."
+        }
+      ]
+    },
+    {
+      "id": "PB-D05",
+      "title": "Encrypted DNS is off",
+      "severity_hint": "Low",
+      "vars": [
+        "resolver"
+      ],
+      "fires_when": "Encrypted DNS is available in the app but disabled, and the system uses a plain DNS resolver.",
+      "not_when": "The user dismissed this finding or the network requires its own DNS.",
+      "meaning": "Your DNS lookups go to {resolver} without encryption.",
+      "why": "Anyone on the network path can see which sites you look up. Encrypted DNS hides that from them.",
+      "if_allowed": "Lookups stay readable on the network.",
+      "if_blocked": "Turning on encrypted DNS hides your lookups from other people on the network. The resolver you choose still sees them.",
+      "if_ignored": "Nothing changes.",
+      "steps": [
+        "Open the encrypted DNS settings.",
+        "Choose a resolver you trust.",
+        "Check that browsing still works."
+      ],
+      "adjust": [
+        {
+          "target": "encrypted_dns_settings",
+          "prefill_keys": [
+            "resolver"
+          ],
+          "actions": [
+            "enable_encrypted_dns"
+          ],
+          "instruction": "Open Settings, encrypted DNS."
+        }
+      ]
+    },
+    {
+      "id": "PB-D06",
+      "title": "Allow list is too broad",
+      "severity_hint": "Medium",
+      "vars": [
+        "pattern"
+      ],
+      "fires_when": "An allow entry matches a whole top-level domain or a very short pattern.",
+      "not_when": "The pattern is a single full domain name.",
+      "meaning": "The allow entry {pattern} covers many domains.",
+      "why": "A broad entry lets through ads, trackers and bad domains that match it. It can undo your block lists.",
+      "if_allowed": "All matching domains are allowed.",
+      "if_blocked": "Replacing it with exact domains keeps what you need and blocks the rest.",
+      "if_ignored": "The block lists work less well than they should.",
+      "steps": [
+        "Find which domains you actually need.",
+        "Replace {pattern} with those exact domains.",
+        "Test the sites."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_allow_list",
+          "prefill_keys": [
+            "pattern"
+          ],
+          "actions": [
+            "edit_allow_entry"
+          ],
+          "instruction": "Open Adblock allow list; edit {pattern}."
+        }
+      ]
+    },
+    {
+      "id": "PB-D07",
+      "title": "Custom list has problems",
+      "severity_hint": "Low",
+      "vars": [
+        "list_name",
+        "bad_lines"
+      ],
+      "fires_when": "A custom list has more than 5 lines the app could not read.",
+      "not_when": "The list is empty.",
+      "meaning": "The list {list_name} has {bad_lines} lines the app does not understand.",
+      "why": "Unreadable lines are skipped. That means some of the domains you wanted blocked are not blocked.",
+      "if_allowed": "The list stays as it is. Only the readable lines work.",
+      "if_blocked": "Fixing the lines makes the whole list work.",
+      "if_ignored": "Part of the list stays unused.",
+      "steps": [
+        "Open the list and look at the lines marked as invalid.",
+        "Correct them or remove them.",
+        "Save and update the list."
+      ],
+      "adjust": [
+        {
+          "target": "adblock_list_settings",
+          "prefill_keys": [
+            "list_id",
+            "list_name"
+          ],
+          "actions": [
+            "edit_list"
+          ],
+          "instruction": "Open Settings, Adblock lists, {list_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-D08",
+      "title": "Resolver not reachable",
+      "severity_hint": "High",
+      "vars": [
+        "resolver",
+        "since"
+      ],
+      "fires_when": "The configured DNS resolver failed to answer for the last 5 minutes while other traffic works.",
+      "not_when": "The computer is offline.",
+      "meaning": "The resolver {resolver} has not answered since {since}.",
+      "why": "Without DNS, names do not turn into addresses and most sites and apps stop working.",
+      "if_allowed": "Nothing changes. Lookups keep failing.",
+      "if_blocked": "Switching to another resolver restores lookups.",
+      "if_ignored": "Sites and apps stay broken.",
+      "steps": [
+        "Check your internet connection.",
+        "Switch to a backup resolver.",
+        "Try the old one again later."
+      ],
+      "adjust": [
+        {
+          "target": "resolver_settings",
+          "prefill_keys": [
+            "resolver"
+          ],
+          "actions": [
+            "choose_resolver"
+          ],
+          "instruction": "Open Settings, resolver choice."
+        }
+      ]
+    },
+    {
+      "id": "PB-N01",
+      "title": "New device on the network",
+      "severity_hint": "Medium",
+      "vars": [
+        "device_name",
+        "ip",
+        "vendor"
+      ],
+      "fires_when": "The network inventory sees a device that was not seen before.",
+      "not_when": "The device was approved earlier under a different address.",
+      "meaning": "A new device appeared: {device_name} at {ip}, made by {vendor}.",
+      "why": "You may know it (a new phone or TV) or not. Unknown devices on your network can see or reach other devices.",
+      "if_allowed": "The device is marked as known and stops being flagged.",
+      "if_blocked": "Restricting it limits what it can reach through this computer, but not what it does on the rest of the network.",
+      "if_ignored": "The device stays listed as new.",
+      "steps": [
+        "Check the name, address and vendor against your devices.",
+        "If it is yours, give it a name.",
+        "If not, change your Wi-Fi password and check your router."
+      ],
+      "adjust": [
+        {
+          "target": "network_device_details",
+          "prefill_keys": [
+            "device_id",
+            "device_name",
+            "ip"
+          ],
+          "actions": [
+            "name_device",
+            "restrict_device"
+          ],
+          "instruction": "Open Network graph, device details for {device_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-N02",
+      "title": "Device with many open services",
+      "severity_hint": "Medium",
+      "vars": [
+        "device_name",
+        "count"
+      ],
+      "fires_when": "A scan or inventory shows a device with more than 5 open service ports.",
+      "not_when": "The device is a router, server or NAS the user marked as such.",
+      "meaning": "{device_name} has {count} open service ports.",
+      "why": "Each open service can be a way in. Printers and cameras often have more open than needed.",
+      "if_allowed": "The device stays as is and keeps all its services.",
+      "if_blocked": "Limiting access to the services you need reduces risk.",
+      "if_ignored": "The device keeps its services open to the network.",
+      "steps": [
+        "Open the device details and see which services are open.",
+        "Turn off the ones you do not use in the device's own settings.",
+        "Check for updates for the device."
+      ],
+      "adjust": [
+        {
+          "target": "network_device_details",
+          "prefill_keys": [
+            "device_id",
+            "device_name"
+          ],
+          "actions": [
+            "review_services"
+          ],
+          "instruction": "Open Network graph, device details for {device_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-N03",
+      "title": "Unmanaged forwarded device",
+      "severity_hint": "Medium",
+      "vars": [
+        "device_name"
+      ],
+      "fires_when": "A device uses this computer as a gateway and is not in the device list.",
+      "not_when": "Forwarding is off.",
+      "meaning": "{device_name} sends its traffic through this computer, but you did not add it as a managed device.",
+      "why": "Traffic from devices that are not managed does not follow your device rules.",
+      "if_allowed": "The device keeps its current access.",
+      "if_blocked": "Adding it as a managed device lets you set rules for it.",
+      "if_ignored": "Its traffic is handled by the default setting.",
+      "steps": [
+        "Check that you know the device.",
+        "Add it as a managed device.",
+        "Set its rules."
+      ],
+      "adjust": [
+        {
+          "target": "forwarded_device_rule_editor",
+          "prefill_keys": [
+            "device_id",
+            "device_name",
+            "address"
+          ],
+          "actions": [
+            "create_device_rule"
+          ],
+          "instruction": "Open device rule editor for {device_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-N04",
+      "title": "Two devices share an address",
+      "severity_hint": "Medium",
+      "vars": [
+        "ip",
+        "device_name",
+        "other_device_name"
+      ],
+      "fires_when": "Two different hardware addresses claim the same IP at the same time.",
+      "not_when": "One of them was last seen more than 1 hour ago.",
+      "meaning": "{device_name} and {other_device_name} both claim the address {ip}.",
+      "why": "It can be a simple setup mistake that breaks connections. It can also be a device pretending to be another one.",
+      "if_allowed": "Both keep claiming the address, and connections may be unreliable.",
+      "if_blocked": "Giving one a different address, or blocking the unknown one, fixes it.",
+      "if_ignored": "The conflict stays and may cause outages.",
+      "steps": [
+        "Check which of the two devices you recognise.",
+        "Set a fixed address for it on your router.",
+        "Investigate or remove the other."
+      ],
+      "adjust": [
+        {
+          "target": "network_graph_highlight_devices",
+          "prefill_keys": [
+            "device_id",
+            "other_device_id",
+            "ip"
+          ],
+          "actions": [
+            "highlight_devices"
+          ],
+          "instruction": "Open Network graph with both devices highlighted."
+        }
+      ]
+    },
+    {
+      "id": "PB-N05",
+      "title": "Device with unknown vendor",
+      "severity_hint": "Low",
+      "vars": [
+        "device_name",
+        "mac"
+      ],
+      "fires_when": "A device has no vendor in the local vendor list and no user name.",
+      "not_when": "The device uses a random (private) hardware address, which phones do on purpose.",
+      "meaning": "The vendor of {device_name} ({mac}) is not known.",
+      "why": "Many phones hide their hardware address, so this can be normal. For a fixed device it makes it harder to know what it is.",
+      "if_allowed": "You mark it as known and give it a name.",
+      "if_blocked": "You restrict it until you know what it is.",
+      "if_ignored": "It stays listed without a name.",
+      "steps": [
+        "Compare it to your devices.",
+        "If you find it, give it a name.",
+        "If you cannot, treat it as new and restrict it."
+      ],
+      "adjust": [
+        {
+          "target": "network_device_details",
+          "prefill_keys": [
+            "device_id",
+            "device_name",
+            "mac"
+          ],
+          "actions": [
+            "name_device",
+            "restrict_device"
+          ],
+          "instruction": "Open Network graph, device details for {device_name}."
+        }
+      ]
+    },
+    {
+      "id": "PB-L01",
+      "title": "Inspection is on without a trusted certificate",
+      "severity_hint": "High",
+      "vars": [
+        "since"
+      ],
+      "fires_when": "TLS inspection is enabled but the local certificate is not installed in the system trust store.",
+      "not_when": "Inspection is off.",
+      "meaning": "TLS inspection has been on since {since}, but the local certificate is not trusted by this computer.",
+      "why": "Sites will show certificate errors, and apps may refuse to connect. People often click through these warnings, which is a bad habit.",
+      "if_allowed": "Inspection stays on. Many connections may fail.",
+      "if_blocked": "Installing the certificate, or turning inspection off, stops the errors.",
+      "if_ignored": "The warnings keep appearing.",
+      "steps": [
+        "Open the TLS settings and check the certificate status.",
+        "Install the certificate, or turn inspection off.",
+        "Test a few sites."
+      ],
+      "adjust": [
+        {
+          "target": "tls_inspection_settings",
+          "prefill_keys": [],
+          "actions": [
+            "open_certificate_status"
+          ],
+          "instruction": "Open Settings, TLS inspection."
+        }
+      ]
+    },
+    {
+      "id": "PB-L02",
+      "title": "Sensitive site is being inspected",
+      "severity_hint": "High",
+      "vars": [
+        "domain",
+        "category"
+      ],
+      "fires_when": "Inspection is on for a domain in a sensitive category (banking, health, government, password manager).",
+      "not_when": "The user added this domain to the inspected list on purpose and confirmed the warning.",
+      "meaning": "TLS inspection is reading traffic to {domain}, which is in the category {category}.",
+      "why": "Inspection decrypts the traffic on this computer. For private sites, that creates a place where private data can be seen or leaked.",
+      "if_allowed": "The traffic stays inspected, and its content is visible to this app.",
+      "if_blocked": "Excluding the domain keeps its traffic private and unchanged.",
+      "if_ignored": "The domain stays inspected.",
+      "steps": [
+        "Open the inspection list.",
+        "Add {domain} to the exclusions.",
+        "Check that the site loads normally."
+      ],
+      "adjust": [
+        {
+          "target": "tls_inspection_exclusions",
+          "prefill_keys": [
+            "domain",
+            "category"
+          ],
+          "actions": [
+            "add_exclusion"
+          ],
+          "instruction": "Open Settings, TLS inspection exclusions with {domain} prefilled."
+        }
+      ]
+    },
+    {
+      "id": "PB-L03",
+      "title": "Certificate errors",
+      "severity_hint": "Medium",
+      "vars": [
+        "domain",
+        "count"
+      ],
+      "fires_when": "Inspection saw at least 5 certificate errors for one domain in 1 hour.",
+      "not_when": "The domain is already excluded from inspection.",
+      "meaning": "{count} certificate errors were seen for {domain}.",
+      "why": "It can mean the site is wrongly set up, that the app does not trust the local certificate, or that someone tampers with the connection.",
+      "if_allowed": "The connections continue to fail or warn.",
+      "if_blocked": "Excluding the domain from inspection removes our part in the error. If it still fails, the problem is elsewhere.",
+      "if_ignored": "The errors keep appearing.",
+      "steps": [
+        "Open the domain in a browser and read the error.",
+        "If it is an app that pins its certificate, exclude it.",
+        "If the browser also shows a real warning, do not continue and tell the site owner."
+      ],
+      "adjust": [
+        {
+          "target": "tls_inspection_exclusions",
+          "prefill_keys": [
+            "domain"
+          ],
+          "actions": [
+            "add_exclusion"
+          ],
+          "instruction": "Open Settings, TLS inspection exclusions with {domain} prefilled."
+        }
+      ]
+    }
+  ]
+}

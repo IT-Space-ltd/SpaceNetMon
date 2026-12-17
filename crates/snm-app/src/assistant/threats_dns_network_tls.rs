@@ -1,6 +1,6 @@
 use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
-use super::playbooks::PlaybookReference;
+use super::playbooks::playbook_reference_for_finding;
 use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
 use super::thresholds::{
@@ -173,12 +173,12 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
     ]
     .into_iter()
     .filter_map(|(id, missing)| {
-        PlaybookReference::new(id)
-            .ok()
-            .map(|playbook_id| DeferredPolicyCard {
-                playbook_id,
-                missing_facts: missing.iter().copied().collect(),
-            })
+        let kind = FindingKind::new(id).ok()?;
+        let playbook_id = playbook_reference_for_finding(&kind)?;
+        Some(DeferredPolicyCard {
+            playbook_id,
+            missing_facts: missing.iter().copied().collect(),
+        })
     })
     .collect()
 }
@@ -236,7 +236,7 @@ fn make_finding(
 ) -> Option<Finding> {
     let kind = FindingKind::new(kind).ok()?;
     let subject = Subject::new(subject_kind, subject_id).ok()?;
-    let playbook = PlaybookReference::new(kind.as_str()).ok()?;
+    let playbook = playbook_reference_for_finding(&kind)?;
     Some(Finding::new(
         kind,
         severity,

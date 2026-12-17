@@ -15,6 +15,7 @@
 - Test: `cargo test --workspace`
 - Run: `cargo run -p snm-app --bin spacenetmon` (plain `cargo run` is ambiguous in the workspace)
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
+- Lint embedded assistant playbooks: `cargo run -p snm-app --bin playbook-lint` (implementation agents still defer this app-linked target to external verification)
 - Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
 - `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. `vendor/netstat2` is upstream 0.11.2 plus only an empty unsupported-platform socket-table fallback needed for FreeBSD compilation; Linux/macOS/Windows integration code is unchanged. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
@@ -45,7 +46,7 @@
 - `crates/snm-app/src/oui.rs` — validated embedded IEEE MA-L/MA-M/MA-S/IAB vendor lookup with private/randomized-MAC handling; runtime lookup is offline only
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity, and additive assistant-local tables
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
-- `crates/snm-app/src/assistant/` — deterministic local assistant foundation: typed facts/findings, bounded fact collectors, subject-stable keys, case merge/ordering, playbook references, dormant rules-policy plus threats/DNS/network/TLS evaluation, and app-local dismissal/cache/feedback/coverage/finding-state storage. No network access, model code, chat UI, daemon schema change, daemon polling, or automatic rule/setting mutation belongs in this module
+- `crates/snm-app/src/assistant/` — deterministic local assistant foundation: typed facts/findings, bounded fact collectors, subject-stable keys, case merge/ordering, embedded JSON playbook cards plus loader/lint/rendering/AI-100 labels, dormant rules-policy plus threats/DNS/network/TLS evaluation, and app-local dismissal/cache/feedback/coverage/finding-state storage. No network access, model code, chat UI, daemon schema change, daemon polling, or automatic rule/setting mutation belongs in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
 - `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering
