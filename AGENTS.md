@@ -8,7 +8,7 @@
 
 ## Build, run, verify
 
-- GitHub pushes use the user-provided plaintext HTTPS credential in `~/.git-credentials` (never print it). `gh` is not authenticated and no persistent credential helper is configured; push with `git -c credential.helper=store push origin main`.
+- GitHub pushes use the user-provided plaintext HTTPS credential in `~/.git-credentials` (never print it). `gh` is not authenticated and no persistent credential helper is configured; push the current task branch with `git -c credential.helper=store push origin <current-branch>` (version 2.0 Assistant work uses `feature/2.0.0`).
 - This repository uses Git's SHA-256 object format. GitHub Actions checkouts must keep `GIT_DEFAULT_HASH=sha256` and `fetch-depth: 0`; the default shallow exact-commit fetch fails with `couldn't find remote ref` because GitHub does not currently serve fetch-by-SHA for SHA-256 repositories.
 
 - Check: `cargo check --workspace`

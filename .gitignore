@@ -20,4 +20,7 @@
 .devin/.taskfile.lock
 .devin/leaklogs/
 .devin/*.log
-.devin/task-inputs/
+# Task-input packages are local by default; the assistant requirements are
+# tracked because exact approved wording is part of the implementation contract.
+.devin/task-inputs/*
+!.devin/task-inputs/assistant/

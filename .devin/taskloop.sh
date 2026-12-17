@@ -51,6 +51,11 @@ USAGE
 done
 
 cd "$ROOT"
+PUSH_BRANCH=$(git branch --show-current 2>/dev/null || true)
+if [ -z "$PUSH_BRANCH" ]; then
+    echo "taskloop: refusing to run without a checked-out branch for task pushes" >&2
+    exit 65
+fi
 DEFAULT_AGENT_BIN=devin
 if ! command -v devin >/dev/null 2>&1 && [ -x /usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin ]; then
     DEFAULT_AGENT_BIN=/usr/share/devin-desktop/resources/app/extensions/windsurf/devin/bin/devin
@@ -157,7 +162,7 @@ Finalize exactly this row:
 3. Append a one-line outcome to .devin/WORKLOG.md.
 4. Set the row status to done through .devin/taskfile.sh only when the final content is ready to commit.
 5. Commit all relevant changes. Do not include unrelated generated reports, stale quality-gate artifacts, or changes belonging to other rows. The commit subject must be concise, and the commit body MUST describe everything done for this task: behavioral changes, important implementation details, files/areas changed, verification commands/results, platform limits, and remaining caveats. Vague one-line commit messages are forbidden because the user requires every task commit to contain the complete work description.
-6. Push exactly with: git -c credential.helper=store push origin main
+6. Push exactly with: git -c credential.helper=store push origin $PUSH_BRANCH
 7. After the commit/push, stop. Do not continue to another task.
 
 If final review shows a precise architectural/manual blocker, set blocked or blocked-manual with exact evidence and commit only appropriate documentation/task-state updates. Never fake completion.

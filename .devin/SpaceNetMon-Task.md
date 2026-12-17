@@ -15,8 +15,9 @@ Rules for the agent working this file:
 - Append a one-line outcome to `.devin/WORKLOG.md` when a task completes or becomes blocked.
 - The table is a summary. The authoritative scope lives in the matching `### <id>` section under `## Task details`.
 - Commit subject must be concise. The commit body MUST describe everything done for the task: behavior changes, implementation details, files/areas changed, verification commands/results, platform limits, and remaining caveats. Vague one-line commit messages are forbidden.
-- Push after every completed task with `git -c credential.helper=store push origin main`.
+- Push after every completed task to the current task branch with `git -c credential.helper=store push origin <current-branch>`; version 2.0 Assistant work uses `feature/2.0.0`.
 - Quality gates QL01-QL05 are intentionally last in the original queue. The TestMon continuation queue ends with QL06. Quality rows must not be marked done while unresolved requirement rows remain pending or in_progress. Rows blocked by unavailable platform hardware must carry exact evidence; `blocked-manual` means implementation artifacts/checklists are complete but runtime validation requires a human on the target platform.
+- Assistant 2.0 dependency encoding: AI01-AI09 are the runnable deterministic-assistant sequence. AI-GATE is a manual owner decision row, and AI10+ remain blocked so the loop cannot skip the gate. AI15/AI16/QL07 additionally wait for the AI14 evaluation outcome. Never treat those blocked dependency rows as completed work.
 
 | ID | Task | Status | Attempts | Notes |
 |----|------|--------|----------|-------|
@@ -75,6 +76,24 @@ Rules for the agent working this file:
 | ME01 | Optimize memory use after all feature work | done | 7 | Completed verified bounded memory pass across DNS/TLS/QUIC/capture/collector/NetFlow/catalog/identity/notification/scorecard/UI state plus startup feed allocation repair. External verification PASS 2026-12-17T04:38:22+01:00: fmt, workspace check, workspace tests 696 passed/0 failed/6 ignored, snm-fw windows-gnu check, release build 6m02s, check-leaks PASS zero definite/indirect leaks in snm-core/snm-ipc/snm-dns/snm-fw (real snm-dns observer Arc cycle fixed; residual Rust/libtest noise), check-cpu PASS. 30s Xvfb idle baseline vs final: avg CPU 7.37% -> 3.57% (-51.56%), peak RSS 210176 -> 204184 KiB (-2.85%), RSS growth 0.64% -> 0.07%. Matching no-recompile visible-tab smoke pre/post: Scorecard RSS 438440 -> 419368 KiB and hidden 438448 -> 419388 KiB; connections/apps/network graph also modestly lower, CPU samples noisy but Scorecard 48.76 -> 34.28 and hidden 2.43 -> 1.62 ticks/s. Binaries: spacenetmon 45681912 -> 45795576 bytes (+113664/+0.25%), spacenetmond 6585296 -> 6580840 bytes, icons.pack unchanged 2431055. Linux-only short Xvfb evidence; no Windows/macOS runtime validation, long soak, GUI/daemon Memcheck, saturated-connection/icon-cache stress, or static/security/quality-gate completion (deferred to SL/QL rows). Bounded capture/scorecard/UI histories are explicit tails; extreme flow churn can restart per-flow capture measurement windows and applications beyond the exact-counter cap are unmeasured. |
 | SL01 | Rerun final SonarLint-equivalent static-analysis gate | done | 5 | Done: post-ME01 SonarLint-equivalent warning-fix pass completed with zero final denied clippy warnings and no added suppressions or disabled lint groups. Fixes covered type_complexity in catalog/icon-pack builder helpers, derivable_impls for IconLookupHints, collapsible_if in OUI ordering validation, temporary cloned one-element slices in capture/firewall/scorecard/daemon tests and forwarded-device UI wiring, manual_is_multiple_of in graph/scorecard/core tests, excessive f32 precision in the graph-angle test, needless_range_loop in the macOS sockaddr parser while preserving RTAX_MAX bounds/offset behavior, redundant Option combinators in numeric IP port parsing, contains_key assertions, and connection-activity double lookup while preserving bounded LruCache recency semantics. Final external verification PASS 2026-12-17T05:57:11+01:00: cargo fmt --check, run-capped cargo check --workspace, workspace tests 696 passed/0 failed/6 ignored, cargo check -p snm-fw --target x86_64-pc-windows-gnu, run-capped cargo build --release 4m38s, and .devin/check-static.sh PASS cargo clippy --workspace --all-targets -- -D warnings in 34.33s with STATIC.md recording PASS; final cgroup peak 4096MiB exactly at cap. Finalize git diff --check PASS. Caveats: Linux-host compile/test evidence only, snm-fw Windows result is compile-only not runtime validation, macOS parser change has workspace parser/unit coverage but no macOS runtime validation, and SL01 does not replace leak/CPU/security/final QL06 gates. |
 | QL06 | Final continuation quality gate and release handover | done | 3 | Done: unconditional final continuation gate/handover completed. verify-task delegates QL06 to final-quality-gate.sh, which preflights all non-QL06 rows terminal with only PL03 architectural-boundary and WM02 manual-validation exceptions, then sequentially runs fmt, workspace check/tests, Windows snm-fw/snm-daemon/snm-app cross-checks, TLS feature on/off checks, release build, all quality gates, daemon/firewall/DNS-bypass/LAN namespace tests, reduced-width Scorecard release GUI smoke, scorecard/adblock benchmarks, artifact sizes, and QL06-FINAL.md. Added strict 22-test daemon netns runner, exact-title/viewable Xvfb GUI harness, LAN binary validation/evidence markers, CPU Xvfb cleanup hardening, and honest leak/security report caveats; repair fixed the XGetImage BadMatch harness lifecycle/window-selection failure without weakening screenshot checks. Final external verification PASS 2026-12-17T07:57:38+01:00 in 896s: workspace tests 696 passed/0 failed/6 ignored across 23 targets; clippy PASS, Valgrind 4 packages PASS with zero definite/indirect leaks, CPU PASS 4.37 percent avg/-3.67pp growth/205592 KiB peak/0.22 percent RSS growth, security PASS; 22/22 daemon netns, 3/3 firewall namespace, 1/1 DNS-bypass, LAN scanner PASS; 1280x720 Scorecard XTEST smoke PASS with content diff 0.2125; scorecard 10000 items in 19.657ms; adblock 300k acceptance parse 503.139ms/compile 383.157ms and synthetic 1m index compile 1.882s/artifact 15327867 bytes/hit p99 1.679us/miss p99 718ns. Artifacts: spacenetmon 45794168 bytes (+7147904 over pre-SC01), spacenetmond 6580840 (+225416), icons.pack 2431055. cgroup peak 4096MiB exactly at cap. Caveats: Linux runtime only, Windows compile-only, no Windows/macOS runtime validation; WM02 manual hardware validation and PL03 architectural boundary remain; Xvfb has no real desktop tray; LAN evidence is same-namespace veth/TCP not physical heterogeneous LAN or cross-namespace ARP; Memcheck excludes daemon/GUI and snm-dns has non-fatal unattributed possible/still-reachable retention; cargo audit rc0 included a crates.io yanked-check timeout; REQUIREMENTS needed no product-behavior edit. |
+| AI01 | Assistant module skeleton, finding and fact types, and local tables | pending | 0 |  |
+| AI02 | Fact collectors from existing data and deferred-card fact report | pending | 0 |  |
+| AI03 | Findings for rules and policy playbook group | pending | 0 |  |
+| AI04 | Findings for threats, DNS and Adblock, network, and TLS groups | pending | 0 |  |
+| AI05 | Playbook format, loader, lint tool, and initial 44 cards | pending | 0 |  |
+| AI06 | AI button, badge, Review panel UI, and enable-summaries link | pending | 0 |  |
+| AI07 | Adjust flow into existing editors with preview | pending | 0 |  |
+| AI08 | Assistant settings category, restore, retention, and reset | pending | 0 |  |
+| AI09 | Dismissals, feedback, coverage, and deterministic-assistant docs | pending | 0 |  |
+| AI-GATE | Owner decision gate for optional model continuation | blocked-manual | 0 | Manual owner decision after AI09: use the deterministic assistant and decide whether the optional model path AI10-AI14 continues; downstream rows are deliberately blocked until that decision |
+| AI10 | Assistant helper crate, binary, IPC, lifecycle, and no-network isolation | blocked | 0 | Blocked behind AI-GATE owner decision; do not start until the owner explicitly unblocks or closes the optional-model path |
+| AI11 | candle quantized T5 inference, tokenizer, prompt, and decoding | blocked | 0 | Blocked behind AI-GATE owner decision; do not start until the owner explicitly unblocks or closes the optional-model path |
+| AI12 | Model quantization tooling, package, release asset, download, and removal | blocked | 0 | Blocked behind AI-GATE owner decision; do not start until the owner explicitly unblocks or closes the optional-model path |
+| AI13 | Entity masker, output validator, and rewrite cache | blocked | 0 | Blocked behind AI-GATE owner decision; do not start until the owner explicitly unblocks or closes the optional-model path |
+| AI14 | Model evaluation set, measurements, report, and pass/fail decision evidence | blocked | 0 | Blocked behind AI-GATE owner decision; do not start until the owner explicitly unblocks or closes the optional-model path |
+| AI15 | Playbook batch 2 growth toward 150 cards | blocked | 0 | Blocked behind AI-GATE first and then AI14 evaluation outcome; do not start until the owner decision/evaluation sequence explicitly unblocks this row |
+| AI16 | Assistant coverage report, budgets, dependency documentation, and final docs | blocked | 0 | Blocked behind AI-GATE first and then AI14 evaluation outcome; do not start until the owner decision/evaluation sequence explicitly unblocks this row |
+| QL07 | Final assistant quality gate | blocked | 0 | Blocked behind AI-GATE first and then AI14 evaluation outcome; do not start until the owner decision/evaluation sequence explicitly unblocks this row |
 
 ## Task details
 
@@ -865,3 +884,250 @@ Implementation boundaries and integration notes:
 - Safe-apply preview/rollback and management-path warnings are mandatory, not optional UI polish. Expiry removal must be daemon-enforced even if the GUI is closed. There must be no extra timers when no device rules exist.
 - NAT/port forwarding, forwarded-flow prompting, domain matching, router/switch configuration, and layer-2 blocking remain out of scope. Do not silently weaken threat/adblock/TLS/input/output enforcement.
 - Add focused validation/render/order/expiry/persistence tests and the required three-namespace blocked-vs-allowed device coverage where practical. Document exact platform limitations and test topology in README/HANDOVER and the commit body.
+
+### AI01
+
+Source: `.devin/task-inputs/assistant/01-REQUIREMENTS-AND-PLAYBOOKS.md` Part A sections A3/A4/A9 and Part C row AI01, plus `.devin/task-inputs/assistant/02-OWNER-GUIDANCE.md`.
+
+Implement the deterministic Assistant foundation without any model or UI panel:
+
+- Create `crates/snm-app/src/assistant/` with the planned module layout (`facts.rs`, `findings.rs`, `playbooks/`, `review.rs`, `store.rs`, `ui_glue.rs`); modules may be skeletal where later rows own the behavior, but naming and boundaries must match the architecture.
+- Define deterministic fact, subject, severity, finding, case, playbook-reference, dismissal, feedback, cache, and coverage types. Findings carry `id`, `kind`, `severity`, `subject`, typed key/value `facts`, `first_seen`, `playbook_id`, and a stable key derived from kind + subject. Do not use free-form JSON where a typed representation is practical.
+- Implement case merge/order primitives and the 200-finding retention cap / top-50 presentation constants, even if no real finding rules exist before AI03.
+- Add additive local SQLite tables in the existing app database for `assistant_dismissals`, `assistant_cache`, `assistant_feedback`, and `assistant_coverage`, including retention/size-limit constants. Owner guidance permits additive local schema changes only; do not change daemon schema or add daemon polling.
+- Keep everything local and deterministic. No network access, model code, chat UI, daemon schema change, or automatic rule/setting mutation.
+
+Verification: external verification must cover focused unit tests for schema migration, stable keys, typed fact serialization, ordering/case merge primitives, retention constants, fmt, workspace check/tests, and release build. Commit body must state exactly which modules are real versus intentionally skeletal for later rows.
+
+### AI02
+
+Source: requirements A4/C2 plus owner guidance items 2-3.
+
+Implement fact collectors and the missing-fact report:
+
+- Collect facts only from existing data listed in AI-19: firewall rules/status, adblock status/recent queries, daemon status, TLS inspection status, DNS bypass config, forwarded-device rules, scorecard factors/scored items/decision state, threat indicator hits, network inventory, and read-only daemon AUDIT data through existing IPC.
+- Reuse existing data and IPC. Do not add daemon polling, cloud calls, raw connection-log access, or UI-thread blocking. Add only minimal additive app-local storage where owner guidance allows it.
+- Verify and explicitly report whether `AdblockQueryLogEntry` records the asking process (C2 item 9). If it does not, no finding may claim which app asked.
+- For every one of the 44 Part B cards, verify whether every variable and `fires_when` fact exists in current data. Produce a committed report (for example `docs/assistant-fact-report.md`) listing supported cards, deferred cards, exact missing facts, and whether each missing fact could be app-local or would require daemon collection/schema. Deferred is required; guessing is forbidden.
+- Implement the collector layer needed by supported cards, with deterministic sanitization of untrusted names/strings. Missing daemon/platform data must be explicit unavailable facts, not fabricated values.
+
+Verification: focused collector tests with representative fixtures/unavailable states, external workspace verification, and a commit body containing the AI-25 answer plus the deferred-card inventory. Any need for new daemon polling/schema must remain an owner question, not implemented.
+
+### AI03
+
+Source: requirements A4/B1 plus owner guidance item 4.
+
+Implement deterministic rules-and-policy findings PB-R01 through PB-R16:
+
+- Implement only cards whose required facts were confirmed available in AI02. Deferred cards must be absent or explicitly marked deferred with evidence; never infer missing facts.
+- Put exact thresholds in one `thresholds.rs`: unused rule 30 days without hit and rule older than 14 days; broad port range over 1000 ports; plus the approved defaults relevant to this group. Keep thresholds easy to tune.
+- Implement stable keys, first-seen persistence, severity hints, `not_when` handling, case merging, deterministic ordering, and cap behavior. Several findings on the same item may raise severity only through documented deterministic rules.
+- Cover unused/duplicate/shadowed/allow-any/inbound-open/default-allow/firewall-off/service-not-running/expired-temporary/priority-conflict/no-note/no-group/broad-range/gone-app/forwarded-device-without-rules/high-risk-service cards as far as facts support them.
+- Do not implement UI, model rewriting, automatic adjustment, or daemon changes in this row.
+
+Verification: positive and negative unit tests for every supported rule and `not_when`, deterministic-repeatability tests, threshold-boundary tests, external workspace verification. Commit body must list implemented versus deferred PB-R cards and why.
+
+### AI04
+
+Source: requirements A4/B2-B5 plus owner guidance.
+
+Implement deterministic findings for the remaining starting groups:
+
+- Threats PB-T01 through PB-T12, DNS/Adblock PB-D01 through PB-D08, Network PB-N01 through PB-N05, and TLS PB-L01 through PB-L03.
+- Use only facts confirmed available in AI02. Cards whose facts are missing remain deferred with exact evidence; do not claim process attribution, plaintext evidence, listening addresses, first-seen data, or certificate state that the app cannot prove.
+- Use centralized approved thresholds: stale list older than 14 days, many destinations more than 50 distinct hosts in 10 minutes, repeated blocks at least 20 in one hour, and the other card-specific constants in `thresholds.rs`.
+- Preserve deterministic stable keys/first-seen/case merging/ordering/caps and respect `not_when` clauses exactly.
+- No model, no automatic action, no UI beyond testable glue needed by later rows, no additional daemon polling.
+
+Verification: positive/negative/`not_when` tests for each supported card, golden deterministic fixtures across all groups, external workspace verification. Commit body must include the final implemented/deferred inventory by card id.
+
+### AI05
+
+Source: requirements A5/Part B plus owner guidance item 1.
+
+Implement the playbook system and initial 44 cards:
+
+- Choose RON, TOML or JSON for embedded card data; implement the schema with `id`, `title`, `severity_hint`, declared `vars`, `fires_when`, `not_when`, `meaning`, `why`, `if_allowed`, `if_blocked`, `if_ignored`, ordered `steps`, and `adjust` targets/prefill keys.
+- Embed the 44 starting cards PB-R01-R16, PB-T01-T12, PB-D01-D08, PB-N01-N05, PB-L01-L03. Text fields are plain English and at most 80 words. Group-dependent consequence labels must follow AI-100 exactly.
+- Implement loader/validation and `cargo run -p snm-app --bin playbook-lint`. Lint must fail on undeclared/unused variables, missing fields, over-limit fields, unknown adjust targets, duplicate ids, missing required `not_when`, and meaning/consequence negation contradictions.
+- Owner guidance permits limited copyediting, not silent rewriting. Typos, variable names and awkward phrasing may be fixed, but every substantive wording change must be reported precisely in the commit/finalize output. Do not alter meaning, consequences, steps or severity merely for style.
+- Golden tests must cover all 44 cards with sample facts and stable rendered output. A new finding kind must not ship without a card.
+
+Verification: playbook-lint passes, golden tests pass, external workspace verification passes. Commit body must include the exact wording-change report or state that only typos/variable names changed.
+
+### AI06
+
+Source: requirements A2 plus owner guidance.
+
+Implement the deterministic Assistant user experience:
+
+- Add a top-bar **AI** `AppButton` in the existing style, with an open-finding count badge hidden at zero.
+- Add a Review panel using the existing details/side-panel visual language. No chat window, text input, question box, or free-text model interaction.
+- List findings sorted by severity then age, showing severity chip, title, and one context line. Cap display at top 50 with a show-more control while retaining the 200-finding storage cap.
+- Expansion shows In plain words (card text until the optional model exists), Why it matters, the three consequence blocks using AI-100 group labels, What you can do steps, and Adjust buttons. Include the AI-generated-summary label only when model output is actually used later.
+- Header shows last review time and Re-run. Run on app start and when firewall/adblock/scorecard state changes, throttled to at most once per minute. Empty state and last-review time must be exact.
+- Footer has an **Enable AI summaries** link only when the model is missing/off; it opens Settings Assistant and never starts a download.
+- Keyboard/accessibility: focusable labeled controls and Esc close. Test reduced-width behavior.
+- Do not start the model/helper or implement download in this row. Deterministic review must work fully without it.
+
+Verification: UI logic tests where practical plus external workspace verification and release smoke evidence. Commit body must state which events trigger reviews and exact throttling behavior.
+
+### AI07
+
+Source: requirements AI-07/AI-75 and playbook adjust metadata.
+
+Implement the Adjust flow:
+
+- Every Adjust button opens the appropriate existing editor (firewall rule editor, forwarded-device rule editor, adblock/list settings, TLS settings, DNS settings, network/device controls, or another already existing editor) with playbook/fact-derived prefill values.
+- Prefill comes only from playbook card metadata and deterministic facts, never from generated text. Unsupported or unavailable adjust targets disable/hide honestly with a reason.
+- The existing editor must show its normal preview/confirmation path. Nothing is applied directly by the Assistant, model output, or finding. No automatic fixes.
+- Preserve safety behavior such as safe-apply/rollback where the target editor already has it.
+- Keep deep-link/editor wiring maintainable rather than hard-coding one-off string manipulation throughout the UI.
+
+Verification: focused mapping/prefill tests for each supported adjust target, negative tests for unknown/unavailable targets, external workspace verification, and honest documentation of editors that cannot yet be prefilled.
+
+### AI08
+
+Source: requirements A9 plus owner guidance.
+
+Implement Settings category 7 **Assistant** and local data controls:
+
+- Add the category to `settings_titles`, `ui_glue`, and `settings_category_safe` index 7 without breaking existing indexes.
+- Settings include Review on/off default on; Use AI model for plain-words text default off; model status and Download/Remove controls as honest disabled/not-yet-available UI until AI12 implements them; Threads; Idle unload seconds default 60; Restore dismissed findings; About model; and Reset assistant data.
+- Implement dismissal restore/reset behavior against the AI01 tables, cache/feedback retention limits (90/365 days), and the 10 MiB assistant-data size bound. Reset must not delete unrelated user data.
+- Add the REQUIREMENTS.md clarification that the optional local assistant runs on-device, uploads nothing, and is not a cloud assistance service.
+- The only network use ever permitted is the later explicit model download. This row must not implement or trigger that download.
+
+Verification: schema/settings persistence tests, reset/restore/retention tests, settings index regression tests, reduced-width UI evidence where practical, external workspace verification.
+
+### AI09
+
+Source: requirements AI-08/AI-09/A13 plus owner guidance.
+
+Finish deterministic Assistant interaction and documentation:
+
+- Implement Dismiss choices: this once, for 30 days, always for this item. Dismissals attach to stable finding keys and can be restored in Settings Assistant.
+- Implement thumbs up/down stored locally only, coverage counting, retention cleanup, and local-only privacy guarantees. No telemetry or upload.
+- Ensure deterministic review works with no model downloaded/enabled and card text is shown without an AI-generated label.
+- Add `docs/assistant.md` deterministic sections: what it does/does not do, how findings/playbooks work, privacy, dismissal/feedback, adjust safety, and current deferred-card reporting. Add sidebar Help Assistant entry through `show_help_details`, README Assistant section stating the model is optional, and appropriate NOTICE/third-party documentation for anything added so far.
+- Do not document unimplemented model capabilities as working. Clearly separate current deterministic behavior from later optional model work.
+
+Verification: dismissal scope/expiry/restore tests, feedback/coverage persistence tests, docs consistency review, external workspace verification.
+
+### AI-GATE
+
+This is a manual owner decision gate, not an implementation row. It is intentionally `blocked-manual` when created, and AI10+ are intentionally `blocked` so the autonomous loop cannot accidentally start model work.
+
+After AI01-AI09 are complete, the owner uses the deterministic assistant and decides:
+
+- **Continue with model:** set AI-GATE done with the exact decision/date, set AI10-AI14 pending, and leave AI15/AI16/QL07 blocked behind AI14 evaluation outcome.
+- **No model:** set AI-GATE done with the exact decision/date, leave AI10-AI14 blocked with notes `closed as not needed by owner decision`, and set AI15/AI16/QL07 pending.
+
+Do not implement code in this row. Do not reinterpret blocked as permission to skip the decision. The deterministic assistant remains shipped either way.
+
+### AI10
+
+Source: requirements A3/A7/A10 plus owner guidance item 8. Starts only after explicit AI-GATE approval.
+
+Implement the Assistant helper process boundary:
+
+- Add workspace crate `snm-ai` and binary `spacenetmon-ai`; add the helper as a default workspace member and arrange installation beside `spacenetmon` in Windows/Linux/macOS installers. Cargo feature `assistant-engine` is default-on for normal builds and can be disabled by developers.
+- Implement JSON-lines protocol on stdin/stdout: `hello`, `rewrite`, `result`, `error`; max message 64 KiB; unknown fields ignored; unknown types produce protocol errors; malformed/oversized input cannot crash helper or app.
+- Implement version/build-id matching and refuse mismatched helpers.
+- Implement lazy start, model load on first request, one helper per app instance, 60-second idle unload/exit, parent-exit termination, lower scheduling priority, configurable thread count, and no new work while minimized except already-started work.
+- Implement best-available no-network isolation per platform. Where hard enforcement is unavailable, do not claim sandboxing; implement/document dependency audit plus a build/check that fails if a network crate enters the helper dependency tree, per owner guidance.
+- Helper reads only the model package folder and writes nothing except stderr. Crashes/timeouts must not affect GUI/daemon.
+- This row may include process/protocol scaffolding but not full candle inference, quantization, download, masker, or validator.
+
+Verification: IPC parser/serialization, malformed/oversized input, lifecycle missing/corrupt model placeholders, killed helper, idle unload, parent exit, installer packaging checks, dependency-tree network audit, external workspace verification. Document exact platform isolation capabilities.
+
+### AI11
+
+Source: requirements A6/A7 plus C2 verify-first items 1-8. Starts only after AI10.
+
+Implement candle quantized T5 inference carefully:
+
+- First test and report the risky basics before full integration: exact pinned FLAN-T5-small revision/license/tokenizer terms; whether candle loads the produced GGUF despite flan-t5 gated feed-forward/untying; which candle version is pinned; whether `tensor-tools quantize` works; real Q6_K/Q8_0 sizes; tokenizer implementation/license/dependency tree; unknown-token rate; behavior above 512 tokens; initial latency/memory evidence.
+- Implement candle-only CPU inference using the quantized T5 path, no other runtime/engine. Add tokenizer with default features minimized. If a license or C/C++ build dependency surprise appears, stop and ask with exact evidence per owner guidance.
+- Implement fixed versioned prompt template in `prompt.rs`, plain-sentence input rules, 300-token input target, max 96 new output tokens, greedy deterministic decoding, no sampling/randomness, and a repetition guard.
+- Tokenizer check skips model output for a finding when more than 2% of input maps to `<unk>`; card text remains available.
+- CI must not download the model. Real-model tests are `#[ignore]` and run manually/evaluatively in AI14.
+
+Verification: focused tokenizer/prompt/decoding tests plus compile evidence on supported desktop targets where available. Commit body must include the C2 verification results and exact pinned versions.
+
+### AI12
+
+Source: requirements AI-33 to AI-38 and AI-58 to AI-60 plus owner guidance item 12.
+
+Implement reproducible model packaging and explicit download/removal:
+
+- Create `tools/quantize-model.sh` to download the pinned FLAN-T5-small source revision, verify SHA-256, run candle `tensor-tools quantize`, and produce Q6_K plus Q8_0 artifacts/hash files reproducibly. Record revision, source hashes, script, candle version, quantization type, prompt version, and real file sizes in `models/SOURCES.md`.
+- Create the package contract: `model.gguf`, tokenizer file(s), `config.json`, `MODEL-NOTICE.txt`, and `manifest.json` with names/sizes/SHA-256/model version/quantization/candle/prompt version. Include Apache-2.0 text, upstream copyright, modification statement, and upstream link.
+- Host the selected package only as a GitHub release asset under a separate model tag, with URL and per-file hashes compiled into `models.json`. Ask before any hosting-design change; no mirror or alternate host.
+- Implement app-side explicit **Download model** only after showing size/source and receiving click consent. Use existing `ureq`; `.part` files; per-file SHA-256 verification; atomic rename; clean resume/restart after failure; progress and cancellation. Helper never downloads.
+- Implement model folder `<data dir>/models/flan-t5-small-<version>/`, Remove model, missing/corrupt hash behavior, and status reporting. Removal disables the model but keeps deterministic review.
+
+Verification: hash/manifest/atomic-install corruption tests, download state-machine tests with local/mock server where practical, packaging script validation, external workspace verification. Do not download the model in CI. Report exact sizes and license review.
+
+### AI13
+
+Source: requirements AI-41/AI-45/A8 plus owner guidance.
+
+Implement entity masking, validation, and cache:
+
+- Before model input, mask domains, IPs, ports, numbers, dates, app names, rule names and other untrusted entities as alphanumeric placeholders X1, X2, etc. Sanitize control characters and cap lengths. Restore placeholders exactly after generation.
+- Cache key is hash of masked input + prompt version + model version; store in `assistant_cache` so findings are rewritten once, with retention/size cleanup.
+- Implement every validator check in AI-62: exact placeholder counts/no unknown placeholders; no new digits/domain/IP/date; same negation count; 0.5x-1.5x word length; no repeated sentence; printable ASCII/common punctuation only; no first-person/chat/question artifacts; copy ratio at least 40%.
+- Any failure uses card text without exposing failure noise in the panel. Log counts only, never text. Rolling window of 20 with over 30% failures disables the model and shows the exact Settings note required by AI-64.
+- Model output is plain text only and never markup/links/commands/Slint expressions or adjustment input.
+
+Verification: positive and negative tests for mask round-trip and every validator rule, cache-key/retention tests, rolling-disable tests, external workspace verification.
+
+### AI14
+
+Source: requirements AI-91 to AI-93 plus owner guidance items 9-11/13.
+
+Run the real model evaluation and decision evidence:
+
+- Create `eval/` with at least 60 hand-written masked inputs across all card groups.
+- Run the real quantized Q6_K and Q8_0 models. Record validator pass rate, manual meaning review, median/p95 latency, and peak memory. CI must not download models; this is an explicit evaluation row.
+- AI-92 hard pass criteria remain: validator pass rate at least 85%, zero meaning-wrong cases in manual review of at least 30 passed outputs, p95 under 5 s, peak memory under 400 MB.
+- Developer pre-reviews and prepares a concise owner sample; owner makes final meaning-preservation call. If criteria fail, exactly one bounded correction is allowed (Q8_0 instead of Q6_K or one prompt-template correction), then stop and report measurements for owner decision. No open-ended tuning and no SmolLM2 fallback without explicit approval.
+- AI15/AI16/QL07 remain blocked until AI14 closes successfully or the owner closes the model path.
+
+Verification: committed evaluation report with exact commands, model hashes, versions, raw aggregate metrics, failures by category (counts only), owner review outcome, and pass/fail evidence. Do not upload user data.
+
+### AI15
+
+Source: requirement AI-31 plus owner guidance item 14.
+
+Grow the playbook toward 150 or more cards:
+
+- Add batch 2 by families first, using the same schema/lint/golden-test rules. Every new finding kind must have a card; no cardless finding ships.
+- Owner approval of wording is required for each batch before it ships. Prepare reviewable diffs and do not silently copyedit meaning. If the owner later chooses sample-plus-diff review, record that explicit change.
+- New cards still cannot invent facts. If a desired card lacks facts, defer it with exact missing-fact evidence rather than adding daemon polling or schema automatically.
+- Keep consequence labels, variable declaration, word limits, thresholds centralization, and deterministic tests consistent.
+
+Verification: playbook lint, golden tests for every added card, finding positive/negative tests, external workspace verification, exact owner wording-approval evidence in the final report.
+
+### AI16
+
+Source: requirements A11/A12/A13 plus owner guidance item 13.
+
+Finish coverage, budgets, dependency documentation, and Assistant docs:
+
+- Produce coverage reporting for finding kinds/cards, including deferred cards and exact missing facts. Ensure assistant coverage data remains local and bounded.
+- Measure and document performance budgets: deterministic review CPU/open latency, background rewrite concurrency, helper memory, idle zero-memory behavior, rewrite latency, installer growth from helper, and package sizes. AI-92 metrics remain hard evaluation gates; non-gate budget misses require owner decision with exact measurements.
+- Verify `deny.toml`, license tree, NOTICE/THIRD-PARTY documentation for FLAN-T5-small/candle/tokenizer/other new dependencies. Ask case by case for license surprises.
+- Finish `docs/assistant.md`, Help, README, model rebuild/verification documentation, platform sandbox honesty, and privacy/no-telemetry statements.
+- Ensure no cloud model, telemetry, automatic fix, chat, or non-English scope crept in.
+
+Verification: budget measurements and docs evidence committed, cargo deny/security checks pass or precise blockers reported, external workspace verification.
+
+### QL07
+
+Final Assistant quality gate.
+
+Run after all Assistant rows are done or explicitly closed/blocked with owner evidence. Preflight must fail if runnable AI rows remain. Verify the complete final quality suite sequentially under the existing capped workflow: fmt, workspace check/tests, playbook lint, assistant-focused tests, Windows/macOS compile checks where available, release build, static clippy gate, leak/CPU/security/quality gates, GUI smoke including the AI panel/settings at reduced width, helper packaging/dependency-network audit, installer artifact presence/size checks, and documentation consistency.
+
+CI must not download the model. Real-model artifacts/evaluation remain AI14 evidence, not CI dependencies. The final commit body must be a complete audit summary with exact test counts, artifact sizes, platform limitations, deferred cards, owner decisions, and remaining caveats. Do not mark this row done while unresolved assistant requirements are pending or hidden.
