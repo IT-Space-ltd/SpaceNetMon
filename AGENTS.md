@@ -16,7 +16,7 @@
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
 - Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
-- `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
+- `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. `vendor/netstat2` is upstream 0.11.2 plus only an empty unsupported-platform socket-table fallback needed for FreeBSD compilation; Linux/macOS/Windows integration code is unchanged. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
 ## Autonomous task/quality automation

@@ -3388,8 +3388,6 @@ dependencies = [
 [[package]]
 name = "netstat2"
 version = "0.11.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "496f264d3ead4870d6b366deb9d20597592d64aac2a907f3e7d07c2325ba4663"
 dependencies = [
  "bindgen 0.72.1",
  "bitflags 2.13.2",
@@ -5255,7 +5253,7 @@ dependencies = [
 
 [[package]]
 name = "snm-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "arboard",
  "core-graphics 0.24.0",
@@ -5299,14 +5297,14 @@ dependencies = [
 
 [[package]]
 name = "snm-app-ui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "slint",
 ]
 
 [[package]]
 name = "snm-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fst",
  "idna",
@@ -5319,7 +5317,7 @@ dependencies = [
 
 [[package]]
 name = "snm-daemon"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "hpack-patched",
  "interprocess",
@@ -5352,7 +5350,7 @@ dependencies = [
 
 [[package]]
 name = "snm-dns"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "futures-util",
  "hickory-net",
@@ -5370,7 +5368,7 @@ dependencies = [
 
 [[package]]
 name = "snm-fw"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ipnet",
  "libproc",
@@ -5385,7 +5383,7 @@ dependencies = [
 
 [[package]]
 name = "snm-ipc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "interprocess",
  "serde",
@@ -6008,6 +6006,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19886363e700addca09f3787a1394eda88a80c89b9305f96effb9ea5ce09146d"
 dependencies = [
  "crossbeam-channel",
+ "ksni",
  "muda 0.22.2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

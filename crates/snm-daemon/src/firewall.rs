@@ -3502,7 +3502,16 @@ impl FirewallManager {
                     Vec::new()
                 }
             },
-            essential_dns_upstreams: crate::adblock::configured_essential_dns_upstreams(),
+            essential_dns_upstreams: {
+                #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+                {
+                    crate::adblock::configured_essential_dns_upstreams()
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+                {
+                    Vec::new()
+                }
+            },
             // Filled by the IPC server, which coordinates the separate
             // resolver manager. Direct FirewallManager users see the explicit
             // disabled default rather than a misleading partial status.

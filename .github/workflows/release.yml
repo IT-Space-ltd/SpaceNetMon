@@ -1,0 +1,382 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build without creating a GitHub release"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and validate release version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            publish=true
+          else
+            version="${{ inputs.version }}"
+            tag="v${version}"
+            publish=false
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "release version must be semantic major.minor.patch, got: $version" >&2
+            exit 1
+          fi
+          for manifest in crates/*/Cargo.toml; do
+            crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
+            if [ "$crate_version" != "$version" ]; then
+              echo "$manifest version '$crate_version' does not match release version '$version'" >&2
+              exit 1
+            fi
+          done
+          plist_version=$(sed -n '/CFBundleShortVersionString/{n;s/.*<string>\(.*\)<\/string>.*/\1/p}' packaging/macos/Info.plist)
+          if [ "$plist_version" != "$version" ]; then
+            echo "packaging/macos/Info.plist version '$plist_version' does not match release version '$version'" >&2
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          printf 'publish=%s\n' "$publish" >> "$GITHUB_OUTPUT"
+
+  linux-build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - arch: aarch64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config zip \
+            libfontconfig-dev libxkbcommon-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Configure Rust target
+        run: |
+          rustup target add "${{ matrix.target }}"
+          rustc --version
+          cargo --version
+      - name: Build Linux binaries
+        run: |
+          cargo build --release -p snm-app --bin spacenetmon --target "${{ matrix.target }}"
+          cargo build --release -p snm-daemon --bin spacenetmond --target "${{ matrix.target }}"
+      - name: Stage architecture binaries
+        run: |
+          set -euo pipefail
+          mkdir -p "artifacts/linux-${{ matrix.arch }}"
+          cp "target/${{ matrix.target }}/release/spacenetmon" "artifacts/linux-${{ matrix.arch }}/"
+          cp "target/${{ matrix.target }}/release/spacenetmond" "artifacts/linux-${{ matrix.arch }}/"
+          chmod 0755 "artifacts/linux-${{ matrix.arch }}/spacenetmon" "artifacts/linux-${{ matrix.arch }}/spacenetmond"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: artifacts/linux-${{ matrix.arch }}/
+          retention-days: 7
+
+  package-linux:
+    needs: [prepare, linux-build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          path: downloaded-linux
+      - name: Assemble universal Linux installer zip
+        run: |
+          set -euo pipefail
+          if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zip unzip
+          fi
+          version="${{ needs.prepare.outputs.version }}"
+          stage="$GITHUB_WORKSPACE/dist/linux-stage"
+          outdir="$GITHUB_WORKSPACE/dist/release"
+          rm -rf "$stage"
+          mkdir -p \
+            "$stage/bin/x86_64" \
+            "$stage/bin/aarch64" \
+            "$stage/desktop" \
+            "$stage/systemd" \
+            "$stage/licenses" \
+            "$outdir"
+          cp downloaded-linux/linux-x86_64/spacenetmon "$stage/bin/x86_64/"
+          cp downloaded-linux/linux-x86_64/spacenetmond "$stage/bin/x86_64/"
+          cp downloaded-linux/linux-aarch64/spacenetmon "$stage/bin/aarch64/"
+          cp downloaded-linux/linux-aarch64/spacenetmond "$stage/bin/aarch64/"
+          chmod 0755 "$stage/bin"/x86_64/* "$stage/bin"/aarch64/*
+          cp packaging/linux/install.sh "$stage/install.sh"
+          chmod 0755 "$stage/install.sh"
+          cp packaging/linux/spacenetmon.desktop "$stage/desktop/"
+          cp packaging/linux/spacenetmon.png "$stage/desktop/"
+          cp packaging/linux/spacenetmond.service "$stage/systemd/"
+          cp LICENSE README.md "$stage/"
+          cp crates/snm-app/assets/icons/NOTICES.md "$stage/licenses/icons-NOTICES.md"
+          cp crates/snm-app/assets/oui/NOTICES.md "$stage/licenses/oui-NOTICES.md"
+          cp crates/snm-app/assets/adblock-lists/NOTICES.md "$stage/licenses/adblock-lists-NOTICES.md"
+          (cd "$stage" && zip -qr "$outdir/spacenetmon-${version}-linux-universal.zip" .)
+          test -s "$outdir/spacenetmon-${version}-linux-universal.zip"
+          unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/release/*.zip
+          retention-days: 7
+
+  windows-build:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --version 3.13.0 --no-progress -y
+      - name: Build Windows binaries
+        run: |
+          cargo build --release -p snm-app --bin spacenetmon
+          cargo build --release -p snm-daemon --bin spacenetmond
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ needs.prepare.outputs.version }}'
+          $payload = 'dist/windows/payload'
+          New-Item -ItemType Directory -Force -Path $payload, 'dist/windows/payload/licenses' | Out-Null
+          Copy-Item target/release/spacenetmon.exe "$payload/spacenetmon.exe"
+          Copy-Item target/release/spacenetmond.exe "$payload/spacenetmond.exe"
+          Copy-Item LICENSE "$payload/LICENSE"
+          Copy-Item packaging/windows/spacenetmon.ico spacenetmon.ico
+          Copy-Item packaging/windows/spacenetmon-installer.nsi spacenetmon-installer.nsi
+          Copy-Item README.md "$payload/README.md"
+          Copy-Item crates/snm-app/assets/icons/NOTICES.md "$payload/licenses/icons-NOTICES.md"
+          Copy-Item crates/snm-app/assets/oui/NOTICES.md "$payload/licenses/oui-NOTICES.md"
+          Copy-Item crates/snm-app/assets/adblock-lists/NOTICES.md "$payload/licenses/adblock-lists-NOTICES.md"
+          $command = Get-Command makensis -ErrorAction SilentlyContinue
+          if ($command) {
+            $makensis = $command.Source
+          } elseif (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe') {
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          } else {
+            throw 'makensis was not found after installing NSIS'
+          }
+          & $makensis -V2 "-DVERSION=$version" spacenetmon-installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+          if (!(Test-Path 'dist/windows/NetMoninstall.exe')) { throw 'NetMoninstall.exe was not produced' }
+          Get-Item dist/windows/NetMoninstall.exe | Format-List Name,Length,FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/windows/NetMoninstall.exe
+          retention-days: 7
+
+  macos-build:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Rust targets
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          rustc --version
+          cargo --version
+      - name: Build macOS architecture binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist/macos/input/x86_64 dist/macos/input/aarch64
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            cargo build --release -p snm-app --bin spacenetmon --target "$target"
+            cargo build --release -p snm-daemon --bin spacenetmond --target "$target"
+            arch="${target%%-*}"
+            cp "target/$target/release/spacenetmon" "dist/macos/input/$arch/"
+            cp "target/$target/release/spacenetmond" "dist/macos/input/$arch/"
+            rm -rf "target/$target"
+          done
+      - name: Create universal app bundle and DMG
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          root="$GITHUB_WORKSPACE/dist/macos"
+          app="$root/dmg-root/Space Net Monitor.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/licenses"
+          for binary in spacenetmon spacenetmond; do
+            lipo -create \
+              "dist/macos/input/x86_64/$binary" \
+              "dist/macos/input/aarch64/$binary" \
+              -output "$app/Contents/MacOS/$binary"
+            chmod 0755 "$app/Contents/MacOS/$binary"
+          done
+          cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+          printf 'APPL????' > "$app/Contents/PkgInfo"
+          cp packaging/macos/spacenetmon.icns "$app/Contents/Resources/spacenetmon.icns"
+          cp packaging/macos/com.spacenetmon.daemon.plist "$app/Contents/Resources/"
+          cp LICENSE "$app/Contents/Resources/LICENSE"
+          cp README.md "$app/Contents/Resources/README.md"
+          cp crates/snm-app/assets/icons/NOTICES.md "$app/Contents/Resources/licenses/icons-NOTICES.md"
+          cp crates/snm-app/assets/oui/NOTICES.md "$app/Contents/Resources/licenses/oui-NOTICES.md"
+          cp crates/snm-app/assets/adblock-lists/NOTICES.md "$app/Contents/Resources/licenses/adblock-lists-NOTICES.md"
+          codesign --force --sign - "$app/Contents/MacOS/spacenetmond"
+          codesign --force --sign - "$app/Contents/MacOS/spacenetmon"
+          codesign --force --deep --sign - "$app"
+          ln -s /Applications "$root/dmg-root/Applications"
+          mkdir -p "$root/release"
+          hdiutil create \
+            -volname "Space Net Monitor" \
+            -srcfolder "$root/dmg-root" \
+            -ov -format UDZO \
+            "$root/release/spacenetmon-${version}-macos-universal.dmg"
+          test -s "$root/release/spacenetmon-${version}-macos-universal.dmg"
+          hdiutil imageinfo "$root/release/spacenetmon-${version}-macos-universal.dmg" | head -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/macos/release/*.dmg
+          retention-days: 7
+
+  freebsd-build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package in FreeBSD
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: "14.4"
+          arch: x86_64
+          sync: rsync
+          copyback: true
+          mem: 12288
+          envs: RELEASE_VERSION CARGO_BUILD_JOBS
+          prepare: |
+            pkg install -y curl ca_root_nss git pkgconf fontconfig libxkbcommon libxcb wayland zip unzip cmake gmake perl5
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          run: |
+            set -e
+            . "$HOME/.cargo/env"
+            rustc --version
+            cargo --version
+            export CARGO_TARGET_DIR="$HOME/spacenetmon-target"
+            cargo build --release -p snm-app --bin spacenetmon
+            cargo build --release -p snm-daemon --bin spacenetmond
+            version="$RELEASE_VERSION"
+            stage="$PWD/dist/freebsd-stage"
+            outdir="$PWD/dist/freebsd-release"
+            rm -rf "$stage"
+            mkdir -p "$stage/bin/x86_64" "$stage/desktop" "$stage/licenses" "$outdir"
+            cp "$CARGO_TARGET_DIR/release/spacenetmon" "$stage/bin/x86_64/"
+            cp "$CARGO_TARGET_DIR/release/spacenetmond" "$stage/bin/x86_64/"
+            chmod 0755 "$stage/bin/x86_64/spacenetmon" "$stage/bin/x86_64/spacenetmond"
+            cp packaging/freebsd/install.sh "$stage/install.sh"
+            chmod 0755 "$stage/install.sh"
+            cp packaging/linux/spacenetmon.desktop "$stage/desktop/"
+            cp packaging/linux/spacenetmon.png "$stage/desktop/"
+            cp LICENSE README.md "$stage/"
+            cp crates/snm-app/assets/icons/NOTICES.md "$stage/licenses/icons-NOTICES.md"
+            cp crates/snm-app/assets/oui/NOTICES.md "$stage/licenses/oui-NOTICES.md"
+            cp crates/snm-app/assets/adblock-lists/NOTICES.md "$stage/licenses/adblock-lists-NOTICES.md"
+            (cd "$stage" && zip -qr "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" .)
+            test -s "$outdir/spacenetmon-${version}-freebsd-x86_64.zip"
+            unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | head -80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-freebsd
+          path: dist/freebsd-release/*.zip
+          retention-days: 7
+
+  publish:
+    needs: [prepare, package-linux, windows-build, macos-build, freebsd-build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: downloaded-release
+      - name: Assemble final release assets
+        run: |
+          set -euo pipefail
+          mkdir -p final-assets
+          find downloaded-release -mindepth 2 -maxdepth 2 -type f -exec cp {} final-assets/ \;
+          test -f final-assets/NetMoninstall.exe
+          test -f "final-assets/spacenetmon-${{ needs.prepare.outputs.version }}-linux-universal.zip"
+          test -f "final-assets/spacenetmon-${{ needs.prepare.outputs.version }}-macos-universal.dmg"
+          test -f "final-assets/spacenetmon-${{ needs.prepare.outputs.version }}-freebsd-x86_64.zip"
+          (cd final-assets && sha256sum NetMoninstall.exe spacenetmon-* > SHA256SUMS.txt)
+          cat final-assets/SHA256SUMS.txt
+      - name: Generate release notes
+        run: |
+          cat > release-notes.md <<'NOTES'
+          ## Space Net Monitor ${{ needs.prepare.outputs.version }}
+
+          First packaged release of the local-first Rust/Slint network visibility and opt-in enforcement application.
+
+          ### Assets
+
+          - `NetMoninstall.exe` — unsigned Windows x86_64 NSIS installer. It installs the GUI and daemon payload, creates Start Menu/Desktop shortcuts with the application icon, and registers an uninstaller. The optional daemon service is not enabled automatically; use **Install service** in the app if needed.
+          - `spacenetmon-${{ needs.prepare.outputs.version }}-macos-universal.dmg` — unsigned universal2 macOS DMG. Drag `Space Net Monitor.app` onto the included `Applications` link. The app bundle includes the universal GUI, daemon payload, icon bundle, license, and notices. The optional daemon service is not enabled automatically.
+          - `spacenetmon-${{ needs.prepare.outputs.version }}-linux-universal.zip` — Linux x86_64/aarch64 installer archive built on Ubuntu 22.04 (glibc 2.35+). Extract it and run `./install.sh` with administrator privileges. The script installs the GUI, daemon binary, desktop entry, and icon but does not enable the daemon service.
+          - `spacenetmon-${{ needs.prepare.outputs.version }}-freebsd-x86_64.zip` — experimental FreeBSD x86_64 installer archive with a similar `install.sh`. FreeBSD support is experimental: service integration, enforcement, and per-connection socket-table monitoring are not validated.
+          - `SHA256SUMS.txt` — checksums for all release assets.
+
+          ### Highlights
+
+          - Live local TCP/UDP connection visibility, filtering, hierarchy, icons, charts, traffic history, CSV/JSON export, and reduced-width desktop UI support.
+          - Offline GeoIP/ASN, local threat-indicator matching, permissive offline icon/catalog assets, and privacy-preserving local-only storage.
+          - Network interface inventory, LAN/neighbor/mDNS device discovery, offline OUI vendor labels, active LAN scanning only after explicit consent, and an interactive Network graph.
+          - Optional packet capture using the operating-system libpcap/Npcap runtime, with local process byte attribution and passive DNS/TLS/HTTP metadata correlation.
+          - Advisory local Scorecard with explainable factors, opt-in local learning, feedback suggestions, tray integration, and default-off notifications.
+          - Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection. Daemon installation remains an explicit in-app action.
+          - Linux has the most complete runtime enforcement support. Windows and macOS compile/package the application and daemon but several enforcement backends remain compile-checked or platform-limited; exact boundaries are documented in the README and REQUIREMENTS.md.
+
+          ### Notes
+
+          These CI-produced binaries are unsigned. Windows SmartScreen and macOS Gatekeeper may show an unsigned-application warning. Verify `SHA256SUMS.txt` before installation. Do not bypass operating-system warnings on machines you do not administer.
+          NOTES
+          cat release-notes.md
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ needs.prepare.outputs.tag }}" \
+            final-assets/* \
+            --title "Space Net Monitor ${{ needs.prepare.outputs.version }}" \
+            --notes-file release-notes.md \
+            --verify-tag

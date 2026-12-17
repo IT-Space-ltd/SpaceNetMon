@@ -1,6 +1,9 @@
 # Rust build output
 /target
 
+# Local release packaging output
+/dist
+
 # Local editor and OS files
 .DS_Store
 .idea/

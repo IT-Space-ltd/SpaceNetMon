@@ -2,7 +2,41 @@
 
 Space Net Monitor is a local-first, cross-platform network visibility and opt-in local enforcement application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
 
-## Current capabilities
+Current release: **1.0.0**.
+
+## Download and installation
+
+Release artifacts are built by the GitHub Actions release workflow and published together with `SHA256SUMS.txt`. Verify the checksum before installing. The CI binaries are unsigned, so Windows SmartScreen and macOS Gatekeeper may show an unsigned-application warning.
+
+### Windows
+
+Download `NetMoninstall.exe` and run it. The NSIS installer installs the GUI and daemon payload under Program Files, creates Start Menu and Desktop shortcuts using the Space Net Monitor icon, and registers an uninstaller. It does **not** install or start the privileged daemon service automatically; open the app and use **Install service** only if you want the optional enforcement daemon. Windows enforcement support is platform-limited and not runtime-validated to the same depth as Linux.
+
+### macOS
+
+Download `spacenetmon-1.0.0-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
+
+### Linux
+
+Download `spacenetmon-1.0.0-linux-universal.zip`, extract it, and run:
+
+```sh
+cd spacenetmon-extracted-directory
+chmod +x install.sh
+./install.sh
+```
+
+The installer selects the matching x86_64 or aarch64 binary, copies the GUI to `/usr/local/bin`, copies the daemon binary to `/usr/local/sbin`, installs the desktop entry and 512×512 application icon, and installs the systemd unit definition without enabling it. It may ask for sudo/root privileges. It does **not** start the daemon; use **Install service** in the app if you want optional enforcement. The portable binaries are built on Ubuntu 22.04 and expect glibc 2.35 or newer plus a normal Linux desktop with fontconfig/freetype, XKB, X11 or Wayland system libraries.
+
+### FreeBSD
+
+Download `spacenetmon-1.0.0-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
+
+### Building a release
+
+The release workflow runs on a semantic version tag such as `v1.0.0` (`git tag v1.0.0 && git push origin v1.0.0`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
+
+## Version 1.0.0 feature overview
 
 - Live TCP/UDP socket monitoring on Linux, with a cross-platform collector abstraction for macOS and Windows
 - Hierarchical connection grouping by application, domain, or country

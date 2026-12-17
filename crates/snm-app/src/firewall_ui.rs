@@ -632,6 +632,12 @@ fn process_scan_identity(pid: u32) -> (String, String, String) {
     }
 }
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
 fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
     use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState};
     let mut rows = Vec::new();
@@ -683,6 +689,16 @@ fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
     rows.sort_by(|a, b| a.key.cmp(&b.key));
     rows.truncate(200);
     rows
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+)))]
+fn scan_listen_sockets() -> Vec<FirewallListenSocket> {
+    Vec::new()
 }
 
 pub fn apply_listen_rows(app: &AppWindow, sockets: &[FirewallListenSocket]) {

@@ -1,6 +1,12 @@
 use crate::db::Db;
 use crate::models::{Connection, LanDeviceInfo, NetworkInterfaceInfo, Snapshot};
 use crossbeam_channel::{Sender, bounded};
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpState, get_sockets_info};
 use snm_core::cache::LruCache;
 use std::collections::{HashMap, HashSet};
@@ -142,6 +148,88 @@ fn apply_alias_rules(name: &mut String, exe: &str, config: &ProcessNormalization
             return;
         }
     }
+}
+
+struct SocketTableRow {
+    pid: u32,
+    associated_pids: Vec<u32>,
+    proto: String,
+    local_ip: String,
+    local_port: u16,
+    remote_ip: String,
+    remote_port: u16,
+    state: String,
+    listen: bool,
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+))]
+fn socket_table_rows() -> Vec<SocketTableRow> {
+    get_sockets_info(
+        AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
+        ProtocolFlags::TCP | ProtocolFlags::UDP,
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .map(|socket| {
+        let pid = socket.associated_pids.first().copied().unwrap_or(0);
+        let associated_pids = socket.associated_pids;
+        let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) =
+            match socket.protocol_socket_info {
+                ProtocolSocketInfo::Tcp(tcp) => {
+                    let unspecified = tcp.remote_addr.is_unspecified();
+                    let remote_ip = if unspecified {
+                        String::new()
+                    } else {
+                        tcp.remote_addr.to_string()
+                    };
+                    (
+                        "TCP".to_string(),
+                        tcp.local_addr.to_string(),
+                        tcp.local_port,
+                        remote_ip,
+                        if unspecified { 0 } else { tcp.remote_port },
+                        tcp.state.to_string(),
+                        tcp.state == TcpState::Listen,
+                    )
+                }
+                ProtocolSocketInfo::Udp(udp) => (
+                    "UDP".to_string(),
+                    udp.local_addr.to_string(),
+                    udp.local_port,
+                    String::new(),
+                    0,
+                    "UDP".to_string(),
+                    false,
+                ),
+            };
+        SocketTableRow {
+            pid,
+            associated_pids,
+            proto,
+            local_ip,
+            local_port,
+            remote_ip,
+            remote_port,
+            state,
+            listen,
+        }
+    })
+    .collect()
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "windows"
+)))]
+fn socket_table_rows() -> Vec<SocketTableRow> {
+    Vec::new()
 }
 
 pub struct Collector {
@@ -319,14 +407,10 @@ impl Collector {
             self.last_process_config_refresh = Instant::now();
         }
         let mut rows = HashMap::new();
-        let sockets = get_sockets_info(
-            AddressFamilyFlags::IPV4 | AddressFamilyFlags::IPV6,
-            ProtocolFlags::TCP | ProtocolFlags::UDP,
-        )
-        .unwrap_or_default();
+        let sockets = socket_table_rows();
         let mut pids: Vec<Pid> = sockets
             .iter()
-            .flat_map(|s| s.associated_pids.iter().copied())
+            .flat_map(|socket| socket.associated_pids.iter().copied())
             .map(|pid| Pid::from(pid as usize))
             .collect();
         pids.sort();
@@ -349,36 +433,17 @@ impl Collector {
         }
 
         for socket in sockets {
-            let pid = socket.associated_pids.first().copied().unwrap_or(0);
-            let (proto, local_ip, local_port, remote_ip, remote_port, state, listen) =
-                match socket.protocol_socket_info {
-                    ProtocolSocketInfo::Tcp(tcp) => {
-                        let unspecified = tcp.remote_addr.is_unspecified();
-                        let remote_ip = if unspecified {
-                            String::new()
-                        } else {
-                            tcp.remote_addr.to_string()
-                        };
-                        (
-                            "TCP".to_string(),
-                            tcp.local_addr.to_string(),
-                            tcp.local_port,
-                            remote_ip,
-                            if unspecified { 0 } else { tcp.remote_port },
-                            tcp.state.to_string(),
-                            tcp.state == TcpState::Listen,
-                        )
-                    }
-                    ProtocolSocketInfo::Udp(udp) => (
-                        "UDP".to_string(),
-                        udp.local_addr.to_string(),
-                        udp.local_port,
-                        String::new(),
-                        0,
-                        "UDP".to_string(),
-                        false,
-                    ),
-                };
+            let SocketTableRow {
+                pid,
+                proto,
+                local_ip,
+                local_port,
+                remote_ip,
+                remote_port,
+                state,
+                listen,
+                ..
+            } = socket;
             if remote_ip.is_empty() && !(listen && show_listen) {
                 continue;
             }

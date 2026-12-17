@@ -11,6 +11,12 @@ members = [
 default-members = ["crates/snm-app", "crates/snm-daemon"]
 resolver = "3"
 
+[patch.crates-io]
+# Vendored solely to add an empty unsupported-platform socket-table fallback;
+# upstream 0.11.2 does not compile for FreeBSD because shared_api has no
+# iterate_sockets_info implementation there. Linux/macOS/Windows code is unchanged.
+netstat2 = { path = "vendor/netstat2" }
+
 [profile.dev.package.snm-app-ui]
 debug = 0
 incremental = false
