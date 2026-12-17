@@ -1,5 +1,6 @@
 use super::facts::UnixMillis;
 use super::findings::{Finding, Severity, Subject};
+use super::store::AssistantFindingState;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -147,6 +148,20 @@ pub fn presented_cases(cases: &[FindingCase]) -> &[FindingCase] {
     &cases[..end]
 }
 
+pub fn finding_states_for_persistence(
+    findings: &[Finding],
+    last_seen: UnixMillis,
+) -> Vec<AssistantFindingState> {
+    retain_findings(findings.iter().cloned(), MAX_RETAINED_FINDINGS)
+        .into_iter()
+        .map(|finding| AssistantFindingState {
+            finding_key: finding.stable_key(),
+            first_seen: finding.first_seen,
+            last_seen,
+        })
+        .collect()
+}
+
 fn merge_duplicate_finding(existing: &mut Finding, incoming: Finding) {
     existing.severity = existing.severity.max(incoming.severity);
     existing.first_seen = existing.first_seen.min(incoming.first_seen);
@@ -272,6 +287,14 @@ mod tests {
         let retained = retain_findings(findings, MAX_RETAINED_FINDINGS);
         assert_eq!(retained.len(), MAX_RETAINED_FINDINGS);
         assert_eq!(retained[0].severity, Severity::High);
+
+        let states = finding_states_for_persistence(&retained, UnixMillis(10_000));
+        assert_eq!(states.len(), MAX_RETAINED_FINDINGS);
+        assert!(
+            states
+                .iter()
+                .all(|state| state.last_seen == UnixMillis(10_000))
+        );
 
         let cases = review_cases(retained).expect("cases merge");
         assert!(presented_cases(&cases).len() <= MAX_PRESENTED_FINDINGS);

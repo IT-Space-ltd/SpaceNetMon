@@ -107,6 +107,13 @@ pub struct AssistantCoverage {
     pub last_seen: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantFindingState {
+    pub finding_key: StableKey,
+    pub first_seen: super::facts::UnixMillis,
+    pub last_seen: super::facts::UnixMillis,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AssistantPruneStats {
     pub expired_dismissals: usize,
@@ -223,6 +230,48 @@ pub fn feedback_entries(db: &Db) -> rusqlite::Result<Vec<AssistantFeedback>> {
     })
 }
 
+pub fn replace_finding_states(db: &Db, states: &[AssistantFindingState]) -> rusqlite::Result<()> {
+    let mut states = states.to_vec();
+    states.sort_by(|left, right| left.finding_key.cmp(&right.finding_key));
+    states.dedup_by(|left, right| left.finding_key == right.finding_key);
+    states.truncate(super::review::MAX_RETAINED_FINDINGS);
+    db.with_connection(|conn| {
+        let transaction = conn.transaction()?;
+        transaction.execute("DELETE FROM assistant_finding_state", [])?;
+        for state in &states {
+            transaction.execute(
+                "INSERT INTO assistant_finding_state (finding_key,first_seen_ms,last_seen_ms) VALUES (?1,?2,?3)",
+                params![
+                    state.finding_key.as_str(),
+                    state.first_seen.0,
+                    state.last_seen.0
+                ],
+            )?;
+        }
+        transaction.commit()
+    })
+}
+
+pub fn finding_first_seen_map(
+    db: &Db,
+) -> rusqlite::Result<std::collections::BTreeMap<StableKey, super::facts::UnixMillis>> {
+    db.with_connection(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT finding_key,first_seen_ms FROM assistant_finding_state ORDER BY finding_key",
+        )?;
+        statement
+            .query_map([], |row| {
+                let key = row.get::<_, String>(0)?;
+                Ok((
+                    StableKey::from_canonical(key.clone())
+                        .map_err(|_| invalid_text_column(0, &key))?,
+                    super::facts::UnixMillis(row.get(1)?),
+                ))
+            })?
+            .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()
+    })
+}
+
 pub fn save_coverage(db: &Db, coverage: &AssistantCoverage) -> rusqlite::Result<()> {
     db.with_connection(|conn| {
         conn.execute(
@@ -287,7 +336,8 @@ pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
                 COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) + \
                 COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) + \
                 COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) + \
-                COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0)",
+                COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) + \
+                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
             [],
             |row| row.get::<_, i64>(0),
         )
@@ -339,7 +389,8 @@ mod tests {
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",
-                "assistant_feedback"
+                "assistant_feedback",
+                "assistant_finding_state"
             ]
         );
 
@@ -379,6 +430,14 @@ mod tests {
                     "finding_kind TEXT PRIMARY KEY",
                     "count INTEGER NOT NULL",
                     "last_seen INTEGER NOT NULL",
+                ],
+            ),
+            (
+                "assistant_finding_state",
+                [
+                    "finding_key TEXT PRIMARY KEY",
+                    "first_seen_ms INTEGER NOT NULL",
+                    "last_seen_ms INTEGER NOT NULL",
                 ],
             ),
         ] {
@@ -441,6 +500,24 @@ mod tests {
         assert_eq!(
             coverage_entries(&db).expect("coverage loads"),
             vec![coverage]
+        );
+
+        let state_key = stable_key("rule-state");
+        let state = AssistantFindingState {
+            finding_key: state_key.clone(),
+            first_seen: UnixMillis(1_000),
+            last_seen: UnixMillis(2_000),
+        };
+        replace_finding_states(&db, &[state]).expect("finding state replaces");
+        assert_eq!(
+            finding_first_seen_map(&db).expect("finding state loads"),
+            std::collections::BTreeMap::from([(state_key, UnixMillis(1_000))])
+        );
+        replace_finding_states(&db, &[]).expect("empty finding state replacement succeeds");
+        assert!(
+            finding_first_seen_map(&db)
+                .expect("finding state loads")
+                .is_empty()
         );
         assert!(
             assistant_logical_size_bytes(&db).expect("assistant logical size is queryable") > 0

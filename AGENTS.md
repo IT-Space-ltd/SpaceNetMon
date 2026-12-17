@@ -45,7 +45,7 @@
 - `crates/snm-app/src/oui.rs` — validated embedded IEEE MA-L/MA-M/MA-S/IAB vendor lookup with private/randomized-MAC handling; runtime lookup is offline only
 - `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity, and additive assistant-local tables
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
-- `crates/snm-app/src/assistant/` — deterministic local assistant foundation: typed facts/findings, subject-stable keys, case merge/ordering, playbook references, and app-local dismissal/cache/feedback/coverage storage. No network access, model code, chat UI, daemon schema change, daemon polling, or automatic rule/setting mutation belongs in this module
+- `crates/snm-app/src/assistant/` — deterministic local assistant foundation: typed facts/findings, bounded fact collectors, subject-stable keys, case merge/ordering, playbook references, dormant rules-policy evaluation, and app-local dismissal/cache/feedback/coverage/finding-state storage. No network access, model code, chat UI, daemon schema change, daemon polling, or automatic rule/setting mutation belongs in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
 - `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering

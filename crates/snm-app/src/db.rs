@@ -136,6 +136,10 @@ CREATE TABLE IF NOT EXISTS assistant_coverage (
     finding_kind TEXT PRIMARY KEY,
     count INTEGER NOT NULL,
     last_seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_finding_state (
+    finding_key TEXT PRIMARY KEY,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL);
 "#;
 
 pub struct Db {
@@ -1074,7 +1078,8 @@ mod tests {
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",
-                "assistant_feedback"
+                "assistant_feedback",
+                "assistant_finding_state"
             ]
         );
     }

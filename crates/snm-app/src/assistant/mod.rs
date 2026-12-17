@@ -2,7 +2,9 @@ pub mod facts;
 pub mod findings;
 pub mod playbooks;
 pub mod review;
+pub mod rules_policy;
 pub mod store;
+pub mod thresholds;
 pub mod ui_glue;
 
 use std::error::Error;
@@ -16,12 +18,18 @@ pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject
 pub use playbooks::PlaybookReference;
 pub use review::{
     FindingCase, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases, compare_findings,
-    merge_into_cases, ordered_findings, presented_cases, retain_findings, review_cases,
+    finding_states_for_persistence, merge_into_cases, ordered_findings, presented_cases,
+    retain_findings, review_cases,
+};
+pub use rules_policy::{
+    DeferredPolicyCard, RulesPolicyContext, RulesPolicyEvaluation, deferred_rules_policy_cards,
+    evaluate_rules_policy,
 };
 pub use store::{
     ASSISTANT_CACHE_RETENTION_SECS, ASSISTANT_DATA_SIZE_LIMIT_BYTES,
     ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCacheEntry, AssistantCoverage, AssistantDismissal,
-    AssistantFeedback, AssistantPruneStats, CacheKey, DismissalScope, FeedbackVote,
+    AssistantFeedback, AssistantFindingState, AssistantPruneStats, CacheKey, DismissalScope,
+    FeedbackVote,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
