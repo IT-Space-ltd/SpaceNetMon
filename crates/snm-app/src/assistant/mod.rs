@@ -1,0 +1,81 @@
+pub mod facts;
+pub mod findings;
+pub mod playbooks;
+pub mod review;
+pub mod store;
+pub mod ui_glue;
+
+use std::error::Error;
+use std::fmt::{Display, Formatter};
+
+pub use facts::{Fact, FactKey, FactMap, FactSnapshot, FactSource, FactValue, UnixMillis};
+pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
+pub use playbooks::PlaybookReference;
+pub use review::{
+    FindingCase, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases, compare_findings,
+    merge_into_cases, ordered_findings, presented_cases, retain_findings, review_cases,
+};
+pub use store::{
+    ASSISTANT_CACHE_RETENTION_SECS, ASSISTANT_DATA_SIZE_LIMIT_BYTES,
+    ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCacheEntry, AssistantCoverage, AssistantDismissal,
+    AssistantFeedback, AssistantPruneStats, CacheKey, DismissalScope, FeedbackVote,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AssistantTypeError {
+    EmptyIdentifier(&'static str),
+    IdentifierTooLong(&'static str),
+    InvalidIdentifierCharacter(&'static str),
+}
+
+impl Display for AssistantTypeError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyIdentifier(name) => write!(formatter, "{name} must not be empty"),
+            Self::IdentifierTooLong(name) => write!(formatter, "{name} is too long"),
+            Self::InvalidIdentifierCharacter(name) => {
+                write!(formatter, "{name} contains an invalid character")
+            }
+        }
+    }
+}
+
+impl Error for AssistantTypeError {}
+
+pub(crate) fn validate_lower_key(
+    value: &str,
+    name: &'static str,
+    max_len: usize,
+) -> Result<(), AssistantTypeError> {
+    if value.is_empty() {
+        return Err(AssistantTypeError::EmptyIdentifier(name));
+    }
+    if value.len() > max_len {
+        return Err(AssistantTypeError::IdentifierTooLong(name));
+    }
+    if value.bytes().any(|byte| {
+        !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'.'))
+    }) {
+        return Err(AssistantTypeError::InvalidIdentifierCharacter(name));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_card_id(
+    value: &str,
+    name: &'static str,
+    max_len: usize,
+) -> Result<(), AssistantTypeError> {
+    if value.is_empty() {
+        return Err(AssistantTypeError::EmptyIdentifier(name));
+    }
+    if value.len() > max_len {
+        return Err(AssistantTypeError::IdentifierTooLong(name));
+    }
+    if value.bytes().any(|byte| {
+        !(byte.is_ascii_uppercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_'))
+    }) {
+        return Err(AssistantTypeError::InvalidIdentifierCharacter(name));
+    }
+    Ok(())
+}

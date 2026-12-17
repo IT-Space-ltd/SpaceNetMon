@@ -43,8 +43,9 @@
 - `crates/snm-app/src/mdns.rs` — mDNS service discovery and LAN/device hostname/model enrichment
 - `crates/snm-app/src/network/` — passive local network-device model/inventory, deterministic kind classification, bounded userdb-backed evidence, Linux neighbour/route readers, Windows/macOS neighbour/gateway reader abstractions plus Windows shape-level parser fixtures, `discovery.rs` opt-in bounded unprivileged active LAN probing, `graph.rs` deterministic worker-layout/persistence helpers, and `notifications.rs` bounded runtime first-join correlation between inventory and forwarded-path evidence; passive discovery remains the default, active scanning must refuse public/non-local ranges, graph lines are logical rather than physical topology, and no cloud lookup belongs here
 - `crates/snm-app/src/oui.rs` — validated embedded IEEE MA-L/MA-M/MA-S/IAB vendor lookup with private/randomized-MAC handling; runtime lookup is offline only
-- `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity
+- `crates/snm-app/src/db.rs` — SQLite schema and persistence, including settings, services, events, blacklists, traffic samples, connection activity, and additive assistant-local tables
 - `crates/snm-app/src/scorecard/` — Slint-independent local scorecard store, baseline/model, factors, worker glue, tray/notification helpers, and focused tests; no network or daemon calls belong in this module
+- `crates/snm-app/src/assistant/` — deterministic local assistant foundation: typed facts/findings, subject-stable keys, case merge/ordering, playbook references, and app-local dismissal/cache/feedback/coverage storage. No network access, model code, chat UI, daemon schema change, daemon polling, or automatic rule/setting mutation belongs in this module
 - `crates/snm-app/src/security.rs` — indicator parsing and matching
 - `crates/snm-app/src/geo.rs` — offline MMDB GeoIP/ASN download/import/lookup
 - `crates/snm-app/src/map.rs` — public-domain Natural Earth map rendering

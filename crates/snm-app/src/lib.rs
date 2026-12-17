@@ -1,4 +1,5 @@
 pub mod adblock_client;
+pub mod assistant;
 pub mod attention;
 pub mod capture;
 pub mod catalog;

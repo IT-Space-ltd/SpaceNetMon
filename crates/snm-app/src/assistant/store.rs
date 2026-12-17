@@ -1,0 +1,508 @@
+use super::findings::{FindingKind, StableKey};
+use crate::db::Db;
+use rusqlite::{OptionalExtension, params, types::Type};
+use serde::{Deserialize, Serialize};
+
+pub const ASSISTANT_CACHE_RETENTION_SECS: i64 = 90 * 24 * 60 * 60;
+pub const ASSISTANT_FEEDBACK_RETENTION_SECS: i64 = 365 * 24 * 60 * 60;
+pub const ASSISTANT_DATA_SIZE_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DismissalScope {
+    Once,
+    ThirtyDays,
+    AlwaysForItem,
+}
+
+impl DismissalScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::ThirtyDays => "thirty_days",
+            Self::AlwaysForItem => "always_for_item",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "once" => Some(Self::Once),
+            "thirty_days" => Some(Self::ThirtyDays),
+            "always_for_item" => Some(Self::AlwaysForItem),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantDismissal {
+    pub finding_key: StableKey,
+    pub scope: DismissalScope,
+    pub until: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CacheKey(String);
+
+impl CacheKey {
+    pub fn new(value: impl Into<String>) -> Option<Self> {
+        let value = value.into();
+        if value.is_empty()
+            || value.len() > 1024
+            || value.bytes().any(|byte| !(0x21..=0x7e).contains(&byte))
+        {
+            return None;
+        }
+        Some(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantCacheEntry {
+    pub key: CacheKey,
+    pub text: String,
+    pub created: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackVote {
+    Up,
+    Down,
+}
+
+impl FeedbackVote {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "up" => Some(Self::Up),
+            "down" => Some(Self::Down),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantFeedback {
+    pub finding_key: StableKey,
+    pub vote: FeedbackVote,
+    pub created: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantCoverage {
+    pub finding_kind: FindingKind,
+    pub count: u64,
+    pub last_seen: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AssistantPruneStats {
+    pub expired_dismissals: usize,
+    pub expired_cache_entries: usize,
+    pub expired_feedback_entries: usize,
+}
+
+pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO assistant_dismissals (finding_key,scope,until) VALUES (?1,?2,?3)",
+            params![
+                dismissal.finding_key.as_str(),
+                dismissal.scope.as_str(),
+                dismissal.until
+            ],
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn delete_dismissal(db: &Db, finding_key: &StableKey) -> rusqlite::Result<bool> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "DELETE FROM assistant_dismissals WHERE finding_key=?1",
+            params![finding_key.as_str()],
+        )
+        .map(|count| count > 0)
+    })
+}
+
+pub fn dismissals(db: &Db) -> rusqlite::Result<Vec<AssistantDismissal>> {
+    db.with_connection(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT finding_key,scope,until FROM assistant_dismissals ORDER BY finding_key",
+        )?;
+        statement
+            .query_map([], |row| {
+                let key = row.get::<_, String>(0)?;
+                let scope = row.get::<_, String>(1)?;
+                Ok(AssistantDismissal {
+                    finding_key: StableKey::from_canonical(key.clone())
+                        .map_err(|_| invalid_text_column(0, &key))?,
+                    scope: DismissalScope::parse(&scope)
+                        .ok_or_else(|| invalid_text_column(1, &scope))?,
+                    until: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+pub fn put_cache_entry(db: &Db, entry: &AssistantCacheEntry) -> rusqlite::Result<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO assistant_cache (cache_key,text,created) VALUES (?1,?2,?3)",
+            params![entry.key.as_str(), entry.text.as_str(), entry.created],
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn cache_entry(db: &Db, key: &CacheKey) -> rusqlite::Result<Option<AssistantCacheEntry>> {
+    db.with_connection(|conn| {
+        conn.query_row(
+            "SELECT cache_key,text,created FROM assistant_cache WHERE cache_key=?1",
+            params![key.as_str()],
+            |row| {
+                let stored_key = row.get::<_, String>(0)?;
+                Ok(AssistantCacheEntry {
+                    key: CacheKey::new(stored_key.clone())
+                        .ok_or_else(|| invalid_text_column(0, &stored_key))?,
+                    text: row.get(1)?,
+                    created: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+    })
+}
+
+pub fn record_feedback(db: &Db, feedback: &AssistantFeedback) -> rusqlite::Result<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO assistant_feedback (finding_key,vote,created) VALUES (?1,?2,?3)",
+            params![
+                feedback.finding_key.as_str(),
+                feedback.vote.as_str(),
+                feedback.created
+            ],
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn feedback_entries(db: &Db) -> rusqlite::Result<Vec<AssistantFeedback>> {
+    db.with_connection(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT finding_key,vote,created FROM assistant_feedback ORDER BY finding_key",
+        )?;
+        statement
+            .query_map([], |row| {
+                let key = row.get::<_, String>(0)?;
+                let vote = row.get::<_, String>(1)?;
+                Ok(AssistantFeedback {
+                    finding_key: StableKey::from_canonical(key.clone())
+                        .map_err(|_| invalid_text_column(0, &key))?,
+                    vote: FeedbackVote::parse(&vote)
+                        .ok_or_else(|| invalid_text_column(1, &vote))?,
+                    created: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+pub fn save_coverage(db: &Db, coverage: &AssistantCoverage) -> rusqlite::Result<()> {
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO assistant_coverage (finding_kind,count,last_seen) VALUES (?1,?2,?3)",
+            params![
+                coverage.finding_kind.as_str(),
+                coverage.count.min(i64::MAX as u64) as i64,
+                coverage.last_seen
+            ],
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn coverage_entries(db: &Db) -> rusqlite::Result<Vec<AssistantCoverage>> {
+    db.with_connection(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT finding_kind,count,last_seen FROM assistant_coverage ORDER BY finding_kind",
+        )?;
+        statement
+            .query_map([], |row| {
+                let kind = row.get::<_, String>(0)?;
+                Ok(AssistantCoverage {
+                    finding_kind: FindingKind::new(kind.clone())
+                        .map_err(|_| invalid_text_column(0, &kind))?,
+                    count: row.get::<_, i64>(1)?.max(0) as u64,
+                    last_seen: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+pub fn prune_expired(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats> {
+    db.with_connection(|conn| {
+        let transaction = conn.transaction()?;
+        let expired_dismissals = transaction.execute(
+            "DELETE FROM assistant_dismissals WHERE until IS NOT NULL AND until <= ?1",
+            params![now],
+        )?;
+        let expired_cache_entries = transaction.execute(
+            "DELETE FROM assistant_cache WHERE created < ?1",
+            params![now.saturating_sub(ASSISTANT_CACHE_RETENTION_SECS)],
+        )?;
+        let expired_feedback_entries = transaction.execute(
+            "DELETE FROM assistant_feedback WHERE created < ?1",
+            params![now.saturating_sub(ASSISTANT_FEEDBACK_RETENTION_SECS)],
+        )?;
+        transaction.commit()?;
+        Ok(AssistantPruneStats {
+            expired_dismissals,
+            expired_cache_entries,
+            expired_feedback_entries,
+        })
+    })
+}
+
+pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
+    db.with_connection(|conn| {
+        conn.query_row(
+            "SELECT \
+                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) + \
+                COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) + \
+                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) + \
+                COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0)",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|size| size.max(0) as u64)
+    })
+}
+
+fn invalid_text_column(column: usize, value: &str) -> rusqlite::Error {
+    rusqlite::Error::InvalidColumnType(column, value.to_owned(), Type::Text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assistant::facts::FactMap;
+    use crate::assistant::facts::UnixMillis;
+    use crate::assistant::findings::{Finding, Severity};
+    use crate::assistant::findings::{FindingKind, Subject, SubjectKind};
+    use crate::assistant::playbooks::PlaybookReference;
+
+    fn stable_key(text: &str) -> StableKey {
+        let finding = Finding::new(
+            FindingKind::new("PB-R01").expect("valid kind"),
+            Severity::Low,
+            Subject::new(SubjectKind::Rule, text).expect("valid subject"),
+            FactMap::new(),
+            UnixMillis(0),
+            PlaybookReference::new("PB-R01").expect("valid playbook"),
+        );
+        finding.stable_key()
+    }
+
+    #[test]
+    fn assistant_schema_tables_and_columns_are_created_additively() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let tables = db.with_connection(|conn| {
+            let mut statement = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'assistant_%' ORDER BY name")
+                .expect("schema query prepares");
+            statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .expect("schema query runs")
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .expect("schema rows collect");
+        assert_eq!(
+            tables,
+            [
+                "assistant_cache",
+                "assistant_coverage",
+                "assistant_dismissals",
+                "assistant_feedback"
+            ]
+        );
+
+        let cache_sql = db
+            .with_connection(|conn| {
+                conn.query_row(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_cache'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+            })
+            .expect("assistant_cache schema exists");
+        assert!(cache_sql.contains("cache_key TEXT PRIMARY KEY"));
+        assert!(cache_sql.contains("text TEXT NOT NULL"));
+        assert!(cache_sql.contains("created INTEGER NOT NULL"));
+
+        for (table, columns) in [
+            (
+                "assistant_dismissals",
+                [
+                    "finding_key TEXT PRIMARY KEY",
+                    "scope TEXT NOT NULL",
+                    "until INTEGER",
+                ],
+            ),
+            (
+                "assistant_feedback",
+                [
+                    "finding_key TEXT PRIMARY KEY",
+                    "vote TEXT NOT NULL",
+                    "created INTEGER NOT NULL",
+                ],
+            ),
+            (
+                "assistant_coverage",
+                [
+                    "finding_kind TEXT PRIMARY KEY",
+                    "count INTEGER NOT NULL",
+                    "last_seen INTEGER NOT NULL",
+                ],
+            ),
+        ] {
+            let sql = db
+                .with_connection(|conn| {
+                    conn.query_row(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                        params![table],
+                        |row| row.get::<_, String>(0),
+                    )
+                })
+                .expect("assistant table schema exists");
+            for column in columns {
+                assert!(sql.contains(column), "{table} missing {column}: {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn dismissal_feedback_cache_and_coverage_round_trip() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = stable_key("rule-1");
+        let dismissal = AssistantDismissal {
+            finding_key: key.clone(),
+            scope: DismissalScope::ThirtyDays,
+            until: Some(2_000),
+        };
+        save_dismissal(&db, &dismissal).expect("dismissal saves");
+        assert_eq!(dismissals(&db).expect("dismissals load"), vec![dismissal]);
+
+        let cache_key = CacheKey::new("PB-R01:summary").expect("valid cache key");
+        let cache = AssistantCacheEntry {
+            key: cache_key.clone(),
+            text: "Plain words".to_owned(),
+            created: 1_000,
+        };
+        put_cache_entry(&db, &cache).expect("cache saves");
+        assert_eq!(
+            cache_entry(&db, &cache_key).expect("cache loads"),
+            Some(cache)
+        );
+
+        let feedback = AssistantFeedback {
+            finding_key: key,
+            vote: FeedbackVote::Down,
+            created: 1_100,
+        };
+        record_feedback(&db, &feedback).expect("feedback saves");
+        assert_eq!(
+            feedback_entries(&db).expect("feedback loads"),
+            vec![feedback]
+        );
+
+        let coverage = AssistantCoverage {
+            finding_kind: FindingKind::new("PB-R01").expect("valid kind"),
+            count: 3,
+            last_seen: 1_200,
+        };
+        save_coverage(&db, &coverage).expect("coverage saves");
+        assert_eq!(
+            coverage_entries(&db).expect("coverage loads"),
+            vec![coverage]
+        );
+        assert!(
+            assistant_logical_size_bytes(&db).expect("assistant logical size is queryable") > 0
+        );
+    }
+
+    #[test]
+    fn retention_constants_and_expired_pruning_are_bounded() {
+        assert_eq!(ASSISTANT_CACHE_RETENTION_SECS, 90 * 24 * 60 * 60);
+        assert_eq!(ASSISTANT_FEEDBACK_RETENTION_SECS, 365 * 24 * 60 * 60);
+        assert_eq!(ASSISTANT_DATA_SIZE_LIMIT_BYTES, 10 * 1024 * 1024);
+
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = stable_key("rule-1");
+        save_dismissal(
+            &db,
+            &AssistantDismissal {
+                finding_key: key.clone(),
+                scope: DismissalScope::ThirtyDays,
+                until: Some(100),
+            },
+        )
+        .expect("dismissal saves");
+        let old_cache_key = CacheKey::new("old").expect("valid cache key");
+        put_cache_entry(
+            &db,
+            &AssistantCacheEntry {
+                key: old_cache_key,
+                text: "old".to_owned(),
+                created: 0,
+            },
+        )
+        .expect("old cache saves");
+        let new_cache_key = CacheKey::new("new").expect("valid cache key");
+        put_cache_entry(
+            &db,
+            &AssistantCacheEntry {
+                key: new_cache_key.clone(),
+                text: "new".to_owned(),
+                created: ASSISTANT_FEEDBACK_RETENTION_SECS + 1,
+            },
+        )
+        .expect("new cache saves");
+        record_feedback(
+            &db,
+            &AssistantFeedback {
+                finding_key: key,
+                vote: FeedbackVote::Up,
+                created: 0,
+            },
+        )
+        .expect("feedback saves");
+
+        let stats =
+            prune_expired(&db, ASSISTANT_FEEDBACK_RETENTION_SECS + 1).expect("pruning succeeds");
+        assert_eq!(stats.expired_dismissals, 1);
+        assert_eq!(stats.expired_cache_entries, 1);
+        assert_eq!(stats.expired_feedback_entries, 1);
+        assert!(
+            cache_entry(&db, &new_cache_key)
+                .expect("cache loads")
+                .is_some()
+        );
+    }
+}

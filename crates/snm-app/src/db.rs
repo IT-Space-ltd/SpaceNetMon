@@ -118,6 +118,24 @@ CREATE TABLE IF NOT EXISTS flow_records (
     bytes INTEGER DEFAULT 0,
     packets INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_flow_records_ts ON flow_records(ts);
+CREATE TABLE IF NOT EXISTS assistant_dismissals (
+    finding_key TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK(scope IN ('once','thirty_days','always_for_item')),
+    until INTEGER);
+CREATE TABLE IF NOT EXISTS assistant_cache (
+    cache_key TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_cache_created ON assistant_cache(created);
+CREATE TABLE IF NOT EXISTS assistant_feedback (
+    finding_key TEXT PRIMARY KEY,
+    vote TEXT NOT NULL CHECK(vote IN ('up','down')),
+    created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_assistant_feedback_created ON assistant_feedback(created);
+CREATE TABLE IF NOT EXISTS assistant_coverage (
+    finding_kind TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL);
 "#;
 
 pub struct Db {
@@ -1033,6 +1051,33 @@ pub fn db_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_migrates_legacy_database_with_assistant_tables() {
+        let conn = Connection::open_in_memory().expect("legacy in-memory database opens");
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);")
+            .expect("legacy schema is created");
+        conn.execute_batch(SCHEMA)
+            .expect("schema migration succeeds");
+
+        let mut statement = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'assistant_%' ORDER BY name")
+            .expect("assistant schema query prepares");
+        let tables = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("assistant schema query runs")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("assistant schema rows collect");
+        assert_eq!(
+            tables,
+            vec![
+                "assistant_cache",
+                "assistant_coverage",
+                "assistant_dismissals",
+                "assistant_feedback"
+            ]
+        );
+    }
 
     #[test]
     fn add_blacklist_entries_batches_and_ignores_duplicates() {
