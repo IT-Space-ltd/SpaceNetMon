@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# QL06 final continuation quality gate. This script is deliberately separate
+# from implementation agents: it is executed by verify-task.sh after they exit,
+# so rustc and the GUI never share a memory cgroup with an agent.
+set -euo pipefail
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+CAPPED="$ROOT/.devin/run-capped.sh"
+REPORT="$ROOT/.devin/QL06-FINAL.md"
+STEP_DIR="$ROOT/.devin/verification/ql06-steps"
+mkdir -p "$STEP_DIR"
+
+START_EPOCH=$(date +%s)
+STARTED=$(date -Is)
+step_count=0
+declare -A STEP_LOGS
+
+slugify() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]\+/-/g' -e 's/^-//' -e 's/-$//'
+}
+
+append_report() {
+    cat >>"$REPORT"
+}
+
+cat >"$REPORT" <<REPORT_HEADER
+# QL06 final continuation quality gate
+
+- started: $STARTED
+- host: $(uname -srmo 2>/dev/null || echo unknown)
+- rustc: $(rustc --version 2>/dev/null || echo unknown)
+- cargo: $(cargo --version 2>/dev/null || echo unknown)
+- memory/parallelism: .devin/run-capped.sh with SNM_MEMORY_LIMIT=${SNM_MEMORY_LIMIT:-4G}, CARGO_BUILD_JOBS=1, sequential steps
+- pre-SC01 release GUI baseline: 38,646,264 bytes (PF01 final measurement, the recorded pre-scorecard baseline)
+
+## Step results
+
+| Step | Result | Seconds |
+|---|---:|---:|
+REPORT_HEADER
+
+fail_before_steps() {
+    local message=$1
+    append_report <<REPORT_FAIL
+
+**FAIL before command sequence:** $message
+REPORT_FAIL
+    echo "final-quality-gate: FAIL: $message" >&2
+    exit 1
+}
+
+fail_after_step() {
+    local label=$1 message=$2
+    append_report <<REPORT_AUDIT_FAIL
+
+**FAIL after \`$label\`:** $message
+REPORT_AUDIT_FAIL
+    echo "final-quality-gate: FAIL after $label: $message" >&2
+    exit 1
+}
+
+require_no_skip_output() {
+    local label=$1 pattern=$2
+    local log=${STEP_LOGS[$label]:-}
+    if [ -n "$log" ] && grep -Eq "$pattern" "$log" 2>/dev/null; then
+        fail_after_step "$label" "namespace test output contains a skip even though final-gate namespace execution is mandatory"
+    fi
+}
+
+run_step() {
+    local label=$1
+    shift
+    step_count=$((step_count + 1))
+    local slug log started elapsed rc
+    slug=$(slugify "$label")
+    log="$STEP_DIR/$(printf '%02d' "$step_count")-$slug.log"
+    STEP_LOGS["$label"]="$log"
+    echo
+    echo "==> $label"
+    echo "command: $*"
+    started=$(date +%s)
+    set +e
+    "$@" 2>&1 | tee "$log"
+    rc=${PIPESTATUS[0]}
+    set -e
+    elapsed=$(( $(date +%s) - started ))
+    if [ "$rc" -eq 0 ]; then
+        echo "<== PASS($elapsed s): $label"
+        printf '| %s | PASS | %s |\n' "$label" "$elapsed" >>"$REPORT"
+    else
+        echo "<== FAIL($rc after $elapsed s): $label"
+        printf '| %s | FAIL(%s) | %s |\n' "$label" "$rc" "$elapsed" >>"$REPORT"
+        append_report <<REPORT_FAIL
+
+**FAIL:** \`$label\` exited $rc. See the full verification log and the step output above.
+REPORT_FAIL
+        exit "$rc"
+    fi
+}
+
+# Queue preflight: QL06 must genuinely be last. PL03 is the accepted terminal
+# architectural-boundary row; WM02 is the only accepted manual-hardware row.
+set +e
+python3 - >"$STEP_DIR/00-queue-preflight.log" 2>&1 <<'PY'
+import sys
+from pathlib import Path
+path = Path('.devin/SpaceNetMon-Task.md')
+rows = {}
+for line in path.read_text(encoding='utf-8').splitlines():
+    if line.startswith('## Task details'):
+        break
+    text = line.strip()
+    if not (text.startswith('|') and text.endswith('|')):
+        continue
+    cells = [cell.strip() for cell in text.strip('|').split('|')]
+    if len(cells) == 5 and cells[0] not in ('ID', '----') and not cells[0].startswith('---'):
+        rows[cells[0]] = cells
+errors = []
+if 'QL06' not in rows:
+    errors.append('QL06 row is missing')
+elif rows['QL06'][2] not in ('verify', 'finalize', 'in_progress'):
+    errors.append(f"QL06 has unexpected verification-time status {rows['QL06'][2]!r}")
+for task_id, cells in sorted(rows.items()):
+    if task_id == 'QL06':
+        continue
+    status = cells[2]
+    if status in ('pending', 'in_progress', 'verify', 'finalize'):
+        errors.append(f'{task_id} is non-terminal ({status})')
+    if status == 'blocked-manual' and task_id != 'WM02':
+        errors.append(f'{task_id} is blocked-manual, but only WM02 may use that state')
+    if status == 'blocked' and task_id != 'PL03':
+        errors.append(f'{task_id} is blocked without being the accepted PL03 architectural boundary')
+for required in ('FD03', 'ME01', 'SL01'):
+    if rows.get(required, [None, None, 'missing'])[2] != 'done':
+        errors.append(f'mandatory prerequisite {required} is not done')
+if rows.get('WM02', [None, None, 'missing'])[2] != 'blocked-manual':
+    errors.append('WM02 is not blocked-manual with the committed manual validation kit')
+elif 'docs/platform-validation.md' not in rows['WM02'][4] and 'validation kit' not in rows['WM02'][4]:
+    errors.append('WM02 notes do not identify the manual validation kit evidence')
+if not Path('docs/platform-validation.md').is_file():
+    errors.append('docs/platform-validation.md is missing')
+else:
+    import subprocess
+    tracked = subprocess.run(['git', 'ls-files', '--error-unmatch', 'docs/platform-validation.md'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if tracked.returncode != 0:
+        errors.append('docs/platform-validation.md is not tracked in git')
+if rows.get('PL03', [None, None, 'missing'])[2] != 'blocked':
+    errors.append('PL03 is not the documented terminal architectural-boundary row')
+elif 'kernel-mode WFP callout' not in rows['PL03'][4] and 'architectural boundary' not in rows['PL03'][4]:
+    errors.append('PL03 notes lack precise architectural-boundary evidence')
+if errors:
+    print('queue preflight: FAIL')
+    for error in errors:
+        print('-', error)
+    sys.exit(1)
+print('queue preflight: PASS')
+print('terminal rows:', sum(1 for cells in rows.values() if cells[2] in ('done', 'blocked', 'blocked-manual')))
+print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
+print('QL06 is the only non-terminal requirement row')
+PY
+preflight_rc=$?
+set -e
+cat "$STEP_DIR/00-queue-preflight.log"
+[ "$preflight_rc" -eq 0 ] || fail_before_steps "queue preflight failed"
+printf '| queue prerequisite preflight | PASS | 0 |\n' >>"$REPORT"
+
+# 1-3: formatting, host compile check, and complete workspace tests. These are
+# unconditional for QL06 even though this row normally changes only automation.
+run_step "cargo fmt --check" \
+    "$CAPPED" cargo fmt --check
+run_step "cargo check --workspace" \
+    "$CAPPED" cargo check --workspace
+run_step "cargo test --workspace --no-fail-fast" \
+    "$CAPPED" cargo test --workspace --no-fail-fast
+
+# 4: Windows cross-target compile evidence. Tray/platform code changed during
+# the continuation rows, so snm-app is included in addition to the mandatory
+# firewall and daemon crates. The temporary user-local MinGW root is never
+# installed system-wide; if it is absent, the gate fails rather than silently
+# narrowing the required cross-target evidence.
+MINGW_CC=${SNM_MINGW_CC:-}
+if [ -z "$MINGW_CC" ]; then
+    if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+        MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+    elif [ -x /tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix ]; then
+        MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+    fi
+fi
+[ -n "$MINGW_CC" ] && [ -x "$MINGW_CC" ] || fail_before_steps "no usable x86_64-w64-mingw32 gcc for required Windows cross-checks"
+MINGW_AR=${SNM_MINGW_AR:-}
+if [ -z "$MINGW_AR" ]; then
+    mingw_dir=$(dirname -- "$MINGW_CC")
+    if [ -x "$mingw_dir/x86_64-w64-mingw32-ar" ]; then
+        MINGW_AR="$mingw_dir/x86_64-w64-mingw32-ar"
+    elif command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
+        MINGW_AR=$(command -v x86_64-w64-mingw32-ar)
+    fi
+fi
+windows_env=(env "CC_x86_64_pc_windows_gnu=$MINGW_CC")
+if [ -n "$MINGW_AR" ] && [ -x "$MINGW_AR" ]; then
+    windows_env+=("AR_x86_64_pc_windows_gnu=$MINGW_AR")
+fi
+printf 'using Windows cross C compiler: %s\n' "$MINGW_CC" | tee "$STEP_DIR/windows-toolchain.log"
+
+run_step "cargo check -p snm-fw --target x86_64-pc-windows-gnu" \
+    "$CAPPED" "${windows_env[@]}" cargo check -p snm-fw --target x86_64-pc-windows-gnu
+run_step "cargo check -p snm-daemon --target x86_64-pc-windows-gnu" \
+    "$CAPPED" "${windows_env[@]}" cargo check -p snm-daemon --target x86_64-pc-windows-gnu
+run_step "cargo check -p snm-app --target x86_64-pc-windows-gnu" \
+    "$CAPPED" "${windows_env[@]}" cargo check -p snm-app --target x86_64-pc-windows-gnu
+
+# 5: TL02 added the tls-inspection Cargo feature. Make both sides explicit in
+# the final audit even though the default workspace steps already exercise the
+# feature-on compilation and test corpus.
+run_step "TLS feature-on daemon check" \
+    "$CAPPED" cargo check -p snm-daemon --features tls-inspection
+run_step "cargo check -p snm-daemon --no-default-features" \
+    "$CAPPED" cargo check -p snm-daemon --no-default-features
+run_step "TLS feature-off focused tests" \
+    "$CAPPED" cargo test -p snm-daemon --no-default-features feature_off -- --nocapture --test-threads=1
+
+# 6-10: release executable, all quality gates, explicit namespace acceptance,
+# reduced-width GUI smoke, and final performance evidence.
+run_step "cargo build --release" \
+    "$CAPPED" cargo build --release
+run_step ".devin/quality-gate.sh" \
+    "$CAPPED" ./.devin/quality-gate.sh
+run_step "daemon Linux namespace integration suite" \
+    "$CAPPED" ./.devin/test-daemon-netns.sh
+run_step "firewall Linux namespace integration tests" \
+    "$CAPPED" cargo test -p snm-fw --lib namespace -- --nocapture --test-threads=1
+require_no_skip_output "firewall Linux namespace integration tests" 'skipping .*namespace test'
+run_step "DNS bypass Linux namespace integration test" \
+    "$CAPPED" cargo test -p snm-fw --lib dns_bypass_netns_rules_refuse_unmarked_dns_and_exempt_marked_traffic -- --nocapture --test-threads=1
+require_no_skip_output "DNS bypass Linux namespace integration test" 'skipping .*namespace test'
+run_step "LAN discovery namespace integration test" \
+    "$CAPPED" ./.devin/test-lan-discovery-netns.sh
+require_no_skip_output "LAN discovery namespace integration test" '^SKIP:'
+run_step "reduced-width Scorecard release GUI smoke" \
+    "$CAPPED" ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/ql06-gui"
+run_step "scorecard release benchmark" \
+    "$CAPPED" cargo test -p snm-app --release --lib scorecard_benchmark_scores_ten_thousand_items_under_budget -- --ignored --nocapture --test-threads=1
+run_step "adblock ignored release benchmark acceptance test" \
+    "$CAPPED" cargo test -p snm-core --release --lib compiled_index_release_performance_300k_domains -- --ignored --nocapture --test-threads=1
+run_step "adblock compiled-index release benchmark" \
+    "$CAPPED" cargo run --release -p snm-core --example filter_benchmark -- 1000000 50000 mapped
+
+FINISHED=$(date -Is)
+ELAPSED=$(( $(date +%s) - START_EPOCH ))
+app_size=$(stat -c %s target/release/spacenetmon)
+daemon_size=$(stat -c %s target/release/spacenetmond)
+pack_size=$(stat -c %s crates/snm-app/assets/icons/icons.pack)
+baseline=38646264
+delta=$((app_size - baseline))
+cgroup_peak_mib=unavailable
+cgroup_path=$(cut -d: -f3 /proc/self/cgroup 2>/dev/null || true)
+if [ -n "$cgroup_path" ] && [ -r "/sys/fs/cgroup$cgroup_path/memory.peak" ]; then
+    cgroup_peak_bytes=$(cat "/sys/fs/cgroup$cgroup_path/memory.peak")
+    cgroup_peak_mib="$((cgroup_peak_bytes / 1024 / 1024)) MiB"
+fi
+workspace_test_summary=$(python3 - "${STEP_LOGS[cargo test --workspace --no-fail-fast]}" <<'PYTESTSUM' 2>/dev/null || echo 'aggregate unavailable'
+import re
+import sys
+passed = failed = ignored = measured = filtered = 0
+result_lines = 0
+try:
+    text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+except OSError:
+    print('aggregate unavailable')
+    raise SystemExit(0)
+for line in text.splitlines():
+    match = re.match(r'test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out', line)
+    if match:
+        result_lines += 1
+        passed += int(match.group(1))
+        failed += int(match.group(2))
+        ignored += int(match.group(3))
+        measured += int(match.group(4))
+        filtered += int(match.group(5))
+if result_lines == 0:
+    print('aggregate unavailable: no cargo test-result lines parsed')
+else:
+    print(f'aggregate across {result_lines} test targets: {passed} passed, {failed} failed, {ignored} ignored, {measured} measured, {filtered} filtered out')
+PYTESTSUM
+)
+
+append_report <<REPORT_SUMMARY
+
+## Release artifact sizes
+
+| Artifact | Bytes |
+|---|---:|
+| target/release/spacenetmon | $app_size |
+| target/release/spacenetmond | $daemon_size |
+| crates/snm-app/assets/icons/icons.pack | $pack_size |
+
+Release GUI change from the recorded pre-SC01 PF01 baseline (38,646,264 bytes): $delta bytes.
+
+## Workspace test result lines
+
+$workspace_test_summary
+
+\`\`\`text
+$(grep -h '^test result:' "${STEP_LOGS[cargo test --workspace --no-fail-fast]}" 2>/dev/null || echo 'no test-result lines captured')
+\`\`\`
+
+## Quality-gate report summaries
+
+\`\`\`text
+STATIC: $(grep -m1 '^- result:' .devin/STATIC.md 2>/dev/null || echo missing)
+LEAKS package results: $(grep '^- result:' .devin/LEAKS.md 2>/dev/null | tr '\n' ' '; echo)
+CPU: $(grep -E '^- (average cpu|growth:|peak RSS|RSS growth|result:)' .devin/CPU.md 2>/dev/null | tr '\n' ' '; echo)
+SECURITY: $(grep -m1 '^- result:' .devin/SECURITY.md 2>/dev/null || echo missing)
+\`\`\`
+
+## Namespace and GUI smoke summaries
+
+\`\`\`text
+daemon summary:
+$(grep -hE 'daemon-netns-summary' "${STEP_LOGS[daemon Linux namespace integration suite]}" 2>/dev/null || echo 'no daemon namespace summary captured')
+
+daemon individual results:
+$(grep -hE '^(==> netns_|<== (PASS|FAIL).*: netns_)' "${STEP_LOGS[daemon Linux namespace integration suite]}" 2>/dev/null || echo 'no daemon namespace individual results captured')
+
+firewall/DNS-bypass test result lines:
+$(grep -hE '^(test .*namespace.*(ok|FAILED)|test result:|test .*dns_bypass_netns_.*(ok|FAILED))' "${STEP_LOGS[firewall Linux namespace integration tests]}" "${STEP_LOGS[DNS bypass Linux namespace integration test]}" 2>/dev/null || echo 'no firewall namespace result lines captured')
+
+LAN/GUI evidence:
+$(grep -hE 'LAN discovery namespace test|gui-smoke-scorecard: PASS|window geometry|click target|screenshot:|tab-strip changed pixels|content-difference' "${STEP_LOGS[LAN discovery namespace integration test]}" "${STEP_LOGS[reduced-width Scorecard release GUI smoke]}" 2>/dev/null || echo 'no LAN/GUI summary lines captured')
+\`\`\`
+
+## Benchmark evidence
+
+\`\`\`text
+scorecard:
+$(grep -hE 'scorecard benchmark:|^test result:' "${STEP_LOGS[scorecard release benchmark]}" 2>/dev/null || echo 'no scorecard benchmark output captured')
+
+adblock ignored acceptance benchmark:
+$(grep -hE 'parsed .* rules in .*compiled in|^test result:' "${STEP_LOGS[adblock ignored release benchmark acceptance test]}" 2>/dev/null || echo 'no ignored adblock benchmark output captured')
+
+adblock compiled index:
+$(sed -n '/^fixture:/,$p' "${STEP_LOGS[adblock compiled-index release benchmark]}" 2>/dev/null || echo 'no adblock benchmark output captured')
+
+Ignored encrypted-DNS/GeoIP download tests are network-dependent utility tests, not required offline release benchmarks, and are intentionally outside this final gate.
+\`\`\`
+
+## Completion
+
+- finished: $FINISHED
+- elapsed seconds: $ELAPSED
+- Windows cross C compiler: $MINGW_CC
+- cgroup memory peak while final gate was active: $cgroup_peak_mib
+- result: PASS
+REPORT_SUMMARY
+
+echo
+echo "final-quality-gate: PASS; report: $REPORT"
+cat "$REPORT"

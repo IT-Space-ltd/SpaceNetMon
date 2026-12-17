@@ -9,6 +9,8 @@ set -euo pipefail
 # and result merging without touching the host LAN; it is not an ARP/
 # neighbour-resolution fidelity test across two separate namespaces.
 
+echo "LAN discovery namespace test: starting"
+
 if ! command -v unshare >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1; then
     echo "SKIP: unshare and ip are required for the LAN discovery namespace test" >&2
     exit 0
@@ -26,12 +28,14 @@ fi
 test_bin=""
 while IFS= read -r candidate; do
     if [[ -x "$candidate" && "$candidate" != *.d ]]; then
-        test_bin="$candidate"
-        break
+        if "$candidate" --list 2>/dev/null | grep -q '^netns_scanner_observes_tcp_responder: test$'; then
+            test_bin="$candidate"
+            break
+        fi
     fi
 done < <(ls -t target/debug/deps/lan_discovery_netns-* 2>/dev/null || true)
 if [[ -z "$test_bin" ]]; then
-    echo "could not find lan_discovery_netns test binary" >&2
+    echo "could not find lan_discovery_netns test binary containing the expected namespace test" >&2
     exit 1
 fi
 
@@ -47,3 +51,5 @@ unshare -Urn bash -euo pipefail -c '
     export SNM_SCAN_TARGET_IP=192.168.230.2
     "$1" netns_scanner_observes_tcp_responder --nocapture
 ' -- "$test_bin"
+
+echo "LAN discovery namespace test: PASS"

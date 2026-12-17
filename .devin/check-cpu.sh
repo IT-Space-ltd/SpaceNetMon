@@ -25,7 +25,22 @@ fi
 tmp=$(mktemp -d /tmp/snm-cpu.XXXXXX)
 cleanup() {
     if [ -n "${app_pid:-}" ]; then kill "$app_pid" 2>/dev/null || true; fi
-    if [ -n "${wrapper_pid:-}" ]; then kill "$wrapper_pid" 2>/dev/null || true; fi
+    # Give xvfb-run a moment to observe the GUI exit and run its own cleanup
+    # trap. Killing the wrapper first can strand its Xvfb child inside this
+    # cgroup because a signal-terminated shell does not reliably run EXIT traps.
+    if [ -n "${wrapper_pid:-}" ]; then
+        for _ in $(seq 1 50); do
+            kill -0 "$wrapper_pid" 2>/dev/null || break
+            state=$(awk '{print $3}' "/proc/$wrapper_pid/stat" 2>/dev/null || echo Z)
+            [ "$state" != Z ] || break
+            sleep 0.1
+        done
+        if kill -0 "$wrapper_pid" 2>/dev/null; then
+            state=$(awk '{print $3}' "/proc/$wrapper_pid/stat" 2>/dev/null || echo Z)
+            if [ "$state" != Z ]; then kill "$wrapper_pid" 2>/dev/null || true; fi
+        fi
+        wait "$wrapper_pid" 2>/dev/null || true
+    fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT

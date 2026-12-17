@@ -51,6 +51,17 @@ has_changed() {
     printf '%s\n' "${changed_files[@]}" | grep -Eq "$1"
 }
 
+# QL06 is the final continuation gate, not an ordinary change-dependent row:
+# it must rerun the complete release/audit sequence even when its own diff only
+# touches automation. The dedicated runner owns the full mandated ordering and
+# emits QL06-FINAL.md as stable evidence for the finalize review.
+if [ "$ID" = "QL06" ]; then
+    run_step ./.devin/final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
 code_changed=0
 if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
     code_changed=1
