@@ -90,6 +90,7 @@ Rules for the agent working this file:
 | PF05 | Wake-up regression gate and remaining idle pollers | pending | 0 |  |
 | PF06 | GUI memory profile lazy tab data and renderer inventory | pending | 0 |  |
 | PF07 | Measured release profile and startup deferral experiment | pending | 0 |  |
+| RL102 | Final 1.0.2 validation release notes tag release and merge | pending | 0 |  |
 
 ## Task details
 
@@ -1068,3 +1069,20 @@ Required scope:
 - Record exact before/after benchmark, CPU, RSS, binary-size, build-time, and build-memory numbers.
 
 Verification: ordinary external verification, focused startup-order regression coverage where practical, exact measurements, and explicit statement whether each experiment was kept, reverted, or deferred.
+
+### RL102
+
+Final v1.0.2 release row. Start only after every CB and PF row is terminal and the working tree is clean. This row exists because the owner explicitly requires the release and release notes after all 1.0.2 tasks are done; do not tag earlier.
+
+Required scope:
+
+- Confirm all prerequisite rows are done and inspect HANDOVER/WORKLOG/commit evidence for the actual completed scope. Do not invent release-note claims.
+- Run the final validation appropriate for the release: formatting, workspace check/tests, release build, license/audit checks, packaging/workflow syntax, catalog checksum/version consistency, and any final quality/static/security/resource gates not already satisfied by the completed rows. Use the established external-verification/memory-cap workflow.
+- Update the GitHub release notes embedded in `.github/workflows/release.yml` before tagging. They must accurately cover the macOS notification fix, catalog matching/coverage/metadata/batch/documentation work, and the measured performance changes from PF02-PF07. Include honest platform/runtime caveats and asset descriptions. Do not claim macOS/Windows runtime validation that did not happen.
+- Verify every version reference remains aligned at 1.0.2, including crates, macOS plist, Windows installer, README/workflow expectations, and catalog metadata where applicable.
+- Commit release-note/final documentation updates, tag `v1.0.2`, push the branch and tag, and monitor the GitHub release workflow. If the macOS runner-queue cancellation recurs, rerun only failed/cancelled jobs through the GitHub API as was done for 1.0.1; do not rebuild successful artifacts unnecessarily.
+- Verify the published release exists and hash-check every published asset against `SHA256SUMS.txt`. Confirm catalog databases/license texts are present in packaged artifacts where the existing packaging checks support that evidence.
+- After release success, merge or fast-forward `main` to the released hotfix state and push it. Preserve the owner's earlier decision not to rewrite the temporary premature main-branch history.
+- Record the exact release URL, workflow run ids, asset hashes, validation results, and remaining manual platform-validation requirements in Notes/commit/HANDOVER.
+
+Verification: final heavyweight external validation plus live GitHub workflow/release evidence. This row is complete only when the release is published, assets are verified, main is updated, and the exact release evidence is recorded.
