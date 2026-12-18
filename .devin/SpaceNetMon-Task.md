@@ -75,6 +75,15 @@ Rules for the agent working this file:
 | ME01 | Optimize memory use after all feature work | done | 7 | Completed verified bounded memory pass across DNS/TLS/QUIC/capture/collector/NetFlow/catalog/identity/notification/scorecard/UI state plus startup feed allocation repair. External verification PASS 2026-12-17T04:38:22+01:00: fmt, workspace check, workspace tests 696 passed/0 failed/6 ignored, snm-fw windows-gnu check, release build 6m02s, check-leaks PASS zero definite/indirect leaks in snm-core/snm-ipc/snm-dns/snm-fw (real snm-dns observer Arc cycle fixed; residual Rust/libtest noise), check-cpu PASS. 30s Xvfb idle baseline vs final: avg CPU 7.37% -> 3.57% (-51.56%), peak RSS 210176 -> 204184 KiB (-2.85%), RSS growth 0.64% -> 0.07%. Matching no-recompile visible-tab smoke pre/post: Scorecard RSS 438440 -> 419368 KiB and hidden 438448 -> 419388 KiB; connections/apps/network graph also modestly lower, CPU samples noisy but Scorecard 48.76 -> 34.28 and hidden 2.43 -> 1.62 ticks/s. Binaries: spacenetmon 45681912 -> 45795576 bytes (+113664/+0.25%), spacenetmond 6585296 -> 6580840 bytes, icons.pack unchanged 2431055. Linux-only short Xvfb evidence; no Windows/macOS runtime validation, long soak, GUI/daemon Memcheck, saturated-connection/icon-cache stress, or static/security/quality-gate completion (deferred to SL/QL rows). Bounded capture/scorecard/UI histories are explicit tails; extreme flow churn can restart per-flow capture measurement windows and applications beyond the exact-counter cap are unmeasured. |
 | SL01 | Rerun final SonarLint-equivalent static-analysis gate | done | 5 | Done: post-ME01 SonarLint-equivalent warning-fix pass completed with zero final denied clippy warnings and no added suppressions or disabled lint groups. Fixes covered type_complexity in catalog/icon-pack builder helpers, derivable_impls for IconLookupHints, collapsible_if in OUI ordering validation, temporary cloned one-element slices in capture/firewall/scorecard/daemon tests and forwarded-device UI wiring, manual_is_multiple_of in graph/scorecard/core tests, excessive f32 precision in the graph-angle test, needless_range_loop in the macOS sockaddr parser while preserving RTAX_MAX bounds/offset behavior, redundant Option combinators in numeric IP port parsing, contains_key assertions, and connection-activity double lookup while preserving bounded LruCache recency semantics. Final external verification PASS 2026-12-17T05:57:11+01:00: cargo fmt --check, run-capped cargo check --workspace, workspace tests 696 passed/0 failed/6 ignored, cargo check -p snm-fw --target x86_64-pc-windows-gnu, run-capped cargo build --release 4m38s, and .devin/check-static.sh PASS cargo clippy --workspace --all-targets -- -D warnings in 34.33s with STATIC.md recording PASS; final cgroup peak 4096MiB exactly at cap. Finalize git diff --check PASS. Caveats: Linux-host compile/test evidence only, snm-fw Windows result is compile-only not runtime validation, macOS parser change has workspace parser/unit coverage but no macOS runtime validation, and SL01 does not replace leak/CPU/security/final QL06 gates. |
 | QL06 | Final continuation quality gate and release handover | done | 3 | Done: unconditional final continuation gate/handover completed. verify-task delegates QL06 to final-quality-gate.sh, which preflights all non-QL06 rows terminal with only PL03 architectural-boundary and WM02 manual-validation exceptions, then sequentially runs fmt, workspace check/tests, Windows snm-fw/snm-daemon/snm-app cross-checks, TLS feature on/off checks, release build, all quality gates, daemon/firewall/DNS-bypass/LAN namespace tests, reduced-width Scorecard release GUI smoke, scorecard/adblock benchmarks, artifact sizes, and QL06-FINAL.md. Added strict 22-test daemon netns runner, exact-title/viewable Xvfb GUI harness, LAN binary validation/evidence markers, CPU Xvfb cleanup hardening, and honest leak/security report caveats; repair fixed the XGetImage BadMatch harness lifecycle/window-selection failure without weakening screenshot checks. Final external verification PASS 2026-12-17T07:57:38+01:00 in 896s: workspace tests 696 passed/0 failed/6 ignored across 23 targets; clippy PASS, Valgrind 4 packages PASS with zero definite/indirect leaks, CPU PASS 4.37 percent avg/-3.67pp growth/205592 KiB peak/0.22 percent RSS growth, security PASS; 22/22 daemon netns, 3/3 firewall namespace, 1/1 DNS-bypass, LAN scanner PASS; 1280x720 Scorecard XTEST smoke PASS with content diff 0.2125; scorecard 10000 items in 19.657ms; adblock 300k acceptance parse 503.139ms/compile 383.157ms and synthetic 1m index compile 1.882s/artifact 15327867 bytes/hit p99 1.679us/miss p99 718ns. Artifacts: spacenetmon 45794168 bytes (+7147904 over pre-SC01), spacenetmond 6580840 (+225416), icons.pack 2431055. cgroup peak 4096MiB exactly at cap. Caveats: Linux runtime only, Windows compile-only, no Windows/macOS runtime validation; WM02 manual hardware validation and PL03 architectural boundary remain; Xvfb has no real desktop tray; LAN evidence is same-namespace veth/TCP not physical heterogeneous LAN or cross-namespace ARP; Memcheck excludes daemon/GUI and snm-dns has non-fatal unattributed possible/still-reachable retention; cargo audit rc0 included a crates.io yanked-check timeout; REQUIREMENTS needed no product-behavior edit. |
+| CB05 | Coverage test harness builder lint and first 40 catalog test rows | pending | 0 |  |
+| CB02 | Catalog matching bundle id helpers version suffix and package aliases | pending | 0 |  |
+| CB04 | Catalog coverage report command settings line and export | pending | 0 |  |
+| CB03 | Local application metadata fallback worker UI and tests | pending | 0 |  |
+| CB01a | Curated catalog batch sync backup mail passwords security | pending | 0 |  |
+| CB01b | Curated catalog batch network VPN development and virtualization | pending | 0 |  |
+| CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
+| CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
+| CB06 | Catalog documentation size performance and final quality gate | pending | 0 |  |
 
 ## Task details
 
@@ -865,3 +874,109 @@ Implementation boundaries and integration notes:
 - Safe-apply preview/rollback and management-path warnings are mandatory, not optional UI polish. Expiry removal must be daemon-enforced even if the GUI is closed. There must be no extra timers when no device rules exist.
 - NAT/port forwarding, forwarded-flow prompting, domain matching, router/switch configuration, and layer-2 blocking remain out of scope. Do not silently weaken threat/adblock/TLS/input/output enforcement.
 - Add focused validation/render/order/expiry/persistence tests and the required three-namespace blocked-vs-allowed device coverage where practical. Document exact platform limitations and test topology in README/HANDOVER and the commit body.
+
+### CB05
+
+Implement CAT-41 and CAT-45 from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md` first; read the whole file before editing because later rows depend on the same architecture.
+
+Required scope:
+
+- Create `catalog-sources/coverage-names.tsv` with the required columns and at least the first 40 verified rows. Rows must use identifiers already present in the existing catalog or identifiers added as part of this harness task; do not fabricate unverified rows merely to reach a count.
+- Add a deterministic coverage test/harness proving every row resolves to the expected display name through the same catalog lookup logic used by production, without requiring the monolithic Slint UI test binary.
+- Extend catalog-builder lint so build fails for summary over 60 chars, description over 240 chars or not 1-2 factual sentences, forbidden marketing/safety-verdict wording including safe/secure/malware/recommended, non-https homepage, unknown category, or an entry with no identifiers. Preserve all existing builder invariants.
+- Keep schema 2 and do not rebuild `catalog.sqlite` repeatedly while iterating. If adding harness rows requires new entries/identifiers, rebuild once at the end and update the catalog version date.
+- Do not implement CB02/CB03/CB04 runtime behavior in this row.
+
+Verification: focused harness/builder lint tests plus the ordinary external fmt/check/workspace-test/release sequence. The final notes/commit must state row count, exact lint rules enforced, any existing entries that had to be corrected, and any categories/icon mappings added.
+
+### CB02
+
+Implement CAT-05 through CAT-13 from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`; read the whole requirements file and CB05's harness first.
+
+Required scope:
+
+- Process lookup order must be user override, exact exe_path, macOS bundle_id, exe_name, process alias, then one version-stripped fallback. Preserve the exact existing confidence wording; bundle-id and version-stripped matches remain name-only confidence and never become verified identity.
+- Move/reuse macOS bundle identity derivation in a shared non-UI module without breaking the load-bearing snm-app lib/UI split. Outermost `.app` resolution must handle nested helper app bundles such as Chrome/Electron helpers.
+- Implement the exact CAT-08 suffix grammar `[-_]?v?\d+(\.\d+)*`, minimum resulting length 3, one fallback lookup only.
+- Implement CAT-09 platform casing/name behavior without regressing existing entries.
+- Implement Flatpak/Snap package-name alias candidates using existing alias storage only, bounded to at most two aliases per entry, with no new identifier type.
+- Keep process catalog lookup cached and out of UI paint paths; preserve LRU bounds.
+- Extend the CB05 coverage tests for helper-process, version-suffix, bundle-id-confidence, packaging-alias, ordering, and regression cases.
+
+Verification: focused catalog lookup tests plus ordinary external verification. Notes/commit must distinguish Linux-host test evidence from unverified real macOS/Windows behavior and list any identifier collisions or spec interpretations.
+
+### CB04
+
+Implement CAT-26 through CAT-30 and CAT-44 from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`; read the whole requirements file and the CB02/CB05 implementation first.
+
+Required scope:
+
+- Add `spacenetmon --catalog-report` with the exact tab-separated columns, sorted by connection count descending, generated only from local database/catalog/metadata inputs. Paths are excluded by default; `--include-paths` adds them with the home directory replaced by `~`.
+- Add the Settings Data & storage line `N of M apps seen have no catalog information` and an `Export list…` action writing the same TSV to a user-selected location. It must never upload or send the report anywhere.
+- Use the same no-match semantics as production catalog lookup. If metadata is not implemented yet, leave metadata columns empty honestly; do not pull CB03 forward unless needed for a coherent interface.
+- Keep report generation bounded and local; no telemetry or network access.
+- Add TSV shape, sorting, path-exclusion, home-redaction, empty-database, and UI/export logic tests where practical.
+
+Verification: focused report tests plus ordinary external verification. Notes/commit must state exact columns, sample redacted output shape, and platform caveats.
+
+### CB03
+
+Implement CAT-14 through CAT-25 and CAT-43 from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`; read the whole requirements file plus CB02/CB04 first.
+
+Required scope:
+
+- Add non-UI `crates/snm-app/src/app_metadata.rs` with `read_app_metadata(exe_path) -> Option<AppMetadata>` and the exact fields/origins specified.
+- Use metadata only when there is no catalog match and no user override. It must never affect scorecard, firewall trust wording, rule suggestions, auto-allow, or defaults; add regression proof that scorecard output treats metadata as no catalog match.
+- macOS XML plist support is required. Investigate real binary-plist prevalence and whether the `plist` crate is license/dependency acceptable before adding it; skipping binary plists is acceptable only with explicit evidence/reporting. Do not add a new crate without owner approval if the requirements make it mandatory.
+- Windows version-resource support must first verify the needed feature for the pinned `windows-sys =0.61.2`; adding a feature to that existing crate is acceptable, adding a new crate is not without owner approval.
+- Linux desktop metadata must reuse the desktop-entry index rather than spawning processes.
+- Implement strict untrusted-text sanitization, category mapping, path/symlink confinement, file-size caps, bounded deduplicated worker queue (256), `(path,mtime,size)` LRU cache (2048), asynchronous row updates, exact UI wording, and the firewall prompt fallback line.
+- Nothing read may leave the computer and no process may be spawned for metadata reads.
+
+Verification: fake plist/version-resource/desktop-entry tests, hostile string tests, no-decision-input regression, cache/queue-bound tests, ordinary external verification, and performance evidence for metadata reads under 20 ms per app where measurable on Linux. Clearly separate compile-only Windows/macOS evidence from runtime validation.
+
+### CB01a
+
+Implement curated catalog batch CB01a from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: sync, backup, mail, password managers, and security products. Read all content rules CAT-31 through CAT-39 before editing.
+
+Required scope:
+
+- Cover the listed CB01a programs as thoroughly as possible, at most about 80 entries. Use one entry per app with platform `any` and per-platform identifiers in `core-identifiers.tsv`.
+- Every identifier must be verified from an official source or installed-copy evidence such as vendor documentation, Homebrew casks, winget manifests, Debian/package file lists, or official installers. Development-time verification may consult those sources; the product itself must remain offline. Record skipped platforms/apps and exact collision resolutions in Notes/commit.
+- Write project-authored factual text only; do not copy vendor/Wikipedia prose. Observe summary/description limits, forbidden wording, official https homepage, publisher, category vocabulary, CC0/SRC-PROJECT attribution, and no personal-firewall/connection-monitor competitors.
+- Add the corresponding coverage-names rows. Use existing icon ids only when they already exist; do not add icons. Rebuild `catalog.sqlite` exactly once at the end with schema 2 and updated catalog version date.
+
+Verification: catalog-builder lint, coverage harness, collision checks, ordinary external verification, catalog size delta under 1 MB across the whole program, and a batch report listing verified identifiers, skipped items, collisions, and official evidence types used.
+
+### CB01b
+
+Implement curated catalog batch CB01b from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network tools, VPNs, development tools, and virtualization. Obey the same CAT-31 through CAT-39 content, verification, collision, coverage-row, icon, single-rebuild, schema-2, and reporting requirements written in the CB01a detail section.
+
+Cover the listed CB01b programs as thoroughly as possible at most about 80 entries. Verify identifiers from official/installed evidence; never guess. Add coverage rows and rebuild `catalog.sqlite` once at the end. Run catalog-builder lint, coverage tests, and ordinary external verification. Notes/commit must list verified entries, skipped platforms/apps, collisions, evidence types, and catalog size delta.
+
+### CB01c
+
+Implement curated catalog batch CB01c from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: productivity, chat, media, and games. Obey the same CAT-31 through CAT-39 content, verification, collision, coverage-row, icon, single-rebuild, schema-2, and reporting requirements written in the CB01a detail section.
+
+Cover the listed CB01c programs as thoroughly as possible at most about 80 entries. Verify identifiers from official/installed evidence; never guess. Add coverage rows and rebuild `catalog.sqlite` once at the end. Run catalog-builder lint, coverage tests, and ordinary external verification. Notes/commit must list verified entries, skipped platforms/apps, collisions, evidence types, and catalog size delta.
+
+### CB01d
+
+Implement curated catalog batch CB01d from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: OS utilities, updaters/background helpers, remote access, and browsers. Obey the same CAT-31 through CAT-39 content, verification, collision, coverage-row, icon, single-rebuild, schema-2, and reporting requirements written in the CB01a detail section.
+
+Cover the listed CB01d programs as thoroughly as possible at most about 80 entries. Verify identifiers from official/installed evidence; never guess. Add coverage rows and rebuild `catalog.sqlite` once at the end. Run catalog-builder lint, coverage tests, and ordinary external verification. Notes/commit must list verified entries, skipped platforms/apps, collisions, evidence types, and catalog size delta.
+
+### CB06
+
+Implement CAT-46 through CAT-50 from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md` after all catalog runtime and batch rows are complete.
+
+Required scope:
+
+- Write `docs/catalog-contributing.md` covering entry shape, identifier verification standards, builder use, lint, coverage tests, categories/icons, collisions, and rebuild/version policy.
+- Update README's catalog/offline-documentation section for bundle-id/helper/version matching, metadata fallback honesty, coverage report/export, privacy, and limitations.
+- Update REQUIREMENTS.md with an explicit statement that metadata-derived information is informational only and never drives a decision.
+- Verify the cumulative catalog size growth is under 1 MB, process lookup cache-miss latency remains under 1 ms where measurable, and metadata worker reads remain under 20 ms per app where measurable. Add or keep focused budget tests/benchmarks where practical.
+- Run the relevant existing static/leak/CPU/security/quality/final-quality gates for touched areas. If the QL06-specific final-gate preflight cannot literally run because CB06 is the active final row, adapt/generalize the harness honestly rather than skipping the evidence; do not weaken any gate.
+- Produce a final coverage/verification report: entries added per batch, total coverage rows, skipped apps/platforms, unresolved collisions if any, binary-plist evidence, Windows feature evidence, catalog size delta, performance numbers, and remaining platform honesty caveats.
+
+Verification: full ordinary external verification plus the row-specific quality/static/security/resource gates and documentation consistency review. Notes/commit must state exactly which gates ran and which platform/runtime validations remain manual.
