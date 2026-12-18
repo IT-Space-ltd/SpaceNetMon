@@ -2405,6 +2405,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         crate::capture::run_capture_helper(port, &args[3])?;
         return Ok(());
     }
+    notifier::initialize_platform_notifications();
 
     let db = Arc::new(Db::open()?);
     db.seed_services()?;

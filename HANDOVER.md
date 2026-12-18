@@ -52,6 +52,10 @@ Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu
 
 ## Recently completed work
 
+### macOS notification application initialization (1.0.2)
+
+- GUI startup now initializes the macOS notification application exactly once before any desktop notification can be sent. This preempts `mac-notification-sys`'s fallback lookup for the literal application name `use_default`, which could make macOS open a “Where is use_default?” dialog. Installed `.app` executions select the packaged bundle identifier `com.spacenetmon.app`; non-bundle development/command-line executions select Finder directly. No application-name lookup is performed. Linux host validation covers formatting, workspace compile/tests, and package/version consistency; real macOS notification behavior still requires runtime validation on a Mac.
+
 ### Final continuation quality gate and release handover (QL06)
 
 - QL06 is complete. The row added an unconditional final-gate path rather than changing product runtime behavior: `.devin/verify-task.sh` delegates QL06 to `.devin/final-quality-gate.sh`; the new gate validates that every other requirement row is terminal (with only the documented PL03 architectural boundary and WM02 manual-validation exception), then runs the complete mandated audit sequentially under the 4 GiB cgroup. New supporting harnesses are `.devin/test-daemon-netns.sh` (every daemon `netns_*` test in its own namespace, no silent skips) and `.devin/gui-smoke-scorecard.sh` (isolated Xvfb release-GUI smoke with Xauthority propagation, exact main-window matching, viewable-window checks, XTEST click, screenshots, and cleanup). The LAN namespace runner now validates that the selected test binary really contains the namespace test and prints explicit start/PASS markers; the CPU gate cleanup lets `xvfb-run` reap Xvfb instead of stranding it.

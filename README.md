@@ -2,7 +2,7 @@
 
 Space Net Monitor is a local-first, cross-platform network visibility and opt-in local enforcement application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
 
-Current release: **1.0.1**.
+Current release: **1.0.2**.
 
 ## Download and installation
 
@@ -14,11 +14,11 @@ Download `NetMoninstall.exe` and run it. The NSIS installer installs the GUI and
 
 ### macOS
 
-Download `spacenetmon-1.0.1-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
+Download `spacenetmon-1.0.2-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
 
 ### Linux
 
-Download `spacenetmon-1.0.1-linux-universal.zip`, extract it, and run:
+Download `spacenetmon-1.0.2-linux-universal.zip`, extract it, and run:
 
 ```sh
 cd spacenetmon-extracted-directory
@@ -30,11 +30,11 @@ The installer selects the matching x86_64 or aarch64 binary, copies the GUI to `
 
 ### FreeBSD
 
-Download `spacenetmon-1.0.1-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
+Download `spacenetmon-1.0.2-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
 
 ### Building a release
 
-The release workflow runs on a semantic version tag such as `v1.0.1` (`git tag v1.0.1 && git push origin v1.0.1`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
+The release workflow runs on a semantic version tag such as `v1.0.2` (`git tag v1.0.2 && git push origin v1.0.2`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
 
 ## Version 1.0 feature overview
 
@@ -55,6 +55,10 @@ The release workflow runs on a semantic version tag such as `v1.0.1` (`git tag v
 - Tokenized filtering, live connection log, interactive chart hover inspection, clickable country-endpoint map details, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
 - Advisory local Scorecard with explainable rule factors, opt-in behavior baselines, user feedback suggestions, an optional tray Review count, and default-off per-item notifications with a 24-hour cooldown
 - Optional privileged `spacenetmond` daemon: adblock/personal DNS filtering on loopback, encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstreams, and local firewall/TLS enforcement (see below)
+
+## Version 1.0.2 patch notes
+
+- Fixed macOS desktop-notification initialization so the first notification no longer triggers the system “Where is use_default?” application lookup dialog. When running as an installed `.app` bundle, notifications are associated with `com.spacenetmon.app` and can use the Space Net Monitor icon; non-bundle development or command-line runs use Finder as the notification fallback without searching for an application by name.
 
 ## Version 1.0.1 patch notes
 

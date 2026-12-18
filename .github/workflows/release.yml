@@ -9,7 +9,7 @@ on:
       version:
         description: "Version to build without creating a GitHub release"
         required: true
-        default: "1.0.1"
+        default: "1.0.2"
 
 permissions:
   contents: write
@@ -382,7 +382,11 @@ jobs:
 
           Patch release of the local-first Rust/Slint network visibility and opt-in enforcement application.
 
-          ### Fixed in 1.0.1
+          ### Fixed in 1.0.2
+
+          - macOS desktop notifications now initialize their notification application once at startup before the first notification. Installed `.app` runs use `com.spacenetmon.app`, while non-bundle runs fall back directly to Finder; no application-name lookup is performed, so the first notification no longer opens the “Where is use_default?” dialog.
+
+          ### Also included from 1.0.1
 
           - Scorecard sort, band, and needs-review controls now apply their selected state immediately and keep it across later scoring refreshes.
           - Manual Scorecard refresh no longer depends on platform window-visibility reporting, fixing swallowed refresh clicks observed on macOS.
