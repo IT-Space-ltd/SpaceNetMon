@@ -83,6 +83,9 @@ Rules for the agent working this file:
 | CB01b | Curated catalog batch network VPN development and virtualization | pending | 0 |  |
 | CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
 | CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
+| CB01e | Curated Linux desktop network-visible system process batch | pending | 0 |  |
+| CB01f | Curated macOS system daemon batch | pending | 0 |  |
+| CB01g | Curated Windows system process batch | pending | 0 |  |
 | CB06 | Catalog documentation size performance and final quality gate | pending | 0 |  |
 | PF02 | Capture loop correctness event waiting and high-rate test | pending | 0 |  |
 | PF03 | Daemon maintenance and shutdown wake-up elimination | pending | 0 |  |
@@ -1052,6 +1055,50 @@ Cover the listed CB01c programs as thoroughly as possible at most about 80 entri
 Implement curated catalog batch CB01d from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: OS utilities, updaters/background helpers, remote access, and browsers. Obey the same CAT-31 through CAT-39 content, verification, collision, coverage-row, icon, single-rebuild, schema-2, and reporting requirements written in the CB01a detail section.
 
 Cover the listed CB01d programs as thoroughly as possible at most about 80 entries. Verify identifiers from official/installed evidence; never guess. Add coverage rows and rebuild `catalog.sqlite` once at the end. Run catalog-builder lint, coverage tests, and ordinary external verification. Notes/commit must list verified entries, skipped platforms/apps, collisions, evidence types, and catalog size delta.
+
+
+### CB01e
+
+Implement curated catalog batch CB01e from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: Linux-only desktop, display-server, session, remote-access, and desktop-integration processes that genuinely open sockets, own network/DNS traffic, or can appear in a connection list. Read CAT-51 through CAT-59 plus the common CAT-31 through CAT-39 rules before editing.
+
+Required scope:
+
+- Target about 100 entries across GNOME (about 40), KDE (about 40), and Xfce/X11/Wayland/remote tools (about 20), while excluding pure UI helpers with no network role. Xfce may be small because it has few network processes.
+- Use one entry per program with platform `linux`; add verified `exe_name` identifiers and `systemd_unit` identifiers only where a unit exists and production lookup can use it.
+- First test whether user-level `systemd_unit` identifiers are matched by the production lookup. If they are not, use `exe_name` only, skip unit identifiers, and report that limitation explicitly.
+- Verify Plasma 5/6 renames, Tracker/LocalSearch renames, exact version-dependent `gsd-*` names, and all other executable/unit names against distro package file lists or installed-copy evidence. Never write them from memory.
+- Keep Xorg/Xwayland wording factual and do not imply remote access. Mention remote X11 TCP ports only in port-related text if not already covered.
+- Use only the approved existing categories named in CAT-57, existing icon ids, project-authored CC0 text, and no safety verdicts. Add representative coverage rows for each group and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence sources, skipped processes, renames, user-unit lookup disposition, and collisions.
+
+### CB01f
+
+Implement curated catalog batch CB01f from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network-visible macOS system daemons and agents. Read CAT-60 through CAT-65 plus the common CAT-31 through CAT-39 rules before editing.
+
+Required scope:
+
+- Cover the examples `mDNSResponder`, `nsurlsessiond`, `cloudd`, `symptomsd`, `softwareupdated`, `mobileassetd`, `akd`, `parsecd`, `appstoreagent`, and `WiFiAgent` where their network visibility and identifiers can be verified; add closely related network-visible system daemons only when evidence justifies them.
+- Use platform `macos`, one entry per bounded daemon/component, verified `exe_name` and `launchd_label` identifiers, and `bundle_id` only when verified as lookup-relevant.
+- Reuse or extend existing entries such as `mDNSResponder` when they already cover the same component; never duplicate identifiers or delete existing data to bypass a collision.
+- Verify names/labels from Apple documentation/support material, system plist/bundle evidence, installed-copy evidence, or authoritative inspectable sources. Omit and report anything unverified rather than guessing.
+- Write factual project-authored network/system-role descriptions without safety verdicts or signature-verified implications. Add representative executable/launchd coverage rows and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence types, skipped daemons/platforms, reused existing entries, collisions, and platform-runtime caveats.
+
+### CB01g
+
+Implement curated catalog batch CB01g from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network-visible Windows system processes and services. Read CAT-66 through CAT-71 plus the common CAT-31 through CAT-39 rules before editing.
+
+Required scope:
+
+- Cover the examples `SearchHost`, `TiWorker`, `UsoClient`, Windows Update/`wuauserv`, Delivery Optimization, `MicrosoftEdgeUpdate`, `dasHost`, and `backgroundTaskHost` where network visibility and identifiers can be verified; add closely related network-visible Windows components only when evidence justifies them.
+- Use platform `windows`, one entry per bounded component, verified `exe_name` identifiers ending in `.exe`, and `win_service` identifiers where services exist. Do not confuse service names with executable names.
+- Reuse or extend existing entries such as `SearchHost` when already present; never duplicate identifiers or delete existing data to bypass a collision.
+- Verify service-to-executable mappings from Microsoft documentation, Windows file/service metadata, installed-copy evidence, or authoritative package/installer evidence. Delivery Optimization and update infrastructure require particular care.
+- Write factual project-authored descriptions without safety verdicts or signature-verified implications. Add representative executable/service coverage rows and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence types, skipped components, reused existing entries, collisions, and platform-runtime caveats.
 
 ### CB06
 
