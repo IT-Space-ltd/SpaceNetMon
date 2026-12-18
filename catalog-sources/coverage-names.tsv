@@ -59,3 +59,92 @@ macos	discord-app	com.hnc.Discord	Discord
 macos	slack-app	com.tinyspeck.slackmacgap	Slack
 macos	zoom-app	us.zoom.xos	Zoom
 macos	spotify-app	com.spotify.client	Spotify
+any	rclone	rclone	rclone
+windows	rclone	rclone.exe	rclone
+any	restic	restic	restic
+windows	restic	restic.exe	restic
+any	borgbackup	borg	BorgBackup
+windows	borgbackup	borg.exe	BorgBackup
+windows	duplicati	Duplicati.GUI.TrayIcon.exe	Duplicati
+macos	duplicati	com.duplicati.app	Duplicati
+linux	duplicacy	duplicacy	Duplicacy
+windows	duplicacy	DuplicacyGUI64.exe	Duplicacy
+macos	duplicacy	com.duplicacy.web	Duplicacy
+any	kopia	kopia	Kopia
+windows	kopia	KopiaUI.exe	Kopia
+macos	kopia	io.kopia.ui	Kopia
+windows	resilio-sync	Resilio Sync.exe	Resilio Sync
+linux	resilio-sync	rslsync	Resilio Sync
+macos	resilio-sync	com.resilio.Sync	Resilio Sync
+windows	megasync	MEGAsync.exe	MEGAsync
+linux	megasync	megasync	MEGAsync
+macos	megasync	mega.mac	MEGAsync
+windows	pcloud-drive	pCloud.exe	pCloud Drive
+linux	pcloud-drive	pcloud	pCloud Drive
+macos	pcloud-drive	com.pcloud.pcloud.macos	pCloud Drive
+windows	backblaze	bztransmit64.exe	Backblaze Computer Backup
+macos	backblaze	bztransmit	Backblaze Computer Backup
+windows	icloud	iCloud.exe	iCloud
+macos	icloud	bird	iCloud
+windows	cryptomator	Cryptomator.exe	Cryptomator
+linux	cryptomator	cryptomator	Cryptomator
+macos	cryptomator	org.cryptomator	Cryptomator
+windows	veeam-agent	Veeam.EndPoint.Service.exe	Veeam Agent
+linux	veeam-agent	veeamservice	Veeam Agent
+windows	synology-drive	cloud-drive-ui.exe	Synology Drive Client
+linux	synology-drive	cloud-drive-ui	Synology Drive Client
+macos	synology-drive	com.synology.CloudStation	Synology Drive Client
+macos	time-machine	backupd	Time Machine
+windows	em-client	emclient.exe	eM Client
+macos	em-client	com.emclient.mail.client	eM Client
+windows	mailspring	mailspring.exe	Mailspring
+linux	mailspring	mailspring	Mailspring
+macos	mailspring	com.mailspring.mailspring	Mailspring
+linux	evolution	evolution	Evolution
+windows	postbox	postbox.exe	Postbox
+macos	postbox	com.postbox-inc.postbox	Postbox
+macos	airmail	it.bloop.airmail2	Airmail
+windows	spark-mail	Spark Desktop.exe	Spark
+macos	spark-mail	com.readdle.SparkDesktop	Spark
+windows	betterbird	betterbird.exe	Betterbird
+linux	betterbird	betterbird	Betterbird
+macos	betterbird	org.mozilla.betterbird	Betterbird
+linux	kmail	kmail	KMail
+linux	geary	geary	Geary
+windows	proton-mail	Proton Mail.exe	Proton Mail
+linux	proton-mail	proton-mail	Proton Mail
+macos	proton-mail	ch.protonmail.desktop	Proton Mail
+windows	proton-mail-bridge	proton-bridge.exe	Proton Mail Bridge
+linux	proton-mail-bridge	protonmail-bridge	Proton Mail Bridge
+macos	proton-mail-bridge	com.protonmail.bridge	Proton Mail Bridge
+windows	1password	1Password.exe	1Password
+linux	1password	1password	1Password
+macos	1password	com.1password.1password	1Password
+windows	bitwarden	Bitwarden.exe	Bitwarden
+linux	bitwarden	bitwarden	Bitwarden
+macos	bitwarden	com.bitwarden.desktop	Bitwarden
+windows	keepass	KeePass.exe	KeePass
+any	keepassxc	keepassxc	KeePassXC
+windows	keepassxc	KeePassXC.exe	KeePassXC
+macos	keepassxc	org.keepassxc.keepassxc	KeePassXC
+macos	lastpass	com.lastpass.lastpassmacdesktop	LastPass
+macos	dashlane	com.dashlane.dashlanephonefinal	Dashlane
+windows	proton-pass	Proton Pass.exe	Proton Pass
+linux	proton-pass	proton-pass	Proton Pass
+macos	proton-pass	me.proton.pass.electron	Proton Pass
+windows	malwarebytes	mbamservice.exe	Malwarebytes
+any	clamav	clamd	ClamAV
+windows	clamav	clamd.exe	ClamAV
+windows	avast	AvastSvc.exe	Avast Antivirus
+windows	avg-antivirus	AVGSvc.exe	AVG Antivirus
+windows	kaspersky	avp.exe	Kaspersky
+windows	norton-360	N360.exe	Norton 360
+windows	bitdefender	bdservicehost.exe	Bitdefender
+macos	bitdefender	BDLDaemon	Bitdefender
+windows	eset	ekrn.exe	ESET Endpoint Security
+macos	eset	com.eset.protection	ESET Endpoint Security
+windows	sophos-endpoint	SEDService.exe	Sophos Endpoint
+windows	crowdstrike-falcon	CSFalconService.exe	CrowdStrike Falcon
+linux	crowdstrike-falcon	falcon-sensor	CrowdStrike Falcon
+macos	crowdstrike-falcon	com.crowdstrike.falcon.Agent	CrowdStrike Falcon
+windows	sentinelone	SentinelAgent.exe	SentinelOne

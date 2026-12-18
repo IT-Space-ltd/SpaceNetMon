@@ -79,7 +79,7 @@ Rules for the agent working this file:
 | CB02 | Catalog matching bundle id helpers version suffix and package aliases | done | 3 | Done: CAT-05..CAT-13 process matching implemented with UI user override first, exact exe_path, macOS outermost bundle_id as name-only, legacy service identifiers retained for compatibility, exe_name, platform-scoped aliases plus Flatpak/Snap package candidates, then one literal [-_]?v?\d+(\.\d+)* version-stripped fallback with minimum length 3; Windows lowercase .exe ordering/casing behavior is preserved. Shared non-UI identify.rs owns XML plist and outermost .app derivation with a 512-entry LRU, while icon extraction still uses the closest bundle resources; the process catalog cache remains 2048-entry LRU and keys include exe_path. Builder lint enforces at most 2 aliases per entry. Curated aliases dropped 79->69: eight overflow names moved to exact identifiers (chromium-browser-stable, brave-browser-nightly, google-chrome-unstable, google chrome helper (renderer), python3.11-python3.14) and redundant bare wslservice/riotclientuxrender aliases removed; no unresolved collision remains. Schema-2 catalogs rebuilt once: catalog.sqlite 13,459,456 bytes, 13,892 entries, 62,228 identifiers, 69 aliases, max 2 per entry; catalog-ccbysa.sqlite 65,536 bytes, 36 entries/identifiers. The first verification round exposed obs32 numeric fallback bypassing Windows-only alias scoping; final code suppresses fallback only when the exact input is exclusively aliased on incompatible platforms. External verification PASS 2026-12-18T12:37:13+01:00: cargo fmt --check, cargo check --workspace 2.21s, cargo test --workspace --no-fail-fast aggregate 716 passed/0 failed/6 ignored across 23 targets including ordering, nested-helper confidence, version grammar, Python stem, package-alias, platform-casing, alias-cap, coverage and regression tests, cargo build --release 5m08s; cgroup peak exactly 4096MiB. Finalize SQLite count/metadata inspection and git diff --check PASS. Caveats: Linux-host compile/test evidence only, no GUI smoke, no real macOS Chrome/Electron helper validation, and no Windows/macOS runtime validation. Formal CAT-08 grammar/example tension is documented: real /usr/bin/python3.12 paths match python3 through file-stem exe_name lookup before fallback, while a bare python3.12 string follows the literal grammar and strips to python. |
 | CB04 | Catalog coverage report command settings line and export | done | 2 | Done: CAT-26 through CAT-30 and CAT-44 implemented. spacenetmon --catalog-report prints a bounded local-only TSV from retained connection-activity app/executable groups with exact columns app_name, executable_file_name, platform, macos_bundle_id, metadata_name, metadata_publisher, connection_count, last_seen, sorted by connection count descending with deterministic name/path tie-breaks. Metadata columns remain honestly empty pending CB03. Paths are omitted by default; --include-paths appends executable_path and redacts only the exact home prefix to ~. Settings Data & storage shows the exact N of M apps seen have no catalog information line and Export list writes the same no-paths TSV to a user-selected local file; no telemetry, network access, or upload exists. Sample row shape: alpha process<TAB>alpha<TAB>linux<TAB><empty><TAB><empty><TAB><empty><TAB>3<TAB>2023-11-14 22:13:20 UTC. Shared non-UI production matching helpers preserve user-entry/exact-path/bundle/service-identifier/name/alias/package/version-fallback semantics; custom user entries count as information while plain display overrides do not. Focused tests cover TSV shape, filtering/sorting, path exclusion, home redaction, empty input/database, database grouping, user-entry semantics, and synthetic macOS bundle ids. External verification PASS 2026-12-18T14:12:31+01:00: cargo fmt --check, cargo check --workspace 31.98s, cargo test --workspace --no-fail-fast aggregate 723 passed/0 failed/6 ignored across 23 targets, cargo build --release 5m59s; cgroup peak exactly 4096MiB. Finalize documentation update and git diff --check PASS. Caveats: Linux-host compile/test evidence only, no interactive Settings export GUI smoke, synthetic XML-plist macOS fixture only, no Windows/macOS runtime validation, counts represent retained app/executable groups rather than installation-wide applications, and historical rows cannot reacquire OS service identifiers available only from a live pid. |
 | CB03 | Local application metadata fallback worker UI and tests | done | 5 | Done: CAT-14 through CAT-25 and CAT-43 local metadata fallback implemented. Non-UI app_metadata.rs reads absolute-path-only confined macOS XML/binary Info.plist data, Windows version resources through existing windows-sys Win32_Storage_FileSystem, and Linux shared desktop-entry metadata; strict control/bidi stripping, whitespace collapse/length caps, controlled category mapping, 2048-entry path/mtime/size LRU, 256-path deduplicated worker, asynchronous detail/prompt refresh, report metadata columns, and exact non-verified wording are wired. Metadata is suppressed for catalog/custom-user information or user overrides and never feeds scorecard, firewall trust, rule suggestions, auto-allow, or defaults. No dependency added: plist is MIT-compatible but unnecessary; installed macOS binary/XML prevalence cannot be counted on this Linux host. External verification PASS 2026-12-18T16:38:25+01:00: cargo fmt --check, cargo check --workspace 2.04s, cargo test --workspace --no-fail-fast aggregate 743 passed/0 failed/6 ignored across 23 targets including fake XML/binary plist, fake version resource, desktop-entry, hostile 10000-character/control/bidi, cache/queue bound, exact wording, report display-only, scorecard-isolation, and Linux warm-read under-20-ms-per-app assertion tests, cargo build --release 6m05s; cgroup peak exactly 4096MiB. Finalize git diff --check PASS and HANDOVER updated. Caveats: Linux compile/test evidence only, no interactive GUI smoke, no Windows/macOS runtime validation, no real macOS inventory measurement, and the Windows API caller is registry-feature-inspected but not Windows-runtime validated. |
-| CB01a | Curated catalog batch sync backup mail passwords security | pending | 0 |  |
+| CB01a | Curated catalog batch sync backup mail passwords security | done | 2 | Done: CB01a curated sync/backup/mail/password/security catalog batch completed with 44 project-authored CC0 entries, 134 verified platform identifiers, 89 coverage rows, and CAT-36 fallback mappings/tests using only existing glyphs. No final identifier collision exists. catalog.sqlite was rebuilt once as schema 2/version 2026-12-18 with 13,936 entries and 62,362 identifiers; size delta +36,864 bytes and independently recomputed sha256 0fd5629f09f1ce3d599bcdbc051f86d1240b0aab4d2a813284e05d1d0e7266db matches the embedded value. Detailed batch report and final external verification evidence are in the CB01a detail. External verification PASS 2026-12-18T18:23:04+01:00: cargo fmt --check, cargo check --workspace 2.69s, cargo test --workspace --no-fail-fast aggregate 743 passed/0 failed/6 ignored across 23 targets including production coverage-resolution and builder lint/schema/icon/collision coverage, cargo build --release 5m29s; cgroup peak exactly 4096MiB. Finalize read-only SQLite/source inspection and git diff --check PASS. Honest gaps remain omitted rather than guessed: KeePass non-Windows Mono identity, Dashlane Windows/Linux standalone process, LastPass Windows/Linux, and several enterprise non-Windows endpoint identifiers. Linux compile/test/static evidence only; no GUI smoke or Windows/macOS runtime validation claimed. |
 | CB01b | Curated catalog batch network VPN development and virtualization | pending | 0 |  |
 | CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
 | CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
@@ -954,6 +954,86 @@ Required scope:
 - Add the corresponding coverage-names rows. Use existing icon ids only when they already exist; do not add icons. Rebuild `catalog.sqlite` exactly once at the end with schema 2 and updated catalog version date.
 
 Verification: catalog-builder lint, coverage harness, collision checks, ordinary external verification, catalog size delta under 1 MB across the whole program, and a batch report listing verified identifiers, skipped items, collisions, and official evidence types used.
+
+#### Implementation batch report (2026-12-18)
+
+Verified identifiers (`platform:type=value`; `exe` is `exe_name`, `bundle` is `bundle_id`, `service` is `win_service`, and `launchd` is `launchd_label`):
+
+- `rclone`: `windows:exe=rclone.exe`; `any:exe=rclone`.
+- `restic`: `windows:exe=restic.exe`; `any:exe=restic`.
+- `borgbackup`: `windows:exe=borg.exe`; `any:exe=borg`.
+- `duplicati`: `windows:exe=Duplicati.GUI.TrayIcon.exe`; `windows:exe=Duplicati.Server.exe`; `linux:exe=duplicati`; `linux:exe=duplicati-server`; `macos:bundle=com.duplicati.app`.
+- `duplicacy`: `linux:exe=duplicacy`; `linux:exe=duplicacy_web_linux_x64_1.8.3`; `linux:exe=duplicacy_web_linux_arm64_1.8.3`; `linux:exe=duplicacy_web_linux_arm_1.8.3`; `windows:exe=duplicacy_web_win_x64_1.8.3.exe`; `windows:exe=duplicacy_web_win32_1.8.3.exe`; `windows:exe=DuplicacyGUI64.exe`; `macos:exe=duplicacy_web_osx_x64`; `macos:exe=duplicacy_web_osx_arm64`; `macos:bundle=com.duplicacy.web`.
+- `kopia`: `windows:exe=KopiaUI.exe`; `windows:exe=kopia.exe`; `any:exe=kopia`; `macos:bundle=io.kopia.ui`.
+- `resilio-sync`: `windows:exe=Resilio Sync.exe`; `linux:exe=rslsync`; `macos:bundle=com.resilio.Sync`.
+- `megasync`: `windows:exe=MEGAsync.exe`; `linux:exe=megasync`; `macos:bundle=mega.mac`.
+- `pcloud-drive`: `windows:exe=pCloud.exe`; `linux:exe=pcloud`; `macos:exe=pCloud Drive`; `macos:bundle=com.pcloud.pcloud.macos`.
+- `backblaze`: `windows:exe=bztransmit.exe`; `windows:exe=bztransmit64.exe`; `windows:exe=bzserv.exe`; `windows:exe=bzbui.exe`; `macos:exe=bztransmit`; `macos:exe=bzserv`; `macos:exe=bzbmenu`.
+- `icloud`: `windows:exe=iCloud.exe`; `macos:exe=bird`.
+- `cryptomator`: `windows:exe=Cryptomator.exe`; `linux:exe=cryptomator`; `macos:bundle=org.cryptomator`.
+- `veeam-agent`: `windows:exe=Veeam.EndPoint.Service.exe`; `windows:exe=Veeam.EndPoint.Manager.exe`; `windows:exe=VeeamAgent.exe`; `linux:exe=veeamservice`.
+- `synology-drive`: `windows:exe=cloud-drive-ui.exe`; `linux:exe=cloud-drive-ui`; `linux:exe=synology-drive`; `macos:exe=cloud-drive-eventd`; `macos:bundle=com.synology.CloudStation`.
+- `time-machine`: `macos:exe=backupd`; `macos:launchd=com.apple.backupd`.
+- `em-client`: `windows:exe=emclient.exe`; `windows:exe=MailClient.exe`; `macos:bundle=com.emclient.mail.client`.
+- `mailspring`: `windows:exe=mailspring.exe`; `linux:exe=mailspring`; `macos:bundle=com.mailspring.mailspring`.
+- `evolution`: `linux:exe=evolution`.
+- `postbox`: `windows:exe=postbox.exe`; `macos:bundle=com.postbox-inc.postbox`.
+- `airmail`: `macos:bundle=it.bloop.airmail2`.
+- `spark-mail`: `windows:exe=Spark Desktop.exe`; `macos:bundle=com.readdle.SparkDesktop`.
+- `betterbird`: `windows:exe=betterbird.exe`; `any:exe=betterbird`; `macos:bundle=org.mozilla.betterbird`.
+- `kmail`: `linux:exe=kmail`.
+- `geary`: `linux:exe=geary`.
+- `proton-mail`: `windows:exe=Proton Mail.exe`; `linux:exe=proton-mail`; `macos:bundle=ch.protonmail.desktop`.
+- `proton-mail-bridge`: `windows:exe=proton-bridge.exe`; `linux:exe=protonmail-bridge`; `linux:exe=bridge-gui`; `macos:bundle=com.protonmail.bridge`.
+- `1password`: `windows:exe=1Password.exe`; `linux:exe=1password`; `macos:bundle=com.1password.1password`.
+- `bitwarden`: `windows:exe=Bitwarden.exe`; `linux:exe=bitwarden`; `macos:bundle=com.bitwarden.desktop`.
+- `keepass`: `windows:exe=KeePass.exe`.
+- `keepassxc`: `windows:exe=KeePassXC.exe`; `any:exe=keepassxc`; `macos:bundle=org.keepassxc.keepassxc`.
+- `lastpass`: `macos:bundle=com.lastpass.lastpassmacdesktop`.
+- `dashlane`: `macos:bundle=com.dashlane.dashlanephonefinal`.
+- `proton-pass`: `windows:exe=Proton Pass.exe`; `linux:exe=proton-pass`; `macos:bundle=me.proton.pass.electron`.
+- `malwarebytes`: `windows:exe=Malwarebytes.exe`; `windows:exe=mbamservice.exe`; `windows:service=MBAMService`; `macos:launchd=com.malwarebytes.mbam.frontend.agent`; `macos:launchd=com.malwarebytes.mbam.rtprotection.daemon`.
+- `clamav`: `windows:exe=clamd.exe`; `windows:exe=clamscan.exe`; `windows:exe=freshclam.exe`; `any:exe=clamd`; `any:exe=clamscan`; `any:exe=freshclam`.
+- `avast`: `windows:exe=AvastUI.exe`; `windows:exe=AvastSvc.exe`; `macos:launchd=com.avast.hub`.
+- `avg-antivirus`: `windows:exe=AVGUI.exe`; `windows:exe=AVGSvc.exe`; `macos:launchd=com.avg.hub`.
+- `kaspersky`: `windows:exe=avp.exe`; `windows:exe=avpsus.exe`.
+- `norton-360`: `windows:exe=N360.exe`; `windows:exe=NortonSecurity.exe`.
+- `bitdefender`: `windows:exe=bdagent.exe`; `windows:exe=bdservicehost.exe`; `windows:exe=vsserv.exe`; `macos:exe=BDLDaemon`.
+- `eset`: `windows:exe=egui.exe`; `windows:exe=ekrn.exe`; `windows:service=ekrn`; `macos:bundle=com.eset.protection`.
+- `sophos-endpoint`: `windows:exe=SEDService.exe`; `windows:exe=SSPService.exe`.
+- `crowdstrike-falcon`: `windows:exe=CSFalconService.exe`; `windows:service=csagent`; `linux:exe=falcon-sensor`; `macos:bundle=com.crowdstrike.falcon.Agent`.
+- `sentinelone`: `windows:exe=SentinelAgent.exe`; `windows:service=SentinelAgent`.
+
+Skipped or omitted platforms/apps:
+
+- No CB01a application was wholly skipped: all 44 required applications have at least one catalogued identifier.
+- KeePass Linux/macOS: omitted because Mono-hosted execution does not provide a distinct stable KeePass executable identity equivalent to Windows `KeePass.exe`.
+- Dashlane Windows/Linux: omitted because current desktop access is browser-extension based and no standalone desktop process was verified; the macOS companion application is catalogued.
+- LastPass Windows/Linux: omitted because the legacy `LastPass.exe` evidence concerned a retired installer/application and the current MSIX evidence did not establish the observable runtime process identity strongly enough for this batch; no Linux desktop process was verified.
+- Enterprise/security platform gaps left unverified rather than guessed: Kaspersky macOS/Linux, Norton macOS, Sophos macOS/Linux, SentinelOne macOS/Linux, ESET Linux, Bitdefender Linux, and Malwarebytes Linux where those product lines are applicable. Windows or macOS rows present in the TSV are the verified subset.
+- Platform absences for single-platform or vendor-unsupported products are not treated as verification failures (for example Time Machine is macOS-only, Evolution/KMail/Geary are Linux desktop applications in this catalog, and Backblaze/iCloud have no desktop Linux client in scope).
+- Duplicacy Web Edition Windows/Linux upstream executable filenames currently embed version `1.8.3`; those rows are exact current-installer identifiers rather than version-independent names.
+
+Collision report:
+
+- Final collision count is zero. All 134 normalized new `(id_type,value)` keys were absent from the pre-existing core TSV data and from the pre-rebuild bundled catalog. No existing entry or identifier was deleted or reassigned. Existing cloud/application entries with the same display brand in non-core sources (for example v2fly cloud-application rows) are not identifier collisions and were left unchanged.
+
+Evidence types used:
+
+- Vendor support/documentation/release notes and official project repositories; official downloads or installer contents, including hash-checked installer inspection where available; Homebrew casks/formulae; winget manifests; Debian/Arch/package file lists; Apple macOS manual/installed-system evidence and Apple application metadata; Microsoft Store/package metadata. For closed-source Windows components whose vendors do not publish process names, corroborating public installed-copy/version-resource observations were used as the available installed-copy evidence.
+
+Implementation-local validation:
+
+- Source-level builder-lint replication: 223 entries, 551 core identifiers, 149 coverage rows, zero errors. New-batch counts: 44 entries, 134 identifiers (101 exe, 24 bundle, 5 launchd, 4 Windows service), and 89 coverage rows.
+- New identifier exact matches in the pre-existing catalog: zero. Coverage ownership scan and SQLite lookup simulation: zero errors across all 149 rows.
+- The prebuilt catalog-builder completed once with schema 2 and catalog version 2026-12-18. The resulting catalog has 13,936 entries and 62,362 identifiers; embedded SHA-256 matches independent recomputation. `catalog.sqlite` is 13,496,320 bytes, a 36,864-byte delta from 13,459,456 bytes. `cargo fmt --check` passes.
+
+Final external verification (2026-12-18):
+
+- `.devin/verification/CB01a.log` ended PASS at 2026-12-18T18:23:04+01:00. `cargo fmt --check` passed; `cargo check --workspace` passed in 2.69s; `cargo test --workspace --no-fail-fast` passed with an aggregate 743 passed / 0 failed / 6 ignored across 23 test targets, including the production coverage-resolution harness and catalog-builder lint/schema/icon/collision unit coverage; and `cargo build --release` passed in 5m29s. The Windows `snm-fw` cross-check was correctly skipped because no firewall/core/daemon source changed. Cgroup memory peak was exactly 4096 MiB.
+- Finalize read-only SQLite inspection independently confirmed 13,936 entries, 62,362 identifiers, schema 2, catalog version 2026-12-18, 13,496,320 bytes, and content checksum `0fd5629f09f1ce3d599bcdbc051f86d1240b0aab4d2a813284e05d1d0e7266db` matching the embedded SHA-256. Source inspection confirmed 44 well-formed new entry rows and no missing referenced bundled icons. `git diff --check` passes. Evidence remains Linux-host compile/test/static inspection only; no GUI smoke or Windows/macOS runtime validation is claimed.
+
+Repository whitespace handling: `.gitattributes` declares `catalog-sources/*.tsv` end-of-line whitespace significant because an empty final TSV field is encoded by a terminal tab. With that declaration, `git diff --check` passes while still checking the remaining whitespace rules.
 
 ### CB01b
 

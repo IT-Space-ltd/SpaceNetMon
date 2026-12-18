@@ -556,6 +556,20 @@ pub fn category_icon_id(category: &str) -> Option<&'static str> {
         Some("category/time")
     } else if category.contains("update") || category.contains("upgrade") {
         Some("category/update")
+    } else if category.contains("backup") {
+        Some("category/cloud")
+    } else if category == "password-manager" {
+        Some("glyph/unknown")
+    } else if category == "network-tools" {
+        Some("category/local")
+    } else if category == "productivity" || category == "creative" {
+        Some("glyph/unknown")
+    } else if category == "file-transfer" {
+        Some("category/local")
+    } else if category == "email" {
+        Some("category/domain")
+    } else if category == "security" {
+        Some("glyph/system-service")
     } else if category.contains("cloud") {
         Some("category/cloud")
     } else if category.contains("web-browser") || category == "browser" {
@@ -3553,6 +3567,14 @@ mod tests {
             ("software-management", "glyph/package-manager"),
             ("containers", "glyph/container"),
             ("virtualization", "glyph/container"),
+            ("backup", "category/cloud"),
+            ("password-manager", "glyph/unknown"),
+            ("network-tools", "category/local"),
+            ("productivity", "glyph/unknown"),
+            ("creative", "glyph/unknown"),
+            ("file-transfer", "category/local"),
+            ("email", "category/domain"),
+            ("security", "glyph/system-service"),
         ] {
             assert_eq!(category_icon_id(category), Some(expected), "{category}");
         }
