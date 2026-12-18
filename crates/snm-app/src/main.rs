@@ -2103,6 +2103,9 @@ struct AppState {
     assistant_firewall_status_available: bool,
     assistant_adblock_state_known: bool,
     assistant_adblock_status_available: bool,
+    assistant_review_enabled: bool,
+    assistant_reset_clicked_at: Option<std::time::Instant>,
+    assistant_maintain_day: i64,
     history_index: i32,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
@@ -2211,6 +2214,9 @@ impl AppState {
             assistant_firewall_status_available: false,
             assistant_adblock_state_known: false,
             assistant_adblock_status_available: false,
+            assistant_review_enabled: true,
+            assistant_reset_clicked_at: None,
+            assistant_maintain_day: 0,
             history_index: 0,
             map_points: Vec::new(),
             selected_map_country: None,
@@ -2355,6 +2361,10 @@ fn send_assistant_review(
     tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
     trigger: assistant::ui_glue::AssistantReviewTrigger,
 ) -> bool {
+    if !state.assistant_review_enabled {
+        state.assistant_throttle.clear_pending();
+        return false;
+    }
     let request = assistant_review_request(state, trigger);
     if tx.try_send(request).is_ok() {
         true
@@ -2369,6 +2379,10 @@ fn queue_assistant_review(
     tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
     trigger: assistant::ui_glue::AssistantReviewTrigger,
 ) -> bool {
+    if !state.assistant_review_enabled {
+        state.assistant_throttle.clear_pending();
+        return false;
+    }
     state
         .assistant_throttle
         .request(std::time::Instant::now(), trigger)
@@ -2441,6 +2455,25 @@ fn assistant_adjust_runtime_unavailable(
 }
 
 fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
+    if !state.assistant_review_enabled {
+        app.set_assistant_rerun_enabled(false);
+        app.set_assistant_badge_text("".into());
+        app.set_assistant_rows(ModelRc::new(VecModel::from(
+            Vec::<AssistantFindingRow>::new(),
+        )));
+        app.set_assistant_last_review_text("Review is off".into());
+        app.set_assistant_status_text(
+            "Review is off; no new deterministic reviews are running.".into(),
+        );
+        app.set_assistant_empty_title_text("Review is off".into());
+        app.set_assistant_empty_detail_text(
+            "Enable Review in Settings > Assistant to evaluate local firewall, adblock, scorecard, TLS, and network facts. Stored results are hidden while Review is off."
+                .into(),
+        );
+        app.set_assistant_show_more_visible(false);
+        app.set_assistant_enable_summaries_visible(true);
+        return;
+    }
     app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
     let Some(result) = state.assistant_result.clone() else {
         app.set_assistant_badge_text("".into());
@@ -2570,6 +2603,33 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
         format!("Show more ({} of {})", visible_count, result.findings.len()).into(),
     );
     app.set_assistant_enable_summaries_visible(true);
+}
+
+fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
+    match assistant::store::assistant_local_data_summary(db) {
+        Ok(summary) => {
+            app.set_assistant_data_status_text(
+                format!(
+                    "{} used of {} · dismissals: {} · cache entries: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
+                    assistant::settings::format_bytes(summary.logical_size_bytes),
+                    assistant::settings::format_bytes(summary.size_limit_bytes),
+                    summary.dismissals,
+                    summary.cache_entries,
+                    summary.feedback_entries,
+                    summary.coverage_entries,
+                    summary.finding_states,
+                )
+                .into(),
+            );
+            app.set_assistant_restore_dismissed_enabled(summary.dismissals > 0);
+        }
+        Err(error) => {
+            app.set_assistant_data_status_text(
+                format!("Assistant local data status is unavailable: {error}").into(),
+            );
+            app.set_assistant_restore_dismissed_enabled(false);
+        }
+    }
 }
 
 fn assistant_navigation_status(message: &str) -> String {
@@ -3200,6 +3260,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let db = Arc::new(Db::open()?);
     db.seed_services()?;
     scorecard::maintain(&db, now_unix());
+    if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
+        db.log_event(
+            "assistant",
+            &format!("Could not prune assistant local data at startup: {error}"),
+        );
+    }
     db.log_event("lifecycle", "Space Net Monitor started");
 
     let filter = db.get_setting("filter", "");
@@ -3438,6 +3504,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_scorecard_learning_disclosure(scorecard::LEARNING_STORAGE_DISCLOSURE.into());
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
+    let initial_assistant_review_enabled = assistant::settings::review_enabled(&db);
+    let initial_assistant_model_enabled = assistant::settings::model_enabled(&db);
+    let initial_assistant_threads = assistant::settings::model_threads(&db);
+    let initial_assistant_idle_unload = assistant::settings::idle_unload_seconds(&db);
+    let assistant_thread_maximum = assistant::settings::available_thread_count();
+    app.set_assistant_review_enabled(initial_assistant_review_enabled);
+    app.set_assistant_model_enabled(initial_assistant_model_enabled);
+    app.set_assistant_model_status_text(
+        assistant::settings::model_status_text(initial_assistant_model_enabled).into(),
+    );
+    app.set_assistant_threads_text(initial_assistant_threads.to_string().into());
+    app.set_assistant_threads_hint(format!("1–{assistant_thread_maximum} logical CPUs").into());
+    app.set_assistant_idle_unload_text(initial_assistant_idle_unload.to_string().into());
+    app.set_assistant_settings_status_text("".into());
+    app.set_assistant_reset_confirm(false);
+    refresh_assistant_local_data_status(&app, &db);
     let initial_icon_preferences = icon_preferences_from_db(&db);
     app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
     app.set_show_brand_logos(initial_icon_preferences.show_brand_logos);
@@ -3626,6 +3708,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_learning_enabled = scorecard::learning_enabled(&db);
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
+        state.assistant_review_enabled = initial_assistant_review_enabled;
         state.icon_preferences = initial_icon_preferences;
         state.network_graph_manual_positions = network::graph::decode_positions(
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
@@ -5222,9 +5305,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_tab_changed({
         let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
         let weak = app.as_weak();
         move |tab| {
             let Some(app) = weak.upgrade() else { return };
+            if tab == 9 && app.get_settings_category() == 7 {
+                refresh_assistant_local_data_status(&app, &db);
+            }
             let mut state = state.borrow_mut();
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
@@ -5243,6 +5330,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
             }
             refresh_scorecard_table(&app, &mut state);
+        }
+    });
+
+    app.on_settings_category_changed({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move |category| {
+            let Some(app) = weak.upgrade() else { return };
+            if category == 7 && app.get_current_tab() == 9 {
+                refresh_assistant_local_data_status(&app, &db);
+            }
         }
     });
 
@@ -7211,7 +7309,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            if queue_assistant_review(
+            if !state.assistant_review_enabled {
+                app.set_assistant_status_text(
+                    "Review is off; enable it in Settings > Assistant before re-running.".into(),
+                );
+            } else if queue_assistant_review(
                 &mut state,
                 &tx,
                 assistant::ui_glue::AssistantReviewTrigger::Manual,
@@ -7224,7 +7326,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "Review queued; deterministic reviews are limited to one per minute.".into(),
                 );
             }
-            app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
+            app.set_assistant_rerun_enabled(
+                state.assistant_review_enabled && !state.assistant_throttle.in_flight(),
+            );
         }
     });
     app.on_assistant_show_more({
@@ -7278,6 +7382,220 @@ fn main() -> Result<(), Box<dyn Error>> {
                 app.set_assistant_review_visible(false);
                 app.set_current_tab(9);
                 app.set_settings_category(7);
+            }
+        }
+    });
+
+    app.on_assistant_review_changed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            assistant::settings::set_review_enabled(&db, enabled);
+            let mut state = state.borrow_mut();
+            state.assistant_review_enabled = enabled;
+            let message = if enabled {
+                let queued = queue_assistant_review(
+                    &mut state,
+                    &tx,
+                    assistant::ui_glue::AssistantReviewTrigger::Manual,
+                );
+                if queued {
+                    "Review enabled; running a deterministic local review…"
+                } else if state.assistant_throttle.in_flight() {
+                    "Review enabled; the deterministic review already running will refresh the panel."
+                } else {
+                    "Review enabled; a review is queued behind the one-minute throttle."
+                }
+            } else {
+                state.assistant_throttle.clear_pending();
+                "Review off; pending reviews are cancelled and any already-running result is discarded. No network or cloud service is involved."
+            };
+            refresh_assistant_panel(&app, &mut state);
+            app.set_assistant_settings_status_text(message.into());
+        }
+    });
+    app.on_assistant_model_changed({
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            assistant::settings::set_model_enabled(&db, enabled);
+            app.set_assistant_model_status_text(
+                assistant::settings::model_status_text(enabled).into(),
+            );
+            app.set_assistant_settings_status_text(
+                if enabled {
+                    "Preference saved. No model package or download exists in this build, so deterministic card text remains in use."
+                } else {
+                    "AI model use is off; deterministic card text is used."
+                }
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_threads_changed({
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let maximum = assistant::settings::available_thread_count();
+            if let Some(threads) = assistant::settings::parse_threads(text.trim(), maximum) {
+                assistant::settings::set_model_threads(&db, threads);
+                app.set_assistant_settings_status_text(
+                    format!(
+                        "Assistant thread setting saved ({threads}); it is reserved for the future local helper."
+                    )
+                    .into(),
+                );
+            } else {
+                app.set_assistant_settings_status_text(
+                    format!("Threads must be a whole number from 1 to {maximum}; this value is not saved.")
+                        .into(),
+                );
+            }
+        }
+    });
+    app.on_assistant_idle_unload_changed({
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            if let Some(seconds) = assistant::settings::parse_idle_unload_seconds(text.trim()) {
+                assistant::settings::set_idle_unload_seconds(&db, seconds);
+                app.set_assistant_settings_status_text(
+                    format!(
+                        "Assistant idle-unload setting saved ({seconds} seconds); it is reserved for the future local helper."
+                    )
+                    .into(),
+                );
+            } else {
+                app.set_assistant_settings_status_text(
+                    format!(
+                        "Idle unload must be a whole number from 1 to {} seconds; this value is not saved.",
+                        assistant::settings::MAX_IDLE_UNLOAD_SECONDS
+                    )
+                    .into(),
+                );
+            }
+        }
+    });
+    app.on_assistant_restore_dismissed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            match assistant::store::restore_dismissed_findings(&db) {
+                Ok(restored) => {
+                    refresh_assistant_local_data_status(&app, &db);
+                    let mut state = state.borrow_mut();
+                    let message = if restored == 0 {
+                        "No dismissed findings are stored.".to_string()
+                    } else {
+                        let review_message = if !state.assistant_review_enabled {
+                            "Review is off, so they can appear after Review is enabled."
+                        } else if queue_assistant_review(
+                            &mut state,
+                            &tx,
+                            assistant::ui_glue::AssistantReviewTrigger::Manual,
+                        ) {
+                            "A deterministic review is running so they can appear again."
+                        } else if state.assistant_throttle.in_flight() {
+                            "A follow-up review is queued after the current review."
+                        } else {
+                            "A follow-up review is queued behind the one-minute throttle."
+                        };
+                        let noun = if restored == 1 {
+                            "dismissal"
+                        } else {
+                            "dismissals"
+                        };
+                        format!("Restored {restored} {noun}. {review_message}")
+                    };
+                    app.set_assistant_settings_status_text(message.into());
+                }
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Could not restore dismissed findings: {error}").into(),
+                    );
+                }
+            }
+        }
+    });
+    app.on_assistant_reset_data({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let now = std::time::Instant::now();
+            let armed = app.get_assistant_reset_confirm()
+                && state
+                    .assistant_reset_clicked_at
+                    .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(6));
+            if !armed {
+                state.assistant_reset_clicked_at = Some(now);
+                app.set_assistant_reset_confirm(true);
+                app.set_assistant_settings_status_text(
+                    "Click Confirm reset again within six seconds to erase assistant-local data; unrelated user data is kept."
+                        .into(),
+                );
+                return;
+            }
+            if state.assistant_throttle.in_flight() {
+                app.set_assistant_settings_status_text(
+                    "A deterministic review is currently writing assistant state; wait for it to finish before resetting."
+                        .into(),
+                );
+                return;
+            }
+            match assistant::store::reset_assistant_data(&db) {
+                Ok(stats) => {
+                    state.assistant_reset_clicked_at = None;
+                    app.set_assistant_reset_confirm(false);
+                    state.assistant_result = None;
+                    state.assistant_expanded_keys.clear();
+                    state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
+                    let message = format!(
+                        "Reset assistant data: removed dismissals: {}, cache entries: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
+                        stats.dismissals,
+                        stats.cache_entries,
+                        stats.feedback_entries,
+                        stats.coverage_entries,
+                        stats.finding_states,
+                    );
+                    db.log_event("assistant", &message);
+                    refresh_assistant_local_data_status(&app, &db);
+                    let review_message = if !state.assistant_review_enabled {
+                        "Review remains off."
+                    } else if queue_assistant_review(
+                        &mut state,
+                        &tx,
+                        assistant::ui_glue::AssistantReviewTrigger::Manual,
+                    ) {
+                        "A fresh deterministic review is running."
+                    } else {
+                        "A fresh deterministic review is queued behind the one-minute throttle."
+                    };
+                    refresh_assistant_panel(&app, &mut state);
+                    app.set_assistant_settings_status_text(
+                        format!("{message} {review_message}").into(),
+                    );
+                }
+                Err(error) => {
+                    state.assistant_reset_clicked_at = None;
+                    app.set_assistant_reset_confirm(false);
+                    app.set_assistant_settings_status_text(
+                        format!("Could not reset assistant data: {error}. No unrelated user data was changed.")
+                            .into(),
+                    );
+                }
             }
         }
     });
@@ -8262,6 +8580,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             for result in assistant_results {
                 let mut state = state.borrow_mut();
                 state.assistant_throttle.complete();
+                if !state.assistant_review_enabled {
+                    continue;
+                }
                 let current_keys = result
                     .findings
                     .iter()
@@ -9770,6 +10091,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                         refresh_tray_protection_state();
                         tray.update(&state.history);
                     }
+                }
+            }
+            let assistant_reset_expired = {
+                let state = state.borrow();
+                app.get_assistant_reset_confirm()
+                    && state.assistant_reset_clicked_at.is_some_and(|at| {
+                        std::time::Instant::now().duration_since(at) > Duration::from_secs(6)
+                    })
+            };
+            if assistant_reset_expired {
+                let mut state = state.borrow_mut();
+                state.assistant_reset_clicked_at = None;
+                app.set_assistant_reset_confirm(false);
+                app.set_assistant_settings_status_text(
+                    "Assistant reset confirmation expired; no assistant data was erased.".into(),
+                );
+            }
+            let assistant_maintenance_day = now_unix().div_euclid(86_400);
+            let assistant_maintenance_due = {
+                let state = state.borrow();
+                state.assistant_maintain_day != assistant_maintenance_day
+            };
+            if assistant_maintenance_due {
+                if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
+                    db.log_event(
+                        "assistant",
+                        &format!("Could not prune assistant local data: {error}"),
+                    );
+                }
+                state.borrow_mut().assistant_maintain_day = assistant_maintenance_day;
+                if app.get_current_tab() == 9 && app.get_settings_category() == 7 {
+                    refresh_assistant_local_data_status(&app, &db);
                 }
             }
             let due_assistant_trigger = {
@@ -15351,11 +15704,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Deterministic review",
-                    "The top-bar AI button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
+                    "The top-bar AI button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
                 ),
                 detail_row(
-                    "AI summaries",
-                    "The Assistant settings page is currently a consent/safety placeholder because no local model is installed. Opening it never starts a download; dismissal restore and data reset controls are added by a later Assistant row.",
+                    "AI summaries and local data",
+                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values stored for the future local helper. No helper or model runtime exists in this build and opening the page never starts a download. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
                 ),
             ],
         ),
@@ -15595,7 +15948,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "AI button",
-                    "AI opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero. Explanations and steps come from embedded playbook cards in this build, never from chat, free-text input, a cloud service, or automatic fixes.",
+                    "AI opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero or while Review is off. Explanations and steps come from embedded playbook cards in this build, never from chat, free-text input, a cloud service, or automatic fixes. Settings → Assistant controls Review, the default-off future-model preference, local assistant-data restore/reset, and retention boundaries.",
                 ),
             ],
         ),

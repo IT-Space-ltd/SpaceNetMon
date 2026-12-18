@@ -219,6 +219,7 @@ Compile-only / not runtime-validated:
 - No web UI or remote access interface
 - No cloud synchronization or remote telemetry; local connection data is never uploaded
 - No cloud research/assistance service for unknown or blocked connections
+- The optional local Assistant is not a cloud assistance service: deterministic review and any later model rewriting run on the device, use local data only, and upload nothing; the only network use ever permitted is a later explicit user-approved model download
 - No cryptographic/code-signature application identity; Linux per-application identity uses userspace executable/script path and hash pinning
 - No automatic rule-profile switching
 - No claims of hardening against a determined adversary; this is a visibility/privacy tool with best-effort local enforcement

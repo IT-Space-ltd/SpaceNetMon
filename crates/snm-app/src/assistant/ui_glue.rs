@@ -178,6 +178,10 @@ impl AssistantReviewThrottle {
         );
     }
 
+    pub fn clear_pending(&mut self) {
+        self.pending_trigger = None;
+    }
+
     pub fn pending_trigger_if_due(&mut self, now: Instant) -> Option<AssistantReviewTrigger> {
         if self.in_flight
             || self
@@ -282,7 +286,7 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             "could not persist assistant finding state: {error}"
         ));
     }
-    if let Err(error) = store::prune_expired(db, started_unix_ms / 1000) {
+    if let Err(error) = store::maintain_local_data(db, started_unix_ms / 1000) {
         errors.push(format!("could not prune assistant local data: {error}"));
     }
 
@@ -887,6 +891,42 @@ mod tests {
             main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
         );
         assert!(main_source.contains("app.set_settings_category(7);"));
+    }
+
+    #[test]
+    fn settings_category_seven_is_assistant_without_moving_existing_indexes() {
+        let ui_source = include_str!("../ui.rs");
+        let main_source = include_str!("../main.rs");
+        assert!(ui_source.contains(
+            "settings_titles: [\"General\", \"Network\", \"Threat intelligence\", \"Adblock lists\", \"Data & storage\", \"Scorecard\", \"Network graph\", \"Assistant\"]"
+        ));
+        assert!(ui_source.contains(
+            "settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0"
+        ));
+        assert!(ui_source.contains("Deterministic local review and optional AI summaries"));
+        assert!(ui_source.contains("if root.settings_category_safe == 7: VerticalLayout"));
+        assert!(ui_source.contains("root.assistant_review_changed(value)"));
+        assert!(ui_source.contains("root.assistant_restore_dismissed()"));
+        assert!(ui_source.contains("root.assistant_reset_data()"));
+        assert!(ui_source.contains("text: \"Download model\";"));
+        assert!(ui_source.contains("text: \"Remove model\";"));
+        assert!(ui_source.contains("enabled: false;"));
+        assert!(main_source.contains("app.on_assistant_review_changed({"));
+        assert!(main_source.contains("app.on_assistant_model_changed({"));
+        assert!(main_source.contains("app.on_assistant_threads_changed({"));
+        assert!(main_source.contains("app.on_assistant_idle_unload_changed({"));
+        assert!(main_source.contains("app.on_assistant_restore_dismissed({"));
+        assert!(main_source.contains("app.on_assistant_reset_data({"));
+        assert!(main_source.contains("assistant::settings::set_review_enabled(&db, enabled)"));
+        assert!(main_source.contains("assistant::settings::set_model_enabled(&db, enabled)"));
+        assert!(main_source.contains("assistant::store::restore_dismissed_findings(&db)"));
+        assert!(main_source.contains("assistant::store::reset_assistant_data(&db)"));
+        assert!(main_source.contains("assistant::store::maintain_local_data(&db, now_unix())"));
+        assert!(main_source.contains("if !state.assistant_review_enabled {"));
+        assert!(main_source.contains("state.assistant_throttle.clear_pending();"));
+        assert!(
+            main_source.contains("app.set_assistant_last_review_text(\"Review is off\".into());")
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::findings::{FindingKind, StableKey};
 use crate::db::Db;
-use rusqlite::{OptionalExtension, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
 
 pub const ASSISTANT_CACHE_RETENTION_SECS: i64 = 90 * 24 * 60 * 60;
@@ -119,6 +119,32 @@ pub struct AssistantPruneStats {
     pub expired_dismissals: usize,
     pub expired_cache_entries: usize,
     pub expired_feedback_entries: usize,
+    pub size_evicted_cache_entries: usize,
+    pub size_evicted_feedback_entries: usize,
+    pub size_evicted_coverage_entries: usize,
+    pub size_evicted_finding_states: usize,
+    pub size_evicted_dismissals: usize,
+    pub logical_size_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AssistantResetStats {
+    pub dismissals: usize,
+    pub cache_entries: usize,
+    pub feedback_entries: usize,
+    pub coverage_entries: usize,
+    pub finding_states: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AssistantLocalDataSummary {
+    pub logical_size_bytes: u64,
+    pub size_limit_bytes: u64,
+    pub dismissals: usize,
+    pub cache_entries: usize,
+    pub feedback_entries: usize,
+    pub coverage_entries: usize,
+    pub finding_states: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -305,44 +331,266 @@ pub fn coverage_entries(db: &Db) -> rusqlite::Result<Vec<AssistantCoverage>> {
     })
 }
 
-pub fn prune_expired(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats> {
+pub fn restore_dismissed_findings(db: &Db) -> rusqlite::Result<usize> {
+    db.with_connection(|conn| conn.execute("DELETE FROM assistant_dismissals", []))
+}
+
+pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
     db.with_connection(|conn| {
         let transaction = conn.transaction()?;
-        let expired_dismissals = transaction.execute(
-            "DELETE FROM assistant_dismissals WHERE until IS NOT NULL AND until <= ?1",
-            params![now],
-        )?;
-        let expired_cache_entries = transaction.execute(
-            "DELETE FROM assistant_cache WHERE created < ?1",
-            params![now.saturating_sub(ASSISTANT_CACHE_RETENTION_SECS)],
-        )?;
-        let expired_feedback_entries = transaction.execute(
-            "DELETE FROM assistant_feedback WHERE created < ?1",
-            params![now.saturating_sub(ASSISTANT_FEEDBACK_RETENTION_SECS)],
-        )?;
+        let stats = AssistantResetStats {
+            dismissals: transaction.execute("DELETE FROM assistant_dismissals", [])?,
+            cache_entries: transaction.execute("DELETE FROM assistant_cache", [])?,
+            feedback_entries: transaction.execute("DELETE FROM assistant_feedback", [])?,
+            coverage_entries: transaction.execute("DELETE FROM assistant_coverage", [])?,
+            finding_states: transaction.execute("DELETE FROM assistant_finding_state", [])?,
+        };
         transaction.commit()?;
-        Ok(AssistantPruneStats {
-            expired_dismissals,
-            expired_cache_entries,
-            expired_feedback_entries,
+        Ok(stats)
+    })
+}
+
+fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
+    let sql = match table {
+        "assistant_dismissals" => "SELECT COUNT(*) FROM assistant_dismissals",
+        "assistant_cache" => "SELECT COUNT(*) FROM assistant_cache",
+        "assistant_feedback" => "SELECT COUNT(*) FROM assistant_feedback",
+        "assistant_coverage" => "SELECT COUNT(*) FROM assistant_coverage",
+        "assistant_finding_state" => "SELECT COUNT(*) FROM assistant_finding_state",
+        _ => unreachable!("unrecognized assistant table"),
+    };
+    conn.query_row(sql, [], |row| row.get::<_, i64>(0))
+        .map(|count| count.max(0) as usize)
+}
+
+pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalDataSummary> {
+    db.with_connection(|conn| {
+        Ok(AssistantLocalDataSummary {
+            logical_size_bytes: assistant_logical_size_bytes_conn(conn)?,
+            size_limit_bytes: ASSISTANT_DATA_SIZE_LIMIT_BYTES,
+            dismissals: table_count(conn, "assistant_dismissals")?,
+            cache_entries: table_count(conn, "assistant_cache")?,
+            feedback_entries: table_count(conn, "assistant_feedback")?,
+            coverage_entries: table_count(conn, "assistant_coverage")?,
+            finding_states: table_count(conn, "assistant_finding_state")?,
         })
     })
 }
 
-pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
+pub fn prune_expired(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats> {
+    maintain_local_data(db, now)
+}
+
+pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPruneStats> {
     db.with_connection(|conn| {
-        conn.query_row(
-            "SELECT \
-                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) + \
-                COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) + \
-                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) + \
-                COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) + \
-                COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|size| size.max(0) as u64)
+        let transaction = conn.transaction()?;
+        let mut stats = AssistantPruneStats {
+            expired_dismissals: transaction.execute(
+                "DELETE FROM assistant_dismissals WHERE until IS NOT NULL AND until <= ?1",
+                params![now],
+            )?,
+            expired_cache_entries: transaction.execute(
+                "DELETE FROM assistant_cache WHERE created < ?1",
+                params![now.saturating_sub(ASSISTANT_CACHE_RETENTION_SECS)],
+            )?,
+            expired_feedback_entries: transaction.execute(
+                "DELETE FROM assistant_feedback WHERE created < ?1",
+                params![now.saturating_sub(ASSISTANT_FEEDBACK_RETENTION_SECS)],
+            )?,
+            ..AssistantPruneStats::default()
+        };
+        enforce_size_limit(&transaction, &mut stats)?;
+        stats.logical_size_bytes = assistant_logical_size_bytes_conn(&transaction)?;
+        transaction.commit()?;
+        Ok(stats)
     })
+}
+
+fn delete_cache_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT cache_key, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY created ASC, cache_key ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT cache_key, created,
+                    LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8 AS row_bytes
+                FROM assistant_cache
+            )
+        )
+        DELETE FROM assistant_cache WHERE cache_key IN (
+            SELECT cache_key FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
+fn delete_feedback_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT finding_key, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY created ASC, finding_key ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT finding_key, created,
+                    LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8 AS row_bytes
+                FROM assistant_feedback
+            )
+        )
+        DELETE FROM assistant_feedback WHERE finding_key IN (
+            SELECT finding_key FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
+fn delete_coverage_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT finding_kind, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY last_seen ASC, finding_kind ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT finding_kind, last_seen,
+                    LENGTH(CAST(finding_kind AS BLOB))+16 AS row_bytes
+                FROM assistant_coverage
+            )
+        )
+        DELETE FROM assistant_coverage WHERE finding_kind IN (
+            SELECT finding_kind FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
+fn delete_finding_state_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT finding_key, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY last_seen_ms ASC, finding_key ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT finding_key, last_seen_ms,
+                    LENGTH(CAST(finding_key AS BLOB))+16 AS row_bytes
+                FROM assistant_finding_state
+            )
+        )
+        DELETE FROM assistant_finding_state WHERE finding_key IN (
+            SELECT finding_key FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
+fn delete_dismissal_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT finding_key, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY persistence_rank ASC, COALESCE(until, 0) ASC, finding_key ASC
+                    ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT finding_key, until,
+                    CASE scope WHEN 'once' THEN 0 WHEN 'thirty_days' THEN 1 ELSE 2 END AS persistence_rank,
+                    LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))
+                        +(CASE WHEN until IS NULL THEN 0 ELSE 8 END) AS row_bytes
+                FROM assistant_dismissals
+            )
+        )
+        DELETE FROM assistant_dismissals WHERE finding_key IN (
+            SELECT finding_key FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
+fn enforce_table_size_limit(
+    transaction: &Transaction<'_>,
+    logical_size_bytes: &mut u64,
+    delete_size_excess: impl Fn(&Transaction<'_>, i64) -> rusqlite::Result<usize>,
+    evicted_entries: &mut usize,
+) -> rusqlite::Result<()> {
+    while *logical_size_bytes > ASSISTANT_DATA_SIZE_LIMIT_BYTES {
+        let bytes_to_free =
+            (*logical_size_bytes - ASSISTANT_DATA_SIZE_LIMIT_BYTES).min(i64::MAX as u64) as i64;
+        let deleted = delete_size_excess(transaction, bytes_to_free)?;
+        if deleted == 0 {
+            break;
+        }
+        *evicted_entries += deleted;
+        *logical_size_bytes = assistant_logical_size_bytes_conn(transaction)?;
+    }
+    Ok(())
+}
+
+fn enforce_size_limit(
+    transaction: &Transaction<'_>,
+    stats: &mut AssistantPruneStats,
+) -> rusqlite::Result<()> {
+    let mut logical_size_bytes = assistant_logical_size_bytes_conn(transaction)?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_cache_size_excess,
+        &mut stats.size_evicted_cache_entries,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_feedback_size_excess,
+        &mut stats.size_evicted_feedback_entries,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_coverage_size_excess,
+        &mut stats.size_evicted_coverage_entries,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_finding_state_size_excess,
+        &mut stats.size_evicted_finding_states,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_dismissal_size_excess,
+        &mut stats.size_evicted_dismissals,
+    )
+}
+
+fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64> {
+    conn.query_row(
+        "SELECT             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) +             COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|size| size.max(0) as u64)
+}
+
+pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
+    db.with_connection(|conn| assistant_logical_size_bytes_conn(conn))
 }
 
 fn invalid_text_column(column: usize, value: &str) -> rusqlite::Error {
@@ -580,6 +828,198 @@ mod tests {
             cache_entry(&db, &new_cache_key)
                 .expect("cache loads")
                 .is_some()
+        );
+    }
+    #[test]
+    fn restore_dismissed_findings_removes_only_dismissal_rows() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = stable_key("restore-me");
+        save_dismissal(
+            &db,
+            &AssistantDismissal {
+                finding_key: key,
+                scope: DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        let cache_key = CacheKey::new("restore-cache").expect("valid cache key");
+        let cache = AssistantCacheEntry {
+            key: cache_key.clone(),
+            text: "kept".to_owned(),
+            created: 10,
+        };
+        put_cache_entry(&db, &cache).expect("cache saves");
+
+        assert_eq!(
+            restore_dismissed_findings(&db).expect("dismissals restore"),
+            1
+        );
+        assert!(dismissals(&db).expect("dismissals load").is_empty());
+        assert_eq!(
+            cache_entry(&db, &cache_key).expect("cache loads"),
+            Some(cache)
+        );
+        assert_eq!(
+            restore_dismissed_findings(&db).expect("empty restore succeeds"),
+            0
+        );
+    }
+
+    #[test]
+    fn reset_assistant_data_clears_only_assistant_tables() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = stable_key("reset-me");
+        save_dismissal(
+            &db,
+            &AssistantDismissal {
+                finding_key: key.clone(),
+                scope: DismissalScope::ThirtyDays,
+                until: Some(100),
+            },
+        )
+        .expect("dismissal saves");
+        put_cache_entry(
+            &db,
+            &AssistantCacheEntry {
+                key: CacheKey::new("reset-cache").expect("valid cache key"),
+                text: "reset".to_owned(),
+                created: 10,
+            },
+        )
+        .expect("cache saves");
+        record_feedback(
+            &db,
+            &AssistantFeedback {
+                finding_key: key.clone(),
+                vote: FeedbackVote::Up,
+                created: 10,
+            },
+        )
+        .expect("feedback saves");
+        save_coverage(
+            &db,
+            &AssistantCoverage {
+                finding_kind: FindingKind::new("PB-R01").expect("valid kind"),
+                count: 1,
+                last_seen: 10,
+            },
+        )
+        .expect("coverage saves");
+        replace_finding_states(
+            &db,
+            &[AssistantFindingState {
+                finding_key: key,
+                first_seen: UnixMillis(1),
+                last_seen: UnixMillis(2),
+            }],
+        )
+        .expect("finding state saves");
+        db.set_setting("unrelated_user_setting", "keep");
+
+        let stats = reset_assistant_data(&db).expect("assistant reset succeeds");
+        assert_eq!(
+            stats,
+            AssistantResetStats {
+                dismissals: 1,
+                cache_entries: 1,
+                feedback_entries: 1,
+                coverage_entries: 1,
+                finding_states: 1,
+            }
+        );
+        let summary = assistant_local_data_summary(&db).expect("summary loads");
+        assert_eq!(summary.dismissals, 0);
+        assert_eq!(summary.cache_entries, 0);
+        assert_eq!(summary.feedback_entries, 0);
+        assert_eq!(summary.coverage_entries, 0);
+        assert_eq!(summary.finding_states, 0);
+        assert_eq!(summary.logical_size_bytes, 0);
+        assert_eq!(db.get_setting("unrelated_user_setting", ""), "keep");
+    }
+
+    #[test]
+    fn size_maintenance_evicts_oldest_cache_entries_until_bounded() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let one_mib = "x".repeat(1024 * 1024);
+        for index in 0..10 {
+            put_cache_entry(
+                &db,
+                &AssistantCacheEntry {
+                    key: CacheKey::new(format!("cache-{index}")).expect("valid cache key"),
+                    text: one_mib.clone(),
+                    created: index,
+                },
+            )
+            .expect("cache entry saves");
+        }
+        let key = stable_key("size-order");
+        save_dismissal(
+            &db,
+            &AssistantDismissal {
+                finding_key: key.clone(),
+                scope: DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+        record_feedback(
+            &db,
+            &AssistantFeedback {
+                finding_key: key.clone(),
+                vote: FeedbackVote::Up,
+                created: 0,
+            },
+        )
+        .expect("feedback saves");
+        save_coverage(
+            &db,
+            &AssistantCoverage {
+                finding_kind: FindingKind::new("PB-R01").expect("valid kind"),
+                count: 1,
+                last_seen: 0,
+            },
+        )
+        .expect("coverage saves");
+        replace_finding_states(
+            &db,
+            &[AssistantFindingState {
+                finding_key: key,
+                first_seen: UnixMillis(1),
+                last_seen: UnixMillis(2),
+            }],
+        )
+        .expect("finding state saves");
+        assert!(
+            assistant_logical_size_bytes(&db).expect("size loads")
+                > ASSISTANT_DATA_SIZE_LIMIT_BYTES
+        );
+
+        let stats = maintain_local_data(&db, 100).expect("size maintenance succeeds");
+        assert_eq!(stats.size_evicted_cache_entries, 1);
+        assert_eq!(stats.size_evicted_feedback_entries, 0);
+        assert_eq!(stats.size_evicted_coverage_entries, 0);
+        assert_eq!(stats.size_evicted_finding_states, 0);
+        assert_eq!(stats.size_evicted_dismissals, 0);
+        assert!(stats.logical_size_bytes <= ASSISTANT_DATA_SIZE_LIMIT_BYTES);
+        assert!(
+            cache_entry(&db, &CacheKey::new("cache-0").expect("valid cache key"))
+                .expect("oldest cache loads")
+                .is_none()
+        );
+        assert!(
+            cache_entry(&db, &CacheKey::new("cache-9").expect("valid cache key"))
+                .expect("newest cache loads")
+                .is_some()
+        );
+        assert_eq!(dismissals(&db).expect("dismissals load").len(), 1);
+        assert_eq!(feedback_entries(&db).expect("feedback loads").len(), 1);
+        assert_eq!(coverage_entries(&db).expect("coverage loads").len(), 1);
+        assert_eq!(
+            finding_first_seen_map(&db)
+                .expect("finding state loads")
+                .len(),
+            1
         );
     }
 }

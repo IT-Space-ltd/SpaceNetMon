@@ -1,0 +1,162 @@
+use crate::db::Db;
+
+pub const REVIEW_ENABLED_SETTING: &str = "assistant_review_enabled";
+pub const MODEL_ENABLED_SETTING: &str = "assistant_model_enabled";
+pub const MODEL_THREADS_SETTING: &str = "assistant_model_threads";
+pub const IDLE_UNLOAD_SECONDS_SETTING: &str = "assistant_idle_unload_seconds";
+
+pub const DEFAULT_MODEL_THREADS: usize = 1;
+pub const DEFAULT_IDLE_UNLOAD_SECONDS: u64 = 60;
+pub const MAX_IDLE_UNLOAD_SECONDS: u64 = 24 * 60 * 60;
+
+pub fn available_thread_count() -> usize {
+    std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+}
+
+pub fn parse_threads(value: &str, maximum: usize) -> Option<usize> {
+    let maximum = maximum.max(1);
+    let threads = value.trim().parse::<usize>().ok()?;
+    (1..=maximum).contains(&threads).then_some(threads)
+}
+
+pub fn parse_idle_unload_seconds(value: &str) -> Option<u64> {
+    let seconds = value.trim().parse::<u64>().ok()?;
+    (1..=MAX_IDLE_UNLOAD_SECONDS)
+        .contains(&seconds)
+        .then_some(seconds)
+}
+
+fn bool_setting(db: &Db, key: &str, default: bool) -> bool {
+    let value = db.get_setting(key, if default { "1" } else { "0" });
+    if default { value != "0" } else { value == "1" }
+}
+
+pub fn review_enabled(db: &Db) -> bool {
+    bool_setting(db, REVIEW_ENABLED_SETTING, true)
+}
+
+pub fn set_review_enabled(db: &Db, enabled: bool) {
+    db.set_setting(REVIEW_ENABLED_SETTING, if enabled { "1" } else { "0" });
+}
+
+pub fn model_enabled(db: &Db) -> bool {
+    bool_setting(db, MODEL_ENABLED_SETTING, false)
+}
+
+pub fn set_model_enabled(db: &Db, enabled: bool) {
+    db.set_setting(MODEL_ENABLED_SETTING, if enabled { "1" } else { "0" });
+}
+
+pub fn model_threads(db: &Db) -> usize {
+    parse_threads(
+        &db.get_setting(MODEL_THREADS_SETTING, ""),
+        available_thread_count(),
+    )
+    .unwrap_or(DEFAULT_MODEL_THREADS)
+}
+
+pub fn set_model_threads(db: &Db, threads: usize) {
+    db.set_setting(
+        MODEL_THREADS_SETTING,
+        &threads.clamp(1, available_thread_count()).to_string(),
+    );
+}
+
+pub fn idle_unload_seconds(db: &Db) -> u64 {
+    parse_idle_unload_seconds(&db.get_setting(IDLE_UNLOAD_SECONDS_SETTING, ""))
+        .unwrap_or(DEFAULT_IDLE_UNLOAD_SECONDS)
+}
+
+pub fn set_idle_unload_seconds(db: &Db, seconds: u64) {
+    db.set_setting(
+        IDLE_UNLOAD_SECONDS_SETTING,
+        &seconds.clamp(1, MAX_IDLE_UNLOAD_SECONDS).to_string(),
+    );
+}
+
+pub fn model_status_text(model_enabled: bool) -> &'static str {
+    if model_enabled {
+        "Not downloaded — model packaging and download are not available in this build yet; deterministic card text remains in use"
+    } else {
+        "Disabled — no local model is installed; deterministic card text is used"
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    if bytes >= MIB {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    } else if bytes >= KIB {
+        format!("{:.1} KiB", bytes as f64 / KIB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_defaults_and_persistence_are_explicit() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        assert!(review_enabled(&db));
+        assert!(!model_enabled(&db));
+        assert_eq!(model_threads(&db), DEFAULT_MODEL_THREADS);
+        assert_eq!(idle_unload_seconds(&db), DEFAULT_IDLE_UNLOAD_SECONDS);
+
+        set_review_enabled(&db, false);
+        set_model_enabled(&db, true);
+        set_model_threads(&db, 2);
+        set_idle_unload_seconds(&db, 120);
+        assert!(!review_enabled(&db));
+        assert!(model_enabled(&db));
+        assert_eq!(model_threads(&db), 2);
+        assert_eq!(idle_unload_seconds(&db), 120);
+        assert_eq!(db.get_setting(REVIEW_ENABLED_SETTING, ""), "0");
+        assert_eq!(db.get_setting(MODEL_ENABLED_SETTING, ""), "1");
+        set_model_threads(&db, usize::MAX);
+        assert_eq!(model_threads(&db), available_thread_count());
+        set_model_threads(&db, 2);
+    }
+
+    #[test]
+    fn numeric_settings_validate_required_ranges() {
+        let maximum = available_thread_count().max(2);
+        assert_eq!(parse_threads("1", maximum), Some(1));
+        assert_eq!(parse_threads(" 2 ", maximum), Some(2));
+        assert_eq!(parse_threads("0", maximum), None);
+        assert_eq!(parse_threads("-1", maximum), None);
+        assert_eq!(parse_threads("abc", maximum), None);
+        assert_eq!(parse_threads(&(maximum + 1).to_string(), maximum), None);
+
+        assert_eq!(parse_idle_unload_seconds("1"), Some(1));
+        assert_eq!(parse_idle_unload_seconds("60"), Some(60));
+        assert_eq!(
+            parse_idle_unload_seconds(&MAX_IDLE_UNLOAD_SECONDS.to_string()),
+            Some(MAX_IDLE_UNLOAD_SECONDS)
+        );
+        assert_eq!(parse_idle_unload_seconds("0"), None);
+        assert_eq!(
+            parse_idle_unload_seconds(&(MAX_IDLE_UNLOAD_SECONDS + 1).to_string()),
+            None
+        );
+        assert_eq!(parse_idle_unload_seconds("1.5"), None);
+    }
+
+    #[test]
+    fn missing_or_invalid_numeric_values_fall_back_to_defaults() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        db.set_setting(MODEL_THREADS_SETTING, "not-a-number");
+        db.set_setting(IDLE_UNLOAD_SECONDS_SETTING, "0");
+        db.set_setting(MODEL_ENABLED_SETTING, "not-a-boolean");
+        assert!(!model_enabled(&db));
+        assert_eq!(model_threads(&db), DEFAULT_MODEL_THREADS);
+        assert_eq!(idle_unload_seconds(&db), DEFAULT_IDLE_UNLOAD_SECONDS);
+        assert!(model_status_text(true).contains("Not downloaded"));
+        assert!(model_status_text(false).contains("Disabled"));
+    }
+}

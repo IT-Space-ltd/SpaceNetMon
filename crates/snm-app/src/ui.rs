@@ -1310,6 +1310,16 @@ slint::slint! {
         in-out property <bool> assistant_show_more_visible: false;
         in-out property <string> assistant_show_more_text: "Show more";
         in-out property <bool> assistant_enable_summaries_visible: true;
+        in-out property <bool> assistant_review_enabled: true;
+        in-out property <bool> assistant_model_enabled: false;
+        in-out property <string> assistant_model_status_text: "Disabled — no local model is installed";
+        in-out property <string> assistant_threads_text: "1";
+        in-out property <string> assistant_threads_hint: "of 1 local CPU thread";
+        in-out property <string> assistant_idle_unload_text: "60";
+        in-out property <string> assistant_settings_status_text: "";
+        in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
+        in-out property <bool> assistant_restore_dismissed_enabled: false;
+        in-out property <bool> assistant_reset_confirm: false;
         in-out property <string> details_item_key: "";
         in-out property <string> details_kind: "";
         in-out property <string> details_platform: "";
@@ -1888,6 +1898,13 @@ slint::slint! {
         callback assistant_row_toggled(int);
         callback assistant_adjust_requested(int, int);
         callback assistant_enable_summaries();
+        callback assistant_review_changed(bool);
+        callback assistant_model_changed(bool);
+        callback assistant_threads_changed(string);
+        callback assistant_idle_unload_changed(string);
+        callback assistant_restore_dismissed();
+        callback assistant_reset_data();
+        callback settings_category_changed(int);
         callback ui_wakeup();
 
         changed ui_wakeup_counter => {
@@ -1896,6 +1913,10 @@ slint::slint! {
 
         changed current_tab => {
             root.tab_changed(root.current_tab);
+        }
+
+        changed settings_category => {
+            root.settings_category_changed(root.settings_category);
         }
 
         public function apply_theme() {
@@ -4495,32 +4516,144 @@ slint::slint! {
                                         if root.settings_category_safe == 7: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 286px;
+                                                height: 342px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
-                                                    Text { text: "Assistant"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text {
-                                                        text: "The deterministic Assistant review runs locally without a model and never uploads network data. AI summaries are currently off because no local model is installed.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
-                                                        font-size: 12px;
-                                                        wrap: word-wrap;
+                                                    Text { text: "Assistant review"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    NotificationSwitch {
+                                                        text: "Review";
+                                                        checked: root.assistant_review_enabled;
+                                                        toggled(value) => { root.assistant_review_enabled = value; root.assistant_review_changed(value); }
                                                     }
                                                     Text {
-                                                        text: "Opening this page never starts a download. If optional model support is enabled in a future build, model download and use will require an explicit local consent control here.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                        text: "Review is on by default. It uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application; it is deterministic, local, and never uploads network data. Turning it off stops new reviews and hides stale results.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
                                                     }
+                                                    HorizontalLayout {
+                                                        spacing: 7px;
+                                                        Text { text: "Threads"; width: 42px; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            width: 64px;
+                                                            height: 30px;
+                                                            text <=> root.assistant_threads_text;
+                                                            edited(text) => { root.assistant_threads_changed(text); }
+                                                        }
+                                                        Text { text: root.assistant_threads_hint; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
+                                                        Text { text: "Idle unload"; width: 62px; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
+                                                        LineEdit {
+                                                            width: 72px;
+                                                            height: 30px;
+                                                            text <=> root.assistant_idle_unload_text;
+                                                            edited(text) => { root.assistant_idle_unload_changed(text); }
+                                                        }
+                                                        Text { text: "seconds"; width: 45px; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
+                                                    }
                                                     Text {
-                                                        text: "Adjust buttons open existing editors with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, or safe-apply confirmation. Resolver/default-policy controls that apply immediately are opened without being changed.";
+                                                        text: "Threads and idle unload are stored locally for the optional future helper. They have no effect in this build because no helper or model runtime exists yet.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.34);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    SelectableText {
+                                                        text: root.assistant_settings_status_text;
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 11px;
+                                                        height: 46px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: "Adjust buttons open existing editors with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, or safe-apply confirmation.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 266px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Optional AI summaries"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    NotificationSwitch {
+                                                        text: "Use AI model for plain-words text";
+                                                        checked: root.assistant_model_enabled;
+                                                        toggled(value) => { root.assistant_model_enabled = value; root.assistant_model_changed(value); }
+                                                    }
+                                                    SelectableText {
+                                                        text: "Model status: " + root.assistant_model_status_text;
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 11.5px;
+                                                        height: 38px;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 7px;
+                                                        AppButton { text: "Download model"; enabled: false; clicked => { } }
+                                                        AppButton { text: "Remove model"; enabled: false; clicked => { } }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
                                                     Text {
-                                                        text: "Dismissal restore, retention, feedback review, and reset controls are intentionally not present yet.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                                                        text: "Download and Remove are deliberately disabled because model packaging, hash verification, and the explicit download flow are not implemented yet. Opening this page never starts a download or any network request. The only network use ever permitted for the Assistant is a later explicit user-approved model download.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 210px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 6px;
+                                                    Text { text: "About model"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text { text: "Name: FLAN-T5-small quantized rewriting model (planned; not packaged in this build)"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                    Text { text: "Version/package: not yet available"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                    Text { text: "Licence: Apache-2.0 upstream model licence; bundled notice and exact package review are pending"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                    Text { text: "Source: no download source is configured in this build"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                    Text { text: "Size: not downloaded; exact package size is not yet published"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                }
+                                            }
+
+                                            Panel {
+                                                height: 346px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Local assistant data"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    SelectableText {
+                                                        text: root.assistant_data_status_text;
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 11.5px;
+                                                        height: 38px;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 7px;
+                                                        AppButton {
+                                                            text: "Restore dismissed";
+                                                            enabled: root.assistant_restore_dismissed_enabled;
+                                                            clicked => { root.assistant_restore_dismissed(); }
+                                                        }
+                                                        AppButton {
+                                                            text: root.assistant_reset_confirm ? "Confirm reset" : "Reset assistant data";
+                                                            destructive: true;
+                                                            clicked => { root.assistant_reset_data(); }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    Text {
+                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, cache, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
+                                                        color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: "Retention is local and automatic: cache entries are kept at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. If that bound is reached, regenerable cache is evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
