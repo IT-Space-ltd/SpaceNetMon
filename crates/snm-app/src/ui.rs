@@ -1264,8 +1264,10 @@ slint::slint! {
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
         private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
-        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications"];
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "About"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Features, version, and changelog"];
+        in-out property <string> about_version: "";
+        in-out property <string> about_changelog: "";
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -5239,6 +5241,55 @@ slint::slint! {
                                                         font-size: 12px;
                                                         font-weight: 650;
                                                         wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.settings_category_safe == 7: VerticalLayout {
+                                            spacing: 9px;
+                                            Panel {
+                                                height: 320px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Space Net Monitor " + root.about_version; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
+                                                    Text {
+                                                        height: 38px;
+                                                        text: "Local-first network visibility and opt-in local enforcement. Monitoring data, catalogs, GeoIP lookups, scorecard evidence, and user decisions remain on this machine; no connection data is uploaded.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.22);
+                                                        font-size: 12.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text { text: "Feature list"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                                                    Text {
+                                                        height: 188px;
+                                                        text: "• Live local TCP/UDP connection monitoring with process attribution, grouping, icons, filtering, charts, history, and export\n• Offline GeoIP/ASN enrichment, threat-indicator matching, and a validated offline application/service catalog\n• LAN device inventory, mDNS/OUI enrichment, consent-gated active discovery, and an interactive logical network graph\n• Optional packet capture with exact process byte attribution and passive DNS, TLS SNI, and plaintext HTTP metadata correlation\n• Advisory local Scorecard with explainable factors, opt-in learning, feedback suggestions, tray integration, and default-off notifications\n• Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection\n• Catalog coverage reporting and display-only local application metadata for uncatalogued programs\n• Windows, macOS, Linux, and experimental FreeBSD packages with local-only storage and published checksums";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.08);
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                            Panel {
+                                                height: 430px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Changelog"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Rectangle {
+                                                        vertical-stretch: 1;
+                                                        border-radius: 6px;
+                                                        background: ItSpaceTheme.background;
+                                                        TextEdit {
+                                                            x: 8px;
+                                                            y: 6px;
+                                                            width: parent.width - 16px;
+                                                            height: parent.height - 12px;
+                                                            text: root.about_changelog;
+                                                            read-only: true;
+                                                            font-size: 11px;
+                                                        }
                                                     }
                                                 }
                                             }

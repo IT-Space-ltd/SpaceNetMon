@@ -2588,6 +2588,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("warning: could not set xdg app id for dock icon matching: {e}");
     }
     app.set_filter_text(filter.as_str().into());
+    app.set_about_version(env!("CARGO_PKG_VERSION").into());
+    app.set_about_changelog(include_str!("../../../CHANGELOG.md").into());
     app.set_show_listening(show_listen);
     app.set_dark_theme(dark);
     app.set_refresh_index(refresh_index);

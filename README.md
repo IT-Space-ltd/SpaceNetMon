@@ -59,6 +59,7 @@ The release workflow runs on a semantic version tag such as `v1.0.2` (`git tag v
 ## Version 1.0.2 patch notes
 
 - Fixed macOS desktop-notification initialization so the first notification no longer triggers the system “Where is use_default?” application lookup dialog. When running as an installed `.app` bundle, notifications are associated with `com.spacenetmon.app` and can use the Space Net Monitor icon; non-bundle development or command-line runs use Finder as the notification fallback without searching for an application by name.
+- Added Settings → About with the application feature list and an embedded copy of the repository-root `CHANGELOG.md`.
 
 ## Version 1.0.1 patch notes
 

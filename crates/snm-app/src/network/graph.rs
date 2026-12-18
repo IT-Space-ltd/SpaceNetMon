@@ -486,7 +486,7 @@ pub fn settings_category_or_zero(category: i32, count: usize) -> usize {
     }
 }
 
-pub fn network_graph_settings_titles() -> [&'static str; 7] {
+pub fn network_graph_settings_titles() -> [&'static str; 8] {
     [
         "General",
         "Network",
@@ -495,6 +495,7 @@ pub fn network_graph_settings_titles() -> [&'static str; 7] {
         "Data & storage",
         "Scorecard",
         "Network graph",
+        "About",
     ]
 }
 
@@ -724,13 +725,13 @@ mod tests {
     }
 
     #[test]
-    fn network_graph_settings_is_next_free_index() {
+    fn network_graph_settings_index_matches_ui() {
         let titles = network_graph_settings_titles();
         assert_eq!(
             titles[NETWORK_GRAPH_SETTINGS_INDEX as usize],
             "Network graph"
         );
-        assert_eq!(titles.len(), NETWORK_GRAPH_SETTINGS_INDEX as usize + 1);
+        assert_eq!(titles.len(), 8);
         assert_eq!(settings_category_or_zero(-1, titles.len()), 0);
         assert_eq!(settings_category_or_zero(99, titles.len()), 0);
         assert_eq!(
@@ -742,11 +743,20 @@ mod tests {
         // declarations without compiling the UI crate in this library test.
         let ui_source = include_str!("../ui.rs");
         assert!(ui_source.contains(
-            r#"settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"]"#
+            r#"settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "About"]"#
         ));
         assert!(ui_source.contains("settings_category_safe"));
+        assert!(ui_source.contains("if root.settings_category_safe == 7: VerticalLayout"));
+        assert!(ui_source.contains("text: root.about_changelog"));
         assert!(ui_source.contains("selected: root.current_tab == 11"));
         assert!(ui_source.contains("if root.current_tab == 11: NetworkGraphTab"));
+
+        let main_source = include_str!("../main.rs");
+        assert!(main_source.contains("set_about_version(env!(\"CARGO_PKG_VERSION\").into())"));
+        assert!(
+            main_source
+                .contains("set_about_changelog(include_str!(\"../../../CHANGELOG.md\").into())")
+        );
     }
 
     #[test]
