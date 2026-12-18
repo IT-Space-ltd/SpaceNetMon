@@ -220,6 +220,7 @@ fn entry_template(
 }
 
 const MAX_PROCESS_ALIASES: usize = 256;
+const MAX_PROCESS_ALIASES_PER_ENTRY: usize = 2;
 
 const CORE_CATEGORY_VOCABULARY: &[&str] = &[
     "audio",
@@ -629,6 +630,7 @@ fn parse_core_aliases(
 ) -> Result<Vec<CoreAliasSpec>, Box<dyn Error>> {
     let mut aliases = Vec::new();
     let mut seen = HashSet::new();
+    let mut per_entry = HashMap::<String, usize>::new();
     for (line_index, line) in text
         .lines()
         .enumerate()
@@ -674,6 +676,14 @@ fn parse_core_aliases(
         if !seen.insert(alias.clone()) {
             return Err(format!(
                 "core-process-aliases.tsv line {line_number}: duplicate process alias {alias}"
+            )
+            .into());
+        }
+        let entry_alias_count = per_entry.entry(entry_name.clone()).or_insert(0);
+        *entry_alias_count += 1;
+        if *entry_alias_count > MAX_PROCESS_ALIASES_PER_ENTRY {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: entry {entry_name} exceeds the {MAX_PROCESS_ALIASES_PER_ENTRY}-alias-per-entry bound"
             )
             .into());
         }
@@ -1692,6 +1702,13 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("duplicate process alias"));
+        let error = parse_core_aliases(
+            "alias\tentry_name\tplatform\nfirst\ttest-app\twindows\nsecond\ttest-app\twindows\nthird\ttest-app\twindows\n",
+            &names,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("2-alias-per-entry bound"), "{error}");
         let error = parse_core_aliases(
             "alias\tentry_name\tplatform\nmissing\tmissing-entry\twindows\n",
             &names,

@@ -14788,6 +14788,15 @@ fn cached_catalog_identity(
     cached_identity_fast(state, pid, app_name, exe)
 }
 
+fn identity_catalog_bundle_id(identity: &crate::identify::ItemIdentity) -> Option<String> {
+    identity
+        .service_identifiers
+        .iter()
+        .find(|(kind, _)| kind == "bundle_id")
+        .map(|(_, value)| value.clone())
+        .or_else(|| crate::identify::macos_bundle_identity(&identity.exe_path))
+}
+
 fn lookup_process_catalog_match(
     state: &AppState,
     pid: u32,
@@ -14801,28 +14810,45 @@ fn lookup_process_catalog_match(
         return Some(found);
     }
     let item_key = identity.strongest_key();
-    let key = format!("{}|enriched={}", item_key, identity.enriched);
+    let key = format!(
+        "{}|exe_path={}|enriched={}",
+        item_key, identity.exe_path, identity.enriched
+    );
     let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
     let found = if let Some(cached) = cached {
         cached
     } else {
+        let bundle_id = identity_catalog_bundle_id(&identity);
         let mut found = None;
-        for (kind, value) in &identity.service_identifiers {
-            found = state.catalog.lookup_service_identifier(kind, value);
-            if found.is_some() {
-                break;
-            }
+        if !identity.exe_path.is_empty() {
+            found = state.catalog.lookup_exe_path(&identity.exe_path);
+        }
+        if found.is_none()
+            && let Some(bundle_id) = bundle_id.as_deref()
+        {
+            found = state.catalog.lookup_bundle_id_name_only(bundle_id);
         }
         if found.is_none() && !identity.signing_identity.is_empty() {
             found = state
                 .catalog
-                .lookup_service_identifier("bundle_id", &identity.signing_identity);
-        }
-        if found.is_none() && !identity.exe_path.is_empty() {
-            found = state.catalog.lookup_exe_path(&identity.exe_path);
+                .lookup_bundle_id_name_only(&identity.signing_identity);
         }
         if found.is_none() {
-            found = state.catalog.lookup_process(app_name, exe);
+            for (kind, value) in &identity.service_identifiers {
+                if kind == "bundle_id" {
+                    continue;
+                }
+                found = state.catalog.lookup_service_identifier(kind, value);
+                if found.is_some() {
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            found =
+                state
+                    .catalog
+                    .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref());
         }
         state
             .process_catalog_cache
@@ -14964,46 +14990,62 @@ fn catalog_detail_rows(
         matches.push(user_entry_as_match(&entry));
         user_source = true;
     } else {
-        for (kind, value) in &identity.service_identifiers {
-            let mut all = state.catalog.lookup_service_identifier_all(kind, value);
-            if let Some(mut first) = all.first().cloned() {
-                first.alternative_descriptions = all.len().saturating_sub(1);
-                first.alternative_text = all
-                    .iter()
-                    .skip(1)
-                    .take(5)
-                    .map(|item| {
-                        let text = if item.description.is_empty() {
-                            item.summary.clone()
-                        } else {
-                            item.description.clone()
-                        };
-                        format!("{}: {}", item.source_label, text)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                all.clear();
-                if !matches
-                    .iter()
-                    .any(|existing: &CatalogMatch| existing.name == first.name)
-                {
-                    matches.push(first);
+        let bundle_id = identity_catalog_bundle_id(&identity);
+        if let Some(found) = (!identity.exe_path.is_empty())
+            .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
+            .flatten()
+        {
+            matches.push(found);
+        } else if let Some(found) = bundle_id
+            .as_deref()
+            .and_then(|value| state.catalog.lookup_bundle_id_name_only(value))
+        {
+            matches.push(found);
+        } else if !identity.signing_identity.is_empty()
+            && let Some(found) = state
+                .catalog
+                .lookup_bundle_id_name_only(&identity.signing_identity)
+        {
+            matches.push(found);
+        }
+        if matches.is_empty() {
+            for (kind, value) in &identity.service_identifiers {
+                if kind == "bundle_id" {
+                    continue;
+                }
+                let mut all = state.catalog.lookup_service_identifier_all(kind, value);
+                if let Some(mut first) = all.first().cloned() {
+                    first.alternative_descriptions = all.len().saturating_sub(1);
+                    first.alternative_text = all
+                        .iter()
+                        .skip(1)
+                        .take(5)
+                        .map(|item| {
+                            let text = if item.description.is_empty() {
+                                item.summary.clone()
+                            } else {
+                                item.description.clone()
+                            };
+                            format!("{}: {}", item.source_label, text)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    all.clear();
+                    if !matches
+                        .iter()
+                        .any(|existing: &CatalogMatch| existing.name == first.name)
+                    {
+                        matches.push(first);
+                    }
                 }
             }
         }
         if matches.is_empty() {
-            if !identity.signing_identity.is_empty()
-                && let Some(found) = state
+            if let Some(found) =
+                state
                     .catalog
-                    .lookup_service_identifier("bundle_id", &identity.signing_identity)
+                    .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref())
             {
-                matches.push(found);
-            } else if let Some(found) = (!identity.exe_path.is_empty())
-                .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
-                .flatten()
-            {
-                matches.push(found);
-            } else if let Some(found) = state.catalog.lookup_process(app_name, exe) {
                 matches.push(found);
             } else if !host.trim().is_empty()
                 && host != "-"

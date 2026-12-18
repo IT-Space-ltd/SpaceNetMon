@@ -149,6 +149,8 @@ Application icons are resolved locally only. Linux uses the active freedesktop i
 
 The bundled catalog is schema version 2, adding validated bundled-icon ids to entries and checksum coverage for those ids. Previously valid schema-1 catalog files remain readable in compatibility mode with empty icon ids; files whose schema version and table shape disagree are rejected rather than silently migrated.
 
+Process catalog lookup remains offline and is ordered from more specific to less specific evidence: user overrides, exact executable paths, macOS outer `.app` bundle identifiers, collected operating-system service identifiers, executable names, bounded process aliases (including derivable Flatpak/Snap package names), and finally one version-stripped executable-name lookup. Bundle, name, alias, package, and version-suffix matches are labelled name-only rather than signature-verified identity.
+
 ## Map and icon assets
 
 - `crates/snm-app/assets/ne_110m_land.geojson` and `crates/snm-app/assets/country_centroids.tsv` are derived from public-domain Natural Earth data.

@@ -87,6 +87,7 @@ containerd	exe_name	containerd		linux
 containerd	systemd_unit	containerd.service		linux
 firefox	exe_name	firefox		any
 chromium	exe_name	chromium		any
+chromium	exe_name	chromium-browser-stable		linux
 google-chrome	exe_name	google-chrome		any
 qbittorrent	exe_name	qbittorrent		any
 code	exe_name	code		any
@@ -186,6 +187,7 @@ brave-browser	exe_name	brave		any
 brave-browser	exe_name	brave-browser		linux
 brave-browser	exe_name	Brave Browser		macos
 brave-browser	bundle_id	com.brave.Browser		macos
+brave-browser	exe_name	brave-browser-nightly		linux
 opera-browser	exe_name	opera.exe		windows
 opera-browser	exe_name	opera		any
 opera-browser	bundle_id	com.operasoftware.Opera		macos
@@ -198,6 +200,8 @@ google-chrome-browser	exe_name	chrome		any
 google-chrome-browser	exe_name	Google Chrome		macos
 google-chrome-browser	exe_name	Google Chrome Helper		macos
 google-chrome-browser	bundle_id	com.google.Chrome		macos
+google-chrome-browser	exe_name	google-chrome-unstable		linux
+google-chrome-browser	exe_name	google chrome helper (renderer)		macos
 mozilla-thunderbird	exe_name	thunderbird.exe		windows
 mozilla-thunderbird	exe_name	thunderbird		any
 mozilla-thunderbird	bundle_id	org.mozilla.thunderbird		macos
@@ -275,6 +279,10 @@ python-interpreter	exe_name	python		any
 python-interpreter	exe_name	pythonw.exe		windows
 python-interpreter	exe_name	py.exe		windows
 python-interpreter	exe_name	python3		any
+python-interpreter	exe_name	python3.11		linux
+python-interpreter	exe_name	python3.12		linux
+python-interpreter	exe_name	python3.13		linux
+python-interpreter	exe_name	python3.14		linux
 nodejs-app	exe_name	node.exe		windows
 nodejs-app	exe_name	node		any
 nodejs-app	exe_name	nodejs		linux

@@ -122,6 +122,10 @@ impl Catalog {
         self.lookup_both(id_type, &value.to_lowercase(), "", "exact")
     }
 
+    pub fn lookup_bundle_id_name_only(&self, value: &str) -> Option<CatalogMatch> {
+        self.lookup_both("bundle_id", &value.to_lowercase(), "", "probable")
+    }
+
     pub fn lookup_exe_path(&self, path: &str) -> Option<CatalogMatch> {
         let normalized = if cfg!(windows) {
             path.to_lowercase()
@@ -132,33 +136,55 @@ impl Catalog {
     }
 
     pub fn lookup_process(&self, app: &str, exe: &str) -> Option<CatalogMatch> {
-        let exe_name = Path::new(exe)
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .unwrap_or(app)
-            .to_lowercase();
-        let exe_file = Path::new(exe)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_lowercase();
-        let values = [app.to_lowercase(), exe_name, exe_file];
+        let bundle_id = crate::identify::macos_bundle_identity(exe);
+        self.lookup_process_with_bundle_id(app, exe, bundle_id.as_deref())
+    }
+
+    pub fn lookup_process_with_bundle_id(
+        &self,
+        app: &str,
+        exe: &str,
+        bundle_id: Option<&str>,
+    ) -> Option<CatalogMatch> {
+        if !exe.trim().is_empty()
+            && let Some(found) = self.lookup_exe_path(exe)
+        {
+            return Some(found);
+        }
+        if let Some(bundle_id) = bundle_id.map(str::trim).filter(|value| !value.is_empty())
+            && let Some(found) =
+                self.lookup_both("bundle_id", &bundle_id.to_lowercase(), "", "probable")
+        {
+            return Some(found);
+        }
+
+        let values = process_name_values(app, exe);
         for value in &values {
-            if value.is_empty() {
-                continue;
-            }
             if let Some(found) = self.lookup_both("exe_name", value, "", "probable") {
                 return Some(found);
             }
         }
+
         // Bounded packaging/process-name aliases are deliberately lower
         // priority than canonical executable identifiers.
-        for value in &values {
-            if value.is_empty() {
-                continue;
+        let mut alias_values = values.clone();
+        for candidate in linux_package_alias_candidates(exe) {
+            if !alias_values.contains(&candidate) {
+                alias_values.push(candidate);
             }
+        }
+        for value in &alias_values {
             if let Some(found) = self.lookup_process_alias(value) {
                 return Some(found);
+            }
+        }
+
+        for value in &values {
+            if let Some(stripped) = strip_trailing_version_suffix(value) {
+                if self.has_only_incompatible_process_alias(value) {
+                    continue;
+                }
+                return self.lookup_both("exe_name", &stripped, "", "probable");
             }
         }
         None
@@ -174,6 +200,34 @@ impl Catalog {
             }
         }
         None
+    }
+
+    fn has_only_incompatible_process_alias(&self, value: &str) -> bool {
+        let mut seen_alias = false;
+        let mut seen_compatible_alias = false;
+        let current_platform = current_catalog_platform();
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let mut stmt = match conn.prepare(
+                "SELECT COALESCE(platform,'') FROM identifier WHERE id_type='process_alias' AND value=?1",
+            ) {
+                Ok(stmt) => stmt,
+                Err(_) => continue,
+            };
+            let rows = match stmt.query_map([value], |row| row.get::<_, String>(0)) {
+                Ok(rows) => rows,
+                Err(_) => continue,
+            };
+            for platform in rows.flatten() {
+                seen_alias = true;
+                if platform == "any" || platform == current_platform {
+                    seen_compatible_alias = true;
+                }
+            }
+        }
+        seen_alias && !seen_compatible_alias
     }
 
     pub fn lookup_service_identifier_all(&self, id_type: &str, value: &str) -> Vec<CatalogMatch> {
@@ -393,6 +447,133 @@ impl Catalog {
             "port_only",
         )
     }
+}
+
+fn process_name_values(app: &str, exe: &str) -> Vec<String> {
+    process_name_values_for_platform(app, exe, cfg!(windows))
+}
+
+fn process_name_values_for_platform(app: &str, exe: &str, windows: bool) -> Vec<String> {
+    let file = cross_platform_file_name(exe);
+    let stem = cross_platform_file_stem(file);
+    let mut values = Vec::new();
+    if windows {
+        push_process_name_value(&mut values, file);
+        push_process_name_value(&mut values, app);
+        push_process_name_value(&mut values, stem);
+    } else {
+        push_process_name_value(&mut values, app);
+        push_process_name_value(&mut values, stem);
+        push_process_name_value(&mut values, file);
+    }
+    values
+}
+
+fn push_process_name_value(values: &mut Vec<String>, value: &str) {
+    let value = value.trim().to_lowercase();
+    if !value.is_empty() && !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn cross_platform_file_name(path: &str) -> &str {
+    path.trim().rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
+fn cross_platform_file_stem(file_name: &str) -> &str {
+    let Some(dot) = file_name.rfind('.') else {
+        return file_name;
+    };
+    if dot == 0 {
+        file_name
+    } else {
+        &file_name[..dot]
+    }
+}
+
+fn linux_package_alias_candidates(exe: &str) -> Vec<String> {
+    let path = exe.trim().replace('\\', "/");
+    let mut candidates = Vec::new();
+    if let Some(rest) = path.strip_prefix("/app/")
+        && let Some(first) = rest.split('/').next()
+        && first.contains('.')
+    {
+        push_package_alias_candidate(&mut candidates, first);
+    }
+    if let Some(position) = path.find("/flatpak/app/") {
+        let rest = &path[position + "/flatpak/app/".len()..];
+        if let Some(first) = rest.split('/').next() {
+            push_package_alias_candidate(&mut candidates, first);
+        }
+    }
+    let snap_rest = path.strip_prefix("/snap/").or_else(|| {
+        path.find("/snapd/snap/")
+            .map(|pos| &path[pos + "/snapd/snap/".len()..])
+    });
+    if let Some(rest) = snap_rest
+        && let Some(first) = rest.split('/').next()
+    {
+        push_package_alias_candidate(&mut candidates, first);
+    }
+    candidates.truncate(2);
+    candidates
+}
+
+fn push_package_alias_candidate(candidates: &mut Vec<String>, value: &str) {
+    let value = value.trim().to_lowercase();
+    if value.is_empty()
+        || value.len() > 120
+        || value.chars().any(|ch| ch.is_control())
+        || matches!(
+            value.as_str(),
+            "bin" | "lib" | "libexec" | "share" | "current"
+        )
+        || candidates.contains(&value)
+    {
+        return;
+    }
+    candidates.push(value);
+}
+
+fn strip_trailing_version_suffix(value: &str) -> Option<String> {
+    for (start, _) in value.char_indices() {
+        if !version_suffix_matches(&value[start..]) {
+            continue;
+        }
+        let stripped = &value[..start];
+        return (stripped.chars().count() >= 3).then(|| stripped.to_string());
+    }
+    None
+}
+
+fn version_suffix_matches(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut position = 0;
+    if matches!(bytes.get(position), Some(b'-' | b'_')) {
+        position += 1;
+    }
+    if bytes.get(position) == Some(&b'v') {
+        position += 1;
+    }
+    if !bytes.get(position).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    while bytes.get(position).is_some_and(u8::is_ascii_digit) {
+        position += 1;
+    }
+    loop {
+        if bytes.get(position) != Some(&b'.') {
+            break;
+        }
+        position += 1;
+        if !bytes.get(position).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        while bytes.get(position).is_some_and(u8::is_ascii_digit) {
+            position += 1;
+        }
+    }
+    position == bytes.len()
 }
 
 fn current_catalog_platform() -> &'static str {
@@ -768,10 +949,10 @@ mod tests {
         assert_eq!(defender.source_id, "SRC-PROJECT");
 
         let safari = catalog
-            .lookup_service_identifier("bundle_id", "com.apple.Safari")
+            .lookup_bundle_id_name_only("com.apple.Safari")
             .expect("Safari bundle");
         assert_eq!(safari.name, "safari");
-        assert_eq!(safari.confidence, "exact");
+        assert_eq!(safari.confidence, "probable");
         assert_eq!(safari.source_id, "SRC-PROJECT");
 
         let chrony = catalog
@@ -931,20 +1112,31 @@ mod tests {
                 row.platform
             );
 
-            let process_match = catalog.lookup_process(&row.app_name, &row.exe_or_bundle_id);
-            let found = process_match.or_else(|| {
-                identifier_rows
-                    .iter()
-                    .any(|(_, id_type, _)| id_type == "bundle_id")
-                    .then(|| catalog.lookup_service_identifier("bundle_id", &row.exe_or_bundle_id))
-                    .flatten()
-            });
+            let is_bundle_row = identifier_rows
+                .iter()
+                .any(|(_, id_type, _)| id_type == "bundle_id");
+            let found = if is_bundle_row {
+                catalog.lookup_process_with_bundle_id(
+                    &row.app_name,
+                    "",
+                    Some(&row.exe_or_bundle_id),
+                )
+            } else {
+                catalog.lookup_process(&row.app_name, &row.exe_or_bundle_id)
+            };
             let found = found.unwrap_or_else(|| {
                 panic!(
                     "coverage line {}: {} did not resolve through catalog lookup",
                     row.line_number, row.exe_or_bundle_id
                 )
             });
+            if is_bundle_row {
+                assert_eq!(
+                    found.confidence, "probable",
+                    "coverage line {}: bundle-id match must remain name-only confidence",
+                    row.line_number
+                );
+            }
             assert_eq!(
                 found.display_name, row.expected_display_name,
                 "coverage line {}: wrong display name for {}",
@@ -1095,6 +1287,455 @@ mod tests {
             p95 < std::time::Duration::from_millis(5),
             "catalog p95 lookup was {p95:?}"
         );
+    }
+
+    type LookupTestIdentifier = (usize, String, String, String);
+
+    fn lookup_test_path(label: &str) -> PathBuf {
+        schema_test_path(&format!("lookup-{label}"))
+    }
+
+    fn write_lookup_test_catalog(
+        path: &Path,
+        entries: &[(&str, &str)],
+        identifiers: &[LookupTestIdentifier],
+    ) {
+        let _ = std::fs::remove_file(path);
+        let conn = Connection::open(path).expect("create lookup test catalog");
+        conn.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE entry (id INTEGER PRIMARY KEY, kind TEXT, platform TEXT, name TEXT, display_name TEXT, summary TEXT, description TEXT, publisher TEXT, category TEXT, homepage_url TEXT, os_versions TEXT, default_startup TEXT, recommendation TEXT, source_id TEXT, source_url TEXT, source_version TEXT, licence TEXT, attribution TEXT, icon TEXT NOT NULL DEFAULT '');
+             CREATE TABLE identifier (entry_id INTEGER, id_type TEXT, value TEXT, protocol TEXT, platform TEXT);
+             CREATE TABLE related (entry_id INTEGER, related_entry_id INTEGER, relation TEXT);",
+        )
+        .expect("lookup test schema");
+        for (index, (name, display_name)) in entries.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO entry VALUES (?1,'process','any',?2,?3,'summary','description','publisher','category','','','','','SRC-TEST','local:test','test','CC0','test','')",
+                rusqlite::params![index as i64 + 1, name, display_name],
+            )
+            .expect("lookup test entry");
+        }
+        for (entry_index, id_type, value, platform) in identifiers {
+            let normalized =
+                if matches!(id_type.as_str(), "exe_name" | "bundle_id" | "process_alias")
+                    || (id_type.as_str() == "exe_path" && cfg!(windows))
+                {
+                    value.to_lowercase()
+                } else {
+                    value.clone()
+                };
+            conn.execute(
+                "INSERT INTO identifier VALUES (?1,?2,?3,'',?4)",
+                rusqlite::params![*entry_index as i64, id_type, normalized, platform],
+            )
+            .expect("lookup test identifier");
+        }
+        let checksum = catalog_content_checksum(&conn).expect("lookup test checksum");
+        conn.execute("INSERT INTO meta VALUES ('sha256', ?1)", [checksum])
+            .unwrap();
+        conn.execute("INSERT INTO meta VALUES ('schema_version', '2')", [])
+            .unwrap();
+    }
+
+    fn open_lookup_test_catalog(path: &Path) -> Catalog {
+        Catalog {
+            conn: Some(open_valid_catalog(path).expect("lookup test catalog must open")),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        }
+    }
+
+    fn write_bundle_plist(bundle_root: &Path, identifier: &str) {
+        let contents = bundle_root.join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).expect("bundle test directory");
+        std::fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key>
+<string>{identifier}</string>
+</dict></plist>"#
+            ),
+        )
+        .expect("bundle test plist");
+    }
+
+    #[test]
+    fn process_lookup_exact_path_beats_bundle_and_exe_name() {
+        let path = lookup_test_path("exact-order");
+        let root = std::env::temp_dir().join(format!(
+            "spacenetmon-catalog-order-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let bundle = root.join("Ordered.app");
+        write_bundle_plist(&bundle, "com.example.ordered");
+        let exe = bundle.join("Contents/MacOS/Ordered");
+        let exe_text = exe.to_string_lossy().into_owned();
+        let identifiers = vec![
+            (
+                1,
+                "exe_path".to_string(),
+                exe_text.clone(),
+                "macos".to_string(),
+            ),
+            (
+                2,
+                "bundle_id".to_string(),
+                "com.example.ordered".to_string(),
+                "macos".to_string(),
+            ),
+            (
+                3,
+                "exe_name".to_string(),
+                "ordered".to_string(),
+                "any".to_string(),
+            ),
+        ];
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("path-entry", "Exact path entry"),
+                ("bundle-entry", "Bundle entry"),
+                ("name-entry", "Name entry"),
+            ],
+            &identifiers,
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        let found = catalog
+            .lookup_process("Ordered", &exe_text)
+            .expect("exact path match");
+        assert_eq!(found.name, "path-entry");
+        assert_eq!(found.confidence, "exact");
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn nested_helper_bundle_resolves_outermost_bundle_with_name_only_confidence() {
+        let path = lookup_test_path("outermost-helper");
+        let root = std::env::temp_dir().join(format!(
+            "spacenetmon-catalog-helper-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let outer = root.join("Example.app");
+        write_bundle_plist(&outer, "com.example.outer");
+        let inner = outer.join("Contents/Frameworks/Example Helper.app");
+        write_bundle_plist(&inner, "com.example.helper");
+        let exe = inner.join("Contents/MacOS/Example Helper");
+        let exe_text = exe.to_string_lossy().into_owned();
+        let identifiers = vec![
+            (
+                1,
+                "bundle_id".to_string(),
+                "com.example.outer".to_string(),
+                "macos".to_string(),
+            ),
+            (
+                2,
+                "bundle_id".to_string(),
+                "com.example.helper".to_string(),
+                "macos".to_string(),
+            ),
+            (
+                3,
+                "exe_name".to_string(),
+                "example helper".to_string(),
+                "macos".to_string(),
+            ),
+        ];
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("outer-app", "Outer app"),
+                ("inner-helper", "Inner helper"),
+                ("helper-name", "Helper executable"),
+            ],
+            &identifiers,
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        let found = catalog
+            .lookup_process("Example Helper", &exe_text)
+            .expect("outer bundle match");
+        assert_eq!(found.name, "outer-app");
+        assert_eq!(found.confidence, "probable");
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn process_lookup_orders_exe_name_alias_then_single_version_fallback() {
+        let exact_path = lookup_test_path("exact-before-alias");
+        write_lookup_test_catalog(
+            &exact_path,
+            &[
+                ("exact-name", "Exact executable"),
+                ("alias-target", "Alias target"),
+                ("version-target", "Version target"),
+            ],
+            &[
+                (
+                    1,
+                    "exe_name".to_string(),
+                    "node-v20".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    2,
+                    "process_alias".to_string(),
+                    "node-v20".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    3,
+                    "exe_name".to_string(),
+                    "node".to_string(),
+                    "any".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&exact_path);
+        let found = catalog
+            .lookup_process_with_bundle_id("node-v20", "node-v20", None)
+            .expect("exact executable name match");
+        assert_eq!(found.name, "exact-name");
+        drop(catalog);
+        let _ = std::fs::remove_file(exact_path);
+
+        let alias_path = lookup_test_path("alias-before-version");
+        write_lookup_test_catalog(
+            &alias_path,
+            &[
+                ("alias-target", "Alias target"),
+                ("version-target", "Version target"),
+            ],
+            &[
+                (
+                    1,
+                    "process_alias".to_string(),
+                    "node-v20".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    2,
+                    "exe_name".to_string(),
+                    "node".to_string(),
+                    "any".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&alias_path);
+        let found = catalog
+            .lookup_process_with_bundle_id("node-v20", "node-v20", None)
+            .expect("process alias match");
+        assert_eq!(found.name, "alias-target");
+        assert_eq!(found.confidence, "probable");
+        drop(catalog);
+        let _ = std::fs::remove_file(alias_path);
+
+        let version_path = lookup_test_path("version-fallback");
+        write_lookup_test_catalog(
+            &version_path,
+            &[("version-target", "Version target")],
+            &[(
+                1,
+                "exe_name".to_string(),
+                "node".to_string(),
+                "any".to_string(),
+            )],
+        );
+        let catalog = open_lookup_test_catalog(&version_path);
+        let found = catalog
+            .lookup_process_with_bundle_id("node-v20", "node-v20", None)
+            .expect("version-stripped match");
+        assert_eq!(found.name, "version-target");
+        assert_eq!(found.confidence, "probable");
+        drop(catalog);
+        let _ = std::fs::remove_file(version_path);
+    }
+
+    #[test]
+    fn incompatible_platform_alias_blocks_numeric_suffix_fallback() {
+        let incompatible_platform = if cfg!(target_os = "windows") {
+            "linux"
+        } else {
+            "windows"
+        };
+        let path = lookup_test_path("incompatible-alias-version-fallback");
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("alias-target", "Alias target"),
+                ("version-target", "Version target"),
+            ],
+            &[
+                (
+                    1,
+                    "process_alias".to_string(),
+                    "obs32".to_string(),
+                    incompatible_platform.to_string(),
+                ),
+                (
+                    2,
+                    "exe_name".to_string(),
+                    "obs".to_string(),
+                    "any".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(
+            catalog
+                .lookup_process_with_bundle_id("obs32", "obs32", None)
+                .is_none(),
+            "an alias curated only for another platform must not become a generic version fallback"
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn version_suffix_grammar_and_length_bound_are_exact() {
+        assert_eq!(
+            strip_trailing_version_suffix("node-v20").as_deref(),
+            Some("node")
+        );
+        assert_eq!(
+            strip_trailing_version_suffix("tool_v2").as_deref(),
+            Some("tool")
+        );
+        assert_eq!(
+            strip_trailing_version_suffix("tool-1.2").as_deref(),
+            Some("tool")
+        );
+        assert_eq!(
+            strip_trailing_version_suffix("python3.12").as_deref(),
+            Some("python")
+        );
+        assert_eq!(strip_trailing_version_suffix("ab12"), None);
+        assert_eq!(strip_trailing_version_suffix("tool-beta"), None);
+    }
+
+    #[test]
+    fn python_dotted_executable_keeps_python3_stem_before_version_fallback() {
+        let path = lookup_test_path("python-version-order");
+        write_lookup_test_catalog(
+            &path,
+            &[("python3-entry", "Python 3"), ("python-entry", "Python")],
+            &[
+                (
+                    1,
+                    "exe_name".to_string(),
+                    "python3".to_string(),
+                    "any".to_string(),
+                ),
+                (
+                    2,
+                    "exe_name".to_string(),
+                    "python".to_string(),
+                    "any".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        let found = catalog
+            .lookup_process_with_bundle_id("python3.12", "/usr/bin/python3.12", None)
+            .expect("python3 executable stem match");
+        assert_eq!(found.name, "python3-entry");
+        assert_eq!(found.confidence, "probable");
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn linux_flatpak_and_snap_package_names_are_alias_candidates() {
+        assert_eq!(
+            linux_package_alias_candidates(
+                "/var/lib/flatpak/app/org.example.Packed/current/active/files/bin/helper"
+            ),
+            vec!["org.example.packed".to_string()]
+        );
+        assert_eq!(
+            linux_package_alias_candidates("/snap/packed-snap/current/bin/helper"),
+            vec!["packed-snap".to_string()]
+        );
+        assert_eq!(
+            linux_package_alias_candidates("/app/org.example.Container/bin/helper"),
+            vec!["org.example.container".to_string()]
+        );
+        assert!(linux_package_alias_candidates("/app/bin/helper").is_empty());
+
+        let path = lookup_test_path("package-aliases");
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("flatpak-target", "Flatpak target"),
+                ("snap-target", "Snap target"),
+            ],
+            &[
+                (
+                    1,
+                    "process_alias".to_string(),
+                    "org.example.packed".to_string(),
+                    "linux".to_string(),
+                ),
+                (
+                    2,
+                    "process_alias".to_string(),
+                    "packed-snap".to_string(),
+                    "linux".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        let flatpak = catalog.lookup_process_with_bundle_id(
+            "helper",
+            "/var/lib/flatpak/app/org.example.packed/current/active/files/bin/helper",
+            None,
+        );
+        let snap = catalog.lookup_process_with_bundle_id(
+            "helper",
+            "/snap/packed-snap/current/bin/helper",
+            None,
+        );
+        if cfg!(target_os = "linux") {
+            let flatpak = flatpak.expect("flatpak package alias");
+            assert_eq!(flatpak.name, "flatpak-target");
+            assert_eq!(flatpak.confidence, "probable");
+            let snap = snap.expect("snap package alias");
+            assert_eq!(snap.name, "snap-target");
+            assert_eq!(snap.confidence, "probable");
+        } else {
+            assert!(flatpak.is_none());
+            assert!(snap.is_none());
+        }
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn process_name_platform_casing_candidates_preserve_windows_exe_extension() {
+        let windows = process_name_values_for_platform(
+            "defender",
+            "C:\\Program Files\\Defender\\MsMpEng.EXE",
+            true,
+        );
+        assert_eq!(windows.first().map(String::as_str), Some("msmpeng.exe"));
+        assert!(windows.iter().any(|value| value == "msmpeng"));
+        let linux = process_name_values_for_platform("python3.12", "/usr/bin/python3.12", false);
+        assert_eq!(linux[0], "python3.12");
+        assert_eq!(linux[1], "python3");
     }
 
     fn write_schema_test_catalog(path: &Path, schema: &str, include_icon: bool) {

@@ -967,45 +967,8 @@ fn enclosing_app_bundle(exe: &str) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-fn plist_string_value(text: &str, key: &str) -> Option<String> {
-    let key_token = format!("<key>{key}</key>");
-    let key_pos = text.find(&key_token)? + key_token.len();
-    let after_key = &text[key_pos..];
-    let string_start = after_key.find("<string>")? + "<string>".len();
-    let value_text = &after_key[string_start..];
-    let string_end = value_text.find("</string>")?;
-    let value = value_text[..string_end].trim();
-    if value.is_empty() {
-        return None;
-    }
-    Some(
-        value
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
-}
-
 fn macos_bundle_identity(exe: &str) -> Option<String> {
-    let bundle = enclosing_app_bundle(exe)?;
-    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<LruCache<String, Option<String>>>> =
-        std::sync::OnceLock::new();
-    let identities = IDENTITIES.get_or_init(|| std::sync::Mutex::new(LruCache::new(512)));
-    if let Ok(mut entries) = identities.lock()
-        && let Some(cached) = entries.get_cloned(&bundle)
-    {
-        return cached;
-    }
-    let plist = Path::new(&bundle).join("Contents/Info.plist");
-    let identity = std::fs::read_to_string(plist)
-        .ok()
-        .and_then(|text| plist_string_value(&text, "CFBundleIdentifier"));
-    if let Ok(mut entries) = identities.lock() {
-        entries.insert(bundle, identity.clone());
-    }
-    identity
+    crate::identify::macos_bundle_identity(exe)
 }
 
 #[cfg(target_os = "windows")]
@@ -3335,7 +3298,7 @@ mod tests {
             <key>CFBundleIdentifier</key><string>com.example.App&amp;Tools</string>
         </dict></plist>"#;
         assert_eq!(
-            plist_string_value(plist, "CFBundleIdentifier").as_deref(),
+            crate::identify::plist_string_value(plist, "CFBundleIdentifier").as_deref(),
             Some("com.example.App&Tools")
         );
     }

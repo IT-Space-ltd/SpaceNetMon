@@ -26,10 +26,8 @@ msedge	microsoft-edge	windows
 powershell	powershell	windows
 wsl	wsl	windows
 wslhost	wsl	windows
-wslservice	wsl	windows
 riotclientservices	riot-client	windows
 riotclientux	riot-client	windows
-riotclientuxrender	riot-client	windows
 valorant-win64-shipping	valorant-game	windows
 vgc	riot-vanguard	windows
 vgtray	riot-vanguard	windows
@@ -45,17 +43,14 @@ openvpn-gui	openvpn	windows
 teamviewer_service	teamviewer-app	windows
 chromium-browser	chromium	linux
 chromium-browser-bin	chromium	linux
-chromium-browser-stable	chromium	linux
 google-chrome-stable	google-chrome-browser	linux
 google-chrome-beta	google-chrome-browser	linux
-google-chrome-unstable	google-chrome-browser	linux
 firefox-esr	firefox	linux
 firefox-bin	firefox	linux
 thunderbird-bin	mozilla-thunderbird	linux
 thunderbird-esr	mozilla-thunderbird	linux
 brave-browser-stable	brave-browser	linux
 brave-browser-beta	brave-browser	linux
-brave-browser-nightly	brave-browser	linux
 opera-beta	opera-browser	linux
 opera-developer	opera-browser	linux
 vivaldi-stable	vivaldi-browser	linux
@@ -72,9 +67,4 @@ containerd-shim	containerd	linux
 containerd-shim-runc-v2	containerd	linux
 python3.9	python-interpreter	linux
 python3.10	python-interpreter	linux
-python3.11	python-interpreter	linux
-python3.12	python-interpreter	linux
-python3.13	python-interpreter	linux
-python3.14	python-interpreter	linux
-google chrome helper (renderer)	google-chrome-browser	macos
 code helper (renderer)	code	macos
