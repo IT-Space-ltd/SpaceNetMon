@@ -54,7 +54,8 @@
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `crates/snm-app/src/services.rs` — curated service/malware-port metadata
 - `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
-- `crates/snm-app/src/catalog_report.rs` — local-only catalog coverage TSV generation, sorting, path omission/home redaction, and focused report tests
+- `crates/snm-app/src/catalog_report.rs` — local-only catalog coverage TSV generation, sorting, path omission/home redaction, display-only metadata columns, and focused report tests
+- `crates/snm-app/src/app_metadata.rs` — bounded local application metadata fallback readers/cache/worker for uncatalogued executables; metadata is sanitized display-only evidence and must never become scorecard, firewall, rule-suggestion, auto-allow, or default-decision input
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
 - `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them); `src/bin/oui-builder.rs` rebuilds/checks the pinned IEEE registry pack from exact CSV bytes in `oui-sources/`

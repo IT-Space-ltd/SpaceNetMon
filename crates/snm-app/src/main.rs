@@ -3,9 +3,9 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
 use snm_app::{
-    ControlState, adblock_client, attention, capture, catalog, catalog_report, chart, collector,
-    db, firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
-    scorecard, security, userdb,
+    ControlState, adblock_client, app_metadata, attention, capture, catalog, catalog_report, chart,
+    collector, db, firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network,
+    notifier, scorecard, security, userdb,
 };
 
 use crate::catalog::CatalogMatch;
@@ -45,6 +45,7 @@ static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
+static CATALOG_REPORT_EXPORT_RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
 static LAST_FIREWALL_PROMPT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static LAST_FIREWALL_PROMPTS: Mutex<Vec<snm_core::FirewallPrompt>> = Mutex::new(Vec::new());
@@ -57,6 +58,7 @@ static SCORECARD_REQUEST_TX: Mutex<Option<Sender<scorecard::ScorecardRunRequest>
 static NETWORK_GRAPH_LAYOUT_TX: Mutex<Option<Sender<network::graph::GraphLayoutRequest>>> =
     Mutex::new(None);
 static IDENTITY_REQUEST_TX: Mutex<Option<Sender<IdentityResolutionRequest>>> = Mutex::new(None);
+static METADATA_SUBMITTER: Mutex<Option<app_metadata::MetadataSubmitter>> = Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
@@ -2019,6 +2021,15 @@ const APP_MODEL_ROWS: usize = 1024;
 const APP_MODEL_OVERFLOW_ENTRY: &str = "__spacenetmon_app_model_overflow__";
 const SETTINGS_TAB_ID: i32 = 9;
 const SETTINGS_DATA_STORAGE_CATEGORY: i32 = 4;
+const METADATA_UI_CACHE_ENTRIES: usize = 2048;
+const METADATA_COMPLETED_RETRY: Duration = Duration::from_secs(30);
+const METADATA_PENDING_RETRY: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+struct MetadataUiRequestState {
+    completed: bool,
+    requested_at: std::time::Instant,
+}
 
 #[derive(Default)]
 struct CatalogCoverageUiState {
@@ -2056,6 +2067,7 @@ struct AppState {
     port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
     identity_full_inflight: RefCell<HashSet<String>>,
+    metadata_request_states: RefCell<LruCache<String, MetadataUiRequestState>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
@@ -2150,6 +2162,7 @@ impl AppState {
             port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
             identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
             identity_full_inflight: RefCell::new(HashSet::new()),
+            metadata_request_states: RefCell::new(LruCache::new(METADATA_UI_CACHE_ENTRIES)),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
@@ -2501,9 +2514,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (identity_result_tx, identity_result_source_rx) = bounded::<IdentityResolutionResult>(64);
     let (identity_result_event_tx, identity_result_rx) = bounded::<IdentityResolutionResult>(64);
     start_identity_worker(identity_request_rx, identity_result_tx);
+    let (metadata_result_tx, metadata_result_source_rx) =
+        bounded::<app_metadata::MetadataReadResult>(app_metadata::METADATA_QUEUE_LIMIT);
+    let (metadata_result_event_tx, metadata_result_rx) =
+        bounded::<app_metadata::MetadataReadResult>(app_metadata::METADATA_QUEUE_LIMIT);
+    let metadata_submitter = app_metadata::start_metadata_worker(metadata_result_tx);
+    if metadata_submitter.is_none() {
+        db.log_event(
+            "catalog",
+            "Application metadata fallback unavailable: worker thread could not start",
+        );
+    }
     *IDENTITY_REQUEST_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(identity_request_tx);
+    *METADATA_SUBMITTER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = metadata_submitter;
     *NETWORK_GRAPH_LAYOUT_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(network_graph_layout_tx);
@@ -2545,6 +2572,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(
         identity_result_source_rx,
         identity_result_event_tx,
+        app.as_weak(),
+    );
+    start_ui_event_forwarder(
+        metadata_result_source_rx,
+        metadata_result_event_tx,
         app.as_weak(),
     );
     // Match the window to the installed spacenetmon.desktop entry so Linux
@@ -4924,7 +4956,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     app.on_export_catalog_report({
-        let state = Rc::clone(&state);
         let db = Arc::clone(&db);
         let weak = app.as_weak();
         move || {
@@ -4936,25 +4967,49 @@ fn main() -> Result<(), Box<dyn Error>> {
             else {
                 return;
             };
-            let text = {
-                let state = state.borrow();
-                let report =
-                    catalog_report::generate_catalog_report(&db, &state.catalog, &state.userdb);
-                catalog_report::render_catalog_report_tsv(
-                    &report,
-                    false,
-                    dirs::home_dir().as_deref(),
-                )
-            };
-            let message = match std::fs::write(&path, text) {
-                Ok(()) => format!(
-                    "Catalog coverage list exported to {} (paths omitted)",
-                    path.display()
-                ),
-                Err(err) => format!("Could not export catalog coverage list: {err}"),
-            };
-            db.log_event("settings", &message);
-            app.set_status_text(message.into());
+            if CATALOG_REPORT_EXPORT_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                app.set_status_text("Catalog coverage export is already running".into());
+                return;
+            }
+            app.set_status_text("Catalog coverage export is running in the background…".into());
+            let db = Arc::clone(&db);
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let message = (|| -> Result<String, String> {
+                    let report_db = Db::open()
+                        .map_err(|err| format!("could not open local database: {err}"))?;
+                    let report_userdb = userdb::UserDb::open()
+                        .map_err(|err| format!("could not open user catalog database: {err}"))?;
+                    let report_catalog = catalog::Catalog::load();
+                    let report = catalog_report::generate_catalog_report(
+                        &report_db,
+                        &report_catalog,
+                        &report_userdb,
+                    );
+                    let text = catalog_report::render_catalog_report_tsv(
+                        &report,
+                        false,
+                        dirs::home_dir().as_deref(),
+                    );
+                    std::fs::write(&path, text)
+                        .map_err(|err| format!("could not write report: {err}"))?;
+                    Ok(format!(
+                        "Catalog coverage list exported to {} (paths omitted)",
+                        path.display()
+                    ))
+                })()
+                .unwrap_or_else(|err| format!("Could not export catalog coverage list: {err}"));
+                db.log_event("settings", &message);
+                CATALOG_REPORT_EXPORT_RUNNING.store(false, Ordering::SeqCst);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_status_text(message.into());
+                    }
+                });
+            });
         }
     });
 
@@ -7404,6 +7459,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 refresh_open_details(&app, &mut state);
             }
+            let mut metadata_results = Vec::new();
+            while let Ok(result) = metadata_result_rx.try_recv() {
+                metadata_results.push(result);
+            }
+            if !metadata_results.is_empty() {
+                let mut state = state.borrow_mut();
+                for result in metadata_results {
+                    state.metadata_request_states.borrow_mut().insert(
+                        result.path,
+                        MetadataUiRequestState {
+                            completed: true,
+                            requested_at: std::time::Instant::now(),
+                        },
+                    );
+                }
+                refresh_open_details(&app, &mut state);
+            }
             let mut network_graph_results = Vec::new();
             while let Ok(result) = network_graph_layout_rx.try_recv() {
                 network_graph_results.push(result);
@@ -8057,6 +8129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 )
                                 .strongest_key();
                                 let process_note = state.userdb.note(&process_key);
+                                let process_match_present = process_match.is_some();
                                 window.set_app_catalog_text(
                                     catalog_prompt_line_with_note(
                                         "Application",
@@ -8065,6 +8138,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     )
                                     .into(),
                                 );
+                                let prompt_metadata_text = firewall_prompt_metadata_fallback(
+                                    &state,
+                                    &process_key,
+                                    prompt.process_path.as_deref().unwrap_or_default(),
+                                    process_match_present,
+                                )
+                                .unwrap_or_default();
+                                window.set_metadata_fallback_text(prompt_metadata_text.into());
                                 let domain_match =
                                     if prompt.destination.parse::<std::net::IpAddr>().is_err() {
                                         state.catalog.lookup_domain(&prompt.destination)
@@ -12777,10 +12858,18 @@ fn refresh_catalog_coverage(
         let summary = Db::open().ok().and_then(|report_db| {
             userdb::UserDb::open().ok().map(|report_userdb| {
                 let report_catalog = catalog::Catalog::load();
-                let report = catalog_report::generate_catalog_report(
-                    &report_db,
-                    &report_catalog,
-                    &report_userdb,
+                let groups = report_db.connection_activity_app_groups();
+                let report = catalog_report::build_catalog_report(
+                    groups,
+                    catalog_report::current_platform(),
+                    |app_name, exe, _bundle_id| {
+                        catalog_report::process_has_catalog_information(
+                            &report_catalog,
+                            &report_userdb,
+                            app_name,
+                            exe,
+                        )
+                    },
                 );
                 (report.rows.len(), report.total_apps)
             })
@@ -14426,7 +14515,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Catalog",
-                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution. The catalog coverage line counts observed applications with no catalog information; Export list writes that local tab-separated report where you choose, without executable paths, and never uploads it. `spacenetmon --catalog-report` prints the same report, with optional home-redacted paths when `--include-paths` is added.",
+                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution. The catalog coverage line counts observed applications with no catalog information; Export list writes that local tab-separated report where you choose, without executable paths, and never uploads it. `spacenetmon --catalog-report` prints the same report, with optional home-redacted paths when `--include-paths` is added. For uncatalogued applications only, local desktop-entry, Info.plist, or Windows version-resource text may fill the report's metadata_name/metadata_publisher columns and the details/prompt fallback section. That text is sanitized offline informational metadata, never a trust or enforcement decision; catalog entries and your edits always take precedence.",
                 ),
                 detail_row(
                     "Icon coverage",
@@ -14979,6 +15068,87 @@ fn lookup_process_catalog_match(
     Some(found)
 }
 
+fn schedule_metadata_lookup(state: &AppState, exe: &str) {
+    let exe = exe.trim();
+    if exe.is_empty() || !std::path::Path::new(exe).is_absolute() {
+        return;
+    }
+    let now = std::time::Instant::now();
+    {
+        let mut requests = state.metadata_request_states.borrow_mut();
+        if let Some(existing) = requests.get(exe) {
+            let retry_after = if existing.completed {
+                METADATA_COMPLETED_RETRY
+            } else {
+                METADATA_PENDING_RETRY
+            };
+            if existing.requested_at.elapsed() < retry_after {
+                return;
+            }
+        }
+        let submitter = METADATA_SUBMITTER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let Some(submitter) = submitter else {
+            return;
+        };
+        match submitter.submit(exe) {
+            app_metadata::MetadataSubmitOutcome::Queued
+            | app_metadata::MetadataSubmitOutcome::Duplicate => {
+                requests.insert(
+                    exe.to_string(),
+                    MetadataUiRequestState {
+                        completed: false,
+                        requested_at: now,
+                    },
+                );
+            }
+            app_metadata::MetadataSubmitOutcome::Full
+            | app_metadata::MetadataSubmitOutcome::InvalidPath => {}
+        }
+    }
+}
+
+fn uncataloged_process_metadata(state: &AppState, exe: &str) -> Option<app_metadata::AppMetadata> {
+    let exe = exe.trim();
+    if exe.is_empty() {
+        return None;
+    }
+    schedule_metadata_lookup(state, exe);
+    app_metadata::cached_metadata_for_path(exe).flatten()
+}
+
+fn firewall_prompt_metadata_line(metadata: &app_metadata::AppMetadata) -> String {
+    let publisher = if metadata.publisher.is_empty() {
+        "publisher unknown"
+    } else {
+        metadata.publisher.as_str()
+    };
+    format!(
+        "Application: not in the offline catalog · from the app itself: {}, {}",
+        metadata.display_name, publisher
+    )
+}
+
+fn firewall_prompt_metadata_fallback(
+    state: &AppState,
+    process_key: &str,
+    exe: &str,
+    process_has_catalog_match: bool,
+) -> Option<String> {
+    let exe = exe.trim();
+    if exe.is_empty()
+        || process_has_catalog_match
+        || !state.userdb.overrides(process_key).is_empty()
+    {
+        return None;
+    }
+    uncataloged_process_metadata(state, exe)
+        .filter(|metadata| !metadata.display_name.is_empty())
+        .map(|metadata| firewall_prompt_metadata_line(&metadata))
+}
+
 fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
     let key = format!("{port}/{}", protocol.to_lowercase());
     if let Some(cached) = state.port_catalog_cache.borrow_mut().get_cloned(&key) {
@@ -15142,21 +15312,28 @@ fn catalog_detail_rows(
                 }
             }
         }
-        if matches.is_empty() {
-            if let Some(found) =
+        if matches.is_empty()
+            && let Some(found) =
                 state
                     .catalog
                     .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref())
-            {
-                matches.push(found);
-            } else if !host.trim().is_empty()
-                && host != "-"
-                && let Some(found) = state.catalog.lookup_domain(host)
-            {
-                matches.push(found);
-            }
+        {
+            matches.push(found);
+        }
+        if matches.is_empty()
+            && !host.trim().is_empty()
+            && host != "-"
+            && let Some(found) = state.catalog.lookup_domain(host)
+        {
+            matches.push(found);
         }
     }
+
+    let metadata_fallback = if !cloud_only && matches.is_empty() && overrides.is_empty() {
+        uncataloged_process_metadata(state, exe)
+    } else {
+        None
+    };
 
     presentation.has_match = !matches.is_empty();
     if let Some(first) = matches.first() {
@@ -15232,6 +15409,10 @@ fn catalog_detail_rows(
         }
     }
 
+    if let Some(metadata) = metadata_fallback.as_ref() {
+        append_metadata_detail_rows(rows, metadata);
+    }
+
     append_network_rows(state, rows, &matches, host, seen_hosts, remote_port, proto);
 
     if !matches.is_empty() || remote_port != 0 {
@@ -15255,6 +15436,44 @@ fn catalog_detail_rows(
         rows.push(detail_row("Information", &attributions.join("\n")));
     }
     presentation
+}
+
+fn append_metadata_detail_rows(rows: &mut Vec<DetailRow>, metadata: &app_metadata::AppMetadata) {
+    rows.push(detail_section("About this app (from the app itself)"));
+    if !metadata.display_name.is_empty() {
+        rows.push(detail_row("Name (not verified)", &metadata.display_name));
+    }
+    if !metadata.publisher.is_empty() {
+        rows.push(detail_row("Publisher (not verified)", &metadata.publisher));
+    }
+    if !metadata.version.is_empty() {
+        rows.push(detail_row("Version (not verified)", &metadata.version));
+    }
+    if !metadata.description.is_empty() {
+        rows.push(detail_row(
+            "Description (not verified)",
+            &metadata.description,
+        ));
+    }
+    if !metadata.copyright.is_empty() {
+        rows.push(detail_row("Copyright (not verified)", &metadata.copyright));
+    }
+    rows.push(detail_row(
+        "Category hint (not verified)",
+        &metadata.category_hint,
+    ));
+    rows.push(detail_row(
+        "Source (not verified)",
+        metadata_origin_label(metadata.origin),
+    ));
+}
+
+fn metadata_origin_label(origin: app_metadata::AppMetadataOrigin) -> &'static str {
+    match origin {
+        app_metadata::AppMetadataOrigin::MacosPlist => "macOS Info.plist",
+        app_metadata::AppMetadataOrigin::WindowsVersionInfo => "Windows version resource",
+        app_metadata::AppMetadataOrigin::LinuxDesktop => "Linux desktop entry",
+    }
 }
 
 fn append_match_rows(
@@ -17951,6 +18170,56 @@ mod tests {
         assert_eq!(adblock_domain_for_connection(&conn), None);
         conn.remote_host.clear();
         assert_eq!(adblock_domain_for_connection(&conn), None);
+    }
+
+    #[test]
+    fn metadata_fallback_prompt_and_detail_rows_have_explicit_non_trust_wording() {
+        let metadata = app_metadata::AppMetadata {
+            display_name: "Example Tool".into(),
+            publisher: "Example Publisher".into(),
+            version: "1.2".into(),
+            description: "Local example description".into(),
+            copyright: "Copyright Example".into(),
+            category_hint: "development".into(),
+            origin: app_metadata::AppMetadataOrigin::LinuxDesktop,
+        };
+        assert_eq!(
+            firewall_prompt_metadata_line(&metadata),
+            "Application: not in the offline catalog · from the app itself: Example Tool, Example Publisher"
+        );
+        let mut rows = Vec::new();
+        append_metadata_detail_rows(&mut rows, &metadata);
+        assert!(
+            rows.iter()
+                .any(|row| row.is_section && row.label == "About this app (from the app itself)")
+        );
+        for label in [
+            "Name (not verified)",
+            "Publisher (not verified)",
+            "Version (not verified)",
+            "Description (not verified)",
+            "Copyright (not verified)",
+            "Category hint (not verified)",
+            "Source (not verified)",
+        ] {
+            assert!(rows.iter().any(|row| row.label == label), "missing {label}");
+        }
+        assert_eq!(
+            detail_row_value(&rows, "Name (not verified)"),
+            "Example Tool"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Publisher (not verified)"),
+            "Example Publisher"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Category hint (not verified)"),
+            "development"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Source (not verified)"),
+            "Linux desktop entry"
+        );
     }
 
     #[test]

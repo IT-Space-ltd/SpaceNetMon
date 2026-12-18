@@ -756,6 +756,41 @@ mod tests {
     }
 
     #[test]
+    fn local_application_metadata_has_no_scorecard_decision_input() {
+        // CB03/CAT-43 regression: platform fallback metadata is display-only.
+        // ItemContext intentionally has no metadata field, so even metadata
+        // resembling catalog/publisher text cannot alter S03 or any other hit.
+        let metadata = crate::app_metadata::AppMetadata {
+            display_name: "Firefox".into(),
+            publisher: "test catalog".into(),
+            version: "1.0".into(),
+            description: "authoritative-looking metadata".into(),
+            copyright: String::new(),
+            category_hint: "web-browser".into(),
+            origin: crate::app_metadata::AppMetadataOrigin::LinuxDesktop,
+        };
+        assert_eq!(metadata.display_name, "Firefox");
+        let context = context();
+        let hits = FACTORS
+            .iter()
+            .filter_map(|factor| (factor.eval)(&context))
+            .map(|hit| (hit.id, hit.points, hit.inactive))
+            .collect::<Vec<_>>();
+        assert!(
+            hits.iter()
+                .any(|(id, points, inactive)| { *id == "S03" && *points == 10 && !*inactive })
+        );
+        let catalog_hit = application_not_identified(&context).expect("S03 hit");
+        assert_eq!(catalog_hit.points, 10);
+        assert!(
+            catalog_hit
+                .text
+                .contains("The local catalog does not identify application")
+        );
+        assert!(context.catalog.is_none());
+    }
+
+    #[test]
     fn s04_fires_does_not_fire_and_is_inactive() {
         let baseline = ready_baseline();
         let mut context = context_with_baseline(Some(&baseline));

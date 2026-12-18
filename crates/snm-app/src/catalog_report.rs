@@ -1,3 +1,4 @@
+use crate::app_metadata::{self, AppMetadata};
 use crate::catalog::Catalog;
 use crate::db::Db;
 use crate::userdb::UserDb;
@@ -70,15 +71,44 @@ pub fn local_catalog_report_tsv(include_paths: bool) -> Result<String, String> {
     ))
 }
 
+pub fn process_has_user_override(userdb: &UserDb, app_name: &str, exe: &str) -> bool {
+    let identity = crate::identify::collect_identity_fast(0, app_name, exe);
+    !userdb.overrides(&identity.strongest_key()).is_empty()
+}
+
 pub fn generate_catalog_report(
     db: &Db,
     catalog: &Catalog,
     userdb: &UserDb,
 ) -> CatalogCoverageReport {
     let groups = db.connection_activity_app_groups();
-    build_catalog_report(groups, current_platform(), |app_name, exe, _bundle_id| {
-        process_has_catalog_information(catalog, userdb, app_name, exe)
-    })
+    let mut report =
+        build_catalog_report(groups, current_platform(), |app_name, exe, _bundle_id| {
+            process_has_catalog_information(catalog, userdb, app_name, exe)
+        });
+    populate_catalog_report_metadata(&mut report, |row| {
+        if process_has_user_override(userdb, &row.app_name, &row.executable_path) {
+            None
+        } else {
+            app_metadata::read_app_metadata_cached(&row.executable_path)
+        }
+    });
+    report
+}
+
+/// Fill informational fallback columns without changing which rows are
+/// classified as missing catalog coverage. The callback is injectable so the
+/// fixed TSV behavior can be tested with hostile platform fixture data.
+pub fn populate_catalog_report_metadata(
+    report: &mut CatalogCoverageReport,
+    mut reader: impl FnMut(&CatalogCoverageRow) -> Option<AppMetadata>,
+) {
+    for row in &mut report.rows {
+        if let Some(metadata) = reader(row) {
+            row.metadata_name = metadata.display_name;
+            row.metadata_publisher = metadata.publisher;
+        }
+    }
 }
 
 pub fn build_catalog_report(
@@ -414,6 +444,51 @@ mod tests {
         );
         assert!(process_has_catalog_information(
             &catalog,
+            &userdb,
+            "customtool",
+            "/opt/customtool"
+        ));
+    }
+
+    #[test]
+    fn metadata_columns_are_display_only_and_do_not_change_missing_rows() {
+        let mut report = build_catalog_report(
+            vec![group("unknown", "/opt/unknown", 2, 10)],
+            "linux",
+            |_, _, _| false,
+        );
+        populate_catalog_report_metadata(&mut report, |_| {
+            Some(AppMetadata {
+                display_name: "Metadata Fallback Name".into(),
+                publisher: "Metadata Publisher".into(),
+                version: String::new(),
+                description: String::new(),
+                copyright: String::new(),
+                category_hint: "other".into(),
+                origin: crate::app_metadata::AppMetadataOrigin::LinuxDesktop,
+            })
+        });
+        assert_eq!(report.missing_apps(), 1);
+        assert_eq!(report.rows[0].metadata_name, "Metadata Fallback Name");
+        assert_eq!(report.rows[0].metadata_publisher, "Metadata Publisher");
+        let tsv = render_catalog_report_tsv(&report, false, None);
+        let first = tsv.lines().nth(1).expect("metadata row");
+        assert_eq!(first.split('\t').count(), 8);
+        assert!(first.starts_with(
+            "unknown\tunknown\tlinux\t\tMetadata Fallback Name\tMetadata Publisher\t2\t"
+        ));
+    }
+
+    #[test]
+    fn plain_user_override_is_detected_for_metadata_suppression() {
+        let userdb = crate::userdb::UserDb::open_in_memory().expect("memory userdb");
+        assert!(!process_has_user_override(
+            &userdb,
+            "customtool",
+            "/opt/customtool"
+        ));
+        userdb.set_override("exe_path:/opt/customtool", "display_name", "Edited");
+        assert!(process_has_user_override(
             &userdb,
             "customtool",
             "/opt/customtool"

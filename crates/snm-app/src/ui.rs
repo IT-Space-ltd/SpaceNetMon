@@ -5716,6 +5716,7 @@ slint::slint! {
         in-out property <string> remaining_text: "";
         in-out property <string> queue_text: "";
         in-out property <string> app_catalog_text: "Application catalog: no match";
+        in-out property <string> metadata_fallback_text: "";
         in-out property <string> destination_catalog_text: "Destination catalog: no match";
         in-out property <string> geo_text: "Country/ASN: offline data unavailable";
         in-out property <string> threat_text: "Threat lists: no match";
@@ -5775,7 +5776,7 @@ slint::slint! {
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    height: root.details_open ? 176px : 128px;
+                    height: root.details_open ? (root.metadata_fallback_text == "" ? 176px : 206px) : (root.metadata_fallback_text == "" ? 128px : 158px);
                     border-radius: 7px;
                     background: ItSpaceTheme.surface;
                     VerticalLayout {
@@ -5786,6 +5787,7 @@ slint::slint! {
                         Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
                         Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
+                        if root.metadata_fallback_text != "": Text { text: root.metadata_fallback_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
                         if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
                     }
