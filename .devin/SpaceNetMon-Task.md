@@ -84,8 +84,10 @@ Rules for the agent working this file:
 | CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
 | CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
 | CB01e | Curated Linux desktop network-visible system process batch | pending | 0 |  |
-| CB01f | Curated macOS system daemon batch | pending | 0 |  |
-| CB01g | Curated Windows system process batch | pending | 0 |  |
+| CB01f-1 | Curated macOS networking account update daemon batch | pending | 0 |  |
+| CB01f-2 | Curated macOS Apple apps sharing enterprise helper batch | pending | 0 |  |
+| CB01g-1 | Curated Windows core servicing network tool batch | pending | 0 |  |
+| CB01g-2 | Curated Windows apps vendor update-service batch | pending | 0 |  |
 | CB06 | Catalog documentation size performance and final quality gate | pending | 0 |  |
 | PF02 | Capture loop correctness event waiting and high-rate test | pending | 0 |  |
 | PF03 | Daemon maintenance and shutdown wake-up elimination | pending | 0 |  |
@@ -1072,33 +1074,60 @@ Required scope:
 
 Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence sources, skipped processes, renames, user-unit lookup disposition, and collisions.
 
-### CB01f
+### CB01f-1
 
-Implement curated catalog batch CB01f from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network-visible macOS system daemons and agents. Read CAT-60 through CAT-65 plus the common CAT-31 through CAT-39 rules before editing.
-
-Required scope:
-
-- Cover the examples `mDNSResponder`, `nsurlsessiond`, `cloudd`, `symptomsd`, `softwareupdated`, `mobileassetd`, `akd`, `parsecd`, `appstoreagent`, and `WiFiAgent` where their network visibility and identifiers can be verified; add closely related network-visible system daemons only when evidence justifies them.
-- Use platform `macos`, one entry per bounded daemon/component, verified `exe_name` and `launchd_label` identifiers, and `bundle_id` only when verified as lookup-relevant.
-- Reuse or extend existing entries such as `mDNSResponder` when they already cover the same component; never duplicate identifiers or delete existing data to bypass a collision.
-- Verify names/labels from Apple documentation/support material, system plist/bundle evidence, installed-copy evidence, or authoritative inspectable sources. Omit and report anything unverified rather than guessing.
-- Write factual project-authored network/system-role descriptions without safety verdicts or signature-verified implications. Add representative executable/launchd coverage rows and rebuild `catalog.sqlite` once at the end.
-
-Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence types, skipped daemons/platforms, reused existing entries, collisions, and platform-runtime caveats.
-
-### CB01g
-
-Implement curated catalog batch CB01g from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network-visible Windows system processes and services. Read CAT-66 through CAT-71 plus the common CAT-31 through CAT-39 rules before editing.
+Implement the first macOS system batch from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`, reading CAT-60 through CAT-71 and CAT-78 through CAT-81 plus the common CAT-31 through CAT-39 rules. This row covers networking/discovery, iCloud/accounts/Siri, and update/assets/diagnostics daemons at at most about 60 entries.
 
 Required scope:
 
-- Cover the examples `SearchHost`, `TiWorker`, `UsoClient`, Windows Update/`wuauserv`, Delivery Optimization, `MicrosoftEdgeUpdate`, `dasHost`, and `backgroundTaskHost` where network visibility and identifiers can be verified; add closely related network-visible Windows components only when evidence justifies them.
-- Use platform `windows`, one entry per bounded component, verified `exe_name` identifiers ending in `.exe`, and `win_service` identifiers where services exist. Do not confuse service names with executable names.
-- Reuse or extend existing entries such as `SearchHost` when already present; never duplicate identifiers or delete existing data to bypass a collision.
-- Verify service-to-executable mappings from Microsoft documentation, Windows file/service metadata, installed-copy evidence, or authoritative package/installer evidence. Delivery Optimization and update infrastructure require particular care.
-- Write factual project-authored descriptions without safety verdicts or signature-verified implications. Add representative executable/service coverage rows and rebuild `catalog.sqlite` once at the end.
+- Because this is the first protected-system-path batch, implement or verify the shared CAT-62/CAT-63/CAT-79 infrastructure before adding data: consistent builder/runtime `exe_path` normalization, protected-path-only builder lint with a negative unit test, and protected-path match wording equivalent to `matches the protected system file path` rather than signature-implying `verified identity`. Name-only wording must remain unchanged.
+- Verify which process-name source the macOS collector uses and whether long names are truncated; add verified truncated-form aliases where needed. If any new path calls `macos_launchd_label_for_program` more than once per app, implement the CAT-71 cached worker-built index invalidated by folder modification time.
+- Cover the listed networking/discovery, iCloud/accounts/Siri, and update/assets/diagnostics programs where verified. Apple daemons use verified `exe_name`, SIP-protected `exe_path`, and `launchd_label` identifiers when all are available; never guess missing identifiers.
+- Use verification sources required by CAT-64, record OS versions/evidence types, skipped entries, collisions, and reuse existing macOS entries rather than duplicating them.
+- Add required coverage rows, including macOS daemon `exe_path` and launchd-label examples. Rebuild `catalog.sqlite` once at the end.
 
-Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, and a batch report listing evidence types, skipped components, reused existing entries, collisions, and platform-runtime caveats.
+Verification: builder lint including protected-path rejection, coverage/negative tests, collision checks, ordinary external verification, size delta, exact batch report, and explicit statement that Linux-host evidence is not macOS runtime validation.
+
+### CB01f-2
+
+Implement the second macOS system batch from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`, reading CAT-60 through CAT-71 and CAT-78 through CAT-81 plus the common CAT-31 through CAT-39 rules. This row covers Apple apps with network use, sharing/remote access, enterprise management, and third-party helpers not already covered by CB01a-CB01d, at at most about 60 entries.
+
+Required scope:
+
+- Cover the listed Apple apps only where network visibility and verified identifiers justify inclusion. macOS apps use verified `exe_name` and `bundle_id`; daemons use verified `exe_name`, allowed protected `exe_path`, and `launchd_label`.
+- Do not use `exe_path` for `/Applications`, user library locations, Homebrew, or other writable locations. Do not duplicate the existing macOS entries or programs already covered in CB01a-CB01d.
+- Verify names/bundle ids/labels through the CAT-64 sources, including real system plist or app `Info.plist` evidence where available and Homebrew casks for third-party apps. Record OS versions/evidence types, skipped entries, and collisions.
+- Write factual text only, including diagnostics/telemetry descriptions without verdicts. Add bundle-id/app/daemon coverage rows and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, exact batch report, and explicit platform-runtime caveats.
+
+### CB01g-1
+
+Implement the first Windows system batch from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`, reading CAT-60 through CAT-67 and CAT-72 through CAT-81 plus the common CAT-31 through CAT-39 rules. This row covers core OS processes, update/servicing components, and network-using tools at at most about 60 entries.
+
+Required scope:
+
+- Confirm the shared protected-path lint/normalization/wording infrastructure from CB01f-1 is present and correct for Windows separator/case behavior; repair it here if verification shows a gap. Windows runtime lookup lowercases paths.
+- Check how `identify.rs` treats a user-writable file named like a system process outside `System32`, including the existing `svchost` special case, and extend that protection only where the same risk applies to new entries. Add negative coverage proving a user-folder `svchost.exe` does not match the protected System32 path.
+- Cover the listed core OS, update/servicing, and network-tool programs where verified. Use lowercase `exe_name` values ending in `.exe`; use `exe_path` only for protected System32/SysWOW64/direct-Windows locations and `win_service` only for verified services. Do not repeat services already represented through `svchost.exe`/`win_service` unless the requirements explicitly justify a distinct executable entry.
+- Keep both Windows 10 and 11 names where verified, with “on recent versions” wording where appropriate. Record OS versions/evidence types, skipped entries, collisions, and existing-entry reuse.
+- Add System32 by-path/by-name coverage rows and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, positive/negative path coverage, collision checks, ordinary external verification, size delta, exact batch report, and compile-only versus runtime-validation caveats.
+
+### CB01g-2
+
+Implement the second Windows system batch from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`, reading CAT-60 through CAT-67 and CAT-72 through CAT-81 plus the common CAT-31 through CAT-39 rules. This row covers Windows apps, hardware vendor software, and third-party update services at at most about 60 entries.
+
+Required scope:
+
+- Cover the listed Windows apps and vendor/update software only where network visibility and verified identifiers justify inclusion. Verify new Teams, new Outlook, Widgets, hardware-vendor helper, and update-service executable names rather than using memory.
+- Use lowercase `exe_name` values ending in `.exe`; use `win_service` for verified services. Do not use `exe_path` for Program Files, AppData, ProgramData, or other writable locations.
+- Do not duplicate entries already covered in CB01a-CB01d or CB01g-1. For update services such as Google Update, Edge Update, Mozilla Maintenance, Adobe update services, and Steam Client Service, verify both service and executable identifiers before adding both.
+- Keep version-specific Windows 10/11 or classic/new application names on one entry where verified, with “on recent versions” wording where appropriate. Record OS versions/evidence types, skipped entries, collisions, and existing-entry reuse.
+- Add representative coverage rows and rebuild `catalog.sqlite` once at the end.
+
+Verification: builder lint, coverage harness, collision checks, ordinary external verification, size delta, exact batch report, and compile-only versus runtime-validation caveats.
 
 ### CB06
 

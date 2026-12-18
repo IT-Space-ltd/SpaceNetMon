@@ -134,23 +134,65 @@ Each batch is a separate queue row, at most about 80 entries per run. These are 
 - CAT-58 Same content rules as the other batches: our own CC0 text, no marketing, no safety verdicts, and no identifiers that were not verified.
 - CAT-59 Add rows to `coverage-names.tsv` for each group (for example one row per desktop), so a rename that breaks a lookup fails the test.
 
-### CB01f: macOS system daemons
+### CB01f/CB01g common system-catalog rules
 
-- CAT-60 Scope: macOS only. Include system daemons or agents only when they open sockets, mediate network traffic, or are plausibly visible in a connection list. Examples to consider are `mDNSResponder`, `nsurlsessiond`, `cloudd`, `symptomsd`, `softwareupdated`, `mobileassetd`, `akd`, `parsecd`, `appstoreagent`, and `WiFiAgent`; this is not an exhaustive inclusion list and pure UI helpers stay out.
-- CAT-61 One entry per daemon or closely bounded system component, platform `macos`, with `exe_name` and `launchd_label` identifiers where they exist. Add `bundle_id` only when verified as a real lookup-relevant value.
-- CAT-62 Verify identifiers from Apple documentation/support material, system bundle/plist evidence, installed-copy evidence, or another authoritative inspectable source. Do not copy guesses from memory or third-party lists. If an identifier cannot be verified, omit it and report the skipped platform/daemon.
-- CAT-63 Some examples may already exist (for example `mDNSResponder`). Reuse or extend the existing entry when it is the same component; never create a duplicate or bypass a collision by deleting prior data.
-- CAT-64 Descriptions must state the daemon's factual network/system role without safety verdicts, marketing language, or claims that absence/presence proves trustworthiness.
-- CAT-65 Add coverage rows for representative executable and launchd-label lookups so renames or matching regressions fail the harness.
+These owner-supplied rules replace the earlier interim CB01f/CB01g numbering. The macOS and Windows system batches must follow them exactly.
 
-### CB01g: Windows system processes
+- CAT-60 Identifiers per entry: `exe_name`, plus `exe_path` for OS-protected files (CAT-61), plus `bundle_id` for macOS apps or `launchd_label` for macOS daemons where verified. Do not add identifiers that cannot be verified.
+- CAT-61 `exe_path` is allowed only for locations ordinary software cannot write:
+  - macOS: `/System`, `/usr/libexec`, `/usr/sbin`, `/usr/bin`, `/sbin`, `/bin` (protected by System Integrity Protection);
+  - Windows: `C:\Windows\System32`, `C:\Windows\SysWOW64`, and a few files directly in `C:\Windows`.
+  Never use `exe_path` for `/Applications`, `~/Library`, `/opt/homebrew`, `/usr/local`, `Program Files`, `AppData`, or `ProgramData`.
+- CAT-62 Check how the builder normalizes `exe_path` (case, separators) and that runtime lookup uses the same form. On Windows the lookup lowercases the path.
+- CAT-63 Owner decision: a path match is currently shown as `confidence: verified identity`. There is no signature check, so protected-path matches must instead use wording equivalent to `matches the protected system file path`. Name-only matches keep the exact existing wording `name only; another program can imitate this name`.
+- CAT-64 Sources for verification, never memory:
+  - macOS: the `Label` and `Program` keys in plists under `/System/Library/LaunchDaemons` and `/System/Library/LaunchAgents` on a real Mac; `Info.plist` of apps in `/System/Applications`; Homebrew cask definitions for third-party apps;
+  - Windows: a real Windows 10 and 11 install (`Get-Process`, `Get-CimInstance Win32_Service`), Microsoft Learn pages, and winget manifests for third-party apps.
+- CAT-65 Each batch task records in its report: the OS versions checked, entries skipped because a name could not be verified, and any identifier collisions with existing entries.
+- CAT-66 Entry text rules are the same as CAT-31 to CAT-33. Telemetry and diagnostics entries state facts only, for example “sends diagnostics to Apple when you allow it”, with no verdicts.
+- CAT-67 Names change between OS versions. Where a name differs by version, both names go on one entry, and the description says “on recent versions”.
 
-- CAT-66 Scope: Windows only. Include system processes/services only when they open sockets, mediate network traffic, or are plausibly visible in a connection list. Examples to consider are `SearchHost`, `TiWorker`, `UsoClient`, Windows Update/`wuauserv`, Delivery Optimization, `MicrosoftEdgeUpdate`, `dasHost`, and `backgroundTaskHost`; this is not an exhaustive inclusion list.
-- CAT-67 One entry per bounded Windows component, platform `windows`, with verified `exe_name` identifiers and `win_service` identifiers where a service exists. Do not confuse a service name with an executable name: for example `wuauserv` is a service identifier, not proof of a `wuauserv.exe` process name.
-- CAT-68 Verify identifiers from Microsoft documentation, Windows file/service metadata, installed-copy evidence, or authoritative package/installer evidence. Delivery Optimization service/process names in particular must be verified rather than written from memory. If an identifier cannot be verified, omit it and report it.
-- CAT-69 Some examples may already exist (for example `SearchHost`). Reuse or extend the existing entry when it is the same component; never create duplicates or bypass collisions by deleting prior data.
-- CAT-70 Descriptions must state the factual update/search/network/hosting role without safety verdicts, marketing language, or claims that a Microsoft signature has been verified; signature verification remains out of scope.
-- CAT-71 Add coverage rows for representative executable and service lookups so renames or matching regressions fail the harness.
+### CB01f: macOS system daemons and Apple apps, about 90 entries in two tasks
+
+- CAT-68 Scope: system daemons and Apple apps that a user can see in a connection list, plus a few common third-party background helpers not covered by other batches. The existing 19 macOS entries are not duplicated.
+- CAT-69 Process names: verify which process-name source the macOS collector uses and whether long names are truncated, then add aliases for the truncated forms. This was not verified.
+- CAT-70 Apple daemons get all three identifiers where verified: `exe_name`, `exe_path` at a SIP-protected path, and `launchd_label`.
+- CAT-71 Performance: `macos_launchd_label_for_program` reads every launch plist file on each call. If any new code path calls it more than once per app, it must use a cached index built once on a worker and refreshed when the folder's modification time changes.
+
+| Task | Group | Programs to cover (names to verify) |
+| --- | --- | --- |
+| CB01f-1 | Networking and discovery | `mDNSResponder` and its helper, `configd`, `symptomsd`, `netbiosd`, `networkserviceproxy`, `nsurlstoraged`, `wifianalyticsd`, `WiFiAgent`, `airportd` |
+| CB01f-1 | iCloud, accounts, Siri | `bird` (iCloud Drive), `cloudpaird`, `accountsd`, `imagent`, `searchpartyd`, `findmydeviced`, `photolibraryd`, `cloudphotod`, `assistantd`, `parsecd`, `suggestd`, `siriknowledged` |
+| CB01f-1 | Updates, assets, diagnostics | `mobileassetd`, `installd`, `storeassetd`, `storedownloadd`, `diagnosticd`, `analyticsd`, `ReportCrash`, `XProtectService`, `amfid`, `securityd` |
+| CB01f-2 | Apple apps with network use | News, Stocks, Weather, Maps, Podcasts, TV, Notes, Reminders, Calendar, Contacts, Photos, Books, Home, Shortcuts, System Settings, Terminal |
+| CB01f-2 | Sharing and remote access | `screensharingd`, `sshd`, `smbd`, AirPlay helpers, Universal Control, Remote Management |
+| CB01f-2 | Enterprise management | `mdmclient`, `profiles` |
+| CB01f-2 | Third-party helpers, only if not already in CB01a to CB01d | Google Keystone, Microsoft AutoUpdate, Adobe helper services, Zoom and Teams updaters |
+
+### CB01g: Windows system processes, about 120 entries in two tasks
+
+- CAT-72 Scope: executables that appear in connection lists. Windows services that run inside `svchost.exe` are already covered by `win_service`, so they are not repeated.
+- CAT-73 All Windows `exe_name` values end in `.exe` (the builder enforces this). Entries are lowercase, and `exe_path` uses the `System32` or `SysWOW64` location from CAT-61.
+- CAT-74 Keep both Windows 10 and 11 names where they differ, for example the search host process.
+- CAT-75 New Teams, new Outlook and Widgets use different executable names from the classic versions; verify each.
+- CAT-76 Do not duplicate entries for programs already listed: `svchost`, services, `lsass`, `explorer`, `RuntimeBroker`, `SearchHost`, `WmiPrvSE`, Defender parts, `usoclient`, `wuauclt`.
+- CAT-77 Windows reports the process name from the path. Check how `identify.rs` handles a file named like a system process outside `System32` (it has a special case for `svchost`), and extend it only if the same risk applies to the new entries.
+
+| Task | Group | Programs to cover (names to verify) |
+| --- | --- | --- |
+| CB01g-1 | Core OS processes | `wininit`, `winlogon`, `csrss`, `smss`, `taskhostw`, `sihost`, `ctfmon`, `dwm`, `fontdrvhost`, `conhost`, `StartMenuExperienceHost`, `ShellExperienceHost`, `TextInputHost`, `backgroundTaskHost`, `ApplicationFrameHost`, `SecurityHealthService`, `dllhost`, `spoolsv`, `audiodg`, `dasHost`, `WUDFHost`, `msdtc`, `sppsvc`, `SgrmBroker`, `WerFault`, `consent`, `LogonUI` |
+| CB01g-1 | Update and servicing | `TiWorker`, `MoUsoCoreWorker`, `MusNotification`, `UsoCoreWorker`, `msiexec`, `winget`, `WinStore.App` |
+| CB01g-1 | Tools that use the network | `mstsc`, `rdpclip`, `certutil`, `bitsadmin`, `nslookup`, `netsh`, `w32tm`, `ssh`, `curl` |
+| CB01g-2 | Windows apps | Widgets, Phone Link, Xbox app and Game Bar, Windows Terminal, Feedback Hub, Copilot, new Outlook, new Teams, Windows Security |
+| CB01g-2 | Hardware vendor software | NVIDIA app, AMD Software, Intel Driver and Support Assistant, Logitech G HUB, Razer Synapse, Corsair iCUE, Dell, HP, Lenovo and ASUS support apps, MSI Center, SteelSeries GG |
+| CB01g-2 | Third-party update services, as `win_service` and `exe_name` | Google Update (`gupdate`), Edge Update (`edgeupdate`), Mozilla Maintenance, Adobe update services, Steam Client Service |
+
+### CB01f/CB01g tests, queue shape, and open items
+
+- CAT-78 Add `coverage-names.tsv` rows per group: macOS (a daemon with its `exe_path`, a bundle-id app, a launchd label), Windows (`System32` files by path and by name). Include negative rows: a file named `svchost.exe` in a user folder must not match the `System32` `exe_path`.
+- CAT-79 A unit test shows that an `exe_path` identifier outside the allowed locations (CAT-61) fails builder lint; extend CAT-45 accordingly.
+- CAT-80 Each batch is a separate queue row of at most about 60 entries: `CB01f-1`, `CB01f-2`, `CB01g-1`, `CB01g-2`, after CB05 and CB02 so the harness and matching changes are in place.
+- CAT-81 Catalog size grows by well under 1 MB in total.
 
 ## 6. CB05: tests and lint
 
@@ -163,7 +205,8 @@ Each batch is a separate queue row, at most about 80 entries per run. These are 
   - a forbidden word (see CAT-32);
   - a non-https homepage;
   - an unknown category;
-  - an entry without at least one identifier.
+  - an entry without at least one identifier;
+  - an `exe_path` identifier outside the protected locations allowed by CAT-61.
 - CAT-46 Existing tests stay green: `check-static.sh`, `check-leaks.sh`, `check-cpu.sh`, `check-security.sh`, `quality-gate.sh`, and `final-quality-gate.sh` for the tasks that touch their areas.
 - CAT-47 Size and speed budgets: the catalog grows by less than 1 MB. A process lookup (cache miss) stays under 1 ms. A metadata read stays under 20 ms per app on the worker.
 
@@ -188,8 +231,10 @@ Order matters. The harness and matching come first, so the data batches are test
 | CB01c | Batch c | same |
 | CB01d | Batch d | same |
 | CB01e | Linux desktop/network-visible system processes | CAT-51 to CAT-59 |
-| CB01f | macOS system daemons | CAT-60 to CAT-65 |
-| CB01g | Windows system processes | CAT-66 to CAT-71 |
+| CB01f-1 | macOS networking, iCloud/account/Siri, update/diagnostic daemons | CAT-60 to CAT-71, CAT-78 to CAT-81 |
+| CB01f-2 | macOS Apple apps, sharing/remote access, enterprise, helpers | CAT-60 to CAT-71, CAT-78 to CAT-81 |
+| CB01g-1 | Windows core OS, servicing, network tools | CAT-60 to CAT-67, CAT-72 to CAT-81 |
+| CB01g-2 | Windows apps, vendor software, update services | CAT-60 to CAT-67, CAT-72 to CAT-81 |
 | CB06 | Docs and final quality gate | CAT-46 to CAT-50 |
 
 ## 9. Verify first (not confirmed)
@@ -203,6 +248,9 @@ Order matters. The harness and matching come first, so the data batches are test
 - Exact Plasma 5/6, Tracker/LocalSearch, and version-dependent `gsd-*` names against distro package file lists.
 - Exact launchd labels and executable names for macOS system daemons, especially where Apple documentation is incomplete.
 - Exact Windows service-to-executable mapping for Windows Update, Delivery Optimization, device association, and background-task infrastructure.
+- Which process-name source the macOS collector uses and whether long process names are truncated.
+- Exact builder/runtime `exe_path` normalization for case and separators, especially Windows lowercase lookup behavior.
+- Whether `macos_launchd_label_for_program` is called more than once per app in any new path and therefore needs a cached index.
 - Which brand icon ids exist in the pack for the new apps.
 - Identifier collisions with existing entries, reported by the builder.
 - That the new categories map to a glyph.
