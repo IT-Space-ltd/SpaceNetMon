@@ -84,6 +84,12 @@ Rules for the agent working this file:
 | CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
 | CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
 | CB06 | Catalog documentation size performance and final quality gate | pending | 0 |  |
+| PF02 | Capture loop correctness event waiting and high-rate test | pending | 0 |  |
+| PF03 | Daemon maintenance and shutdown wake-up elimination | pending | 0 |  |
+| PF04 | TLS proxy accept loops without idle polling | pending | 0 |  |
+| PF05 | Wake-up regression gate and remaining idle pollers | pending | 0 |  |
+| PF06 | GUI memory profile lazy tab data and renderer inventory | pending | 0 |  |
+| PF07 | Measured release profile and startup deferral experiment | pending | 0 |  |
 
 ## Task details
 
@@ -980,3 +986,85 @@ Required scope:
 - Produce a final coverage/verification report: entries added per batch, total coverage rows, skipped apps/platforms, unresolved collisions if any, binary-plist evidence, Windows feature evidence, catalog size delta, performance numbers, and remaining platform honesty caveats.
 
 Verification: full ordinary external verification plus the row-specific quality/static/security/resource gates and documentation consistency review. Notes/commit must state exactly which gates ran and which platform/runtime validations remain manual.
+
+### PF02
+
+Implement PF02 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`; read the whole measurement discipline first. This is a correctness-first capture row, not a generic optimization row.
+
+Required scope:
+
+- Verify the exact packet-loop and privileged-helper behavior in the current tree before editing, including batch limits, sleeps, shutdown handling, device errors, and supported capture-handle wait semantics.
+- Drain immediately available packets up to a documented fairness bound and wait only when idle. Prefer descriptor/poll/event waiting where the capture API supports it; document any platform fallback timeout honestly.
+- Preserve optional capture behavior, shutdown responsiveness, bounded stream reconstruction, passive DNS/TLS correlation, and error handling. Do not spin when idle.
+- Add a high-rate network-namespace replay/stress test comparing sent and counted packets/bytes plus kernel/drop counters where available, with DNS/SNI-shaped traffic included.
+- Record exact before/after capture idle and loaded wake-ups, CPU, throughput, and drop/loss evidence.
+
+Verification: focused capture/correlation tests, high-rate netns evidence, ordinary external verification, and exact measurements. Notes/commit must distinguish Linux/netns evidence from unvalidated macOS/Windows capture behavior.
+
+### PF03
+
+Implement PF03 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`. Verify the current daemon maintenance loop, shutdown waker, locking, signal handling, and DNS observer hook before editing.
+
+Required scope:
+
+- Remove polling-only shutdown wake-ups where an evented shutdown mechanism can preserve correctness.
+- Make maintenance event-driven with the existing DNS observer hook, a slow idle fallback around one second, and a bounded fast burst around 100 ms only briefly after DNS changes.
+- Avoid global-state lock acquisition on every idle tick while preserving maintenance/correlation semantics and shutdown reliability.
+- Record before/after daemon idle wake-ups per second and CPU. The expected direction is roughly twenty unnecessary wake-ups per second down to about one, but correctness outranks the number.
+
+Verification: focused maintenance/shutdown tests, existing DNS/firewall correlation tests, relevant daemon namespace tests, ordinary external verification, and exact measurements with platform caveats.
+
+### PF04
+
+Implement PF04 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`. Verify every transparent, explicit, and LAN TLS listener accept loop before editing.
+
+Required scope:
+
+- Replace idle non-blocking accept polling with blocking accept plus reliable self-connect shutdown, poll/select with timeout, or an equivalent small evented mechanism.
+- Listener shutdown must be prompt without depending on accidental client traffic; no thread may remain stuck indefinitely.
+- Preserve TLS feature gating, bind/authorization behavior, forwarded-device semantics, proxy behavior, and error handling.
+- Record before/after TLS-enabled idle listener wake-ups and CPU.
+
+Verification: focused accept/shutdown tests, existing TLS integration tests, TLS-feature on/off compile evidence where supported, ordinary external verification, and exact measurements with platform caveats.
+
+### PF05
+
+Implement PF05 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`. This row creates the wake-up regression evidence needed to keep PF02-PF04 honest and then dispositions remaining idle pollers.
+
+Required scope:
+
+- Extend `.devin/check-cpu.sh` or a companion gate with low-overhead wake-up/scheduling-count measurement, preserving existing CPU/RSS measurements.
+- Establish steady-state idle baselines for default operation and, where practical, capture/TLS-enabled modes. Handle unavailable kernel accounting honestly rather than silently passing.
+- Inspect the named candidate loops in `threat_hits.rs`, `firewall_prompt.rs`, `mdns.rs`, and other top offenders shown by the measurement. Determine which run while idle versus only while their feature is active.
+- Fix unnecessary idle polling with event-driven waits where a bounded change is safe. Document legitimate protocol/retry/shutdown waits rather than rewriting them blindly.
+- Set a regression budget only after measuring variance; do not make the gate flaky.
+
+Verification: before/after gate output, a written loop-by-loop disposition list, ordinary external verification, and the existing CPU gate still passing.
+
+### PF06
+
+Implement PF06 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`. Profile first; do not guess at memory causes.
+
+Required scope:
+
+- Produce a startup and tab-switch heap/RSS profile using an available low-risk profiler, especially for Scorecard, Connections, Applications, and Network graph.
+- Attribute memory as precisely as practical among static embedded data, heap allocations, renderer buffers, row models, caches, database/catalog pages, and allocator retention.
+- Inventory Slint renderer features and determine which renderer actually runs on Linux. Compare RSS where selectable and document Windows/macOS consequences before considering feature removal.
+- Implement lazy per-tab loading or safe hidden-tab data release only where measurements show material benefit without UI stalls, repeated churn, or broken bounded caches.
+- Record before/after startup RSS, tab RSS, hidden RSS, CPU, wake-ups, and binary size.
+
+Verification: heap-profile summary, focused regression coverage for changed cache/tab behavior, ordinary external verification, exact measurements, and Linux/Xvfb-only caveats.
+
+### PF07
+
+Implement PF07 from `.devin/task-inputs/performance/01-PERFORMANCE-REQUIREMENTS.md`. This row is measurement-driven; revert or document negative experiments rather than keeping unproven optimization.
+
+Required scope:
+
+- Verify Cargo per-package profile override semantics before relying on them. Try higher optimization only for measured hot crates if supported, comparing benchmark time, artifact size, build time, and build memory.
+- Do not use codegen-units one or fat LTO without proving the 4 GiB memory boundary; negative size/build results must be reported honestly.
+- Instrument or profile startup sufficiently to identify non-critical first-paint work. Defer suitable icon/catalog/scorecard/other initialization only when ordering is race-free and user-visible state remains honest.
+- Run the existing CPU gate and adblock/scorecard benchmarks before/after. Tighten the CPU budget toward about three percent only if repeated measurements support it.
+- Record exact before/after benchmark, CPU, RSS, binary-size, build-time, and build-memory numbers.
+
+Verification: ordinary external verification, focused startup-order regression coverage where practical, exact measurements, and explicit statement whether each experiment was kept, reverted, or deferred.
