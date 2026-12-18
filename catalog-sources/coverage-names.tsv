@@ -524,3 +524,102 @@ windows	dell-command-update	dcu-cli.exe	Dell Command Update
 windows	hp-support-assistant	HPSF.exe	HP Support Assistant
 windows	hp-support-assistant	HPSSFUpdater.exe	HP Support Assistant
 windows	lenovo-system-update	tvsu.exe	Lenovo System Update
+linux	epiphany-web	epiphany	GNOME Web
+linux	gnome-maps	gnome-maps	GNOME Maps
+linux	gnome-calendar	gnome-calendar	GNOME Calendar
+linux	gnome-contacts	gnome-contacts	GNOME Contacts
+linux	gnome-photos	gnome-photos	GNOME Photos
+linux	gnome-connections	gnome-connections	GNOME Connections
+linux	gnome-boxes	gnome-boxes	GNOME Boxes
+linux	gnome-calculator	gnome-calculator	GNOME Calculator
+linux	gnome-calls	gnome-calls	GNOME Calls
+linux	gnome-podcasts	gnome-podcasts	GNOME Podcasts
+linux	gnome-builder	gnome-builder	GNOME Builder
+linux	totem	totem	GNOME Videos
+linux	rhythmbox	rhythmbox	Rhythmbox
+linux	gnome-control-center	gnome-control-center	GNOME Settings
+linux	gnome-initial-setup	gnome-initial-setup	GNOME Initial Setup
+linux	gnome-user-share-webdav	gnome-user-share-webdav	GNOME User Share
+linux	gvfs-network	gvfsd-network	GVfs network browser backend
+linux	gvfs-ftp	gvfsd-ftp	GVfs FTP backend
+linux	gvfs-sftp	gvfsd-sftp	GVfs SFTP backend
+linux	gvfs-dav	gvfsd-dav	GVfs WebDAV backend
+linux	gvfs-afp	gvfsd-afp	GVfs AFP backend
+linux	gvfs-google	gvfsd-google	GVfs Google backend
+linux	gvfs-nfs	gvfsd-nfs	GVfs NFS backend
+linux	gvfs-dnssd	gvfsd-dnssd	GVfs DNS-SD backend
+linux	gvfs-wsdd	gvfsd-wsdd	GVfs WS-Discovery backend
+linux	evolution-calendar-factory	evolution-calendar-factory	Evolution calendar service
+linux	evolution-addressbook-factory	evolution-addressbook-factory	Evolution address book service
+linux	localsearch-indexer	localsearch-3	LocalSearch file indexer
+linux	localsearch-extractor	localsearch-extractor-3	LocalSearch metadata extractor
+linux	localsearch-writeback	localsearch-writeback-3	LocalSearch writeback service
+linux	gsd-sharing	gsd-sharing	GNOME sharing settings daemon
+linux	gsd-printer	gsd-printer	GNOME printer settings daemon
+linux	gsd-print-notifications	gsd-print-notifications	GNOME print notification daemon
+linux	gsd-datetime	gsd-datetime	GNOME date and time daemon
+linux	kded	kded5	KDE daemon
+linux	plasmashell	plasmashell	Plasma shell
+linux	plasma-discover	plasma-discover	KDE Discover
+linux	plasma-discover-notifier	DiscoverNotifier	Discover update notifier
+linux	plasma-discover-update	plasma-discover-update	Discover update helper
+linux	kio-workers	kiod5	KIO network workers
+linux	kio-fuse	kio-fuse	KIO FUSE service
+linux	akonadi-control	akonadi_control	Akonadi control service
+linux	akonadi-server	akonadiserver	Akonadi server
+linux	akonadi-imap-resource	akonadi_imap_resource	Akonadi IMAP resource
+linux	akonadi-pop3-resource	akonadi_pop3_resource	Akonadi POP3 resource
+linux	akonadi-maildispatcher	akonadi_maildispatcher_agent	Akonadi mail dispatcher
+linux	akonadi-davgroupware	akonadi_davgroupware_resource	Akonadi DAV resource
+linux	akonadi-google-resource	akonadi_google_resource	Akonadi Google resource
+linux	akonadi-ews-resource	akonadi_ews_resource	Akonadi EWS resource
+linux	akonadi-ewsmta-resource	akonadi_ewsmta_resource	Akonadi EWS transport
+linux	akonadi-kolab-resource	akonadi_kolab_resource	Akonadi Kolab resource
+linux	akonadi-openxchange	akonadi_openxchange_resource	Akonadi Open-Xchange resource
+linux	signond	signond	signond authentication daemon
+linux	signon-ui	signon-ui	signon-ui authentication dialog
+linux	krdc	krdc	KRDC
+linux	krfb	krfb	KRFB
+linux	krfb-virtualmonitor	krfb-virtualmonitor	KRFB virtual monitor
+linux	krdpserver	krdpserver	KDE RDP server
+linux	kget	kget	KGet
+linux	ktorrent	ktorrent	KTorrent
+linux	akregator	akregator	Akregator
+linux	konversation	konversation	Konversation
+linux	neochat	neochat	NeoChat
+linux	tokodon	tokodon	Tokodon
+linux	falkon	falkon	Falkon
+linux	konqueror	konqueror	Konqueror
+linux	kontact	kontact	Kontact
+linux	korganizer	korganizer	KOrganizer
+linux	kleopatra	kleopatra	Kleopatra
+linux	kgpg	kgpg	KGpg
+linux	kweather	kweather	KWeather
+linux	kasts	kasts	Kasts
+linux	alligator	alligator	Alligator
+linux	elisa	elisa	Elisa
+linux	kde-inotify-survey	kde-inotify-survey	KDE usage survey
+linux	drkonqi-sentry-postman	drkonqi-sentry-postman	DrKonqi crash report uploader
+linux	xfce4-panel	xfce4-panel	Xfce panel
+linux	thunar	thunar	Thunar
+linux	parole	parole	Parole
+linux	xorg-server	Xorg	Xorg
+linux	xwayland	Xwayland	Xwayland
+linux	xdm	xdm	XDM
+linux	gdm	gdm	GNOME Display Manager
+linux	lightdm	lightdm	LightDM
+linux	x11vnc	x11vnc	x11vnc
+linux	wayvnc	wayvnc	wayvnc
+linux	xpra	xpra	Xpra
+linux	waypipe	waypipe	waypipe
+linux	weston	weston	Weston
+linux	virt-viewer	virt-viewer	virt-viewer
+linux	spice-gtk-client	spicy	spice-gtk client
+linux	freerdp	xfreerdp	FreeRDP
+linux	deskflow	deskflow	Deskflow
+linux	x2x	x2x	x2x
+linux	geoclue	geoclue	GeoClue
+linux	dirmngr	dirmngr	dirmngr
+linux	rygel	rygel	Rygel
+linux	webkitgtk-network-process	WebKitNetworkProcess	WebKitGTK network process
+linux	qtwebengineprocess	QtWebEngineProcess	Qt WebEngine process
