@@ -315,3 +315,116 @@ linux	android-studio	studio	Android Studio
 any	putty	puttygen	PuTTY
 macos	surfshark	com.surfshark.vpnclient.macos.direct	Surfshark
 macos	multipass	com.canonical.multipassGui	Multipass
+windows	notion	Notion.exe	Notion
+macos	notion	notion.id	Notion
+windows	obsidian	Obsidian.exe	Obsidian
+linux	obsidian	obsidian	Obsidian
+macos	obsidian	md.obsidian	Obsidian
+windows	evernote	Evernote.exe	Evernote
+macos	evernote	com.evernote.Evernote	Evernote
+windows	joplin	Joplin.exe	Joplin
+macos	joplin	net.cozic.joplin-desktop	Joplin
+windows	logseq	Logseq.exe	Logseq
+macos	logseq	com.logseq.logseq	Logseq
+windows	zotero	zotero.exe	Zotero
+linux	zotero	zotero	Zotero
+macos	zotero	org.zotero.zotero	Zotero
+windows	libreoffice	soffice.exe	LibreOffice
+linux	libreoffice	soffice	LibreOffice
+macos	libreoffice	org.libreoffice.script	LibreOffice
+windows	onlyoffice	DesktopEditors.exe	ONLYOFFICE
+macos	onlyoffice	asc.onlyoffice.ONLYOFFICE	ONLYOFFICE
+windows	wps-office	wpsoffice.exe	WPS Office
+linux	wps-office	wps	WPS Office
+macos	wps-office	com.kingsoft.wpsoffice.mac.global	WPS Office
+macos	apple-pages	com.apple.Pages	Pages
+macos	apple-numbers	com.apple.Numbers	Numbers
+macos	apple-keynote	com.apple.Keynote	Keynote
+windows	adobe-acrobat	Acrobat.exe	Adobe Acrobat
+windows	adobe-acrobat	AcroRd32.exe	Adobe Acrobat
+macos	adobe-acrobat	com.adobe.Reader	Adobe Acrobat
+windows	adobe-creative-cloud	Creative Cloud.exe	Adobe Creative Cloud
+macos	adobe-creative-cloud	com.adobe.acc.AdobeCreativeCloud	Adobe Creative Cloud
+windows	figma	Figma.exe	Figma
+macos	figma	com.figma.Desktop	Figma
+windows	skype	Skype.exe	Skype
+linux	skype	skypeforlinux	Skype
+macos	skype	com.skype.skype	Skype
+windows	webex	CiscoCollabHost.exe	Webex
+macos	webex	Cisco-Systems.Spark	Webex
+windows	element	Element.exe	Element
+linux	element	element-desktop	Element
+macos	element	im.riot.app	Element
+windows	viber	Viber.exe	Viber
+macos	viber	com.viber.osx	Viber
+windows	line	LINE.exe	LINE
+macos	line	jp.naver.line.mac	LINE
+windows	wechat	WeChat.exe	WeChat
+windows	wechat	Weixin.exe	WeChat
+macos	wechat	com.tencent.xinWeChat	WeChat
+windows	mattermost	Mattermost.exe	Mattermost
+linux	mattermost	mattermost-desktop	Mattermost
+macos	mattermost	Mattermost.Desktop	Mattermost
+windows	plex	Plex.exe	Plex
+macos	plex	tv.plex.desktop	Plex
+windows	plex-media-server	Plex Media Server.exe	Plex Media Server
+linux	plex-media-server	Plex Media Server	Plex Media Server
+macos	plex-media-server	com.plexapp.plexmediaserver	Plex Media Server
+windows	jellyfin-server	jellyfin.exe	Jellyfin Media Server
+linux	jellyfin-server	jellyfin	Jellyfin Media Server
+windows	jellyfin-media-player	JellyfinMediaPlayer.exe	Jellyfin Media Player
+linux	jellyfin-media-player	jellyfinmediaplayer	Jellyfin Media Player
+macos	jellyfin-media-player	tv.jellyfin.player	Jellyfin Media Player
+windows	kodi	kodi.exe	Kodi
+linux	kodi	kodi	Kodi
+macos	kodi	org.xbmc.kodi	Kodi
+windows	emby-server	EmbyServer.exe	Emby Server
+linux	emby-server	EmbyServer	Emby Server
+windows	mpv	mpv.exe	mpv
+linux	mpv	mpv	mpv
+windows	handbrake	HandBrake.exe	HandBrake
+linux	handbrake	ghb	HandBrake
+macos	handbrake	fr.handbrake.HandBrake	HandBrake
+windows	audacity	Audacity.exe	Audacity
+linux	audacity	audacity	Audacity
+macos	audacity	org.audacityteam.audacity	Audacity
+windows	gimp	gimp-3.2.exe	GIMP
+linux	gimp	gimp	GIMP
+macos	gimp	org.gimp.gimp	GIMP
+windows	inkscape	inkscape.exe	Inkscape
+linux	inkscape	inkscape	Inkscape
+macos	inkscape	org.inkscape.Inkscape	Inkscape
+windows	blender	blender.exe	Blender
+linux	blender	blender	Blender
+macos	blender	org.blenderfoundation.blender	Blender
+windows	krita	krita.exe	Krita
+linux	krita	krita	Krita
+macos	krita	org.krita	Krita
+windows	davinci-resolve	Resolve.exe	DaVinci Resolve
+linux	davinci-resolve	resolve	DaVinci Resolve
+macos	davinci-resolve	com.blackmagic-design.DaVinciResolve	DaVinci Resolve
+windows	calibre	calibre.exe	calibre
+linux	calibre	calibre	calibre
+macos	calibre	net.kovidgoyal.calibre	calibre
+windows	kindle	Kindle.exe	Kindle
+windows	tidal	TIDAL.exe	TIDAL
+macos	tidal	com.tidal.desktop	TIDAL
+windows	deezer	Deezer.exe	Deezer
+macos	deezer	com.deezer.deezer-desktop	Deezer
+windows	amazon-music	Amazon Music.exe	Amazon Music
+macos	amazon-music	com.amazon.music	Amazon Music
+windows	gog-galaxy	GalaxyClient.exe	GOG Galaxy
+macos	gog-galaxy	com.gog.galaxy	GOG Galaxy
+windows	ubisoft-connect	upc.exe	Ubisoft Connect
+windows	minecraft-launcher	Minecraft.exe	Minecraft Launcher
+linux	minecraft-launcher	minecraft-launcher	Minecraft Launcher
+macos	minecraft-launcher	com.mojang.minecraftlauncher	Minecraft Launcher
+windows	roblox	RobloxPlayerBeta.exe	Roblox
+macos	roblox	com.roblox.RobloxPlayer	Roblox
+windows	heroic	Heroic.exe	Heroic Games Launcher
+linux	heroic	heroic	Heroic Games Launcher
+macos	heroic	com.heroicgameslauncher.hgl	Heroic Games Launcher
+linux	lutris	lutris	Lutris
+windows	playnite	Playnite.DesktopApp.exe	Playnite
+windows	xbox-app	Xbox.exe	Xbox app
+windows	rockstar-launcher	Launcher.exe	Rockstar Games Launcher
