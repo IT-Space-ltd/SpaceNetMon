@@ -428,3 +428,99 @@ linux	lutris	lutris	Lutris
 windows	playnite	Playnite.DesktopApp.exe	Playnite
 windows	xbox-app	Xbox.exe	Xbox app
 windows	rockstar-launcher	Launcher.exe	Rockstar Games Launcher
+macos	keka	Keka	Keka
+macos	keka	com.aone.keka	Keka
+macos	the-unarchiver	cx.c3.theunarchiver	The Unarchiver
+macos	alfred	com.runningwithcrayons.Alfred	Alfred
+macos	raycast	com.raycast.macos	Raycast
+macos	rectangle	com.knollsoft.Rectangle	Rectangle
+macos	cleanmymac	com.macpaw.CleanMyMac5	CleanMyMac
+macos	bartender	com.surteesstudios.Bartender	Bartender
+macos	istat-menus	com.bjango.istatmenus	iStat Menus
+linux	homebrew	brew	Homebrew
+macos	homebrew	brew	Homebrew
+macos	appcleaner	net.freemacsoft.AppCleaner	AppCleaner
+macos	karabiner-elements	org.pqrs.Karabiner-Elements.Settings	Karabiner-Elements
+macos	bettertouchtool	com.hegenberg.BetterTouchTool	BetterTouchTool
+windows	7zip	7zFM.exe	7-Zip
+windows	7zip	7z.exe	7-Zip
+windows	winrar	WinRAR.exe	WinRAR
+windows	everything	Everything.exe	Everything
+windows	powertoys	PowerToys.exe	Microsoft PowerToys
+windows	process-explorer	procexp64.exe	Process Explorer
+windows	process-explorer	procexp64a.exe	Process Explorer
+windows	treesize-free	TreeSizeFree.exe	TreeSize Free
+windows	ccleaner	CCleaner64.exe	CCleaner
+windows	rufus	rufus.exe	Rufus
+windows	ventoy	Ventoy2Disk_x64.exe	Ventoy
+windows	ventoy	Ventoy2Disk.exe	Ventoy
+windows	autohotkey	AutoHotkey64.exe	AutoHotkey
+windows	autohotkey	AutoHotkey32.exe	AutoHotkey
+windows	windows-terminal	WindowsTerminal.exe	Windows Terminal
+windows	windows-terminal	wt.exe	Windows Terminal
+linux	timeshift	timeshift	Timeshift
+linux	timeshift	timeshift-gtk	Timeshift
+linux	flameshot	flameshot	Flameshot
+windows	flameshot	flameshot.exe	Flameshot
+macos	flameshot	org.flameshot.flameshot	Flameshot
+linux	deluge	deluge	Deluge
+linux	deluge	deluged	Deluge
+linux	deluge	deluge-web	Deluge
+windows	deluge	deluge.exe	Deluge
+macos	deluge	org.deluge	Deluge
+linux	remmina	remmina	Remmina
+linux	tigervnc	Xtigervnc	TigerVNC
+linux	tigervnc	xtigervncviewer	TigerVNC
+macos	tigervnc	com.tigervnc.tigervnc	TigerVNC
+windows	rustdesk	RustDesk.exe	RustDesk
+linux	rustdesk	rustdesk	RustDesk
+macos	rustdesk	com.carriez.rustdesk	RustDesk
+windows	parsec	parsecd.exe	Parsec
+linux	parsec	parsecd	Parsec
+macos	parsec	tv.parsec.www	Parsec
+windows	moonlight	Moonlight.exe	Moonlight
+linux	moonlight	moonlight	Moonlight
+macos	moonlight	com.moonlight-stream.Moonlight	Moonlight
+windows	sunshine	sunshine.exe	Sunshine
+linux	sunshine	sunshine	Sunshine
+windows	input-leap	input-leap.exe	Input Leap
+windows	input-leap	input-leaps.exe	Input Leap
+linux	input-leap	input-leap	Input Leap
+linux	input-leap	input-leapc	Input Leap
+macos	input-leap	input-leap	Input Leap
+macos	tor-browser	org.torproject.torbrowser	Tor Browser
+windows	arc	Arc.exe	Arc
+macos	arc	company.thebrowser.Browser	Arc
+windows	zen-browser	zen.exe	Zen Browser
+linux	zen-browser	zen	Zen Browser
+macos	zen-browser	app.zen-browser.zen	Zen Browser
+windows	librewolf	librewolf.exe	LibreWolf
+linux	librewolf	librewolf	LibreWolf
+macos	librewolf	net.librewolf.librewolf	LibreWolf
+macos	librewolf	io.gitlab.librewolf-community.librewolf	LibreWolf
+windows	waterfox	waterfox.exe	Waterfox
+linux	waterfox	waterfox	Waterfox
+macos	waterfox	net.waterfox.waterfox	Waterfox
+macos	orion	com.kagi.kagimacOS	Orion
+windows	duckduckgo-browser	DuckDuckGo.exe	DuckDuckGo Private Browser
+macos	duckduckgo-browser	com.duckduckgo.macos.browser	DuckDuckGo Private Browser
+windows	google-update	GoogleUpdate.exe	Google Update
+windows	adobe-updaters	AdobeUpdateService.exe	Adobe update services
+windows	adobe-updaters	armsvc.exe	Adobe update services
+windows	java-updater	jusched.exe	Java Update
+windows	java-updater	jucheck.exe	Java Update
+windows	logitech-g-hub	LGHUB.exe	Logitech G HUB
+windows	logitech-g-hub	lghub_agent.exe	Logitech G HUB
+windows	razer-synapse	RazerAppEngine.exe	Razer Synapse
+windows	razer-synapse	Razer Synapse 3.exe	Razer Synapse
+windows	corsair-icue	iCUE.exe	Corsair iCUE
+windows	corsair-icue	Corsair.Service.exe	Corsair iCUE
+windows	nvidia-app	NVIDIA App.exe	NVIDIA app
+windows	nvidia-app	NVIDIA Overlay.exe	NVIDIA app
+windows	amd-software	RadeonSoftware.exe	AMD Software
+windows	amd-software	AMDRSServ.exe	AMD Software
+windows	dell-command-update	DellCommandUpdate.exe	Dell Command Update
+windows	dell-command-update	dcu-cli.exe	Dell Command Update
+windows	hp-support-assistant	HPSF.exe	HP Support Assistant
+windows	hp-support-assistant	HPSSFUpdater.exe	HP Support Assistant
+windows	lenovo-system-update	tvsu.exe	Lenovo System Update
