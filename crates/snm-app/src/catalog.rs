@@ -53,6 +53,15 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    #[cfg(test)]
+    pub(crate) fn empty_for_test() -> Self {
+        Self {
+            conn: None,
+            ccbysa_conn: None,
+            status: "empty test catalog".into(),
+        }
+    }
+
     pub fn load() -> Self {
         let main_path = catalog_path("catalog.sqlite");
         let ccbysa_path = catalog_path("catalog-ccbysa.sqlite");
@@ -447,6 +456,128 @@ impl Catalog {
             "port_only",
         )
     }
+}
+
+pub fn identity_catalog_bundle_id(identity: &crate::identify::ItemIdentity) -> Option<String> {
+    identity
+        .service_identifiers
+        .iter()
+        .find(|(kind, _)| kind == "bundle_id")
+        .map(|(_, value)| value.clone())
+        .or_else(|| crate::identify::macos_bundle_identity(&identity.exe_path))
+}
+
+pub fn find_user_match_with_confidence(
+    userdb: &crate::userdb::UserDb,
+    identity: &crate::identify::ItemIdentity,
+) -> Option<(crate::userdb::UserEntry, &'static str)> {
+    for (kind, value) in &identity.service_identifiers {
+        if let Some(entry) = userdb.lookup_identifier(kind, value) {
+            return Some((entry, "exact"));
+        }
+    }
+    if !identity.exe_path.is_empty()
+        && let Some(entry) = userdb.lookup_identifier("exe_path", &identity.exe_path)
+    {
+        return Some((entry, "exact"));
+    }
+    for value in [
+        identity.exe_name.clone(),
+        crate::identify::normalize_exe_name(&identity.exe_name),
+        identity.app_name.to_lowercase(),
+    ] {
+        if !value.is_empty()
+            && let Some(entry) = userdb.lookup_identifier("exe_name", &value)
+        {
+            return Some((entry, "probable"));
+        }
+    }
+    None
+}
+
+pub fn find_user_match(
+    userdb: &crate::userdb::UserDb,
+    identity: &crate::identify::ItemIdentity,
+) -> Option<crate::userdb::UserEntry> {
+    find_user_match_with_confidence(userdb, identity).map(|(entry, _)| entry)
+}
+
+pub fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
+    CatalogMatch {
+        kind: entry.kind.clone(),
+        platform: entry.platform.clone(),
+        name: entry.name.clone(),
+        display_name: entry.display_name.clone(),
+        summary: entry.summary.clone(),
+        description: entry.description.clone(),
+        publisher: entry.publisher.clone(),
+        category: entry.category.clone(),
+        homepage_url: entry.homepage_url.clone(),
+        os_versions: entry.os_versions.clone(),
+        default_startup: entry.default_startup.clone(),
+        recommendation: entry.recommendation.clone(),
+        source_id: "USER".into(),
+        source_label: "Your entry".into(),
+        source_url: entry.homepage_url.clone(),
+        attribution: "User-provided information".into(),
+        licence: "User data".into(),
+        icon: String::new(),
+        confidence: "exact".into(),
+        alternative_descriptions: 0,
+        alternative_text: String::new(),
+        user_overridden: false,
+    }
+}
+
+pub fn lookup_process_catalog_only(
+    catalog: &Catalog,
+    identity: &crate::identify::ItemIdentity,
+    app_name: &str,
+    exe: &str,
+) -> Option<CatalogMatch> {
+    let bundle_id = identity_catalog_bundle_id(identity);
+    let mut found = None;
+    if !identity.exe_path.is_empty() {
+        found = catalog.lookup_exe_path(&identity.exe_path);
+    }
+    if found.is_none()
+        && let Some(bundle_id) = bundle_id.as_deref()
+    {
+        found = catalog.lookup_bundle_id_name_only(bundle_id);
+    }
+    if found.is_none() && !identity.signing_identity.is_empty() {
+        found = catalog.lookup_bundle_id_name_only(&identity.signing_identity);
+    }
+    if found.is_none() {
+        for (kind, value) in &identity.service_identifiers {
+            if kind == "bundle_id" {
+                continue;
+            }
+            found = catalog.lookup_service_identifier(kind, value);
+            if found.is_some() {
+                break;
+            }
+        }
+    }
+    if found.is_none() {
+        found = catalog.lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref());
+    }
+    found
+}
+
+pub fn lookup_process_catalog_with_user(
+    catalog: &Catalog,
+    userdb: &crate::userdb::UserDb,
+    identity: &crate::identify::ItemIdentity,
+    app_name: &str,
+    exe: &str,
+) -> Option<CatalogMatch> {
+    if let Some((entry, confidence)) = find_user_match_with_confidence(userdb, identity) {
+        let mut found = user_entry_as_match(&entry);
+        found.confidence = confidence.into();
+        return Some(found);
+    }
+    lookup_process_catalog_only(catalog, identity, app_name, exe)
 }
 
 fn process_name_values(app: &str, exe: &str) -> Vec<String> {

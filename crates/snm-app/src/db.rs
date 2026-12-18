@@ -783,6 +783,28 @@ impl Db {
         let _ = tx.commit();
     }
 
+    pub fn connection_activity_app_groups(
+        &self,
+    ) -> Vec<crate::catalog_report::CatalogActivityGroup> {
+        let conn = self.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT app,exe,COUNT(*),MAX(last_seen) FROM connection_activity GROUP BY app,exe",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| {
+            Ok(crate::catalog_report::CatalogActivityGroup {
+                app_name: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                executable_path: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                connection_count: row.get::<_, i64>(2)?.max(0) as u64,
+                last_seen: row.get(3)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
     pub fn connection_activity_since(&self, cutoff: i64) -> Vec<StoredConnectionActivity> {
         let conn = self.lock();
         let mut stmt = match conn.prepare("SELECT key,first_seen,last_seen,app,exe,pid,proto,local_ip,local_port,remote_ip,remote_port,remote_host,state,is_local,service,service_category FROM connection_activity WHERE last_seen >= ?1") {

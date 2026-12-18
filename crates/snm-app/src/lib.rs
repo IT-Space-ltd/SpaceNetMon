@@ -2,6 +2,7 @@ pub mod adblock_client;
 pub mod attention;
 pub mod capture;
 pub mod catalog;
+pub mod catalog_report;
 pub mod chart;
 pub mod collector;
 mod control;

@@ -3,8 +3,8 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
 use snm_app::{
-    ControlState, adblock_client, attention, capture, catalog, chart, collector, db,
-    firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
+    ControlState, adblock_client, attention, capture, catalog, catalog_report, chart, collector,
+    db, firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
     scorecard, security, userdb,
 };
 
@@ -2017,6 +2017,15 @@ const CONNECTION_ACTIVITY_ENTRIES: usize = 16_384;
 const CONNECTION_MODEL_ROWS: usize = 2048;
 const APP_MODEL_ROWS: usize = 1024;
 const APP_MODEL_OVERFLOW_ENTRY: &str = "__spacenetmon_app_model_overflow__";
+const SETTINGS_TAB_ID: i32 = 9;
+const SETTINGS_DATA_STORAGE_CATEGORY: i32 = 4;
+
+#[derive(Default)]
+struct CatalogCoverageUiState {
+    summary: Option<(usize, usize)>,
+    running: bool,
+    finished_at: Option<std::time::Instant>,
+}
 
 struct AppState {
     rows: HashMap<String, Connection>,
@@ -2060,6 +2069,7 @@ struct AppState {
     geo: GeoResolver,
     catalog: crate::catalog::Catalog,
     userdb: crate::userdb::UserDb,
+    catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
     selected_conn_key: Option<String>,
     selected_app: Option<String>,
     selected_overview: Option<(String, String)>,
@@ -2153,6 +2163,7 @@ impl AppState {
             geo: GeoResolver::load_default(),
             catalog: crate::catalog::Catalog::load(),
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
+            catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
             selected_conn_key: None,
             selected_app: None,
             selected_overview: None,
@@ -2394,6 +2405,14 @@ fn print_icon_report() {
 fn main() -> Result<(), Box<dyn Error>> {
     snm_app::http::install_rustls_ring_provider();
     let args = std::env::args().collect::<Vec<_>>();
+    if args.iter().any(|arg| arg == "--catalog-report") {
+        let include_paths = args.iter().any(|arg| arg == "--include-paths");
+        print!(
+            "{}",
+            catalog_report::local_catalog_report_tsv(include_paths)?
+        );
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--icon-report") {
         print_icon_report();
         return Ok(());
@@ -4431,6 +4450,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |tab| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
+            if tab == SETTINGS_TAB_ID {
+                drop(state);
+                app.invoke_refresh_ui();
+                return;
+            }
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
                 return;
@@ -4792,6 +4816,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Err(err) => format!("Could not import user catalog data: {err}"),
             };
             app.set_status_text(message.into());
+            invalidate_catalog_coverage(&state.borrow().catalog_coverage);
             let mut state = state.borrow_mut();
             refresh_open_details(&app, &mut state);
         }
@@ -4816,6 +4841,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.domain_catalog_cache.clear();
                     state.process_catalog_cache.borrow_mut().clear();
                     state.port_catalog_cache.borrow_mut().clear();
+                    invalidate_catalog_coverage(&state.catalog_coverage);
                     format!(
                         "Imported verified offline catalog to {}",
                         destination.display()
@@ -4892,6 +4918,41 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             let zoom = state.borrow().zoom_range;
             let message = export_csv_report_files(&db, &directory, zoom);
+            db.log_event("settings", &message);
+            app.set_status_text(message.into());
+        }
+    });
+
+    app.on_export_catalog_report({
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Tab-separated values", &["tsv"])
+                .set_file_name("spacenetmon-catalog-coverage.tsv")
+                .save_file()
+            else {
+                return;
+            };
+            let text = {
+                let state = state.borrow();
+                let report =
+                    catalog_report::generate_catalog_report(&db, &state.catalog, &state.userdb);
+                catalog_report::render_catalog_report_tsv(
+                    &report,
+                    false,
+                    dirs::home_dir().as_deref(),
+                )
+            };
+            let message = match std::fs::write(&path, text) {
+                Ok(()) => format!(
+                    "Catalog coverage list exported to {} (paths omitted)",
+                    path.display()
+                ),
+                Err(err) => format!("Could not export catalog coverage list: {err}"),
+            };
             db.log_event("settings", &message);
             app.set_status_text(message.into());
         }
@@ -6374,6 +6435,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     ..Default::default()
                 };
                 state.userdb.upsert_entry(&entry, &identifiers);
+                invalidate_catalog_coverage(&state.catalog_coverage);
             }
             app.set_status_text("Description saved in your user catalog".into());
             {
@@ -12682,6 +12744,73 @@ fn cap_app_model_rows(app_rows: &mut Vec<AppRow>, visible_entries: &mut Vec<Stri
     visible_entries.push(APP_MODEL_OVERFLOW_ENTRY.into());
 }
 
+fn invalidate_catalog_coverage(shared_state: &Arc<Mutex<CatalogCoverageUiState>>) {
+    shared_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .finished_at = None;
+}
+
+fn refresh_catalog_coverage(
+    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
+    app: slint::Weak<AppWindow>,
+) {
+    let should_start = {
+        let mut coverage = shared_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let due = coverage
+            .finished_at
+            .is_none_or(|finished| finished.elapsed() >= Duration::from_secs(30));
+        if due && !coverage.running {
+            coverage.running = true;
+            true
+        } else {
+            false
+        }
+    };
+    if !should_start {
+        return;
+    }
+    let worker_state = Arc::clone(shared_state);
+    std::thread::spawn(move || {
+        let summary = Db::open().ok().and_then(|report_db| {
+            userdb::UserDb::open().ok().map(|report_userdb| {
+                let report_catalog = catalog::Catalog::load();
+                let report = catalog_report::generate_catalog_report(
+                    &report_db,
+                    &report_catalog,
+                    &report_userdb,
+                );
+                (report.rows.len(), report.total_apps)
+            })
+        });
+        let mut coverage = worker_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(summary) = summary {
+            coverage.summary = Some(summary);
+        }
+        coverage.finished_at = Some(std::time::Instant::now());
+        coverage.running = false;
+        drop(coverage);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_refresh_ui();
+            }
+        });
+    });
+}
+
+fn catalog_coverage_summary(
+    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
+) -> Option<(usize, usize)> {
+    shared_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .summary
+}
+
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
     apply_pending_selection(state);
     state.last_render_signature = render_signature(state);
@@ -13730,6 +13859,16 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     app.set_history_sample_count(traffic_count.to_string().into());
     app.set_history_connection_count(connection_count.to_string().into());
     app.set_history_size_text(database_size_text().into());
+    if app.get_current_tab() == SETTINGS_TAB_ID
+        && app.get_settings_category() == SETTINGS_DATA_STORAGE_CATEGORY
+    {
+        refresh_catalog_coverage(&state.catalog_coverage, app.as_weak());
+    }
+    let (catalog_missing, catalog_seen) =
+        catalog_coverage_summary(&state.catalog_coverage).unwrap_or((0, 0));
+    app.set_catalog_coverage_text(
+        format!("{catalog_missing} of {catalog_seen} apps seen have no catalog information").into(),
+    );
     let icon_coverage = state.icon_cache.coverage();
     app.set_icon_coverage_value(
         format!(
@@ -14287,7 +14426,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Catalog",
-                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution.",
+                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution. The catalog coverage line counts observed applications with no catalog information; Export list writes that local tab-separated report where you choose, without executable paths, and never uploads it. `spacenetmon --catalog-report` prints the same report, with optional home-redacted paths when `--include-paths` is added.",
                 ),
                 detail_row(
                     "Icon coverage",
@@ -14788,15 +14927,6 @@ fn cached_catalog_identity(
     cached_identity_fast(state, pid, app_name, exe)
 }
 
-fn identity_catalog_bundle_id(identity: &crate::identify::ItemIdentity) -> Option<String> {
-    identity
-        .service_identifiers
-        .iter()
-        .find(|(kind, _)| kind == "bundle_id")
-        .map(|(_, value)| value.clone())
-        .or_else(|| crate::identify::macos_bundle_identity(&identity.exe_path))
-}
-
 fn lookup_process_catalog_match(
     state: &AppState,
     pid: u32,
@@ -14804,8 +14934,10 @@ fn lookup_process_catalog_match(
     exe: &str,
 ) -> Option<CatalogMatch> {
     let identity = cached_catalog_identity(state, pid, app_name, exe);
-    if let Some((entry, confidence)) = find_user_match_with_confidence(state, &identity) {
-        let mut found = user_entry_as_match(&entry);
+    if let Some((entry, confidence)) =
+        crate::catalog::find_user_match_with_confidence(&state.userdb, &identity)
+    {
+        let mut found = crate::catalog::user_entry_as_match(&entry);
         found.confidence = confidence.into();
         return Some(found);
     }
@@ -14818,38 +14950,8 @@ fn lookup_process_catalog_match(
     let found = if let Some(cached) = cached {
         cached
     } else {
-        let bundle_id = identity_catalog_bundle_id(&identity);
-        let mut found = None;
-        if !identity.exe_path.is_empty() {
-            found = state.catalog.lookup_exe_path(&identity.exe_path);
-        }
-        if found.is_none()
-            && let Some(bundle_id) = bundle_id.as_deref()
-        {
-            found = state.catalog.lookup_bundle_id_name_only(bundle_id);
-        }
-        if found.is_none() && !identity.signing_identity.is_empty() {
-            found = state
-                .catalog
-                .lookup_bundle_id_name_only(&identity.signing_identity);
-        }
-        if found.is_none() {
-            for (kind, value) in &identity.service_identifiers {
-                if kind == "bundle_id" {
-                    continue;
-                }
-                found = state.catalog.lookup_service_identifier(kind, value);
-                if found.is_some() {
-                    break;
-                }
-            }
-        }
-        if found.is_none() {
-            found =
-                state
-                    .catalog
-                    .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref());
-        }
+        let found =
+            crate::catalog::lookup_process_catalog_only(&state.catalog, &identity, app_name, exe);
         state
             .process_catalog_cache
             .borrow_mut()
@@ -14982,15 +15084,15 @@ fn catalog_detail_rows(
             .userdb
             .lookup_identifier("domain", &crate::identify::normalize_domain(host))
     } else {
-        find_user_match(state, &identity)
+        crate::catalog::find_user_match(&state.userdb, &identity)
     };
     let mut matches = Vec::new();
     let mut user_source = false;
     if let Some(entry) = user_match {
-        matches.push(user_entry_as_match(&entry));
+        matches.push(crate::catalog::user_entry_as_match(&entry));
         user_source = true;
     } else {
-        let bundle_id = identity_catalog_bundle_id(&identity);
+        let bundle_id = crate::catalog::identity_catalog_bundle_id(&identity);
         if let Some(found) = (!identity.exe_path.is_empty())
             .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
             .flatten()
@@ -15153,70 +15255,6 @@ fn catalog_detail_rows(
         rows.push(detail_row("Information", &attributions.join("\n")));
     }
     presentation
-}
-
-fn find_user_match_with_confidence(
-    state: &AppState,
-    identity: &crate::identify::ItemIdentity,
-) -> Option<(crate::userdb::UserEntry, &'static str)> {
-    for (kind, value) in &identity.service_identifiers {
-        if let Some(entry) = state.userdb.lookup_identifier(kind, value) {
-            return Some((entry, "exact"));
-        }
-    }
-    if !identity.exe_path.is_empty()
-        && let Some(entry) = state
-            .userdb
-            .lookup_identifier("exe_path", &identity.exe_path)
-    {
-        return Some((entry, "exact"));
-    }
-    for value in [
-        identity.exe_name.clone(),
-        crate::identify::normalize_exe_name(&identity.exe_name),
-        identity.app_name.to_lowercase(),
-    ] {
-        if !value.is_empty()
-            && let Some(entry) = state.userdb.lookup_identifier("exe_name", &value)
-        {
-            return Some((entry, "probable"));
-        }
-    }
-    None
-}
-
-fn find_user_match(
-    state: &AppState,
-    identity: &crate::identify::ItemIdentity,
-) -> Option<crate::userdb::UserEntry> {
-    find_user_match_with_confidence(state, identity).map(|(entry, _)| entry)
-}
-
-fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
-    CatalogMatch {
-        kind: entry.kind.clone(),
-        platform: entry.platform.clone(),
-        name: entry.name.clone(),
-        display_name: entry.display_name.clone(),
-        summary: entry.summary.clone(),
-        description: entry.description.clone(),
-        publisher: entry.publisher.clone(),
-        category: entry.category.clone(),
-        homepage_url: entry.homepage_url.clone(),
-        os_versions: entry.os_versions.clone(),
-        default_startup: entry.default_startup.clone(),
-        recommendation: entry.recommendation.clone(),
-        source_id: "USER".into(),
-        source_label: "Your entry".into(),
-        source_url: entry.homepage_url.clone(),
-        attribution: "User-provided information".into(),
-        licence: "User data".into(),
-        icon: String::new(),
-        confidence: "exact".into(),
-        alternative_descriptions: 0,
-        alternative_text: String::new(),
-        user_overridden: false,
-    }
 }
 
 fn append_match_rows(

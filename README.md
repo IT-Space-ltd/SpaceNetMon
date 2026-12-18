@@ -151,6 +151,8 @@ The bundled catalog is schema version 2, adding validated bundled-icon ids to en
 
 Process catalog lookup remains offline and is ordered from more specific to less specific evidence: user overrides, exact executable paths, macOS outer `.app` bundle identifiers, collected operating-system service identifiers, executable names, bounded process aliases (including derivable Flatpak/Snap package names), and finally one version-stripped executable-name lookup. Bundle, name, alias, package, and version-suffix matches are labelled name-only rather than signature-verified identity.
 
+`spacenetmon --catalog-report` prints a local tab-separated coverage report of applications recorded in the connection-activity database that have no catalog information, sorted by connection count. Its columns are application name, executable file name, platform, macOS bundle id, metadata name/publisher (empty until the local metadata fallback exists), connection count, and last-seen time. Executable paths are omitted by default; adding `--include-paths` appends a path column with the user's home directory replaced by `~`. Settings → Data & storage shows the same coverage count and its `Export list…` action writes the no-paths TSV only where the user chooses. The report is generated entirely from the local database, catalog, and user catalog; nothing is uploaded or sent anywhere.
+
 ## Map and icon assets
 
 - `crates/snm-app/assets/ne_110m_land.geojson` and `crates/snm-app/assets/country_centroids.tsv` are derived from public-domain Natural Earth data.

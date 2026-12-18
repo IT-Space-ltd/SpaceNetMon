@@ -65,6 +65,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Forward-confirmed reverse DNS with positive/negative TTL caching
 - Linux freedesktop icon-theme lookup on a background worker (inheritance, size/scalable matching, hicolor/pixmaps, Flatpak/Snap/AppImage integration), reverse-DNS desktop IDs, bundled application resources, Windows executable/Store-package and process-path fallback, macOS `.app` bundle icons, and deterministic non-empty letter/globe/system fallbacks
 - Catalog-linked offline brand icons in the schema-2 local catalog, with the resolution order installed platform icon → bundled brand mark → category/process glyph → letter tile; persisted Settings controls can prefer built-in icons or hide third-party brand logos, and brand use is limited to identifying the software being run
+- Local-only catalog coverage reporting through `spacenetmon --catalog-report` and Settings → Data & storage export; the TSV lists observed applications without catalog information, omits executable paths by default, can include them with the home directory redacted to `~`, and is never uploaded
 
 ### Intelligence and security
 

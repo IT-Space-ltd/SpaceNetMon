@@ -1534,6 +1534,7 @@ slint::slint! {
         in-out property <bool> prefer_builtin_icons: false;
         in-out property <bool> show_brand_logos: true;
         in-out property <string> history_hourly_count: "0";
+        in-out property <string> catalog_coverage_text: "0 of 0 apps seen have no catalog information";
         in-out property <string> longterm_stats_text: "";
         in-out property <image> map_image;
         in-out property <string> map_detail_text: "No public endpoints enriched yet";
@@ -1796,6 +1797,7 @@ slint::slint! {
         callback import_history();
         callback clear_history();
         callback export_csv_report();
+        callback export_catalog_report();
         callback home_location_changed(string);
         callback notify_favorites_changed(bool);
         callback notify_malware_changed(bool);
@@ -3901,7 +3903,7 @@ slint::slint! {
                                 for item[index] in root.settings_titles: SettingsNavButton {
                                     title: item;
                                     selected: root.settings_category_safe == index;
-                                    clicked => { root.settings_category = index; }
+                                    clicked => { root.settings_category = index; root.refresh_ui(); }
                                 }
                                 Rectangle { vertical-stretch: 1; }
                                 Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
@@ -5116,7 +5118,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 236px;
+                                                height: 282px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -5126,6 +5128,17 @@ slint::slint! {
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text {
+                                                            text: root.catalog_coverage_text;
+                                                            color: ItSpaceTheme.foreground;
+                                                            font-size: 13px;
+                                                            horizontal-stretch: 1;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        AppButton { text: "Export list…"; clicked => { root.export_catalog_report(); } }
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
