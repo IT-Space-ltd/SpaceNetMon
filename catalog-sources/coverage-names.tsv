@@ -1,0 +1,61 @@
+platform	app_name	exe_name_or_bundle_id	expected_display_name
+linux	systemd-resolved	systemd-resolved	systemd-resolved
+linux	gnome-software	gnome-software	GNOME Software
+linux	NetworkManager	NetworkManager	NetworkManager
+linux	sshd	sshd	OpenSSH server
+linux	tailscaled	tailscaled	Tailscale daemon
+windows	msmpeng	MsMpEng.exe	Microsoft Defender Antivirus engine
+windows	nissrv	NisSrv.exe	Microsoft Defender network inspection
+windows	explorer	explorer.exe	Windows Explorer
+windows	runtimebroker	RuntimeBroker.exe	Runtime Broker
+windows	lsass	lsass.exe	Local Security Authority
+windows	services	services.exe	Service Control Manager
+windows	officeclicktorun	OfficeClickToRun.exe	Microsoft Office Click-to-Run
+windows	microsoft-teams	ms-teams.exe	Microsoft Teams
+windows	microsoft-onedrive	OneDrive.exe	Microsoft OneDrive
+windows	microsoft-word	WINWORD.EXE	Microsoft Word
+windows	microsoft-excel	EXCEL.EXE	Microsoft Excel
+windows	microsoft-powerpoint	POWERPNT.EXE	Microsoft PowerPoint
+windows	microsoft-outlook	OUTLOOK.EXE	Microsoft Outlook
+windows	microsoft-edge	msedge.exe	Microsoft Edge
+windows	powershell	powershell.exe	PowerShell
+windows	wsl	wsl.exe	Windows Subsystem for Linux
+windows	docker-desktop	Docker Desktop.exe	Docker Desktop
+windows	steam-client	steam.exe	Steam
+windows	epic-games-launcher	EpicGamesLauncher.exe	Epic Games Launcher
+any	firefox	firefox	Firefox
+any	chromium	chromium	Chromium
+any	code	code	Visual Studio Code
+any	vscodium	codium	VSCodium
+any	microsoft-onedrive	OneDrive	Microsoft OneDrive
+any	microsoft-edge	msedge	Microsoft Edge
+any	powershell	pwsh	PowerShell
+any	docker-desktop	Docker Desktop	Docker Desktop
+any	league-client	LeagueClient	League of Legends client
+any	steam-client	steam	Steam
+any	brave-browser	brave	Brave
+any	opera-browser	opera	Opera
+any	vivaldi-browser	vivaldi	Vivaldi
+any	google-chrome-browser	chrome	Google Chrome
+any	mozilla-thunderbird	thunderbird	Thunderbird
+any	discord-app	Discord	Discord
+any	slack-app	slack	Slack
+any	zoom-app	Zoom	Zoom
+any	spotify-app	Spotify	Spotify
+any	signal-desktop	Signal	Signal Desktop
+any	telegram-desktop	Telegram	Telegram Desktop
+any	dropbox-client	Dropbox	Dropbox
+any	syncthing	syncthing	Syncthing
+any	vlc-media-player	vlc	VLC media player
+macos	microsoft-teams	com.microsoft.teams2	Microsoft Teams
+macos	microsoft-onedrive	com.microsoft.OneDrive	Microsoft OneDrive
+macos	microsoft-word	com.microsoft.Word	Microsoft Word
+macos	microsoft-edge	com.microsoft.edgemac	Microsoft Edge
+macos	docker-desktop	com.docker.docker	Docker Desktop
+macos	steam-client	com.valvesoftware.steam	Steam
+macos	brave-browser	com.brave.Browser	Brave
+macos	mozilla-thunderbird	org.mozilla.thunderbird	Thunderbird
+macos	discord-app	com.hnc.Discord	Discord
+macos	slack-app	com.tinyspeck.slackmacgap	Slack
+macos	zoom-app	us.zoom.xos	Zoom
+macos	spotify-app	com.spotify.client	Spotify

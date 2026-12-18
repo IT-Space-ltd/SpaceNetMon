@@ -789,6 +789,184 @@ mod tests {
         assert_eq!(ubuntu.source_id, "SRC-PROJECT");
     }
 
+    #[derive(Debug)]
+    struct CoverageNameRow {
+        line_number: usize,
+        platform: String,
+        app_name: String,
+        exe_or_bundle_id: String,
+        expected_display_name: String,
+    }
+
+    fn parse_coverage_names(text: &str) -> Result<Vec<CoverageNameRow>, String> {
+        let header = text.lines().next().unwrap_or_default();
+        if header != "platform\tapp_name\texe_name_or_bundle_id\texpected_display_name" {
+            return Err("coverage-names.tsv has an unexpected header".into());
+        }
+        let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (line_index, line) in text.lines().enumerate().skip(1) {
+            let line_number = line_index + 1;
+            if line.trim().is_empty() {
+                continue;
+            }
+            if line.contains('\r') {
+                return Err(format!(
+                    "coverage-names.tsv line {line_number}: use LF line endings"
+                ));
+            }
+            let columns = line.split('\t').collect::<Vec<_>>();
+            if columns.len() != 4 {
+                return Err(format!(
+                    "coverage-names.tsv line {line_number}: expected 4 columns, found {}",
+                    columns.len()
+                ));
+            }
+            if columns.iter().any(|column| column.trim().is_empty()) {
+                return Err(format!(
+                    "coverage-names.tsv line {line_number}: empty coverage column"
+                ));
+            }
+            let platform = columns[0].trim().to_lowercase();
+            if !matches!(platform.as_str(), "any" | "linux" | "windows" | "macos") {
+                return Err(format!(
+                    "coverage-names.tsv line {line_number}: unsupported platform {platform}"
+                ));
+            }
+            let row = CoverageNameRow {
+                line_number,
+                platform,
+                app_name: columns[1].trim().to_string(),
+                exe_or_bundle_id: columns[2].trim().to_string(),
+                expected_display_name: columns[3].trim().to_string(),
+            };
+            if !seen.insert((
+                row.platform.clone(),
+                row.app_name.clone(),
+                row.exe_or_bundle_id.clone(),
+            )) {
+                return Err(format!(
+                    "coverage-names.tsv line {line_number}: duplicate coverage row"
+                ));
+            }
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+
+    fn coverage_platform_matches(row_platform: &str, identifier_platform: &str) -> bool {
+        let identifier_platform = identifier_platform.trim().to_lowercase();
+        identifier_platform.is_empty()
+            || identifier_platform == "any"
+            || row_platform == "any"
+            || identifier_platform == row_platform
+    }
+
+    fn coverage_identifier_rows(conn: &Connection, value: &str) -> Vec<(String, String, String)> {
+        let normalized = value.trim().trim_end_matches('.').to_lowercase();
+        let mut stmt = conn
+            .prepare(
+                "SELECT e.name,i.id_type,COALESCE(i.platform,'') FROM identifier i
+                 JOIN entry_compat e ON e.id=i.entry_id
+                 WHERE i.value=?1 AND i.id_type IN ('exe_name','bundle_id')",
+            )
+            .expect("coverage identifier query");
+        stmt.query_map([normalized], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .expect("coverage identifier rows")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("coverage identifier row values")
+    }
+
+    #[test]
+    fn coverage_names_resolve_through_production_catalog_lookup() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root");
+        let coverage_path = workspace_root
+            .join("catalog-sources")
+            .join("coverage-names.tsv");
+        let text = std::fs::read_to_string(&coverage_path).expect("coverage-names.tsv must exist");
+        let rows = parse_coverage_names(&text).expect("coverage-names.tsv must be valid");
+        assert!(
+            rows.len() >= 40,
+            "CB05 requires at least 40 coverage rows, found {}",
+            rows.len()
+        );
+
+        let catalog_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("catalog.sqlite");
+        let conn = open_valid_catalog(&catalog_path)
+            .expect("bundled checksummed catalog must open for coverage test");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        let conn = catalog.conn.as_ref().expect("coverage catalog connection");
+        for row in rows {
+            let identifier_rows = coverage_identifier_rows(conn, &row.exe_or_bundle_id);
+            assert!(
+                !identifier_rows.is_empty(),
+                "coverage line {}: {} is not an existing exe_name or bundle_id identifier",
+                row.line_number,
+                row.exe_or_bundle_id
+            );
+            assert!(
+                identifier_rows.iter().any(|(entry, _, platform)| {
+                    entry.eq_ignore_ascii_case(&row.app_name)
+                        && coverage_platform_matches(&row.platform, platform)
+                }),
+                "coverage line {}: identifier {} is not owned by app entry {} for platform {}",
+                row.line_number,
+                row.exe_or_bundle_id,
+                row.app_name,
+                row.platform
+            );
+
+            let process_match = catalog.lookup_process(&row.app_name, &row.exe_or_bundle_id);
+            let found = process_match.or_else(|| {
+                identifier_rows
+                    .iter()
+                    .any(|(_, id_type, _)| id_type == "bundle_id")
+                    .then(|| catalog.lookup_service_identifier("bundle_id", &row.exe_or_bundle_id))
+                    .flatten()
+            });
+            let found = found.unwrap_or_else(|| {
+                panic!(
+                    "coverage line {}: {} did not resolve through catalog lookup",
+                    row.line_number, row.exe_or_bundle_id
+                )
+            });
+            assert_eq!(
+                found.display_name, row.expected_display_name,
+                "coverage line {}: wrong display name for {}",
+                row.line_number, row.exe_or_bundle_id
+            );
+        }
+    }
+
+    #[test]
+    fn coverage_names_parser_rejects_malformed_rows() {
+        let valid_header = "platform\tapp_name\texe_name_or_bundle_id\texpected_display_name\n";
+        let error = parse_coverage_names(&format!("{valid_header}linux\tapp\texe\n")).unwrap_err();
+        assert!(error.contains("expected 4 columns"), "{error}");
+        let error = parse_coverage_names(&format!("{valid_header}plan9\tapp\texe\tExpected\n"))
+            .unwrap_err();
+        assert!(error.contains("unsupported platform"), "{error}");
+        let duplicate =
+            format!("{valid_header}linux\tapp\texe\tExpected\nlinux\tapp\texe\tExpected\n");
+        let error = parse_coverage_names(&duplicate).unwrap_err();
+        assert!(error.contains("duplicate coverage row"), "{error}");
+    }
+
     #[test]
     fn process_aliases_are_platform_scoped_and_carry_catalog_icons() {
         let catalog = Catalog::load();

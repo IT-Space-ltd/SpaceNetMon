@@ -221,6 +221,79 @@ fn entry_template(
 
 const MAX_PROCESS_ALIASES: usize = 256;
 
+const CORE_CATEGORY_VOCABULARY: &[&str] = &[
+    "audio",
+    "audio-video",
+    "backup",
+    "bluetooth",
+    "category",
+    "cloud-service",
+    "cloud-sync",
+    "collaboration",
+    "communication",
+    "connectivity-check",
+    "containers",
+    "creative",
+    "desktop",
+    "desktop-integration",
+    "development",
+    "dns",
+    "drivers",
+    "email",
+    "file-management",
+    "file-sharing",
+    "file-transfer",
+    "firmware-update",
+    "gaming",
+    "ipc",
+    "logging",
+    "network-discovery",
+    "network-tools",
+    "networking",
+    "notifications",
+    "office",
+    "operating-system",
+    "other",
+    "password-manager",
+    "power-management",
+    "printing",
+    "privacy",
+    "productivity",
+    "remote-access",
+    "runtime",
+    "scheduling",
+    "security",
+    "server",
+    "session-management",
+    "software-management",
+    "storage",
+    "streaming-media",
+    "system-management",
+    "telemetry",
+    "time-synchronization",
+    "update",
+    "user-management",
+    "virtualization",
+    "vpn",
+    "web-browser",
+];
+
+const FORBIDDEN_CORE_TEXT_WORDS: &[&str] = &[
+    "best",
+    "easiest",
+    "fastest",
+    "intuitive",
+    "leading",
+    "malware",
+    "powerful",
+    "recommended",
+    "revolutionary",
+    "safe",
+    "seamless",
+    "secure",
+    "ultimate",
+];
+
 #[derive(Default, Debug)]
 struct CoreImportStats {
     entries: usize,
@@ -241,6 +314,101 @@ struct CoreIdentifierSpec {
     value: String,
     protocol: String,
     platform: String,
+}
+
+fn contains_forbidden_core_word(text: &str, word: &str) -> bool {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|part| part.eq_ignore_ascii_case(word))
+}
+
+fn core_description_sentence_count(description: &str) -> usize {
+    let chars = description.trim().chars().collect::<Vec<_>>();
+    let mut count = 0;
+    for (index, ch) in chars.iter().enumerate() {
+        if matches!(*ch, '.' | '!' | '?')
+            && chars.get(index + 1).is_none_or(|next| next.is_whitespace())
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn validate_core_entry_lint(entry: &EntrySpec, line_number: usize) -> Result<(), Box<dyn Error>> {
+    if entry.summary.chars().count() > 60 {
+        return Err(
+            format!("core-entries.tsv line {line_number}: summary exceeds 60 characters").into(),
+        );
+    }
+    if entry.description.chars().count() > 240 {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: description exceeds 240 characters"
+        )
+        .into());
+    }
+    let sentence_count = core_description_sentence_count(&entry.description);
+    let ends_as_sentence = matches!(
+        entry.description.trim().chars().last(),
+        Some('.') | Some('!') | Some('?')
+    );
+    if !(1..=2).contains(&sentence_count) || !ends_as_sentence {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: description must be 1-2 factual sentences ending in punctuation"
+        )
+        .into());
+    }
+    let lint_text = format!("{} {}", entry.summary, entry.description);
+    for word in FORBIDDEN_CORE_TEXT_WORDS {
+        if contains_forbidden_core_word(&lint_text, word) {
+            return Err(format!(
+                "core-entries.tsv line {line_number}: forbidden marketing or safety-verdict word {word}"
+            )
+            .into());
+        }
+    }
+    if entry.homepage_url.trim().is_empty()
+        || !entry
+            .homepage_url
+            .to_ascii_lowercase()
+            .starts_with("https://")
+    {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: homepage must be a non-empty https URL"
+        )
+        .into());
+    }
+    if !CORE_CATEGORY_VOCABULARY.contains(&entry.category.as_str()) {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: unknown category {}",
+            entry.category
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_core_entries_have_identifiers(
+    entries: &[EntrySpec],
+    identifiers: &[CoreIdentifierSpec],
+) -> Result<(), Box<dyn Error>> {
+    let mut missing = Vec::new();
+    for entry in entries {
+        let entry_name = normalize(&entry.name);
+        let covered = identifiers
+            .iter()
+            .any(|identifier| identifier.entry_name == entry_name);
+        if !covered {
+            missing.push(entry_name);
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "core catalog entries lack identifiers: {}",
+            missing.join(", ")
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn parse_core_entries(
@@ -315,6 +483,7 @@ fn parse_core_entries(
             .into());
         }
         entry.icon = icon.into();
+        validate_core_entry_lint(&entry, line_number)?;
         entries.push(entry);
     }
     Ok((entries, names))
@@ -535,6 +704,7 @@ fn load_core_catalog(
     validate_entry_icons(&entries, pack_icon_ids)?;
     let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
     let aliases = parse_core_aliases(&aliases_text, &names)?;
+    validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
         identifiers,
@@ -1431,7 +1601,7 @@ mod tests {
     }
 
     fn valid_entries_text() -> &'static str {
-        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription\tPublisher\tcategory\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\tbrand/example\n"
+        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription.\tPublisher\tnetworking\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\tbrand/example\n"
     }
 
     fn valid_identifiers_text() -> &'static str {
@@ -1529,6 +1699,111 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("missing entry"));
+    }
+
+    #[test]
+    fn core_lint_rejects_overlong_summary_and_description() {
+        let long_summary = "x".repeat(61);
+        let text = valid_entries_text().replace("\tSummary\t", &format!("\t{long_summary}\t"));
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(error.contains("summary exceeds 60 characters"), "{error}");
+
+        let long_description = format!("{}.", "x".repeat(240));
+        let text =
+            valid_entries_text().replace("\tDescription.\t", &format!("\t{long_description}\t"));
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("description exceeds 240 characters"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn core_lint_enforces_one_or_two_description_sentences() {
+        for description in [
+            "Sentence fragment without punctuation",
+            "One sentence. Two sentences. Three sentences.",
+        ] {
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+            assert!(
+                error.contains("1-2 factual sentences"),
+                "{description}: {error}"
+            );
+        }
+        for description in ["One factual sentence.", "One sentence. Two sentences."] {
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            assert!(
+                parse_core_entries(&text, "test").is_ok(),
+                "{description} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn core_lint_rejects_forbidden_marketing_and_safety_verdict_words() {
+        for word in [
+            "safe",
+            "secure",
+            "malware",
+            "recommended",
+            "best",
+            "leading",
+        ] {
+            let description = format!("This is {word} software.");
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+            assert!(
+                error.contains("forbidden marketing or safety-verdict word"),
+                "{word}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn core_lint_rejects_non_https_homepage_and_unknown_category() {
+        let text = valid_entries_text().replace("https://example.com/", "http://example.com/");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("homepage must be a non-empty https URL"),
+            "{error}"
+        );
+        let text = valid_entries_text().replace("https://example.com/", "");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("homepage must be a non-empty https URL"),
+            "{error}"
+        );
+
+        let text = valid_entries_text().replace("\tnetworking\t", "\tmade-up-category\t");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(error.contains("unknown category"), "{error}");
+    }
+
+    #[test]
+    fn every_core_entry_needs_at_least_one_identifier() {
+        let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let error = validate_core_entries_have_identifiers(&entries, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lack identifiers"), "{error}");
+
+        let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
+        assert!(validate_core_entries_have_identifiers(&entries, &identifiers).is_ok());
+
+        let aliases = parse_core_aliases(
+            "alias\tentry_name\tplatform\ntestapp-portable\ttest-app\twindows\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert!(
+            validate_core_entries_have_identifiers(&entries, &[]).is_err(),
+            "process aliases alone must not satisfy the primary-identifier requirement"
+        );
     }
 
     #[test]
