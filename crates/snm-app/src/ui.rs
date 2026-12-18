@@ -187,6 +187,7 @@ slint::slint! {
         unsupported: string,
         updated: string,
         enabled: bool,
+        assistant_highlighted: bool,
     }
 
     export struct SuggestedAdblockRow {
@@ -4512,6 +4513,12 @@ slint::slint! {
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
+                                                        text: "Adjust buttons open existing editors with deterministic fact prefill only. The Assistant never applies a change by itself; use each editor's normal preview, Save, Apply, or safe-apply confirmation. Resolver/default-policy controls that apply immediately are opened without being changed.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.3);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
                                                         text: "Dismissal restore, retention, feedback review, and reset controls are intentionally not present yet.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.42);
                                                         font-size: 11px;
@@ -5012,6 +5019,10 @@ slint::slint! {
                                                         vertical-stretch: 1;
                                                         for row in root.adblock_list_rows: Rectangle {
                                                             height: 34px;
+                                                            border-radius: 4px;
+                                                            border-width: row.assistant_highlighted ? 1.5px : 0px;
+                                                            border-color: ItSpaceTheme.warning-text;
+                                                            background: row.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.88) : transparent;
                                                             HorizontalLayout {
                                                                 padding-left: 10px; padding-right: 10px; spacing: 7px;
                                                                 RowText { text: row.name; width: 160px; font-size: 12px; }

@@ -67,6 +67,14 @@ pub struct AssistantAdjustView {
     pub label: String,
     pub target: String,
     pub instruction: String,
+    /// Deterministic fact-derived values selected by the playbook's declared
+    /// `prefill_keys`. These are editor inputs only; they are never applied by
+    /// the review panel.
+    pub prefill: BTreeMap<String, String>,
+    pub actions: Vec<String>,
+    /// Unknown playbook targets are displayed disabled with this reason rather
+    /// than silently invoking stringly typed UI behavior.
+    pub unavailable_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,6 +367,42 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
     }
 }
 
+fn fact_value_prefill_text(value: &FactValue) -> String {
+    match value {
+        FactValue::Text(text) => text.clone(),
+        FactValue::Integer(number) => number.to_string(),
+        FactValue::Boolean(flag) => flag.to_string(),
+        FactValue::TimestampUnixMs(timestamp) => timestamp.to_string(),
+        FactValue::DurationMs(duration) => duration.to_string(),
+        FactValue::TextList(items) => items.join(", "),
+        FactValue::IntegerList(items) => items
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", "),
+    }
+}
+
+fn deterministic_prefill_values(
+    facts: &super::facts::FactMap,
+    prefill_keys: &[String],
+) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    for key in prefill_keys {
+        let Ok(fact_key) = super::facts::FactKey::new(key.clone()) else {
+            continue;
+        };
+        let Some(value) = facts.get(&fact_key) else {
+            continue;
+        };
+        let value = fact_value_prefill_text(value);
+        if !value.trim().is_empty() {
+            values.insert(key.clone(), value);
+        }
+    }
+    values
+}
+
 fn render_case_view(
     case: &super::review::FindingCase,
     playbooks: &PlaybookSet,
@@ -383,7 +427,7 @@ fn render_case_view(
             adjusts: Vec::new(),
         };
     };
-    let mut rendered = Vec::new();
+    let mut rendered_pairs: Vec<(&Finding, RenderedPlaybookCard)> = Vec::new();
     for finding in &case.findings {
         let Some(card) = playbooks.get(finding.playbook_id.as_str()) else {
             errors.push(format!(
@@ -394,7 +438,7 @@ fn render_case_view(
             continue;
         };
         match render_playbook_card(card, &finding.facts) {
-            Ok(card) => rendered.push(card),
+            Ok(card) => rendered_pairs.push((finding, card)),
             Err(error) => errors.push(format!(
                 "could not render playbook {} for {}: {error}",
                 finding.playbook_id,
@@ -402,18 +446,29 @@ fn render_case_view(
             )),
         }
     }
-    if rendered.is_empty() {
+    if rendered_pairs.is_empty() {
         return unrendered_finding_view(primary);
     }
-    let first = &rendered[0];
-    let adjusts = rendered
+    let rendered = rendered_pairs
         .iter()
-        .flat_map(|card| card.adjust.iter())
+        .map(|(_, card)| card.clone())
+        .collect::<Vec<_>>();
+    let first = &rendered[0];
+    let adjusts = rendered_pairs
+        .iter()
+        .flat_map(|(finding, card)| card.adjust.iter().map(move |adjust| ((*finding), adjust)))
         .take(MAX_PRESENTED_ADJUSTMENTS)
-        .map(|adjust| AssistantAdjustView {
-            label: adjust_label(&adjust.target).to_string(),
-            target: adjust.target.clone(),
-            instruction: adjust.instruction.clone(),
+        .map(|(finding, adjust)| {
+            let prefill = deterministic_prefill_values(&finding.facts, &adjust.prefill_keys);
+            AssistantAdjustView {
+                label: adjust_label(&adjust.target).to_string(),
+                target: adjust.target.clone(),
+                instruction: adjust.instruction.clone(),
+                prefill,
+                actions: adjust.actions.clone(),
+                unavailable_reason: (!super::playbooks::is_known_adjust_target(&adjust.target))
+                    .then(|| format!("adjust target {:?} is not registered", adjust.target)),
+            }
         })
         .collect();
     let mut context = finding_context(primary);
@@ -753,6 +808,10 @@ mod tests {
             FactValue::Text("Example rule".into()),
         );
         facts.insert(
+            super::super::facts::FactKey::new("rule_id").expect("valid key"),
+            FactValue::Text("rule-1".into()),
+        );
+        facts.insert(
             super::super::facts::FactKey::new("days").expect("valid key"),
             FactValue::Integer(31),
         );
@@ -786,6 +845,20 @@ mod tests {
         assert!(view.steps_text.starts_with("1. "));
         assert_eq!(view.adjusts.len(), 1);
         assert_eq!(view.adjusts[0].target, "firewall_rule_editor");
+        assert_eq!(
+            view.adjusts[0].prefill.get("rule_id").map(String::as_str),
+            Some("rule-1")
+        );
+        assert_eq!(
+            view.adjusts[0].prefill.get("rule_name").map(String::as_str),
+            Some("Example rule")
+        );
+        assert!(!view.adjusts[0].prefill.contains_key("days"));
+        assert_eq!(
+            view.adjusts[0].actions,
+            vec!["disable".to_string(), "delete".to_string()]
+        );
+        assert!(view.adjusts[0].unavailable_reason.is_none());
         assert!(!view.plain_words.contains("AI-generated summary"));
     }
 
@@ -808,7 +881,7 @@ mod tests {
         assert!(panel_source.contains("What you can do"));
         assert!(panel_source.contains("Enable AI summaries"));
         assert!(panel_source.contains("accessible-label: root.text"));
-        assert!(panel_source.contains("Editor opening is not enabled in this build"));
+        assert!(panel_source.contains("the Assistant never applies a change by itself"));
         assert!(main_source.contains("app.set_current_tab(9);"));
         assert!(
             main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")

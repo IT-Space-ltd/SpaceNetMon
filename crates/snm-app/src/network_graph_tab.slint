@@ -16,6 +16,7 @@ export struct NetworkGraphNodeRow {
     internet: bool,
     manual: bool,
     selected: bool,
+    assistant_highlighted: bool,
     visual_opacity: float,
     corner_radius: float,
     offline_label: string,
@@ -163,9 +164,9 @@ export component NetworkGraphTab inherits Rectangle {
                     visible: screen_x >= -96px && screen_x <= graph_canvas.width + 96px && screen_y >= -96px && screen_y <= graph_canvas.height + 96px;
                     opacity: node.visual_opacity;
                     border-radius: node.corner_radius * 1px;
-                    border-width: node.selected ? 2px : node.gateway || node.this_computer || node.internet ? 1.5px : 1px;
-                    border-color: node.selected ? ItSpaceTheme.accent : node.offline ? ItSpaceTheme.foreground.transparentize(0.52) : node.gateway ? ItSpaceTheme.download.transparentize(0.25) : node.this_computer ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.control-border;
-                    background: node.selected ? ItSpaceTheme.accent.transparentize(0.84) : node.offline ? ItSpaceTheme.surface.transparentize(0.18) : ItSpaceTheme.surface-opaque.transparentize(0.04);
+                    border-width: node.selected || node.assistant_highlighted ? 2px : node.gateway || node.this_computer || node.internet ? 1.5px : 1px;
+                    border-color: node.assistant_highlighted ? ItSpaceTheme.warning-text : node.selected ? ItSpaceTheme.accent : node.offline ? ItSpaceTheme.foreground.transparentize(0.52) : node.gateway ? ItSpaceTheme.download.transparentize(0.25) : node.this_computer ? ItSpaceTheme.accent.transparentize(0.25) : ItSpaceTheme.control-border;
+                    background: node.assistant_highlighted ? ItSpaceTheme.warning.transparentize(0.82) : node.selected ? ItSpaceTheme.accent.transparentize(0.84) : node.offline ? ItSpaceTheme.surface.transparentize(0.18) : ItSpaceTheme.surface-opaque.transparentize(0.04);
 
                     node_touch := TouchArea {
                         width: parent.width;

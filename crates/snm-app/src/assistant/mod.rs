@@ -1,3 +1,4 @@
+pub mod adjust;
 pub mod facts;
 pub mod findings;
 pub mod playbooks;

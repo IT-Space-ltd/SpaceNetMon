@@ -1246,6 +1246,14 @@ fn firewall_interface_names() -> Vec<String> {
     names
 }
 
+/// Prefill the rule-editor interface selector using the same bounded local
+/// interface list construction as the existing edit-rule path. This changes
+/// only form state; saving remains the normal user-invoked rule flow.
+pub fn prefill_firewall_rule_interface(app: &AppWindow, interface: &str) {
+    app.set_firewall_rule_interface(interface.trim().into());
+    set_firewall_interface_choices(app, interface.trim());
+}
+
 fn set_firewall_interface_choices(app: &AppWindow, selected: &str) {
     let mut names = firewall_interface_names();
     if !selected.is_empty() && !names.iter().any(|name| name == selected) {

@@ -59,6 +59,7 @@ static NETWORK_GRAPH_LAYOUT_TX: Mutex<Option<Sender<network::graph::GraphLayoutR
 static IDENTITY_REQUEST_TX: Mutex<Option<Sender<IdentityResolutionRequest>>> = Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+static ASSISTANT_ADBLOCK_LIST_FOCUS: Mutex<Option<u32>> = Mutex::new(None);
 
 #[derive(Clone)]
 struct IdentityResolutionRequest {
@@ -1878,6 +1879,11 @@ fn apply_adblock_status(
                 }
             },
             enabled: list.enabled,
+            assistant_highlighted: ASSISTANT_ADBLOCK_LIST_FOCUS
+                .lock()
+                .ok()
+                .and_then(|focus| *focus)
+                == Some(list.list_id),
         })
         .collect::<Vec<_>>();
     app.set_adblock_list_rows(ModelRc::new(VecModel::from(lists)));
@@ -2107,6 +2113,7 @@ struct AppState {
     network_devices: Vec<network::NetworkDevice>,
     network_device_joins: network::notifications::NetworkDeviceJoinTracker,
     network_graph_manual_positions: BTreeMap<String, network::graph::GraphPosition>,
+    network_graph_assistant_highlights: HashSet<String>,
     network_graph_layout: Option<network::graph::GraphLayoutResult>,
     network_graph_layout_applied_signature: u64,
     network_graph_layout_in_flight: bool,
@@ -2214,6 +2221,7 @@ impl AppState {
             network_devices: Vec::new(),
             network_device_joins: network::notifications::NetworkDeviceJoinTracker::default(),
             network_graph_manual_positions: BTreeMap::new(),
+            network_graph_assistant_highlights: HashSet::new(),
             network_graph_layout: None,
             network_graph_layout_applied_signature: 0,
             network_graph_layout_in_flight: false,
@@ -2367,6 +2375,71 @@ fn queue_assistant_review(
         && send_assistant_review(state, tx, trigger)
 }
 
+fn assistant_adjust_runtime_unavailable(
+    state: &AppState,
+    adjust: &assistant::ui_glue::AssistantAdjustView,
+) -> Option<String> {
+    if let Some(reason) = adjust.unavailable_reason.as_ref() {
+        return Some(reason.clone());
+    }
+    let plan = assistant::adjust::plan_adjustment(&adjust.target, &adjust.prefill, &adjust.actions);
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(error) => return Some(error.user_message()),
+    };
+    match plan {
+        assistant::adjust::AssistantAdjustPlan::FirewallRuleEditor(prefill) => {
+            let Some(status) = firewall_ui::last_firewall_status() else {
+                return Some("firewall status is unavailable".to_string());
+            };
+            if let Some(rule_id) = prefill.rule_id.as_deref()
+                && !status.rules.iter().any(|rule| rule.id == rule_id)
+            {
+                return Some(format!("firewall rule {rule_id} is no longer present"));
+            }
+            None
+        }
+        assistant::adjust::AssistantAdjustPlan::AdblockListSettings { list_id, list_name } => {
+            let Some(status) = LAST_ADBLOCK_STATUS.lock().ok().and_then(|cached| cached.clone()) else {
+                return Some("adblock status is unavailable".to_string());
+            };
+            let found = list_id
+                .as_deref()
+                .and_then(|value| value.parse::<u32>().ok())
+                .and_then(|list_id| status.lists.iter().find(|list| list.list_id == list_id))
+                .or_else(|| {
+                    list_name.as_deref().and_then(|name| {
+                        status.lists.iter().find(|list| list.name == name)
+                    })
+                });
+            (found.is_none()).then(|| {
+                "the adblock list referenced by the finding is no longer installed".to_string()
+            })
+        }
+        assistant::adjust::AssistantAdjustPlan::NetworkDeviceDetails(prefill)
+        | assistant::adjust::AssistantAdjustPlan::NetworkGraphHighlightDevices(prefill) => {
+            resolve_assistant_network_devices(state, &prefill).is_empty().then(|| {
+                "the network device referenced by the finding is no longer in local inventory"
+                    .to_string()
+            })
+        }
+        assistant::adjust::AssistantAdjustPlan::ScorecardDetails { item_key } => {
+            (!state.scorecard_items.iter().any(|item| item.item_key == item_key)).then(|| {
+                "the scorecard item referenced by the finding is not in the current scorecard result"
+                    .to_string()
+            })
+        }
+        assistant::adjust::AssistantAdjustPlan::AppDetails { app } => {
+            (!state.rows.values().any(|conn| conn.app == app)).then(|| {
+                format!(
+                    "application {app:?} has no currently observed connection, so app details are unavailable"
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
 fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
     app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
     let Some(result) = state.assistant_result.clone() else {
@@ -2406,16 +2479,24 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                     .adjusts
                     .get(slot)
                     .map(|adjust| {
+                        let unavailable_reason =
+                            assistant_adjust_runtime_unavailable(state, adjust);
+                        let instruction = if let Some(reason) = unavailable_reason.as_ref() {
+                            format!("{} Unavailable: {reason}.", adjust.instruction)
+                        } else {
+                            adjust.instruction.clone()
+                        };
                         (
                             SharedString::from(adjust.label.as_str()),
-                            SharedString::from(adjust.instruction.as_str()),
+                            SharedString::from(instruction.as_str()),
+                            unavailable_reason.is_none(),
                         )
                     })
-                    .unwrap_or_else(|| (SharedString::default(), SharedString::default()))
+                    .unwrap_or_else(|| (SharedString::default(), SharedString::default(), false))
             };
-            let (adjust1_label, adjust1_instruction) = adjust(0);
-            let (adjust2_label, adjust2_instruction) = adjust(1);
-            let (adjust3_label, adjust3_instruction) = adjust(2);
+            let (adjust1_label, adjust1_instruction, adjust1_enabled) = adjust(0);
+            let (adjust2_label, adjust2_instruction, adjust2_enabled) = adjust(1);
+            let (adjust3_label, adjust3_instruction, adjust3_enabled) = adjust(2);
             AssistantFindingRow {
                 stable_key: finding.stable_key.as_str().into(),
                 severity_rank: finding.severity_rank,
@@ -2433,10 +2514,13 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 steps_text: finding.steps_text.as_str().into(),
                 adjust1_label,
                 adjust1_instruction,
+                adjust1_enabled,
                 adjust2_label,
                 adjust2_instruction,
+                adjust2_enabled,
                 adjust3_label,
                 adjust3_instruction,
+                adjust3_enabled,
                 expanded: expanded_keys.contains(&finding.stable_key),
             }
         })
@@ -2486,6 +2570,512 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
         format!("Show more ({} of {})", visible_count, result.findings.len()).into(),
     );
     app.set_assistant_enable_summaries_visible(true);
+}
+
+fn assistant_navigation_status(message: &str) -> String {
+    format!("{message} Nothing was applied by the Assistant.")
+}
+
+fn executable_path_fact(value: &str) -> bool {
+    let value = value.trim();
+    value.starts_with('/')
+        || value.starts_with('\\')
+        || (value.len() > 2 && value.as_bytes()[1] == b':' && value.as_bytes()[2] == b'\\')
+}
+
+fn prefill_new_firewall_rule_form(
+    app: &AppWindow,
+    prefill: &assistant::adjust::FirewallRulePrefill,
+) {
+    app.invoke_firewall_clear_rule_form();
+    if prefill.create_block_rule || prefill.create_inbound_block_rule {
+        app.set_firewall_rule_action_index(1);
+    } else if let Some(action) = prefill.action.as_deref() {
+        app.set_firewall_rule_action_index(match action.trim().to_ascii_lowercase().as_str() {
+            "allow" => 0,
+            "reject" => 2,
+            "prompt" | "ask" => 3,
+            _ => 1,
+        });
+    }
+    let direction = prefill
+        .direction
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase);
+    app.set_firewall_rule_direction_index(
+        if prefill.create_inbound_block_rule || direction.as_deref() == Some("inbound") {
+            1
+        } else if direction.as_deref() == Some("both") {
+            2
+        } else {
+            0
+        },
+    );
+    if let Some(protocol) = prefill.protocol.as_deref() {
+        app.set_firewall_rule_protocol_index(match protocol.trim().to_ascii_lowercase().as_str() {
+            "tcp" => 1,
+            "udp" => 2,
+            "icmp" | "icmpv6" | "icmp6" => 3,
+            _ => 0,
+        });
+    }
+    if let Some(destination) = prefill.destination.as_deref() {
+        app.set_firewall_rule_destination(destination.trim().into());
+    }
+    if let Some(port) = prefill.port.as_deref() {
+        app.set_firewall_rule_ports(port.trim().into());
+    }
+    let mut note_parts = vec!["Prefilled from Assistant review".to_string()];
+    if let Some(app_fact) = prefill
+        .app
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if executable_path_fact(app_fact) {
+            app.set_firewall_rule_program(app_fact.into());
+        } else {
+            note_parts.push(format!("application context: {app_fact}"));
+        }
+    }
+    if let Some(interface) = prefill.interface.as_deref() {
+        firewall_ui::prefill_firewall_rule_interface(app, interface);
+    }
+    app.set_firewall_rule_note(
+        note_parts
+            .join(" · ")
+            .chars()
+            .take(240)
+            .collect::<String>()
+            .into(),
+    );
+    app.set_firewall_rule_lifetime_index(0);
+    app.set_firewall_rule_priority_high(false);
+}
+
+fn network_device_has_address(device: &network::NetworkDevice, address: &str) -> bool {
+    let address = address.trim();
+    !address.is_empty()
+        && (device
+            .ipv4_addresses
+            .iter()
+            .chain(device.ipv6_addresses.iter())
+            .any(|candidate| candidate.eq_ignore_ascii_case(address))
+            || device.mac.eq_ignore_ascii_case(address))
+}
+
+fn resolve_assistant_network_devices(
+    state: &AppState,
+    prefill: &assistant::adjust::NetworkDevicePrefill,
+) -> Vec<network::NetworkDevice> {
+    let mut devices = Vec::new();
+    for id in [
+        prefill.device_id.as_deref(),
+        prefill.other_device_id.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(device) = state.network_devices.iter().find(|device| device.id == id)
+            && !devices
+                .iter()
+                .any(|existing: &network::NetworkDevice| existing.id == device.id)
+        {
+            devices.push(device.clone());
+        }
+    }
+    if devices.is_empty() {
+        for address in [prefill.address.as_deref(), prefill.mac.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(device) = state
+                .network_devices
+                .iter()
+                .find(|device| network_device_has_address(device, address))
+            {
+                devices.push(device.clone());
+                break;
+            }
+        }
+    }
+    if devices.is_empty()
+        && let Some(name) = prefill.device_name.as_deref()
+    {
+        let mut matches = state
+            .network_devices
+            .iter()
+            .filter(|device| device.display_name() == name || device.user_label == name)
+            .take(2);
+        if let (Some(device), None) = (matches.next(), matches.next()) {
+            devices.push(device.clone());
+        }
+    }
+    devices
+}
+
+fn forwarded_device_ips(device: Option<&network::NetworkDevice>, fallback: &str) -> Vec<String> {
+    let mut ips = device
+        .map(|device| {
+            device
+                .ipv4_addresses
+                .iter()
+                .chain(device.ipv6_addresses.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if ips.is_empty() && !fallback.trim().is_empty() {
+        ips.push(fallback.trim().to_string());
+    }
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
+fn handle_assistant_adjust_request(app: &AppWindow, state: &mut AppState, row: i32, slot: i32) {
+    let Some((target, prefill, actions, unavailable)) = state
+        .assistant_result
+        .as_ref()
+        .and_then(|result| result.findings.get(row.max(0) as usize))
+        .and_then(|finding| finding.adjusts.get(slot.max(0) as usize))
+        .map(|adjust| {
+            (
+                adjust.target.clone(),
+                adjust.prefill.clone(),
+                adjust.actions.clone(),
+                adjust.unavailable_reason.clone(),
+            )
+        })
+    else {
+        app.set_assistant_status_text(
+            "That Assistant adjust action is no longer available; no editor was opened.".into(),
+        );
+        return;
+    };
+    if let Some(reason) = unavailable {
+        app.set_assistant_status_text(format!("{reason}; no editor was opened.").into());
+        return;
+    }
+    let plan = match assistant::adjust::plan_adjustment(&target, &prefill, &actions) {
+        Ok(plan) => plan,
+        Err(error) => {
+            app.set_assistant_status_text(error.user_message().into());
+            return;
+        }
+    };
+
+    let outcome: Result<String, String> = (|| -> Result<String, String> {
+        match plan {
+            assistant::adjust::AssistantAdjustPlan::FirewallRuleEditor(prefill) => {
+                app.set_current_tab(7);
+                app.set_firewall_section(1);
+                if let Some(rule_id) = prefill.rule_id.as_deref() {
+                    let Some(status) = firewall_ui::last_firewall_status() else {
+                        return Err(
+                            "firewall status is unavailable, so the exact rule cannot be resolved"
+                                .to_string(),
+                        );
+                    };
+                    if !status.rules.iter().any(|rule| rule.id == rule_id) {
+                        return Err(format!("firewall rule {rule_id} is no longer present"));
+                    }
+                    app.invoke_firewall_edit_rule(rule_id.into());
+                    let mut message = format!("Firewall rule editor opened for {rule_id}");
+                    if let Some(other) = prefill
+                        .other_rule_id
+                        .as_deref()
+                        .or(prefill.shadow_rule_id.as_deref())
+                    {
+                        message.push_str(&format!("; compare it with {other} before saving"));
+                    }
+                    Ok(message)
+                } else {
+                    prefill_new_firewall_rule_form(app, &prefill);
+                    Ok("Firewall rule editor opened with a deterministic draft".to_string())
+                }
+            }
+            assistant::adjust::AssistantAdjustPlan::FirewallRuleGroupAssignment => {
+                app.set_current_tab(7);
+                app.set_firewall_section(1);
+                app.set_firewall_rule_filter("".into());
+                Ok(
+                    "Firewall rules opened; edit each ungrouped rule and assign a group manually"
+                        .to_string(),
+                )
+            }
+            assistant::adjust::AssistantAdjustPlan::FirewallRuleListExpired => {
+                app.set_current_tab(7);
+                app.set_firewall_section(1);
+                app.set_firewall_rule_filter("".into());
+                Ok("Firewall rules opened. Expired rules are removed by the daemon, so there is no expired-only filter; inspect lifetimes manually".to_string())
+            }
+            assistant::adjust::AssistantAdjustPlan::FirewallControlSettings => {
+                app.set_current_tab(7);
+                app.set_firewall_section(0);
+                Ok(
+                    "Firewall overview settings opened without changing the current controls"
+                        .to_string(),
+                )
+            }
+            assistant::adjust::AssistantAdjustPlan::FirewallDefaultPolicySettings { direction } => {
+                app.set_current_tab(7);
+                app.set_firewall_section(0);
+                Ok(format!(
+                    "Firewall policy controls opened for the {} direction without changing the current policy",
+                    direction.as_deref().unwrap_or("relevant")
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::FirewallServiceStatusSettings => {
+                app.set_current_tab(9);
+                app.set_settings_category(0);
+                Ok("General service settings opened without changing service state".to_string())
+            }
+            assistant::adjust::AssistantAdjustPlan::ForwardedDeviceRuleEditor(prefill) => {
+                let device_prefill = assistant::adjust::NetworkDevicePrefill {
+                    device_id: prefill.device_id.clone(),
+                    other_device_id: None,
+                    address: Some(prefill.address.clone()),
+                    device_name: prefill.device_name.clone(),
+                    mac: prefill.mac.clone(),
+                };
+                let device = resolve_assistant_network_devices(state, &device_prefill)
+                    .into_iter()
+                    .next();
+                let ips = forwarded_device_ips(device.as_ref(), &prefill.address);
+                if ips.is_empty() && prefill.mac.as_deref().unwrap_or("").trim().is_empty() {
+                    return Err("the finding no longer has an IP or MAC address suitable for a forwarded-device rule".to_string());
+                }
+                let device_ref = device
+                    .as_ref()
+                    .map(|device| device.id.clone())
+                    .or_else(|| prefill.device_id.clone())
+                    .unwrap_or_else(|| format!("forwarded:{}", prefill.address));
+                let label = device
+                    .as_ref()
+                    .map(|device| device.display_name())
+                    .or_else(|| prefill.device_name.clone())
+                    .unwrap_or_else(|| prefill.address.clone());
+                let mac = device
+                    .as_ref()
+                    .map(|device| device.mac.clone())
+                    .or_else(|| prefill.mac.clone())
+                    .unwrap_or_default();
+                let interface = device
+                    .as_ref()
+                    .map(|device| device.interface.clone())
+                    .or_else(|| prefill.interface.clone())
+                    .unwrap_or_default();
+                let mac_shared = device.as_ref().is_some_and(|device| {
+                    !device.mac.trim().is_empty()
+                        && state.network_devices.iter().any(|other| {
+                            other.id != device.id
+                                && !other.mac.trim().is_empty()
+                                && other.mac.eq_ignore_ascii_case(device.mac.trim())
+                        })
+                });
+                app.set_current_tab(7);
+                app.set_firewall_section(6);
+                firewall_ui::prepare_forwarded_device_rule_form(
+                    app,
+                    &device_ref,
+                    &label,
+                    &mac,
+                    &ips,
+                    &interface,
+                    mac_shared,
+                );
+                if prefill.quarantine {
+                    app.invoke_firewall_quarantine_device_rule();
+                }
+                Ok("Forwarded-device rule editor prefilled; inspect the exact preview and use Save only if it is correct".to_string())
+            }
+            assistant::adjust::AssistantAdjustPlan::AdblockPersonalList(prefill) => {
+                app.set_current_tab(9);
+                app.set_settings_category(3);
+                let existing = if prefill.allow_list {
+                    app.get_adblock_allow_text().to_string()
+                } else {
+                    app.get_adblock_block_text().to_string()
+                };
+                let draft = assistant::adjust::prefill_personal_list_draft(
+                    &existing,
+                    &prefill.entry,
+                    prefill.add_if_missing,
+                )?;
+                if prefill.allow_list {
+                    app.set_adblock_allow_text(draft.into());
+                } else {
+                    app.set_adblock_block_text(draft.into());
+                }
+                Ok(format!(
+                    "Adblock {}list opened with {:?} presented in the unsaved editor draft; use Save only after reviewing it",
+                    if prefill.allow_list { "allow" } else { "block" },
+                    prefill.entry
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::AdblockListSettings { list_id, list_name } => {
+                let Some(status) = LAST_ADBLOCK_STATUS
+                    .lock()
+                    .ok()
+                    .and_then(|cached| cached.clone())
+                else {
+                    return Err(
+                        "adblock status is unavailable, so the exact list row cannot be resolved"
+                            .to_string(),
+                    );
+                };
+                let list = if let Some(list_id) = list_id
+                    .as_deref()
+                    .and_then(|value| value.parse::<u32>().ok())
+                {
+                    status.lists.iter().find(|list| list.list_id == list_id)
+                } else {
+                    list_name
+                        .as_deref()
+                        .and_then(|name| status.lists.iter().find(|list| list.name == name))
+                };
+                let Some(list) = list.cloned() else {
+                    return Err(
+                        "the adblock list referenced by the finding is no longer installed"
+                            .to_string(),
+                    );
+                };
+                if let Ok(mut focus) = ASSISTANT_ADBLOCK_LIST_FOCUS.lock() {
+                    *focus = Some(list.list_id);
+                }
+                app.set_current_tab(9);
+                app.set_settings_category(3);
+                apply_adblock_status(app, &status, false, Some(state));
+                Ok(format!(
+                    "Adblock list settings opened with {:?} highlighted; use its existing Update/enable controls after reviewing it",
+                    list.name
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::DnsSettings {
+                target,
+                resolver,
+                app: app_name,
+            } => {
+                app.set_current_tab(9);
+                app.set_settings_category(3);
+                let label = match target {
+                    assistant::adjust::DnsSettingsTarget::Bypass => "DNS bypass controls",
+                    assistant::adjust::DnsSettingsTarget::Encrypted => "encrypted DNS controls",
+                    assistant::adjust::DnsSettingsTarget::Resolver => "resolver controls",
+                };
+                let context = resolver
+                    .as_deref()
+                    .map(|value| format!(" for resolver {value:?}"))
+                    .or_else(|| {
+                        app_name
+                            .as_deref()
+                            .map(|value| format!(" for application {value:?}"))
+                    })
+                    .unwrap_or_default();
+                Ok(format!(
+                    "{label} opened{context}; immediate-apply controls were deliberately not prefilled or changed"
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::TlsInspectionExclusions { domain } => {
+                app.set_current_tab(7);
+                app.set_firewall_section(7);
+                if let Some(domain) = domain.as_deref() {
+                    let existing = app.get_tls_never_intercept_text().to_string();
+                    let draft = assistant::adjust::prefill_comma_list_draft(&existing, domain)?;
+                    app.set_tls_never_intercept_text(draft.into());
+                    Ok(format!(
+                        "TLS inspection exclusions opened with {domain:?} in the unsaved editor field; use Apply TLS settings only after review"
+                    ))
+                } else {
+                    Ok("TLS inspection exclusions opened without changing the draft".to_string())
+                }
+            }
+            assistant::adjust::AssistantAdjustPlan::TlsInspectionSettings => {
+                app.set_current_tab(7);
+                app.set_firewall_section(7);
+                Ok("TLS inspection settings opened without changing consent, scope, or enforcement".to_string())
+            }
+            assistant::adjust::AssistantAdjustPlan::NetworkDeviceDetails(prefill) => {
+                let devices = resolve_assistant_network_devices(state, &prefill);
+                let Some(device) = devices.first().cloned() else {
+                    return Err("the network device referenced by the finding is no longer in local inventory".to_string());
+                };
+                app.set_current_tab(network::graph::NETWORK_GRAPH_TAB_ID);
+                state.network_graph_selected_id = Some(device.id.clone());
+                update_network_graph_model(app, state);
+                show_network_device_details(app, state, &device);
+                if actions.iter().any(|action| action == "name_device") {
+                    app.set_network_device_edit_open(true);
+                }
+                Ok(format!(
+                    "Network device details opened for {}",
+                    device.display_name()
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::NetworkGraphHighlightDevices(prefill) => {
+                let devices = resolve_assistant_network_devices(state, &prefill);
+                if devices.is_empty() {
+                    return Err("the network device referenced by the finding is no longer in local inventory".to_string());
+                }
+                state.network_graph_assistant_highlights.clear();
+                for device in &devices {
+                    state
+                        .network_graph_assistant_highlights
+                        .insert(device.id.clone());
+                }
+                state.network_graph_selected_id = devices.first().map(|device| device.id.clone());
+                app.set_current_tab(network::graph::NETWORK_GRAPH_TAB_ID);
+                update_network_graph_model(app, state);
+                Ok(format!(
+                    "Network graph opened with {} device(s) highlighted",
+                    devices.len()
+                ))
+            }
+            assistant::adjust::AssistantAdjustPlan::ScorecardDetails { item_key } => {
+                let Some(item) = state
+                    .scorecard_items
+                    .iter()
+                    .find(|item| item.item_key == item_key)
+                    .cloned()
+                else {
+                    return Err("the scorecard item referenced by the finding is not in the current scorecard result".to_string());
+                };
+                app.set_current_tab(scorecard::SCORECARD_TAB_ID);
+                state.scorecard_selected_key = Some(item.item_key.clone());
+                refresh_scorecard_table(app, state);
+                open_scorecard_item_details(app, state, &item);
+                Ok("Scorecard details opened for the referenced item".to_string())
+            }
+            assistant::adjust::AssistantAdjustPlan::AppDetails { app: app_name } => {
+                if !state.rows.values().any(|conn| conn.app == app_name) {
+                    return Err(format!(
+                        "application {app_name:?} has no currently observed connection, so its existing app details cannot be opened"
+                    ));
+                }
+                state.selected_app = Some(app_name.clone());
+                let icon = icon_for_named_app(state, &app_name);
+                show_app_details(app, state, &app_name, icon);
+                Ok("Application details opened for the referenced application".to_string())
+            }
+        }
+    })();
+
+    match outcome {
+        Ok(message) => {
+            let message = assistant_navigation_status(&message);
+            app.set_assistant_review_visible(false);
+            app.set_details_rule_choice_open(false);
+            app.set_assistant_status_text(message.clone().into());
+            app.set_status_text(message.into());
+        }
+        Err(error) => {
+            app.set_assistant_status_text(
+                format!("Assistant target unavailable: {error}; no change was applied.").into(),
+            );
+        }
+    }
 }
 
 /// Move one worker message into the UI drain channel and wake the Slint event
@@ -5560,6 +6150,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             state.network_graph_layout = None;
             state.network_graph_layout_applied_signature = 0;
             state.network_graph_selected_id = None;
+            state.network_graph_assistant_highlights.clear();
             db.log_event(
                 "settings",
                 &format!("cleared {removed} local LAN device records"),
@@ -5581,6 +6172,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             let mut state = state.borrow_mut();
             state.network_graph_selected_id = Some(key.clone());
+            state.network_graph_assistant_highlights.clear();
             let device = state
                 .network_devices
                 .iter()
@@ -6025,6 +6617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if state.network_graph_selected_id.as_deref() == Some(id.as_str()) {
                 state.network_graph_selected_id = None;
             }
+            state.network_graph_assistant_highlights.remove(&id);
             state.network_graph_layout_applied_signature = 0;
             app.set_details_visible(false);
             db.log_event(
@@ -6671,13 +7264,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_assistant_adjust_requested({
         let weak = app.as_weak();
-        move |_, _| {
-            if let Some(app) = weak.upgrade() {
-                app.set_assistant_status_text(
-                    "Adjust editor opening is not enabled in this build; no change was applied."
-                        .into(),
-                );
-            }
+        let state = Rc::clone(&state);
+        move |row, slot| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_adjust_request(&app, &mut state, row, slot);
         }
     });
     app.on_assistant_enable_summaries({
@@ -11591,6 +12182,9 @@ fn update_network_graph_model(app: &AppWindow, state: &mut AppState) {
             internet: node.internet,
             manual: state.network_graph_manual_positions.contains_key(&node.id),
             selected: state.network_graph_selected_id.as_deref() == Some(node.id.as_str()),
+            assistant_highlighted: state
+                .network_graph_assistant_highlights
+                .contains(node.id.as_str()),
             visual_opacity: visuals.opacity,
             corner_radius: visuals.corner_radius,
             offline_label: visuals.offline_label.into(),
