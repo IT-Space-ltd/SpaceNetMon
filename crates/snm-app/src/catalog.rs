@@ -46,6 +46,14 @@ pub struct CatalogMatch {
     pub user_overridden: bool,
 }
 
+fn service_identifier_lookup_value(id_type: &str, value: &str) -> String {
+    if matches!(id_type, "launchd_label" | "systemd_unit") {
+        value.trim().to_string()
+    } else {
+        value.to_lowercase()
+    }
+}
+
 pub struct Catalog {
     conn: Option<Connection>,
     ccbysa_conn: Option<Connection>,
@@ -128,7 +136,12 @@ impl Catalog {
     }
 
     pub fn lookup_service_identifier(&self, id_type: &str, value: &str) -> Option<CatalogMatch> {
-        self.lookup_both(id_type, &value.to_lowercase(), "", "exact")
+        self.lookup_both(
+            id_type,
+            &service_identifier_lookup_value(id_type, value),
+            "",
+            "exact",
+        )
     }
 
     pub fn lookup_bundle_id_name_only(&self, value: &str) -> Option<CatalogMatch> {
@@ -136,12 +149,26 @@ impl Catalog {
     }
 
     pub fn lookup_exe_path(&self, path: &str) -> Option<CatalogMatch> {
-        let normalized = if cfg!(windows) {
-            path.to_lowercase()
-        } else {
-            path.to_string()
-        };
-        self.lookup_both("exe_path", &normalized, "", "exact")
+        self.lookup_exe_path_for_platform(path, current_catalog_platform())
+    }
+
+    fn lookup_exe_path_for_platform(&self, path: &str, platform: &str) -> Option<CatalogMatch> {
+        if !matches!(platform, "macos" | "windows") {
+            return None;
+        }
+        let normalized = snm_core::catalog_path::normalize_catalog_exe_path(platform, path);
+        if !snm_core::catalog_path::is_protected_catalog_exe_path(platform, &normalized) {
+            return None;
+        }
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(found) = lookup_protected_exe_path_identifier(conn, &normalized, platform) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     pub fn lookup_process(&self, app: &str, exe: &str) -> Option<CatalogMatch> {
@@ -155,8 +182,23 @@ impl Catalog {
         exe: &str,
         bundle_id: Option<&str>,
     ) -> Option<CatalogMatch> {
+        self.lookup_process_with_bundle_id_for_platform(
+            app,
+            exe,
+            bundle_id,
+            current_catalog_platform(),
+        )
+    }
+
+    fn lookup_process_with_bundle_id_for_platform(
+        &self,
+        app: &str,
+        exe: &str,
+        bundle_id: Option<&str>,
+        platform: &str,
+    ) -> Option<CatalogMatch> {
         if !exe.trim().is_empty()
-            && let Some(found) = self.lookup_exe_path(exe)
+            && let Some(found) = self.lookup_exe_path_for_platform(exe, platform)
         {
             return Some(found);
         }
@@ -245,7 +287,11 @@ impl Catalog {
             .into_iter()
             .flatten()
         {
-            output.extend(lookup_identifier_all(conn, id_type, &value.to_lowercase()));
+            output.extend(lookup_identifier_all(
+                conn,
+                id_type,
+                &service_identifier_lookup_value(id_type, value),
+            ));
         }
         output
     }
@@ -731,6 +777,22 @@ fn lookup_process_alias_identifier(conn: &Connection, value: &str) -> Option<Cat
     Some(catalog_match(row, "probable"))
 }
 
+fn lookup_protected_exe_path_identifier(
+    conn: &Connection,
+    value: &str,
+    platform: &str,
+) -> Option<CatalogMatch> {
+    let mut stmt = conn.prepare(
+        "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
+         FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
+         WHERE i.id_type='exe_path' AND i.value=?1 AND i.platform=?2
+         ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
+    ).ok()?;
+    let mut rows = stmt.query(rusqlite::params![value, platform]).ok()?;
+    let row = rows.next().ok()??;
+    Some(catalog_match(row, "protected_path"))
+}
+
 fn lookup_identifier(
     conn: &Connection,
     id_type: &str,
@@ -1175,21 +1237,27 @@ mod tests {
     }
 
     fn coverage_identifier_rows(conn: &Connection, value: &str) -> Vec<(String, String, String)> {
-        let normalized = value.trim().trim_end_matches('.').to_lowercase();
+        let normalized_name = value.trim().trim_end_matches('.').to_lowercase();
+        let normalized_path = snm_core::catalog_path::normalize_runtime_exe_path(value);
         let mut stmt = conn
             .prepare(
                 "SELECT e.name,i.id_type,COALESCE(i.platform,'') FROM identifier i
                  JOIN entry_compat e ON e.id=i.entry_id
-                 WHERE i.value=?1 AND i.id_type IN ('exe_name','bundle_id')",
+                 WHERE (i.value=?1 AND i.id_type IN ('exe_name','bundle_id'))
+                    OR (i.value=?2 AND i.id_type='exe_path')
+                    OR (i.value=?3 AND i.id_type='launchd_label')",
             )
             .expect("coverage identifier query");
-        stmt.query_map([normalized], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
+        stmt.query_map(
+            rusqlite::params![normalized_name, normalized_path, value.trim()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
         .expect("coverage identifier rows")
         .collect::<Result<Vec<_>, _>>()
         .expect("coverage identifier row values")
@@ -1227,7 +1295,7 @@ mod tests {
             let identifier_rows = coverage_identifier_rows(conn, &row.exe_or_bundle_id);
             assert!(
                 !identifier_rows.is_empty(),
-                "coverage line {}: {} is not an existing exe_name or bundle_id identifier",
+                "coverage line {}: {} is not an existing process, bundle, launchd, or path identifier",
                 row.line_number,
                 row.exe_or_bundle_id
             );
@@ -1243,10 +1311,20 @@ mod tests {
                 row.platform
             );
 
+            let is_path_row = identifier_rows
+                .iter()
+                .any(|(_, id_type, _)| id_type == "exe_path");
+            let is_launchd_row = identifier_rows
+                .iter()
+                .any(|(_, id_type, _)| id_type == "launchd_label");
             let is_bundle_row = identifier_rows
                 .iter()
                 .any(|(_, id_type, _)| id_type == "bundle_id");
-            let found = if is_bundle_row {
+            let found = if is_path_row {
+                catalog.lookup_exe_path_for_platform(&row.exe_or_bundle_id, &row.platform)
+            } else if is_launchd_row {
+                catalog.lookup_service_identifier("launchd_label", &row.exe_or_bundle_id)
+            } else if is_bundle_row {
                 catalog.lookup_process_with_bundle_id(
                     &row.app_name,
                     "",
@@ -1261,7 +1339,13 @@ mod tests {
                     row.line_number, row.exe_or_bundle_id
                 )
             });
-            if is_bundle_row {
+            if is_path_row {
+                assert_eq!(
+                    found.confidence, "protected_path",
+                    "coverage line {}: executable-path match must use protected-path confidence",
+                    row.line_number
+                );
+            } else if is_bundle_row {
                 assert_eq!(
                     found.confidence, "probable",
                     "coverage line {}: bundle-id match must remain name-only confidence",
@@ -1449,10 +1533,10 @@ mod tests {
         }
         for (entry_index, id_type, value, platform) in identifiers {
             let normalized =
-                if matches!(id_type.as_str(), "exe_name" | "bundle_id" | "process_alias")
-                    || (id_type.as_str() == "exe_path" && cfg!(windows))
-                {
+                if matches!(id_type.as_str(), "exe_name" | "bundle_id" | "process_alias") {
                     value.to_lowercase()
+                } else if id_type.as_str() == "exe_path" {
+                    snm_core::catalog_path::normalize_catalog_exe_path(platform, &value)
                 } else {
                     value.clone()
                 };
@@ -1494,25 +1578,14 @@ mod tests {
     }
 
     #[test]
-    fn process_lookup_exact_path_beats_bundle_and_exe_name() {
-        let path = lookup_test_path("exact-order");
-        let root = std::env::temp_dir().join(format!(
-            "spacenetmon-catalog-order-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let bundle = root.join("Ordered.app");
-        write_bundle_plist(&bundle, "com.example.ordered");
-        let exe = bundle.join("Contents/MacOS/Ordered");
-        let exe_text = exe.to_string_lossy().into_owned();
+    fn process_lookup_protected_path_beats_bundle_and_exe_name() {
+        let path = lookup_test_path("protected-order");
+        let exe_text = "/System/Library/CoreServices/Ordered";
         let identifiers = vec![
             (
                 1,
                 "exe_path".to_string(),
-                exe_text.clone(),
+                exe_text.to_string(),
                 "macos".to_string(),
             ),
             (
@@ -1531,7 +1604,7 @@ mod tests {
         write_lookup_test_catalog(
             &path,
             &[
-                ("path-entry", "Exact path entry"),
+                ("path-entry", "Protected path entry"),
                 ("bundle-entry", "Bundle entry"),
                 ("name-entry", "Name entry"),
             ],
@@ -1539,13 +1612,145 @@ mod tests {
         );
         let catalog = open_lookup_test_catalog(&path);
         let found = catalog
-            .lookup_process("Ordered", &exe_text)
-            .expect("exact path match");
+            .lookup_process_with_bundle_id_for_platform(
+                "Ordered",
+                exe_text,
+                Some("com.example.ordered"),
+                "macos",
+            )
+            .expect("protected path match");
         assert_eq!(found.name, "path-entry");
-        assert_eq!(found.confidence, "exact");
+        assert_eq!(found.confidence, "protected_path");
         drop(catalog);
         let _ = std::fs::remove_file(path);
-        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn windows_user_copy_does_not_match_protected_system32_path() {
+        let path = lookup_test_path("windows-protected-path-negative");
+        write_lookup_test_catalog(
+            &path,
+            &[("svchost-entry", "Windows service host")],
+            &[(
+                1,
+                "exe_path".to_string(),
+                r"C:\Windows\System32\svchost.exe".to_string(),
+                "windows".to_string(),
+            )],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform(r"C:\Windows\System32\Svchost.EXE", "windows")
+                .is_some()
+        );
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform(r"C:\Users\alice\svchost.exe", "windows")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn protected_path_lookup_requires_runtime_platform_and_location() {
+        let path = lookup_test_path("protected-platform-location");
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("configd", "configd"),
+                ("unprotected", "Unprotected fixture"),
+            ],
+            &[
+                (
+                    1,
+                    "exe_path".to_string(),
+                    "/usr/libexec/configd".to_string(),
+                    "macos".to_string(),
+                ),
+                (
+                    2,
+                    "exe_path".to_string(),
+                    "/tmp/configd".to_string(),
+                    "macos".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform("/usr/libexec/configd", "macos")
+                .is_some()
+        );
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform("/usr/libexec/configd", "linux")
+                .is_none()
+        );
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform("/tmp/configd", "macos")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn systemd_unit_lookup_preserves_case() {
+        let path = lookup_test_path("systemd-case");
+        write_lookup_test_catalog(
+            &path,
+            &[("networkmanager", "NetworkManager")],
+            &[(
+                1,
+                "systemd_unit".to_string(),
+                "NetworkManager.service".to_string(),
+                "linux".to_string(),
+            )],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(
+            catalog
+                .lookup_service_identifier("systemd_unit", "NetworkManager.service")
+                .is_some()
+        );
+        assert!(
+            catalog
+                .lookup_service_identifier("systemd_unit", "networkmanager.service")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn launchd_label_lookup_preserves_case() {
+        let path = lookup_test_path("launchd-case");
+        write_lookup_test_catalog(
+            &path,
+            &[("reportcrash", "ReportCrash")],
+            &[(
+                1,
+                "launchd_label".to_string(),
+                "com.apple.ReportCrash.Root".to_string(),
+                "macos".to_string(),
+            )],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(
+            catalog
+                .lookup_service_identifier("launchd_label", "com.apple.ReportCrash.Root")
+                .is_some()
+        );
+        assert!(
+            catalog
+                .lookup_service_identifier("launchd_label", "com.apple.reportcrash.root")
+                .is_none()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

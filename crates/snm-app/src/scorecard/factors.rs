@@ -107,8 +107,8 @@ pub static FACTORS: &[FactorDef] = &[
     },
     FactorDef {
         id: "R01",
-        title: "Verified identity",
-        eval: verified_identity,
+        title: "Protected system path match",
+        eval: protected_path_identity,
     },
     FactorDef {
         id: "R02",
@@ -251,7 +251,7 @@ fn application_not_identified(context: &ItemContext<'_>) -> Option<FactorHit> {
                 text::clean_display(&context.app_name, 120)
             ),
         )),
-        Some(CatalogConfidence::ExactExePath) => None,
+        Some(CatalogConfidence::ProtectedExePath) => None,
     }
 }
 
@@ -499,7 +499,7 @@ fn listening_on_all_interfaces(context: &ItemContext<'_>) -> Option<FactorHit> {
     if context.listen_all_endpoints.is_empty()
         || matches!(
             context.catalog.as_ref().map(|catalog| &catalog.confidence),
-            Some(CatalogConfidence::ExactExePath)
+            Some(CatalogConfidence::ProtectedExePath)
         )
     {
         return None;
@@ -513,7 +513,7 @@ fn listening_on_all_interfaces(context: &ItemContext<'_>) -> Option<FactorHit> {
         "S11",
         weight("S11"),
         format!(
-            "This application listens on all interfaces at `{}` and is not verified by exact executable path.",
+            "This application listens on all interfaces at `{}` and does not match a protected system executable path.",
             text::clean_display(&endpoint, 120)
         ),
     ))
@@ -535,7 +535,7 @@ fn temporary_or_download_folder(context: &ItemContext<'_>) -> Option<FactorHit> 
     })
 }
 
-fn verified_identity(context: &ItemContext<'_>) -> Option<FactorHit> {
+fn protected_path_identity(context: &ItemContext<'_>) -> Option<FactorHit> {
     if context.exe.trim().is_empty() {
         return Some(inactive("R01", text::NO_EXE_REASON));
     }
@@ -544,13 +544,13 @@ fn verified_identity(context: &ItemContext<'_>) -> Option<FactorHit> {
     }
     matches!(
         context.catalog.as_ref().map(|catalog| &catalog.confidence),
-        Some(CatalogConfidence::ExactExePath)
+        Some(CatalogConfidence::ProtectedExePath)
     )
     .then(|| {
         hit(
             "R01",
             weight("R01"),
-            "The exact executable path is verified in the local catalog.".to_string(),
+            "The executable path matches a protected system path in the local catalog; no signature check is performed.".to_string(),
         )
     })
 }
@@ -684,9 +684,9 @@ mod tests {
         context_with_baseline(Some(BASELINE.get_or_init(ready_baseline)))
     }
 
-    fn exact_catalog() -> CatalogInfo {
+    fn protected_path_catalog() -> CatalogInfo {
         CatalogInfo {
-            confidence: CatalogConfidence::ExactExePath,
+            confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
         }
@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(fire("S03", &context).points, 10);
         context.catalog = Some(name_only_catalog());
         assert_eq!(fire("S03", &context).points, 5);
-        context.catalog = Some(exact_catalog());
+        context.catalog = Some(protected_path_catalog());
         assert!(eval_one("S03", &context).is_none());
         context.catalog_available = false;
         assert!(eval_one("S03", &context).is_some_and(|hit| hit.inactive));
@@ -923,7 +923,7 @@ mod tests {
         assert!(eval_one("S11", &context).is_none());
         context.listen_all_endpoints = vec!["0.0.0.0:8080/tcp".to_string()];
         assert_eq!(fire("S11", &context).points, 8);
-        context.catalog = Some(exact_catalog());
+        context.catalog = Some(protected_path_catalog());
         assert!(eval_one("S11", &context).is_none());
         context.catalog_available = false;
         assert!(eval_one("S11", &context).is_some_and(|hit| hit.inactive));
@@ -943,7 +943,7 @@ mod tests {
     fn r01_fires_does_not_fire_and_is_inactive() {
         let mut context = context();
         assert!(eval_one("R01", &context).is_none());
-        context.catalog = Some(exact_catalog());
+        context.catalog = Some(protected_path_catalog());
         let hit = fire("R01", &context);
         assert_eq!(hit.points, -10);
         context.exe.clear();

@@ -253,7 +253,7 @@ mod tests {
 
         let mut exact_only = base_context(&baseline);
         exact_only.catalog = Some(CatalogInfo {
-            confidence: CatalogConfidence::ExactExePath,
+            confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
         });
@@ -286,7 +286,7 @@ mod tests {
         let baseline = baseline();
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
-            confidence: CatalogConfidence::ExactExePath,
+            confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
         });
@@ -309,7 +309,7 @@ mod tests {
         let baseline = baseline();
         let mut context = base_context(&baseline);
         context.catalog = Some(CatalogInfo {
-            confidence: CatalogConfidence::ExactExePath,
+            confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".to_string(),
             source_label: "fixture".to_string(),
         });

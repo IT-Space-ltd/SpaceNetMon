@@ -353,7 +353,7 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
             {
                 let label = label.trim().trim_matches('"').trim_end_matches(';');
                 if !label.is_empty() {
-                    push_service_identifier(identity, "launchd_label", label.to_lowercase());
+                    push_service_identifier(identity, "launchd_label", label.to_string());
                     break;
                 }
             }
@@ -398,7 +398,7 @@ fn macos_launchd_label_for_program(program: &str) -> Option<String> {
                 continue;
             }
             if let Some(label) = plist_string_value(&text, "Label") {
-                return Some(label.to_lowercase());
+                return Some(label);
             }
         }
     }

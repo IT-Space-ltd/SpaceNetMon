@@ -9,7 +9,7 @@ use super::store::{app_key, destination_key, local_hour, sanitize_network_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CatalogConfidence {
-    ExactExePath,
+    ProtectedExePath,
     NameOnly,
 }
 
@@ -310,7 +310,7 @@ fn catalog_identity(
         return (
             true,
             Some(CatalogInfo {
-                confidence: CatalogConfidence::ExactExePath,
+                confidence: CatalogConfidence::ProtectedExePath,
                 display_name: found.display_name,
                 source_label: found.source_label,
             }),

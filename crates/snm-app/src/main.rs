@@ -12325,8 +12325,10 @@ fn catalog_prompt_confidence(label: &str, found: &CatalogMatch) -> String {
     if label == "Application" {
         if found.confidence == "probable" {
             "confidence: name only; another program can imitate this name".into()
+        } else if found.confidence == "protected_path" {
+            "confidence: matches the protected system file path; no signature check".into()
         } else {
-            "confidence: verified identity".into()
+            "confidence: exact service or catalog identifier; no signature check".into()
         }
     } else if label == "Destination" {
         "confidence: offline domain match; not a safety verdict".into()
@@ -17743,6 +17745,28 @@ mod tests {
         );
         assert!(text.contains("confidence: name only"));
         assert!(text.contains("can imitate"));
+    }
+
+    #[test]
+    fn prompt_catalog_line_describes_protected_path_without_signature_claim() {
+        let text = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("protected_path", "application")),
+        );
+        assert!(text.contains("matches the protected system file path"));
+        assert!(text.contains("no signature check"));
+        assert!(!text.contains("verified identity"));
+    }
+
+    #[test]
+    fn prompt_catalog_line_describes_service_match_without_signature_claim() {
+        let text = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("exact", "application")),
+        );
+        assert!(text.contains("exact service or catalog identifier"));
+        assert!(text.contains("no signature check"));
+        assert!(!text.contains("verified identity"));
     }
 
     #[test]

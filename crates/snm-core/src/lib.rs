@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod catalog_path;
 pub mod filter;
 
 use serde::{Deserialize, Serialize};
