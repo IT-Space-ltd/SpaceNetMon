@@ -6,6 +6,11 @@
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PUSH_BRANCH=$(git -C "$ROOT" branch --show-current)
+if [ -z "$PUSH_BRANCH" ]; then
+    echo "taskloop: detached HEAD is not push-safe" >&2
+    exit 64
+fi
 TASKFILE="$ROOT/.devin/taskfile.sh"
 TASKS="$ROOT/.devin/SpaceNetMon-Task.md"
 WORKLOG="$ROOT/.devin/WORKLOG.md"
@@ -157,7 +162,7 @@ Finalize exactly this row:
 3. Append a one-line outcome to .devin/WORKLOG.md.
 4. Set the row status to done through .devin/taskfile.sh only when the final content is ready to commit.
 5. Commit all relevant changes. Do not include unrelated generated reports, stale quality-gate artifacts, or changes belonging to other rows. The commit subject must be concise, and the commit body MUST describe everything done for this task: behavioral changes, important implementation details, files/areas changed, verification commands/results, platform limits, and remaining caveats. Vague one-line commit messages are forbidden because the user requires every task commit to contain the complete work description.
-6. Push exactly with: git -c credential.helper=store push origin main
+6. Push exactly with: git -c credential.helper=store push origin "$PUSH_BRANCH"
 7. After the commit/push, stop. Do not continue to another task.
 
 If final review shows a precise architectural/manual blocker, set blocked or blocked-manual with exact evidence and commit only appropriate documentation/task-state updates. Never fake completion.
