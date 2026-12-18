@@ -1,5 +1,5 @@
 use crate::models::{Connection, LanDeviceInfo};
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
@@ -81,10 +81,10 @@ fn mdns_worker(inventory: SharedMdnsInventory) {
     }
 }
 
-fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
+fn record_service(inventory: &SharedMdnsInventory, info: &ResolvedService) {
     let name = friendly_service_name(info);
     let model = model_name(info);
-    let service = short_service_type(info.get_type());
+    let service = short_service_type(info.get_primary_type());
     let now = now_unix();
     let mut guard = inventory
         .lock()
@@ -92,7 +92,7 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
     for address in info
         .get_addresses()
         .iter()
-        .copied()
+        .map(|address| address.to_ip_addr())
         .filter(|address| is_lan_address(*address))
     {
         let key = address.to_string();
@@ -116,7 +116,7 @@ fn record_service(inventory: &SharedMdnsInventory, info: &ServiceInfo) {
     }
 }
 
-fn model_name(info: &ServiceInfo) -> String {
+fn model_name(info: &ResolvedService) -> String {
     for key in ["md", "model", "modelname", "model-name"] {
         if let Some(value) = info.get_property_val_str(key) {
             let value = value.trim();
@@ -128,7 +128,7 @@ fn model_name(info: &ServiceInfo) -> String {
     String::new()
 }
 
-fn friendly_service_name(info: &ServiceInfo) -> String {
+fn friendly_service_name(info: &ResolvedService) -> String {
     for key in ["fn", "name"] {
         if let Some(value) = info.get_property_val_str(key) {
             let value = value.trim();
@@ -138,7 +138,7 @@ fn friendly_service_name(info: &ServiceInfo) -> String {
         }
     }
 
-    let service_type = info.get_type();
+    let service_type = info.get_primary_type();
     let instance = info
         .get_fullname()
         .strip_suffix(service_type)
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn model_txt_property_is_recorded() {
         let properties = HashMap::from([("md".to_string(), "AppleTV3,2".to_string())]);
-        let info = ServiceInfo::new(
+        let info = mdns_sd::ServiceInfo::new(
             "_device-info._tcp.local.",
             "Living Room",
             "appletv.local.",
@@ -293,7 +293,8 @@ mod tests {
             7000,
             properties,
         )
-        .expect("service info");
+        .expect("service info")
+        .as_resolved_service();
         assert_eq!(model_name(&info), "AppleTV3,2");
         assert_eq!(friendly_service_name(&info), "Living Room");
         let inventory: SharedMdnsInventory = Arc::new(Mutex::new(HashMap::new()));

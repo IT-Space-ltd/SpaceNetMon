@@ -39,6 +39,19 @@ run_step() {
     return "$rc"
 }
 
+# HF101 explicitly requires a warning-clean first-party/vendored compile.
+# Cargo lint-caps registry dependencies but not the workspace/path code being
+# ported here, so denying warnings during the cargo compilation steps makes
+# regressions fail the row instead of passing silently in the log. The flag is
+# added last so it wins over any inherited warning allowance.
+run_step_no_compiler_warnings() {
+    local rustflags="-Dwarnings"
+    if [ -n "${RUSTFLAGS:-}" ]; then
+        rustflags="$RUSTFLAGS -Dwarnings"
+    fi
+    run_step env "RUSTFLAGS=$rustflags" "$@"
+}
+
 mapfile -t changed_files < <({
     git diff --name-only HEAD --
     git ls-files --others --exclude-standard
@@ -68,24 +81,79 @@ if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\
 fi
 
 run_step cargo fmt --check || exit 1
-run_step cargo check --workspace || exit 1
+if [ "$ID" = "HF101" ]; then
+    run_step_no_compiler_warnings cargo check --workspace || exit 1
+else
+    run_step cargo check --workspace || exit 1
+fi
 
 if [ "$code_changed" -eq 1 ]; then
-    run_step cargo test --workspace --no-fail-fast || exit 1
+    if [ "$ID" = "HF101" ]; then
+        run_step_no_compiler_warnings cargo test --workspace --no-fail-fast || exit 1
+    else
+        run_step cargo test --workspace --no-fail-fast || exit 1
+    fi
 else
     echo "skipping workspace tests: no Rust/Cargo source change"
 fi
 
 if has_changed '^crates/(snm-fw|snm-core|snm-daemon)/'; then
-    run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    if [ "$ID" = "HF101" ]; then
+        run_step_no_compiler_warnings cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    else
+        run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
+    fi
 else
     echo "skipping Windows snm-fw cross-check: no firewall/core/daemon source change"
 fi
 
+if [ "$ID" = "HF101" ]; then
+    MINGW_CC=${SNM_MINGW_CC:-}
+    if [ -z "$MINGW_CC" ]; then
+        if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+        elif [ -x /tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix ]; then
+            MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+        fi
+    fi
+    MINGW_AR=${SNM_MINGW_AR:-}
+    if [ -n "$MINGW_CC" ] && [ -x "$MINGW_CC" ] && [ -z "$MINGW_AR" ]; then
+        mingw_dir=$(dirname -- "$MINGW_CC")
+        if [ -x "$mingw_dir/x86_64-w64-mingw32-ar" ]; then
+            MINGW_AR="$mingw_dir/x86_64-w64-mingw32-ar"
+        elif command -v x86_64-w64-mingw32-ar >/dev/null 2>&1; then
+            MINGW_AR=$(command -v x86_64-w64-mingw32-ar)
+        fi
+    fi
+    if [ -n "$MINGW_CC" ] && [ -x "$MINGW_CC" ] && rustup target list --installed 2>/dev/null | grep -qx 'x86_64-pc-windows-gnu'; then
+        echo "using Windows cross C compiler: $MINGW_CC"
+        windows_env=(env "CC_x86_64_pc_windows_gnu=$MINGW_CC")
+        if [ -n "$MINGW_AR" ] && [ -x "$MINGW_AR" ]; then
+            windows_env+=("AR_x86_64_pc_windows_gnu=$MINGW_AR")
+        fi
+        run_step_no_compiler_warnings "${windows_env[@]}" cargo check --workspace --target x86_64-pc-windows-gnu || exit 1
+    else
+        echo "skipping full Windows workspace cross-check: x86_64-pc-windows-gnu target or MinGW C toolchain unavailable"
+    fi
+
+    command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is required for HF101"; exit 1; }
+    command -v cargo-audit >/dev/null 2>&1 || { echo "cargo-audit is required for HF101"; exit 1; }
+    run_step cargo deny check licenses || exit 1
+    run_step cargo audit || exit 1
+fi
+
 if [ "$code_changed" -eq 1 ]; then
-    run_step cargo build --release || exit 1
+    if [ "$ID" = "HF101" ]; then
+        run_step_no_compiler_warnings cargo build --release || exit 1
+    else
+        run_step cargo build --release || exit 1
+    fi
 else
     echo "skipping release build: no Rust/Cargo source change"
+fi
+
+if [ "$ID" = "HF101" ]; then
+    run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
 
 if [ "$ID" = "AI05" ]; then

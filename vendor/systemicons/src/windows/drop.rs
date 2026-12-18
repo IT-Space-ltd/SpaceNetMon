@@ -21,7 +21,7 @@ impl Drop for BitmapDropper {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
             unsafe {
-                let _ = DeleteObject(self.0);
+                let _ = DeleteObject(self.0.into());
             };
         }
     }

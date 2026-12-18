@@ -1051,7 +1051,7 @@ fn firewall_rule_from_form_with_destination(
         let bytes = std::fs::read(path).map_err(|e| {
             format!("could not read application executable for SHA-256 pinning: {e}")
         })?;
-        Some(format!("{:x}", Sha256::digest(bytes)))
+        Some(snm_core::hex_lower(Sha256::digest(bytes)))
     } else {
         None
     };
@@ -3706,11 +3706,12 @@ fn ask_offer_key(conn: &crate::models::Connection) -> String {
     )
 }
 
+#[cfg(target_os = "linux")]
 fn path_sha256(path: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
     std::fs::read(path)
         .ok()
-        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)))
 }
 
 #[cfg(target_os = "linux")]

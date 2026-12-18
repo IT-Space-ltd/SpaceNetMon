@@ -191,9 +191,9 @@ export component ScorecardTab inherits Rectangle {
                     spacing: 7px;
                     AppButton { text: "Refresh"; prominent: true; clicked => { root.refresh_requested(); } }
                     Text { text: "Sort"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
-                    ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_selected(0); } }
-                    ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_selected(1); } }
-                    ScoreChip { text: "Last seen"; symbol: "◷"; selected: root.sort_index == 2; clicked => { root.sort_selected(2); } }
+                    ScoreChip { text: "Score"; symbol: "▲"; selected: root.sort_index == 0; clicked => { root.sort_index = 0; root.sort_selected(0); } }
+                    ScoreChip { text: "Name"; symbol: "○"; selected: root.sort_index == 1; clicked => { root.sort_index = 1; root.sort_selected(1); } }
+                    ScoreChip { text: "Last seen"; symbol: "◷"; selected: root.sort_index == 2; clicked => { root.sort_index = 2; root.sort_selected(2); } }
                     Text { text: "View"; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
                     AppComboBox {
                         width: 132px;
@@ -205,7 +205,10 @@ export component ScorecardTab inherits Rectangle {
                         text: "Needs review only";
                         symbol: "◆";
                         selected: root.needs_review_only;
-                        clicked => { root.review_toggled(!root.needs_review_only); }
+                        clicked => {
+                            root.needs_review_only = !root.needs_review_only;
+                            root.review_toggled(root.needs_review_only);
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
@@ -222,10 +225,10 @@ export component ScorecardTab inherits Rectangle {
                     height: 30px;
                     spacing: 6px;
                     Text { text: "Band"; width: 34px; color: ItSpaceTheme.foreground.transparentize(0.3); font-size: 11px; vertical-alignment: center; }
-                    ScoreChip { text: "All"; symbol: "○"; selected: root.band_filter == 0; clicked => { root.band_selected(0); } }
-                    ScoreChip { text: "High"; symbol: "▲"; selected: root.band_filter == 2; clicked => { root.band_selected(2); } }
-                    ScoreChip { text: "Review"; symbol: "◆"; selected: root.band_filter == 1; clicked => { root.band_selected(1); } }
-                    ScoreChip { text: "Low"; symbol: "●"; selected: root.band_filter == 3; clicked => { root.band_selected(3); } }
+                    ScoreChip { text: "All"; symbol: "○"; selected: root.band_filter == 0; clicked => { root.band_filter = 0; root.band_selected(0); } }
+                    ScoreChip { text: "High"; symbol: "▲"; selected: root.band_filter == 2; clicked => { root.band_filter = 2; root.band_selected(2); } }
+                    ScoreChip { text: "Review"; symbol: "◆"; selected: root.band_filter == 1; clicked => { root.band_filter = 1; root.band_selected(1); } }
+                    ScoreChip { text: "Low"; symbol: "●"; selected: root.band_filter == 3; clicked => { root.band_filter = 3; root.band_selected(3); } }
                     Rectangle { horizontal-stretch: 1; }
                     Text {
                         text: "Score is advice only. Missing inputs are shown as not checked in details.";

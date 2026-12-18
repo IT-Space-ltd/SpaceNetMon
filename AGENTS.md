@@ -55,9 +55,9 @@
 - `crates/snm-app/src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `crates/snm-app/src/services.rs` — curated service/malware-port metadata
-- `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, and manual catalog import
+- `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, manual catalog import, and executable-relative packaged-catalog lookup before the compile-time source-tree fallback
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
-- `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions
+- `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions, split between lightweight render/catalog identity and fully enriched detail identity
 - `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them); `src/bin/oui-builder.rs` rebuilds/checks the pinned IEEE registry pack from exact CSV bytes in `oui-sources/`
 - `crates/snm-app/assets/` — bundled public-domain map data, service database, generated SVG tab icons, tray image, compressed redistributable adblock/threat-feed snapshots (`adblock-lists/`, see its `NOTICES.md`), the permissive offline icon pack (`icons/`, see its `NOTICES.md`), and the compact IEEE OUI registry pack (`oui/`, see its `NOTICES.md`)
 
@@ -70,6 +70,9 @@ Enforcement workspace crates:
 - `crates/snm-daemon/` — `spacenetmond`, privileged daemon, IPC authorization, admin-only `redb` policy database/audit, service install/uninstall, `--disable-all` recovery, Linux NFQUEUE outbound prompt holding (`firewall_prompt.rs`)
 
 ## Important behavior boundaries
+
+- Process identity has a hard performance boundary: row/icon rendering, catalog matching, periodic refresh, firewall prompt/rule annotation, and future Assistant review/detail opening must use the lightweight fast/catalog identity path. Full local enrichment (`launchctl`, `codesign`, PowerShell, `sc.exe`, package-manager queries, signature helpers, desktop-file scans, and systemd/man-page text) belongs only on the bounded worker-thread detail-enrichment path; detail first paint must remain fast and merge late enriched results. Fast and enriched cache keys deliberately stay distinct so enrichment can improve catalog matching without repeating expensive collection.
+- Release packaging is additive: Windows, macOS, Linux, and FreeBSD artifacts must continue to carry `catalog.sqlite`, `catalog-ccbysa.sqlite`, and catalog license texts, with explicit artifact-presence checks. Future Assistant helper/model packaging must add new artifacts and checks without dropping or replacing those existing offline catalog/license payloads.
 
 - DNS-bypass protection is opt-in and gated: the port-53/853 rejects render only while the daemon resolver is bound on loopback AND system DNS is verified to point at it (`system_dns_points_to_loopback`); an enabled-but-unverified setting must stay stored-but-unenforced so client DNS can never be locked out. The daemon exempts its own upstream sockets via `DNS_BYPASS_UPSTREAM_MARK` (SO_MARK, armed when the opt-in is stored enabled) and keeps essential-upstream accepts on non-blocked ports. The bundled well-known DoH endpoint/domain lists are deliberately bounded — never claim comprehensive DoH blocking; VPNs/relays/non-standard ports still bypass. `--disable-all` must remove every artifact.
 - Packet capture is optional and user-enabled. Unprivileged socket-table monitoring cannot provide exact per-process byte volumes; do not present estimates as exact.

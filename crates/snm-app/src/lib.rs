@@ -11,6 +11,7 @@ pub mod firewall_client;
 pub mod flags;
 pub mod flow;
 pub mod geo;
+pub mod http;
 pub mod iconpack;
 pub mod icons;
 pub mod identify;

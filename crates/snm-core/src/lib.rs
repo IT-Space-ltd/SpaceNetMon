@@ -10,6 +10,17 @@ pub const DAEMON_CONFIG_SCHEMA: u32 = 1;
 /// lower-case ASCII names and values are unexpired A/AAAA answers.
 pub type DnsAnswerSnapshot = std::collections::BTreeMap<String, Vec<std::net::IpAddr>>;
 
+pub fn hex_lower(bytes: impl AsRef<[u8]>) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let bytes = bytes.as_ref();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[usize::from(byte >> 4)] as char);
+        out.push(HEX[usize::from(byte & 0x0f)] as char);
+    }
+    out
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum FeatureState {
     #[default]

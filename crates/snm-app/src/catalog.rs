@@ -567,7 +567,7 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
             hasher.update(b"\n");
         }
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 fn open_valid_catalog(path: &Path) -> Option<Connection> {
@@ -630,24 +630,32 @@ fn catalog_path(file_name: &str) -> Option<PathBuf> {
             return Some(path);
         }
     }
+    let exe = std::env::current_exe().ok();
+    let exe_dir = exe.as_deref().and_then(Path::parent);
+    catalog_candidates(file_name, exe_dir)
+        .into_iter()
+        .find(|path| path.exists())
+}
+
+fn catalog_candidates(file_name: &str, exe_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if file_name == "catalog.sqlite" {
         candidates.push(imported_catalog_path());
     }
     candidates.push(PathBuf::from("assets").join(file_name));
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join("assets").join(file_name));
+        candidates.push(dir.join("../assets").join(file_name));
+        candidates.push(dir.join("../../assets").join(file_name));
+        candidates.push(dir.join("../Resources/catalog").join(file_name));
+        candidates.push(dir.join("../share/spacenetmon/catalog").join(file_name));
+    }
     candidates.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join(file_name),
     );
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join("assets").join(file_name));
-        candidates.push(dir.join("../assets").join(file_name));
-        candidates.push(dir.join("../../assets").join(file_name));
-    }
-    candidates.into_iter().find(|path| path.exists())
+    candidates
 }
 
 pub fn imported_catalog_path() -> PathBuf {
@@ -1014,6 +1022,36 @@ mod tests {
             assert!(validate_catalog_file(&path).is_err());
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn executable_relative_packaged_catalogs_precede_source_tree_fallback() {
+        let candidates = catalog_candidates("catalog.sqlite", Some(Path::new("/prefix/bin")));
+        let unix_share = candidates
+            .iter()
+            .position(|path| {
+                path.as_path()
+                    == Path::new("/prefix/bin/../share/spacenetmon/catalog/catalog.sqlite")
+            })
+            .expect("Unix executable-relative catalog candidate");
+        let macos_resources = candidates
+            .iter()
+            .position(|path| {
+                path.as_path() == Path::new("/prefix/bin/../Resources/catalog/catalog.sqlite")
+            })
+            .expect("macOS executable-relative catalog candidate");
+        let source_tree = candidates
+            .iter()
+            .position(|path| {
+                path.as_path()
+                    == Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("assets")
+                        .join("catalog.sqlite")
+                        .as_path()
+            })
+            .expect("source-tree fallback candidate");
+        assert!(unix_share < source_tree);
+        assert!(macos_resources < source_tree);
     }
 
     #[test]

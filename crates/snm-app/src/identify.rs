@@ -14,7 +14,12 @@ pub struct ItemIdentity {
     pub package_summary: String,
     pub desktop_name: String,
     pub desktop_comment: String,
+    pub system_description: String,
+    pub manual_summary: String,
+    pub service_documentation: String,
+    pub service_file: String,
     pub unexpected_location: bool,
+    pub enriched: bool,
 }
 
 impl ItemIdentity {
@@ -55,7 +60,7 @@ impl ItemIdentity {
     }
 }
 
-pub fn collect_identity(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentity {
+fn base_identity(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentity {
     let file_name = Path::new(exe_path)
         .file_name()
         .and_then(|name| name.to_str())
@@ -64,7 +69,7 @@ pub fn collect_identity(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentit
         .file_stem()
         .and_then(|name| name.to_str())
         .unwrap_or(app_name);
-    let mut identity = ItemIdentity {
+    ItemIdentity {
         pid,
         app_name: app_name.to_string(),
         exe_path: exe_path.to_string(),
@@ -74,13 +79,62 @@ pub fn collect_identity(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentit
             file_name.to_lowercase()
         },
         ..Default::default()
-    };
+    }
+}
+
+pub fn collect_identity_fast(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentity {
+    let mut identity = base_identity(pid, app_name, exe_path);
+    collect_lightweight_service_identity(&mut identity);
+    mark_unexpected_location(&mut identity);
+    identity
+}
+
+pub fn collect_identity(pid: u32, app_name: &str, exe_path: &str) -> ItemIdentity {
+    let mut identity = base_identity(pid, app_name, exe_path);
+    collect_lightweight_service_identity(&mut identity);
     collect_service_identity(&mut identity);
     collect_signing_identity(&mut identity);
     collect_package_identity(&mut identity);
     collect_desktop_identity(&mut identity);
     mark_unexpected_location(&mut identity);
+    let (system_description, manual_summary) = local_system_text(&identity);
+    identity.system_description = system_description;
+    identity.manual_summary = manual_summary;
+    if let Some((kind, unit)) = identity.service_identifiers.first()
+        && kind == "systemd_unit"
+    {
+        identity.service_documentation = systemd_unit_property(unit, "Documentation");
+        identity.service_file = systemd_unit_property(unit, "FragmentPath");
+    }
+    identity.enriched = true;
     identity
+}
+
+fn push_service_identifier(identity: &mut ItemIdentity, kind: &str, value: String) {
+    if value.is_empty()
+        || identity
+            .service_identifiers
+            .iter()
+            .any(|(existing_kind, existing_value)| {
+                existing_kind == kind && existing_value == &value
+            })
+    {
+        return;
+    }
+    identity.service_identifiers.push((kind.to_string(), value));
+}
+
+fn collect_lightweight_service_identity(identity: &mut ItemIdentity) {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = identity;
+    #[cfg(target_os = "linux")]
+    linux_service_identity(identity);
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bundle_id) = macos_bundle_id_for_exe(&identity.exe_path) {
+            push_service_identifier(identity, "bundle_id", bundle_id);
+        }
+    }
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -138,13 +192,9 @@ fn linux_service_identity(identity: &mut ItemIdentity) {
                 .next()
                 .filter(|name| name.ends_with(".service"))
             {
-                identity
-                    .service_identifiers
-                    .push(("systemd_unit".into(), name.to_string()));
+                push_service_identifier(identity, "systemd_unit", name.to_string());
                 if let Some(template) = systemd_template(name) {
-                    identity
-                        .service_identifiers
-                        .push(("systemd_unit".into(), template));
+                    push_service_identifier(identity, "systemd_unit", template);
                 }
                 break;
             }
@@ -168,9 +218,11 @@ fn windows_service_identity(identity: &mut ItemIdentity) {
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             let service = line.trim();
             if !service.is_empty() {
-                identity
-                    .service_identifiers
-                    .push(("win_service".into(), normalize_windows_service(service)));
+                push_service_identifier(
+                    identity,
+                    "win_service",
+                    normalize_windows_service(service),
+                );
                 if let Ok(description_output) = std::process::Command::new("sc.exe")
                     .args(["qdescription", service])
                     .output()
@@ -241,21 +293,32 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
             {
                 let label = label.trim().trim_matches('"').trim_end_matches(';');
                 if !label.is_empty() {
-                    identity
-                        .service_identifiers
-                        .push(("launchd_label".into(), label.to_lowercase()));
+                    push_service_identifier(identity, "launchd_label", label.to_lowercase());
                     break;
                 }
             }
         }
     }
-    if identity.service_identifiers.is_empty()
+    if !identity
+        .service_identifiers
+        .iter()
+        .any(|(kind, _)| kind == "launchd_label")
         && let Some(label) = macos_launchd_label_for_program(&identity.exe_path)
     {
-        identity
-            .service_identifiers
-            .push(("launchd_label".into(), label));
+        push_service_identifier(identity, "launchd_label", label);
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_bundle_id_for_exe(exe_path: &str) -> Option<String> {
+    let bundle_root = Path::new(exe_path).ancestors().find(|path| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+    })?;
+    let plist = bundle_root.join("Contents").join("Info.plist");
+    let text = std::fs::read_to_string(plist).ok()?;
+    plist_string_after_key(&text, "CFBundleIdentifier").map(|value| value.to_lowercase())
 }
 
 #[cfg(target_os = "macos")]
@@ -294,7 +357,7 @@ fn macos_launchd_label_for_program(program: &str) -> Option<String> {
     None
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn plist_string_after_key(text: &str, key: &str) -> Option<String> {
     let needle = format!("<key>{key}</key>");
     let start = text.find(&needle)? + needle.len();
@@ -305,7 +368,10 @@ fn plist_string_after_key(text: &str, key: &str) -> Option<String> {
 }
 
 pub fn local_system_text(identity: &ItemIdentity) -> (String, String) {
+    #[cfg(target_os = "linux")]
     let mut systemd_description = String::new();
+    #[cfg(not(target_os = "linux"))]
+    let systemd_description = String::new();
     #[cfg(target_os = "linux")]
     {
         let unit = identity
@@ -457,6 +523,8 @@ fn collect_signing_identity(identity: &mut ItemIdentity) {
 }
 
 fn collect_package_identity(identity: &mut ItemIdentity) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = identity;
     #[cfg(target_os = "linux")]
     {
         if identity.exe_path.is_empty() {
@@ -539,12 +607,9 @@ fn linux_package_summary(package: &str) -> String {
     String::new()
 }
 
-#[cfg(not(target_os = "linux"))]
-fn linux_package_summary(_package: &str) -> String {
-    String::new()
-}
-
 fn collect_desktop_identity(identity: &mut ItemIdentity) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = identity;
     #[cfg(target_os = "linux")]
     {
         let stem = normalize_exe_name(&identity.exe_name);
@@ -680,5 +745,46 @@ mod tests {
             Some("getty@.service")
         );
         assert!(normalize_domain("EXAMPLE.COM.").ends_with("example.com"));
+    }
+
+    #[test]
+    fn fast_identity_keeps_only_process_facts_without_pid_zero_platform_lookup() {
+        let identity = collect_identity_fast(0, "Example", "/opt/Example/bin/example");
+        assert_eq!(identity.exe_name, "example");
+        assert_eq!(identity.exe_path, "/opt/Example/bin/example");
+        assert!(identity.publisher.is_empty());
+        assert!(identity.package.is_empty());
+        assert!(identity.desktop_name.is_empty());
+        assert!(identity.service_descriptions.is_empty());
+        assert!(!identity.enriched);
+    }
+
+    #[test]
+    fn macos_bundle_identifier_is_read_from_xml_info_plist() {
+        let root = std::env::temp_dir().join(format!(
+            "spacenetmon-bundle-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let contents = root.join("Example.app").join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).expect("bundle test directory");
+        std::fs::write(
+            contents.join("Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key>
+<string>com.example.TestApp</string>
+</dict></plist>"#,
+        )
+        .expect("bundle test plist");
+        let exe = contents.join("MacOS").join("TestApp");
+        assert_eq!(
+            macos_bundle_id_for_exe(exe.to_str().expect("utf-8 test path")).as_deref(),
+            Some("com.example.testapp")
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

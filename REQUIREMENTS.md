@@ -62,9 +62,11 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Python/module/script normalization for interpreter-based services
 - macOS `.app` bundle normalization
 - Helper process attribution in the form `parent via helper` where available
+- Process identity is split into a lightweight render/catalog path and a fully enriched detail path. Rows, icons, catalog matching, periodic refresh, and detail first paint do not synchronously invoke platform helper commands such as `launchctl`, `codesign`, PowerShell, `sc.exe`, package-manager queries, signature helpers, or desktop-file scans; full enrichment is collected on a bounded worker-thread path and merged back through distinct fast/enriched cache keys
 - Forward-confirmed reverse DNS with positive/negative TTL caching
 - Linux freedesktop icon-theme lookup on a background worker (inheritance, size/scalable matching, hicolor/pixmaps, Flatpak/Snap/AppImage integration), reverse-DNS desktop IDs, bundled application resources, Windows executable/Store-package and process-path fallback, macOS `.app` bundle icons, and deterministic non-empty letter/globe/system fallbacks
 - Catalog-linked offline brand icons in the schema-2 local catalog, with the resolution order installed platform icon → bundled brand mark → category/process glyph → letter tile; persisted Settings controls can prefer built-in icons or hide third-party brand logos, and brand use is limited to identifying the software being run
+- Windows, macOS, Linux, and FreeBSD packages install the offline application/service catalog databases and catalog license texts; runtime lookup includes executable-relative `assets`, macOS `Contents/Resources/catalog`, and Unix `../share/spacenetmon/catalog` locations before the development source-tree fallback and never uses a network lookup
 
 ### Intelligence and security
 

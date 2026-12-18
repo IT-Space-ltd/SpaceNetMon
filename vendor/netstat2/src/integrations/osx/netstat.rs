@@ -8,7 +8,6 @@ use std::ptr;
 use std::{io, mem};
 
 use byteorder::{ByteOrder, NetworkEndian};
-use num_derive::FromPrimitive;
 use num_traits::FromPrimitive;
 
 use crate::integrations::osx::libproc_bindings::*;
@@ -17,6 +16,31 @@ use crate::types::{AddressFamilyFlags, ProtocolFlags};
 use crate::{ProtocolSocketInfo, SocketInfo, TcpSocketInfo, TcpState, UdpSocketInfo};
 
 pub type PID = c_int;
+
+
+macro_rules! impl_from_primitive {
+    ($ty:ty; $($variant:ident),+) => {
+        impl FromPrimitive for $ty {
+            fn from_i64(n: i64) -> Option<Self> {
+                $(
+                    if n == <$ty>::$variant as i64 {
+                        return Some(<$ty>::$variant);
+                    }
+                )+
+                None
+            }
+
+            fn from_u64(n: u64) -> Option<Self> {
+                $(
+                    if n == <$ty>::$variant as u64 {
+                        return Some(<$ty>::$variant);
+                    }
+                )+
+                None
+            }
+        }
+    };
+}
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -36,7 +60,7 @@ impl Default for ProcFDInfo {
 }
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialOrd, PartialEq, FromPrimitive)]
+#[derive(Debug, Copy, Clone, PartialOrd, PartialEq)]
 pub enum ProcType {
     ProcAllPIDS = 1,
     ProcPGRPOnly = 2,
@@ -47,7 +71,7 @@ pub enum ProcType {
 }
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialOrd, PartialEq, FromPrimitive)]
+#[derive(Debug, Copy, Clone, PartialOrd, PartialEq)]
 pub enum ProcFDType {
     Atalk = 0,
     Vnode = 1,
@@ -62,7 +86,7 @@ pub enum ProcFDType {
 
 // Adapter from proc_info.h
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialOrd, PartialEq, FromPrimitive)]
+#[derive(Debug, Copy, Clone, PartialOrd, PartialEq)]
 pub enum SockInfo {
     Generic = 0,
     In = 1,
@@ -74,7 +98,7 @@ pub enum SockInfo {
 }
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialOrd, PartialEq, FromPrimitive)]
+#[derive(Debug, Copy, Clone, PartialOrd, PartialEq)]
 pub enum SocketFamily {
     AF_UNSPEC = 0,
     /* unspecified */
@@ -174,7 +198,7 @@ pub enum PidInfoFlavor {
 }
 
 #[repr(C)]
-#[derive(Debug, Copy, Clone, PartialOrd, PartialEq, FromPrimitive)]
+#[derive(Debug, Copy, Clone, PartialOrd, PartialEq)]
 pub enum TCPSocketState {
     CLOSED = 0,
     /* closed */
@@ -199,6 +223,12 @@ pub enum TCPSocketState {
     TIME_WAIT = 10,
     /* in 2*msl quiet wait after close */
 }
+
+impl_from_primitive!(ProcType; ProcAllPIDS, ProcPGRPOnly, ProcTTYOnly, ProcUIDOnly, ProcRUIDOnly, ProcPPIDOnly);
+impl_from_primitive!(ProcFDType; Atalk, Vnode, Socket, PSHM, PSEM, Kqueue, Pipe, FsEvents, NetPolicy);
+impl_from_primitive!(SockInfo; Generic, In, Tcp, Un, Ndrv, Kern_event, Kern_ctl);
+impl_from_primitive!(SocketFamily; AF_UNSPEC, AF_UNIX, AF_INET, AF_IMPLINK, AF_PUP, AF_CHAOS, AF_NS, AF_ISO, AF_ECMA, AF_DATAKIT, AF_CCITT, AF_SNA, AF_DECnet, AF_DLI, AF_LAT, AF_HYLINK, AF_APPLETALK, AF_ROUTE, AF_LINK, pseudo_AF_XTP, AF_COIP, AF_CNT, pseudo_AF_RTIP, AF_IPX, AF_SIP, pseudo_AF_PIP, AF_NDRV, AF_ISDN, pseudo_AF_KEY, AF_INET6, AF_NATM, AF_SYSTEM, AF_NETBIOS, AF_PPP, pseudo_AF_HDRCMPLT, AF_RESERVED_36, AF_IEEE80211, AF_UTUN, AF_MAX);
+impl_from_primitive!(TCPSocketState; CLOSED, LISTEN, SYN_SENT, SYN_RECEIVED, ESTABLISHED, CLOSE_WAIT, FIN_WAIT_1, CLOSING, LAST_ACK, FIN_WAIT_2, TIME_WAIT);
 
 impl From<TCPSocketState> for TcpState {
     fn from(s: TCPSocketState) -> Self {

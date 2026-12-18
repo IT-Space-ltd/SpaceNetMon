@@ -819,9 +819,18 @@ pub fn start_listener(
         .as_ref()
         .and_then(|listener| listener.local_addr().ok())
         .map(|addr| addr.to_string());
+    #[cfg(target_os = "linux")]
     let mut forwarded_proxy_port = None;
+    #[cfg(not(target_os = "linux"))]
+    let forwarded_proxy_port: Option<u16> = None;
+    #[cfg(target_os = "linux")]
     let mut forwarded_bind_error = None;
+    #[cfg(not(target_os = "linux"))]
+    let forwarded_bind_error: Option<String> = None;
+    #[cfg(target_os = "linux")]
     let mut forwarded_listeners: Vec<(TcpListener, bool)> = Vec::new();
+    #[cfg(not(target_os = "linux"))]
+    let forwarded_listeners: Vec<(TcpListener, bool)> = Vec::new();
     #[cfg(target_os = "linux")]
     {
         // Forwarded prerouting REDIRECT rewrites to the inbound interface
@@ -1066,6 +1075,7 @@ fn explicit_proxy_process_identity(
     process_identity_for_tcp_flow(process_local, proxy_endpoint, script, hashes)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn transparent_proxy_process_identity(
     client: &TcpStream,
     original: SocketAddr,
@@ -1392,15 +1402,11 @@ fn redirected_original_destination(stream: &TcpStream) -> Option<SocketAddr> {
     (original != local).then_some(original)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn original_destination(_stream: &TcpStream) -> Result<SocketAddr, String> {
-    Err("transparent TLS redirection is currently implemented only on Linux nftables".into())
-}
-
 /// Parse the first TLS ClientHello without consuming bytes from the socket.
 /// The parser reassembles handshake fragments across TLS records, but it is
 /// intentionally limited to the first handshake message and never trusts the
 /// SNI as a network fact beyond proxy policy selection.
+#[cfg(any(target_os = "linux", test))]
 fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
     let mut record_pos = 0usize;
     let mut handshake = Vec::new();
@@ -1458,6 +1464,7 @@ fn parse_tls_client_hello_sni(data: &[u8]) -> (bool, Option<String>) {
 /// never trusts the SNI as a network fact beyond proxy/scope policy
 /// selection. Shared by the TCP proxy's record-layer parser and the scoped
 /// QUIC classifier's CRYPTO-stream parser.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn tls_client_hello_body_sni(body: &[u8]) -> Option<String> {
     let mut pos = 2 + 32;
     if body.len() < pos + 1 {
@@ -1515,6 +1522,7 @@ pub(crate) fn tls_client_hello_body_sni(body: &[u8]) -> Option<String> {
     None
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn peek_client_hello_sni(stream: &TcpStream) -> Option<String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
     let mut buf = [0u8; 32 * 1024];
@@ -1537,6 +1545,7 @@ fn peek_client_hello_sni(stream: &TcpStream) -> Option<String> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn handle_transparent_client(
     client: TcpStream,
     original: SocketAddr,
@@ -1679,6 +1688,7 @@ fn handle_transparent_client(
     pass_through_direct(&stats, client, original, &host, pass_reason);
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn pass_through_direct(
     stats: &TlsProxyStats,
     client: TcpStream,
@@ -1861,6 +1871,11 @@ fn mitm_connect_established(
     let _ = second.join();
 }
 
+#[allow(deprecated)]
+fn tls_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 fn accept_client_tls(
     client: TcpStream,
     connect_host: &str,
@@ -1875,7 +1890,9 @@ fn accept_client_tls(
         port,
         application,
     };
-    let mut config = ServerConfig::builder()
+    let mut config = ServerConfig::builder_with_provider(tls_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(resolver));
     if let Some(alpn) = alpn {
@@ -3595,7 +3612,9 @@ mod tests {
             .collect::<Vec<_>>();
         let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
         Arc::new(
-            ServerConfig::builder()
+            ServerConfig::builder_with_provider(tls_crypto_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(certs, key)
                 .unwrap(),
@@ -3608,7 +3627,9 @@ mod tests {
             .collect::<Vec<_>>();
         let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
         Arc::new(
-            ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS12])
+            ServerConfig::builder_with_provider(tls_crypto_provider())
+                .with_protocol_versions(&[&rustls::version::TLS12])
+                .unwrap()
                 .with_no_client_auth()
                 .with_single_cert(certs, key)
                 .unwrap(),
@@ -3820,7 +3841,9 @@ mod tests {
         for cert in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
             roots.add(cert.unwrap()).unwrap();
         }
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
         let name = ServerName::try_from("www.example.com".to_string()).unwrap();
@@ -3860,7 +3883,9 @@ mod tests {
         for cert in rustls::pki_types::CertificateDer::pem_slice_iter(ca_pem.as_bytes()) {
             roots.add(cert.unwrap()).unwrap();
         }
-        let mut config = ClientConfig::builder()
+        let mut config = ClientConfig::builder_with_provider(tls_crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -5678,10 +5703,8 @@ mod tests {
             identity.script_path.as_deref(),
             Some(script.to_string_lossy().as_ref())
         );
-        let expected_script_hash = format!(
-            "{:x}",
-            sha2::Sha256::digest(std::fs::read(&script).unwrap())
-        );
+        let expected_script_hash =
+            snm_core::hex_lower(sha2::Sha256::digest(std::fs::read(&script).unwrap()));
         assert_eq!(
             identity.script_sha256.as_deref(),
             Some(expected_script_hash.as_str())

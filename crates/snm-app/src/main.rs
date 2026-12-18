@@ -56,8 +56,22 @@ static SCORECARD_REQUEST_TX: Mutex<Option<Sender<scorecard::ScorecardRunRequest>
     Mutex::new(None);
 static NETWORK_GRAPH_LAYOUT_TX: Mutex<Option<Sender<network::graph::GraphLayoutRequest>>> =
     Mutex::new(None);
+static IDENTITY_REQUEST_TX: Mutex<Option<Sender<IdentityResolutionRequest>>> = Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+
+#[derive(Clone)]
+struct IdentityResolutionRequest {
+    key: String,
+    pid: u32,
+    app_name: String,
+    exe: String,
+}
+
+struct IdentityResolutionResult {
+    key: String,
+    identity: crate::identify::ItemIdentity,
+}
 
 struct RecommendedFeed {
     name: &'static str,
@@ -649,7 +663,7 @@ fn download_text_capped_with_cache(
 ) -> Result<Option<String>, String> {
     use std::io::Read;
     const MAX_LIST_BYTES: u64 = 50 * 1024 * 1024;
-    let mut request = ureq::get(url).timeout(Duration::from_secs(45));
+    let mut request = snm_app::http::agent(Duration::from_secs(45)).get(url);
     let etag_key = adblock_http_cache_key(url, "etag");
     let modified_key = adblock_http_cache_key(url, "last_modified");
     let etag = if use_cache {
@@ -663,20 +677,29 @@ fn download_text_capped_with_cache(
         String::new()
     };
     if !etag.is_empty() {
-        request = request.set("If-None-Match", &etag);
+        request = request.header("If-None-Match", &etag);
     }
     if !last_modified.is_empty() {
-        request = request.set("If-Modified-Since", &last_modified);
+        request = request.header("If-Modified-Since", &last_modified);
     }
     let response = match request.call() {
+        Ok(response) if response.status().as_u16() == 304 => return Ok(None),
         Ok(response) => response,
-        Err(ureq::Error::Status(304, _)) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let new_etag = response.header("ETag").map(str::to_string);
-    let new_modified = response.header("Last-Modified").map(str::to_string);
+    let new_etag = response
+        .headers()
+        .get("ETag")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let new_modified = response
+        .headers()
+        .get("Last-Modified")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
     let mut body = String::new();
     response
+        .into_body()
         .into_reader()
         .take(MAX_LIST_BYTES + 1)
         .read_to_string(&mut body)
@@ -2023,6 +2046,7 @@ struct AppState {
     process_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
+    identity_full_inflight: RefCell<HashSet<String>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
@@ -2115,6 +2139,7 @@ impl AppState {
             process_catalog_cache: RefCell::new(LruCache::new(PROCESS_CATALOG_CACHE_ENTRIES)),
             port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
             identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
+            identity_full_inflight: RefCell::new(HashSet::new()),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
@@ -2289,6 +2314,27 @@ fn start_ui_event_forwarder<T>(
     });
 }
 
+fn start_identity_worker(
+    requests: crossbeam_channel::Receiver<IdentityResolutionRequest>,
+    results: crossbeam_channel::Sender<IdentityResolutionResult>,
+) {
+    std::thread::spawn(move || {
+        while let Ok(request) = requests.recv() {
+            let identity =
+                crate::identify::collect_identity(request.pid, &request.app_name, &request.exe);
+            if results
+                .send(IdentityResolutionResult {
+                    key: request.key,
+                    identity,
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+}
+
 fn icon_preferences_from_db(db: &Db) -> icons::IconPreferences {
     icons::IconPreferences {
         prefer_builtin: db.get_setting("prefer_builtin_icons", "0") == "1",
@@ -2346,6 +2392,7 @@ fn print_icon_report() {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    snm_app::http::install_rustls_ring_provider();
     let args = std::env::args().collect::<Vec<_>>();
     if args.iter().any(|arg| arg == "--icon-report") {
         print_icon_report();
@@ -2432,6 +2479,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         network::graph::start_layout_worker();
     let (network_graph_layout_event_tx, network_graph_layout_rx) =
         bounded::<network::graph::GraphLayoutResult>(2);
+    let (identity_request_tx, identity_request_rx) = bounded::<IdentityResolutionRequest>(64);
+    let (identity_result_tx, identity_result_source_rx) = bounded::<IdentityResolutionResult>(64);
+    let (identity_result_event_tx, identity_result_rx) = bounded::<IdentityResolutionResult>(64);
+    start_identity_worker(identity_request_rx, identity_result_tx);
+    *IDENTITY_REQUEST_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(identity_request_tx);
     *NETWORK_GRAPH_LAYOUT_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(network_graph_layout_tx);
@@ -2468,6 +2522,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(
         network_graph_layout_source_rx,
         network_graph_layout_event_tx,
+        app.as_weak(),
+    );
+    start_ui_event_forwarder(
+        identity_result_source_rx,
+        identity_result_event_tx,
         app.as_weak(),
     );
     // Match the window to the installed spacenetmon.desktop entry so Linux
@@ -4038,11 +4097,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             let tx = security_tx.clone();
             std::thread::spawn(move || {
-                let result = ureq::get(&url)
-                    .timeout(std::time::Duration::from_secs(15))
+                let result = snm_app::http::agent(std::time::Duration::from_secs(15))
+                    .get(&url)
                     .call()
                     .map_err(|err| err.to_string())
-                    .and_then(|response| response.into_string().map_err(|err| err.to_string()));
+                    .and_then(|response| snm_app::http::read_body_to_string(response).map_err(|err| err.to_string()));
                 let _ = tx.send((url, result));
             });
         }
@@ -4104,11 +4163,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .iter()
                     .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
                 {
-                    let result = ureq::get(feed.url)
-                        .timeout(std::time::Duration::from_secs(25))
+                    let result = snm_app::http::agent(std::time::Duration::from_secs(25))
+                        .get(feed.url)
                         .call()
                         .map_err(|err| err.to_string())
-                        .and_then(|response| response.into_string().map_err(|err| err.to_string()));
+                        .and_then(|response| {
+                            snm_app::http::read_body_to_string(response)
+                                .map_err(|err| err.to_string())
+                        });
                     let _ = tx.send((feed.url.to_string(), result));
                 }
             });
@@ -4398,12 +4460,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             if submit_scorecard_run_if_possible(
                 &mut state,
-                app.get_current_tab(),
-                app.window().is_visible(),
+                scorecard::SCORECARD_TAB_ID,
+                true,
                 app.get_details_visible(),
                 true,
             ) {
                 app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
+            } else {
+                app.set_scorecard_status_text("A scoring run is already queued or running…".into());
             }
         }
     });
@@ -7261,6 +7325,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 maybe_schedule_blacklist_updates(&db, &security_tx);
                 maybe_schedule_adblock_updates(&db, &adblock_tx);
             }
+            let mut identity_results = Vec::new();
+            while let Ok(result) = identity_result_rx.try_recv() {
+                identity_results.push(result);
+            }
+            if !identity_results.is_empty() {
+                let mut state = state.borrow_mut();
+                for result in identity_results {
+                    state
+                        .identity_full_inflight
+                        .borrow_mut()
+                        .remove(&result.key);
+                    state
+                        .identity_cache
+                        .borrow_mut()
+                        .insert(result.key, result.identity);
+                }
+                refresh_open_details(&app, &mut state);
+            }
             let mut network_graph_results = Vec::new();
             while let Ok(result) = network_graph_layout_rx.try_recv() {
                 network_graph_results.push(result);
@@ -7375,11 +7457,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     )
                     .into(),
                 );
-                if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible()
+                if app.get_current_tab() == scorecard::SCORECARD_TAB_ID
+                    && (app.window().is_visible() || result.resort)
                 {
                     refresh_scorecard_table(&app, &mut state);
                 }
-                if app.window().is_visible() {
+                if app.window().is_visible() || result.resort {
                     refresh_open_details(&app, &mut state);
                 } else if app.get_details_visible() {
                     state.scorecard_details_refresh_pending = true;
@@ -7905,7 +7988,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     &prompt.process_name,
                                     prompt.process_path.as_deref().unwrap_or_default(),
                                 );
-                                let process_key = cached_identity(
+                                let process_key = cached_catalog_identity(
                                     &state,
                                     prompt.pid.unwrap_or_default(),
                                     &prompt.process_name,
@@ -10582,11 +10665,13 @@ fn start_blacklist_updates(
     let tx = security_tx.clone();
     std::thread::spawn(move || {
         for url in sources {
-            let result = ureq::get(&url)
-                .timeout(std::time::Duration::from_secs(25))
+            let result = snm_app::http::agent(std::time::Duration::from_secs(25))
+                .get(&url)
                 .call()
                 .map_err(|err| err.to_string())
-                .and_then(|response| response.into_string().map_err(|err| err.to_string()));
+                .and_then(|response| {
+                    snm_app::http::read_body_to_string(response).map_err(|err| err.to_string())
+                });
             let _ = tx.send((url, result));
         }
     });
@@ -11626,6 +11711,7 @@ fn explain_connection_firewall_decision(
     });
 }
 
+#[cfg(target_os = "linux")]
 fn interpreter_script_argument(args: &[String]) -> Option<String> {
     if args.len() < 2 {
         return None;
@@ -11716,11 +11802,11 @@ fn observed_program_identity(pid: u32, fallback_exe: &str) -> Option<ObservedPro
     use sha2::{Digest, Sha256};
     let program_sha256 = std::fs::read(format!("/proc/{pid}/exe"))
         .ok()
-        .map(|bytes| format!("{:x}", Sha256::digest(bytes)));
+        .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)));
     let script_sha256 = script.as_deref().and_then(|path| {
         std::fs::read(path)
             .ok()
-            .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+            .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)))
     });
     // If procfs is gone or does not match the row anymore, fall back to the
     // already normalized executable only when it does not look like a script.
@@ -11794,7 +11880,7 @@ fn firewall_rule_from_connection_creation(
                 use sha2::{Digest, Sha256};
                 std::fs::read(path)
                     .ok()
-                    .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+                    .map(|bytes| snm_core::hex_lower(Sha256::digest(bytes)))
             })
         });
     let program_script = observed_identity
@@ -11941,7 +12027,7 @@ fn firewall_rule_user_annotation(state: &AppState, rule: &snm_core::FirewallRule
                 catalog_match_display_name(&found, process_name)
             ));
         }
-        let identity = cached_identity(state, 0, process_name, program);
+        let identity = cached_catalog_identity(state, 0, process_name, program);
         let note = state.userdb.note(&identity.strongest_key());
         if !note.trim().is_empty() {
             parts.push(format!(
@@ -14608,20 +14694,29 @@ fn lookup_connection_capture_metadata(state: &AppState, key: &str) -> crate::cap
         .unwrap_or_default()
 }
 
-fn cached_identity(
+fn identity_cache_key(full: bool, pid: u32, exe: &str) -> String {
+    format!(
+        "{}:{pid}:{}",
+        if full { "full" } else { "fast" },
+        exe.trim()
+    )
+}
+
+fn cached_identity_fast(
     state: &AppState,
     pid: u32,
     app_name: &str,
     exe: &str,
 ) -> crate::identify::ItemIdentity {
-    let key = format!("{pid}:{}", exe.trim());
-    if key == "0:" {
-        return crate::identify::collect_identity(pid, app_name, exe);
+    let exe = exe.trim();
+    let key = identity_cache_key(false, pid, exe);
+    if pid == 0 && exe.is_empty() {
+        return crate::identify::collect_identity_fast(pid, app_name, exe);
     }
     if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&key) {
         return identity;
     }
-    let identity = crate::identify::collect_identity(pid, app_name, exe);
+    let identity = crate::identify::collect_identity_fast(pid, app_name, exe);
     // Process IDs and executable paths churn on long-running systems. Identity
     // data is only a lookup accelerator, so incremental LRU eviction keeps it
     // bounded without dropping every warm process entry at once.
@@ -14632,19 +14727,82 @@ fn cached_identity(
     identity
 }
 
+fn schedule_full_identity(state: &AppState, pid: u32, app_name: &str, exe: &str) {
+    let exe = exe.trim();
+    if exe.is_empty() {
+        return;
+    }
+    let key = identity_cache_key(true, pid, exe);
+    if state.identity_cache.borrow_mut().get_cloned(&key).is_some() {
+        return;
+    }
+    let tx = IDENTITY_REQUEST_TX
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let Some(tx) = tx else { return };
+    if !state
+        .identity_full_inflight
+        .borrow_mut()
+        .insert(key.clone())
+    {
+        return;
+    }
+    let request = IdentityResolutionRequest {
+        key,
+        pid,
+        app_name: app_name.to_string(),
+        exe: exe.to_string(),
+    };
+    if tx.try_send(request).is_err() {
+        state
+            .identity_full_inflight
+            .borrow_mut()
+            .remove(&identity_cache_key(true, pid, exe));
+    }
+}
+
+fn cached_detail_identity(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> crate::identify::ItemIdentity {
+    let key = identity_cache_key(true, pid, exe);
+    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&key) {
+        return identity;
+    }
+    schedule_full_identity(state, pid, app_name, exe);
+    cached_identity_fast(state, pid, app_name, exe)
+}
+
+fn cached_catalog_identity(
+    state: &AppState,
+    pid: u32,
+    app_name: &str,
+    exe: &str,
+) -> crate::identify::ItemIdentity {
+    let full_key = identity_cache_key(true, pid, exe.trim());
+    if let Some(identity) = state.identity_cache.borrow_mut().get_cloned(&full_key) {
+        return identity;
+    }
+    cached_identity_fast(state, pid, app_name, exe)
+}
+
 fn lookup_process_catalog_match(
     state: &AppState,
     pid: u32,
     app_name: &str,
     exe: &str,
 ) -> Option<CatalogMatch> {
-    let identity = cached_identity(state, pid, app_name, exe);
+    let identity = cached_catalog_identity(state, pid, app_name, exe);
     if let Some((entry, confidence)) = find_user_match_with_confidence(state, &identity) {
         let mut found = user_entry_as_match(&entry);
         found.confidence = confidence.into();
         return Some(found);
     }
-    let key = identity.strongest_key();
+    let item_key = identity.strongest_key();
+    let key = format!("{}|enriched={}", item_key, identity.enriched);
     let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
     let found = if let Some(cached) = cached {
         cached
@@ -14674,7 +14832,7 @@ fn lookup_process_catalog_match(
         found
     };
     let mut found = found?;
-    let overrides = state.userdb.overrides(&key);
+    let overrides = state.userdb.overrides(&item_key);
     if let Some(value) = overrides.get("display_name") {
         found.display_name = value.clone();
         found.user_overridden = true;
@@ -14750,8 +14908,12 @@ fn catalog_detail_rows(
     remote_port: u16,
     proto: &str,
 ) -> CatalogPresentation {
-    let identity = cached_identity(state, pid, app_name, exe);
     let cloud_only = exe.is_empty() && !host.trim().is_empty() && host != "-";
+    let identity = if cloud_only {
+        cached_identity_fast(state, pid, app_name, exe)
+    } else {
+        cached_detail_identity(state, pid, app_name, exe)
+    };
     let item_key = if cloud_only {
         format!("domain:{}", crate::identify::normalize_domain(host))
     } else {
@@ -14861,17 +15023,18 @@ fn catalog_detail_rows(
         presentation.kind = "process".into();
         presentation.platform = current_platform().into();
     }
-    let has_signature_warning = matches.iter().any(|found| {
-        (((cfg!(windows) && found.publisher == "Microsoft")
-            || (cfg!(target_os = "macos") && found.publisher == "Apple"))
-            && identity.publisher.is_empty())
-            || (!found.publisher.is_empty()
-                && !identity.publisher.is_empty()
-                && !identity
-                    .publisher
-                    .to_lowercase()
-                    .contains(&found.publisher.to_lowercase()))
-    });
+    let has_signature_warning = identity.enriched
+        && matches.iter().any(|found| {
+            (((cfg!(windows) && found.publisher == "Microsoft")
+                || (cfg!(target_os = "macos") && found.publisher == "Apple"))
+                && identity.publisher.is_empty())
+                || (!found.publisher.is_empty()
+                    && !identity.publisher.is_empty()
+                    && !identity
+                        .publisher
+                        .to_lowercase()
+                        .contains(&found.publisher.to_lowercase()))
+        });
     if identity.unexpected_location || has_signature_warning {
         rows.push(detail_section("Warnings"));
     }
@@ -14884,12 +15047,13 @@ fn catalog_detail_rows(
     for found in &matches {
         let vendor_signed_platform = (cfg!(windows) && found.publisher == "Microsoft")
             || (cfg!(target_os = "macos") && found.publisher == "Apple");
-        if vendor_signed_platform && identity.publisher.is_empty() {
+        if identity.enriched && vendor_signed_platform && identity.publisher.is_empty() {
             rows.push(detail_row(
                 "Signature warning",
                 "Signature missing, invalid, or unavailable for a vendor system binary",
             ));
-        } else if !found.publisher.is_empty()
+        } else if identity.enriched
+            && !found.publisher.is_empty()
             && !identity.publisher.is_empty()
             && !identity
                 .publisher
@@ -15135,19 +15299,41 @@ fn append_local_system_rows(
         return;
     }
     let key = identity.strongest_key();
-    let (systemd_description, man_summary) = state.userdb.local_cache(&key).unwrap_or_else(|| {
-        let local = crate::identify::local_system_text(identity);
-        if !local.0.is_empty() || !local.1.is_empty() {
-            state.userdb.cache_local(&key, &local.0, &local.1);
-        }
-        local
-    });
+    let cached_local = state.userdb.local_cache(&key);
+    let systemd_description = if identity.system_description.is_empty() {
+        cached_local
+            .as_ref()
+            .map(|(value, _)| value.clone())
+            .unwrap_or_default()
+    } else {
+        identity.system_description.clone()
+    };
+    let man_summary = if identity.manual_summary.is_empty() {
+        cached_local
+            .as_ref()
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    } else {
+        identity.manual_summary.clone()
+    };
+    if identity.enriched
+        && cached_local.is_none()
+        && (!systemd_description.is_empty() || !man_summary.is_empty())
+    {
+        state
+            .userdb
+            .cache_local(&key, &systemd_description, &man_summary);
+    }
     if systemd_description.is_empty()
         && man_summary.is_empty()
         && identity.package_summary.is_empty()
         && identity.desktop_comment.is_empty()
         && identity.desktop_name.is_empty()
         && identity.service_descriptions.is_empty()
+        && identity.service_documentation.is_empty()
+        && identity.service_file.is_empty()
+        && identity.package.is_empty()
+        && identity.signing_identity.is_empty()
     {
         return;
     }
@@ -15162,13 +15348,11 @@ fn append_local_system_rows(
             unit,
         ));
         if kind == "systemd_unit" {
-            let documentation = crate::identify::systemd_unit_property(unit, "Documentation");
-            let fragment = crate::identify::systemd_unit_property(unit, "FragmentPath");
-            if !documentation.is_empty() {
-                rows.push(detail_row("Documentation", &documentation));
+            if !identity.service_documentation.is_empty() {
+                rows.push(detail_row("Documentation", &identity.service_documentation));
             }
-            if !fragment.is_empty() {
-                rows.push(detail_row("Unit file", &fragment));
+            if !identity.service_file.is_empty() {
+                rows.push(detail_row("Unit file", &identity.service_file));
             }
         }
     }
@@ -15764,7 +15948,7 @@ fn sha256_file_text(path: &str) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 fn inbound_service_allows_port(

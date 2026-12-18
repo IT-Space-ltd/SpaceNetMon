@@ -34,18 +34,25 @@ mkdir -p \
     "$PREFIX/sbin" \
     "$PREFIX/share/applications" \
     "$PREFIX/share/icons/hicolor/512x512/apps" \
+    "$PREFIX/share/spacenetmon/catalog" \
     "$PREFIX/share/doc/spacenetmon"
 
 install -m 0755 "$GUI_BIN" "$PREFIX/bin/spacenetmon"
 install -m 0755 "$DAEMON_BIN" "$PREFIX/sbin/spacenetmond"
 install -m 0644 "$ROOT/desktop/spacenetmon.desktop" "$PREFIX/share/applications/spacenetmon.desktop" 2>/dev/null || true
 install -m 0644 "$ROOT/desktop/spacenetmon.png" "$PREFIX/share/icons/hicolor/512x512/apps/spacenetmon.png"
+install -m 0644 "$ROOT/catalog/catalog.sqlite" "$PREFIX/share/spacenetmon/catalog/catalog.sqlite"
+install -m 0644 "$ROOT/catalog/catalog-ccbysa.sqlite" "$PREFIX/share/spacenetmon/catalog/catalog-ccbysa.sqlite"
 if [ -f "$ROOT/LICENSE" ]; then
     install -m 0644 "$ROOT/LICENSE" "$PREFIX/share/doc/spacenetmon/LICENSE"
 fi
 if [ -d "$ROOT/licenses" ]; then
     mkdir -p "$PREFIX/share/doc/spacenetmon/licenses"
     cp "$ROOT/licenses"/* "$PREFIX/share/doc/spacenetmon/licenses/" 2>/dev/null || true
+fi
+if [ -d "$ROOT/catalog-licenses" ]; then
+    mkdir -p "$PREFIX/share/doc/spacenetmon/catalog-licenses"
+    cp "$ROOT/catalog-licenses"/* "$PREFIX/share/doc/spacenetmon/catalog-licenses/" 2>/dev/null || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$PREFIX/share/applications" >/dev/null 2>&1 || true

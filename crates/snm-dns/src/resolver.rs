@@ -2634,12 +2634,15 @@ mod tests {
         assert_eq!(stats.blocked_total, 1);
         assert_eq!(stats.recent_queries.len(), 1);
     }
-    fn unused_udp_port() -> u16 {
-        UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
+    fn unused_tcp_udp_port() -> u16 {
+        for _ in 0..32 {
+            let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = udp.local_addr().unwrap().port();
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+                return port;
+            }
+        }
+        panic!("no loopback port available for both TCP and UDP")
     }
 
     fn query_packet(id: u16, name: &str, ty: RecordType) -> Vec<u8> {
@@ -2652,7 +2655,7 @@ mod tests {
 
     #[test]
     fn udp_resolver_serves_blocked_query_on_loopback() {
-        let port = unused_udp_port();
+        let port = unused_tcp_udp_port();
         let runtime = runtime_with_bad_test();
         let config = DnsResolverConfig {
             listen_port: port,
@@ -2702,7 +2705,7 @@ mod tests {
             upstream.send_to(&response.to_vec().unwrap(), peer).unwrap();
         });
 
-        let port = unused_udp_port();
+        let port = unused_tcp_udp_port();
         let runtime = runtime_with_bad_test();
         let config = DnsResolverConfig {
             listen_port: port,

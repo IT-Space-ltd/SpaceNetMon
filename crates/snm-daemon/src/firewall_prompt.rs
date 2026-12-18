@@ -142,7 +142,7 @@ pub(crate) fn sha256_file(path: &str) -> Option<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    Some(snm_core::hex_lower(hasher.finalize()))
 }
 
 pub(crate) fn command_interpreter_script(pid: u32, executable: &str) -> Option<String> {
