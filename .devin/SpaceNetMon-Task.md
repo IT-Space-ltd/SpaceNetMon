@@ -80,7 +80,7 @@ Rules for the agent working this file:
 | CB04 | Catalog coverage report command settings line and export | done | 2 | Done: CAT-26 through CAT-30 and CAT-44 implemented. spacenetmon --catalog-report prints a bounded local-only TSV from retained connection-activity app/executable groups with exact columns app_name, executable_file_name, platform, macos_bundle_id, metadata_name, metadata_publisher, connection_count, last_seen, sorted by connection count descending with deterministic name/path tie-breaks. Metadata columns remain honestly empty pending CB03. Paths are omitted by default; --include-paths appends executable_path and redacts only the exact home prefix to ~. Settings Data & storage shows the exact N of M apps seen have no catalog information line and Export list writes the same no-paths TSV to a user-selected local file; no telemetry, network access, or upload exists. Sample row shape: alpha process<TAB>alpha<TAB>linux<TAB><empty><TAB><empty><TAB><empty><TAB>3<TAB>2023-11-14 22:13:20 UTC. Shared non-UI production matching helpers preserve user-entry/exact-path/bundle/service-identifier/name/alias/package/version-fallback semantics; custom user entries count as information while plain display overrides do not. Focused tests cover TSV shape, filtering/sorting, path exclusion, home redaction, empty input/database, database grouping, user-entry semantics, and synthetic macOS bundle ids. External verification PASS 2026-12-18T14:12:31+01:00: cargo fmt --check, cargo check --workspace 31.98s, cargo test --workspace --no-fail-fast aggregate 723 passed/0 failed/6 ignored across 23 targets, cargo build --release 5m59s; cgroup peak exactly 4096MiB. Finalize documentation update and git diff --check PASS. Caveats: Linux-host compile/test evidence only, no interactive Settings export GUI smoke, synthetic XML-plist macOS fixture only, no Windows/macOS runtime validation, counts represent retained app/executable groups rather than installation-wide applications, and historical rows cannot reacquire OS service identifiers available only from a live pid. |
 | CB03 | Local application metadata fallback worker UI and tests | done | 5 | Done: CAT-14 through CAT-25 and CAT-43 local metadata fallback implemented. Non-UI app_metadata.rs reads absolute-path-only confined macOS XML/binary Info.plist data, Windows version resources through existing windows-sys Win32_Storage_FileSystem, and Linux shared desktop-entry metadata; strict control/bidi stripping, whitespace collapse/length caps, controlled category mapping, 2048-entry path/mtime/size LRU, 256-path deduplicated worker, asynchronous detail/prompt refresh, report metadata columns, and exact non-verified wording are wired. Metadata is suppressed for catalog/custom-user information or user overrides and never feeds scorecard, firewall trust, rule suggestions, auto-allow, or defaults. No dependency added: plist is MIT-compatible but unnecessary; installed macOS binary/XML prevalence cannot be counted on this Linux host. External verification PASS 2026-12-18T16:38:25+01:00: cargo fmt --check, cargo check --workspace 2.04s, cargo test --workspace --no-fail-fast aggregate 743 passed/0 failed/6 ignored across 23 targets including fake XML/binary plist, fake version resource, desktop-entry, hostile 10000-character/control/bidi, cache/queue bound, exact wording, report display-only, scorecard-isolation, and Linux warm-read under-20-ms-per-app assertion tests, cargo build --release 6m05s; cgroup peak exactly 4096MiB. Finalize git diff --check PASS and HANDOVER updated. Caveats: Linux compile/test evidence only, no interactive GUI smoke, no Windows/macOS runtime validation, no real macOS inventory measurement, and the Windows API caller is registry-feature-inspected but not Windows-runtime validated. |
 | CB01a | Curated catalog batch sync backup mail passwords security | done | 2 | Done: CB01a curated sync/backup/mail/password/security catalog batch completed with 44 project-authored CC0 entries, 134 verified platform identifiers, 89 coverage rows, and CAT-36 fallback mappings/tests using only existing glyphs. No final identifier collision exists. catalog.sqlite was rebuilt once as schema 2/version 2026-12-18 with 13,936 entries and 62,362 identifiers; size delta +36,864 bytes and independently recomputed sha256 0fd5629f09f1ce3d599bcdbc051f86d1240b0aab4d2a813284e05d1d0e7266db matches the embedded value. Detailed batch report and final external verification evidence are in the CB01a detail. External verification PASS 2026-12-18T18:23:04+01:00: cargo fmt --check, cargo check --workspace 2.69s, cargo test --workspace --no-fail-fast aggregate 743 passed/0 failed/6 ignored across 23 targets including production coverage-resolution and builder lint/schema/icon/collision coverage, cargo build --release 5m29s; cgroup peak exactly 4096MiB. Finalize read-only SQLite/source inspection and git diff --check PASS. Honest gaps remain omitted rather than guessed: KeePass non-Windows Mono identity, Dashlane Windows/Linux standalone process, LastPass Windows/Linux, and several enterprise non-Windows endpoint identifiers. Linux compile/test/static evidence only; no GUI smoke or Windows/macOS runtime validation claimed. |
-| CB01b | Curated catalog batch network VPN development and virtualization | pending | 0 |  |
+| CB01b | Curated catalog batch network VPN development and virtualization | done | 2 | Done: CB01b curated network/VPN/development/virtualization catalog batch completed. Adds 74 project-authored CC0 entries (exact per-entry verified identifiers listed in the detail report), 231 verified identifiers (180 exe, 42 bundle, 7 launchd, 2 systemd), and 167 coverage rows; 53 entries use existing offline icon ids and 21 deliberately use empty-icon/category fallback because no icons may be added. Zero normalized core (id_type,value) collisions exist; v2fly same-brand domain entries remain separate and the pre-existing Linux tailscaled entry is unchanged. Evidence types: vendor/project documentation and repositories, Homebrew metadata, Scoop/installer/archive contents, package/snap/distribution data, and documented installed-copy evidence. catalog.sqlite rebuilt once as schema 2/version 2026-12-18 with 14,010 entries, 62,593 identifiers, 13,582,336 bytes (+86,016), checksum 8fa1bf2a7552a7da3ceac18d292b7c9c9cde686ec1cf018714246e5087ec25d7 matching embedded SHA-256; catalog-ccbysa regenerated valid at 65,536 bytes. External verification PASS 2026-12-18T19:31:18+01:00: fmt PASS, workspace check PASS 0.68s, workspace tests aggregate 743 passed/0 failed/6 ignored across 23 targets including production coverage and builder lint coverage, release build PASS 0.38s, Windows snm-fw cross-check correctly skipped because no fw/core/daemon source changed, cgroup peak 2006MiB. Finalize read-only SQLite/source inspection PASS. Honest gaps: Cursor Linux, Surfshark Linux, ExpressVPN Windows GUI/service beyond expressvpnctl.exe, ProtonVPN Linux graphical/helpers, VMware Fusion GUI bundle id, non-Linux libvirt, versioned Emacs Windows executables, QEMU architectures beyond x86-64/aarch64; npm/pip/yarn/Gradle/Maven runtime sockets can remain interpreter-owned. Linux compile/test/static evidence only; no GUI smoke or Windows/macOS runtime validation. |
 | CB01c | Curated catalog batch productivity chat media and games | pending | 0 |  |
 | CB01d | Curated catalog batch utilities updaters remote access and browsers | pending | 0 |  |
 | CB01e | Curated Linux desktop network-visible system process batch | pending | 0 |  |
@@ -1045,6 +1045,135 @@ Repository whitespace handling: `.gitattributes` declares `catalog-sources/*.tsv
 Implement curated catalog batch CB01b from `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`: network tools, VPNs, development tools, and virtualization. Obey the same CAT-31 through CAT-39 content, verification, collision, coverage-row, icon, single-rebuild, schema-2, and reporting requirements written in the CB01a detail section.
 
 Cover the listed CB01b programs as thoroughly as possible at most about 80 entries. Verify identifiers from official/installed evidence; never guess. Add coverage rows and rebuild `catalog.sqlite` once at the end. Run catalog-builder lint, coverage tests, and ordinary external verification. Notes/commit must list verified entries, skipped platforms/apps, collisions, evidence types, and catalog size delta.
+
+#### Implementation batch report (2026-12-18)
+
+Verified identifiers (`platform:type=value`; `exe` is `exe_name`, `bundle` is `bundle_id`, `service` is `win_service`, `launchd` is `launchd_label`, and `systemd` is `systemd_unit`):
+
+- `filezilla`: `windows:exe=filezilla.exe`; `linux:exe=filezilla`; `macos:bundle=org.filezilla-project.filezilla`.
+- `winscp`: `windows:exe=WinSCP.exe`.
+- `putty`: `windows:exe=putty.exe`; `windows:exe=plink.exe`; `windows:exe=pscp.exe`; `windows:exe=psftp.exe`; `windows:exe=pageant.exe`; `any:exe=putty`; `any:exe=plink`; `any:exe=pscp`; `any:exe=psftp`; `any:exe=pageant`; `windows:exe=puttygen.exe`; `any:exe=puttygen`.
+- `cyberduck`: `windows:exe=Cyberduck.exe`; `macos:bundle=ch.sudo.cyberduck`.
+- `transmit`: `macos:bundle=com.panic.Transmit`.
+- `termius`: `windows:exe=Termius.exe`; `linux:exe=termius-app`; `macos:bundle=com.termius-dmg.mac`.
+- `rsync`: `any:exe=rsync`; `any:exe=rsync-ssl`.
+- `nmap`: `windows:exe=nmap.exe`; `windows:exe=ncat.exe`; `windows:exe=nping.exe`; `any:exe=nmap`; `any:exe=ncat`; `any:exe=nping`.
+- `wireshark`: `windows:exe=Wireshark.exe`; `windows:exe=tshark.exe`; `windows:exe=dumpcap.exe`; `any:exe=wireshark`; `any:exe=tshark`; `any:exe=dumpcap`; `macos:bundle=org.wireshark.Wireshark`.
+- `tcpdump`: `any:exe=tcpdump`.
+- `mtr`: `any:exe=mtr`; `any:exe=mtr-packet`.
+- `iperf3`: `windows:exe=iperf3.exe`; `any:exe=iperf3`.
+- `aria2`: `windows:exe=aria2c.exe`; `any:exe=aria2c`.
+- `yt-dlp`: `windows:exe=yt-dlp.exe`; `any:exe=yt-dlp`.
+- `postman`: `windows:exe=Postman.exe`; `linux:exe=Postman`; `macos:bundle=com.postmanlabs.mac`.
+- `insomnia`: `windows:exe=Insomnia.exe`; `linux:exe=insomnia`; `macos:bundle=com.insomnia.app`.
+- `bruno`: `windows:exe=Bruno.exe`; `linux:exe=bruno`; `macos:bundle=com.usebruno.app`.
+- `tor`: `windows:exe=tor.exe`; `any:exe=tor`.
+- `tailscale`: `windows:exe=tailscale.exe`; `windows:exe=tailscale-ipn.exe`; `windows:exe=tailscaled.exe`; `any:exe=tailscale`; `macos:bundle=io.tailscale.ipn.macsys`.
+- `zerotier`: `windows:exe=zerotier-one_x64.exe`; `any:exe=zerotier-one`; `any:exe=zerotier-cli`; `macos:bundle=com.zerotier.ZeroTier-One`; `macos:launchd=com.zerotier.one`.
+- `cloudflare-warp`: `windows:exe=Cloudflare WARP.exe`; `windows:exe=warp-svc.exe`; `any:exe=warp-cli`; `linux:exe=warp-svc`; `linux:exe=warp-taskbar`; `macos:bundle=com.cloudflare.1dot1dot1dot1.macos`; `macos:launchd=com.cloudflare.1dot1dot1dot1.macos.warp.daemon`.
+- `nordvpn`: `windows:exe=NordVPN.exe`; `windows:exe=nordvpn-service.exe`; `linux:exe=nordvpn`; `linux:exe=nordvpnd`; `macos:bundle=com.nordvpn.macos`; `macos:launchd=com.nordvpn.macos.helper`.
+- `expressvpn`: `windows:exe=expressvpnctl.exe`; `linux:exe=expressvpnctl`; `macos:bundle=com.express.vpn`; `macos:launchd=com.express.vpn.daemon`.
+- `protonvpn`: `windows:exe=ProtonVPN.exe`; `windows:exe=ProtonVPNService.exe`; `windows:exe=ProtonVPN.WireGuardService.exe`; `linux:exe=protonvpn`; `macos:bundle=ch.protonvpn.mac`.
+- `mullvad-vpn`: `windows:exe=Mullvad VPN.exe`; `windows:exe=mullvad-daemon.exe`; `linux:exe=mullvad`; `linux:exe=mullvad-daemon`; `macos:bundle=net.mullvad.vpn`; `macos:launchd=net.mullvad.daemon`.
+- `surfshark`: `windows:exe=Surfshark.exe`; `windows:exe=Surfshark.Service.exe`; `macos:bundle=com.surfshark.vpnclient.macos`; `macos:bundle=com.surfshark.vpnclient.macos.direct`.
+- `private-internet-access`: `windows:exe=pia-client.exe`; `windows:exe=pia-service.exe`; `windows:exe=pia-wgservice.exe`; `linux:exe=pia-client`; `linux:exe=pia-daemon`; `linux:exe=piactl`; `macos:bundle=com.privateinternetaccess.vpn`; `macos:launchd=com.privateinternetaccess.vpn.daemon`.
+- `windscribe`: `windows:exe=Windscribe.exe`; `windows:exe=WindscribeService.exe`; `windows:exe=windscribe-cli.exe`; `any:exe=windscribe`; `any:exe=windscribe-cli`; `macos:bundle=com.windscribe.gui.macos`.
+- `intellij-idea`: `windows:exe=idea64.exe`; `macos:bundle=com.jetbrains.intellij`; `linux:exe=idea`.
+- `webstorm`: `windows:exe=webstorm64.exe`; `macos:bundle=com.jetbrains.WebStorm`; `linux:exe=webstorm`.
+- `pycharm`: `windows:exe=pycharm64.exe`; `macos:bundle=com.jetbrains.pycharm`; `linux:exe=pycharm`.
+- `goland`: `windows:exe=goland64.exe`; `macos:bundle=com.jetbrains.goland`; `linux:exe=goland`.
+- `phpstorm`: `windows:exe=phpstorm64.exe`; `macos:bundle=com.jetbrains.PhpStorm`; `linux:exe=phpstorm`.
+- `rider`: `windows:exe=rider64.exe`; `macos:bundle=com.jetbrains.rider`; `linux:exe=rider`.
+- `clion`: `windows:exe=clion64.exe`; `macos:bundle=com.jetbrains.CLion`; `linux:exe=clion`.
+- `android-studio`: `windows:exe=studio64.exe`; `macos:bundle=com.google.android.studio`; `linux:exe=studio`.
+- `xcode`: `macos:exe=Xcode`; `macos:bundle=com.apple.dt.Xcode`.
+- `github-desktop`: `windows:exe=GitHubDesktop.exe`; `macos:bundle=com.github.GitHubClient`.
+- `github-cli`: `windows:exe=gh.exe`; `any:exe=gh`.
+- `gitkraken`: `windows:exe=gitkraken.exe`; `linux:exe=gitkraken`; `macos:bundle=com.axosoft.gitkraken`.
+- `sourcetree`: `windows:exe=SourceTree.exe`; `macos:bundle=com.torusknot.SourceTreeNotMAS`.
+- `cargo`: `windows:exe=cargo.exe`; `any:exe=cargo`.
+- `rustup`: `windows:exe=rustup.exe`; `any:exe=rustup`.
+- `go`: `windows:exe=go.exe`; `any:exe=go`.
+- `deno`: `windows:exe=deno.exe`; `any:exe=deno`.
+- `bun`: `windows:exe=bun.exe`; `any:exe=bun`.
+- `npm`: `linux:exe=npm`.
+- `pnpm`: `windows:exe=pnpm.exe`; `any:exe=pnpm`.
+- `yarn`: `any:exe=yarn`.
+- `pip`: `linux:exe=pip`; `linux:exe=pip3`.
+- `gradle`: `any:exe=gradle`.
+- `maven`: `any:exe=mvn`.
+- `kubectl`: `windows:exe=kubectl.exe`; `any:exe=kubectl`.
+- `helm`: `windows:exe=helm.exe`; `any:exe=helm`.
+- `terraform`: `windows:exe=terraform.exe`; `any:exe=terraform`.
+- `ansible`: `any:exe=ansible`; `any:exe=ansible-playbook`; `any:exe=ansible-galaxy`.
+- `vagrant`: `windows:exe=vagrant.exe`; `any:exe=vagrant`.
+- `podman`: `windows:exe=podman.exe`; `any:exe=podman`.
+- `cursor`: `windows:exe=Cursor.exe`; `macos:bundle=com.todesktop.230313mzl4w4u92`.
+- `zed`: `windows:exe=zed.exe`; `linux:exe=zed`; `macos:bundle=dev.zed.Zed`.
+- `sublime-text`: `windows:exe=sublime_text.exe`; `linux:exe=sublime_text`; `macos:bundle=com.sublimetext.4`.
+- `notepadplusplus`: `windows:exe=notepad++.exe`.
+- `neovim`: `windows:exe=nvim.exe`; `any:exe=nvim`.
+- `vim`: `windows:exe=vim.exe`; `windows:exe=gvim.exe`; `any:exe=vim`; `linux:exe=vim.basic`.
+- `emacs`: `windows:exe=runemacs.exe`; `any:exe=emacs`; `macos:bundle=org.gnu.Emacs`.
+- `coteditor`: `macos:bundle=com.coteditor.CotEditor`.
+- `bbedit`: `macos:bundle=com.barebones.bbedit`.
+- `virtualbox`: `windows:exe=VirtualBoxVM.exe`; `windows:exe=VBoxSVC.exe`; `windows:exe=VBoxHeadless.exe`; `any:exe=VirtualBoxVM`; `any:exe=VBoxSVC`; `any:exe=VBoxHeadless`; `macos:bundle=org.virtualbox.app.VirtualBox`.
+- `vmware-workstation`: `windows:exe=vmware.exe`; `windows:exe=vmware-vmx.exe`; `linux:exe=vmware`; `linux:exe=vmware-vmx`; `macos:bundle=com.vmware.vmware-vmx`.
+- `parallels-desktop`: `macos:bundle=com.parallels.desktop.console`.
+- `utm`: `macos:bundle=com.utmapp.UTM`.
+- `qemu`: `windows:exe=qemu-system-x86_64.exe`; `windows:exe=qemu-system-aarch64.exe`; `windows:exe=qemu-img.exe`; `any:exe=qemu-system-x86_64`; `any:exe=qemu-system-aarch64`; `any:exe=qemu-img`.
+- `libvirt`: `linux:exe=libvirtd`; `linux:exe=virsh`; `linux:exe=virtqemud`; `linux:systemd=libvirtd.service`; `linux:systemd=virtqemud.service`.
+- `multipass`: `windows:exe=multipass.exe`; `windows:exe=multipassd.exe`; `windows:exe=multipass.gui.exe`; `any:exe=multipass`; `any:exe=multipassd`; `macos:launchd=com.canonical.multipassd`; `macos:bundle=com.canonical.multipassGui`.
+
+Coverage rows added: 167 representative rows across Windows, Linux, macOS, and cross-platform executable or bundle-id lookups. Each row resolves to the owning entry and expected display name in the post-build SQLite simulation.
+
+Icon mappings: 53 of the 74 entries use already-present bundled brand icon ids. The remaining 21 entries intentionally have an empty icon field because the required brand id is not present in the pinned offline pack and CB01 forbids adding icons: aria2, BBEdit, Cargo, CotEditor, Cyberduck, GNU Emacs, iperf3, libvirt, Multipass, Neovim, Nmap, Parallels Desktop, PuTTY, rsync, rustup, tcpdump, Transmit, UTM, Windscribe, WinSCP, and yt-dlp. Terminal empty fields retain the significant trailing tab required by the TSV shape.
+
+Skipped or omitted platforms/apps:
+
+- No required CB01b application was wholly skipped: all 74 listed programs have an entry and at least one catalogued identifier.
+- Vendor/platform absences are intentional rather than verification failures: WinSCP and Notepad++ are Windows desktop applications; Transmit, CotEditor, BBEdit, Xcode, Parallels Desktop and UTM are macOS applications in this catalog; Cyberduck, GitHub Desktop and Sourcetree have no official Linux desktop client in scope; Ansible has no native Windows control-node installation; and tcpdump/mtr have no native Windows desktop version in scope.
+- Cursor Linux was omitted because the exact current installed executable/process identity inside the official Linux packages was not verified. Windows and macOS identifiers are catalogued. The macOS bundle id `com.todesktop.230313mzl4w4u92` is the stable ToDesktop-packaged Cursor identity documented in the official Cursor forum/documentation; the 2026 Grok Build install-location rename does not change that process/bundle evidence.
+- Surfshark Linux process identities were omitted because they were not verified strongly enough. Windows executables and both official macOS direct-download/App Store bundle ids are catalogued.
+- ExpressVPN Windows GUI/service executable names beyond the vendor-documented `expressvpnctl.exe` command-line controller were omitted rather than inferred from service display names.
+- ProtonVPN Linux graphical/helper process names beyond the verified `protonvpn` command-line client were omitted.
+- VMware Fusion's graphical application bundle id was not verified; only the Broadcom-documented macOS `com.vmware.vmware-vmx` virtual-machine bundle identity is catalogued in addition to Windows/Linux executable names.
+- libvirt macOS/Windows client or daemon identities were not verified; the entry is limited to Linux executables and systemd units.
+- Emacs versioned Windows executable names were omitted because the archive inspection needed to prove them did not complete; the verified cross-platform `emacs` name and Windows `runemacs.exe` are catalogued.
+- QEMU emulator rows cover the verified x86-64 and aarch64 system emulator executable names plus `qemu-img`; other architecture-specific executable names were not enumerated or guessed.
+- The legacy 32-bit Android Studio `studio.exe` launcher was omitted; current Windows evidence uses the native 64-bit `studio64.exe`, while Linux uses the documented `studio` native launcher.
+- npm, pip, yarn, Gradle and Maven launcher rows are exact command-file names where verified, but script/interpreter-hosted execution means their runtime network sockets can still be owned by `node`, `python`, or `java` rather than by the launcher filename. Native Windows `.cmd` launchers were not falsely represented as `.exe` identifiers.
+- The separate Tor Browser application is intentionally left to CB01d. This batch's `tor` entry is the Tor client/relay software.
+- The pre-existing Linux-only `tailscaled` daemon entry remains unchanged. The new `tailscale` entry covers the cross-platform CLI/application identities and Windows daemon/GUI executables without reassigning the existing Linux daemon entry.
+- JetBrains Toolbox itself, Xcode helper processes, and vendor crash/update helpers outside the named program list were not added.
+
+Collision report:
+
+- Final normalized `(id_type,value)` collision count is zero. The builder's duplicate-owner lint passed across all 782 core identifiers, and independent pre-build checks found no collision with either the pre-existing TSV data or the pre-rebuild bundled catalog.
+- One internal draft entry-name duplication was corrected before writing the final data by using `mullvad-vpn` rather than `mullvad`; no existing entry was deleted or reassigned.
+- Non-core v2fly cloud-application entries with the same display brand or entry key for `cursor`, `nordvpn`, and `tailscale` remain distinct domain-sourced entries. They are not executable/bundle identifier collisions, and catalog lookup ordering prefers the project process entry for process identifiers.
+- `tailscaled` on Linux and `tailscaled.exe` on Windows are distinct normalized identifier values. No existing Tailscale daemon identifier was overwritten.
+
+Evidence types used:
+
+- Vendor support/documentation/release notes and official project repositories, including JetBrains' native-launcher documentation, ZeroTier Windows service documentation, Cloudflare WARP platform documentation, ExpressVPN command-line documentation, Surfshark Windows support documentation, Windscribe's public build configuration, Canonical Multipass documentation, Oracle VirtualBox documentation/source metadata, Broadcom VMware documentation, Apple's Xcode documentation/installed-report evidence, and the official Cursor forum/documentation.
+- Homebrew cask metadata (`quit`, `uninstall`, `zap`, pkg and launchctl fields) for macOS bundle ids, launchd labels, app bundle names and installed helper paths; Homebrew formula/package metadata for Unix command executable names.
+- Scoop manifests and official or vendor-linked Windows installer/archive inspection for executable names, including the PuTTY suite, Wireshark/Nmap utilities, JetBrains 64-bit native launchers, Android Studio `studio64.exe`, development tools, QEMU Windows executables and Multipass Windows executables.
+- Snap Store/package metadata for Termius, distribution package file lists for Linux commands such as `vim.basic` and libvirt daemons, official download/package contents where installer evidence was available, and corroborating installed-copy/version-resource observations only where closed-source vendors do not publish process names directly.
+- macOS bundle ids are name-only (`probable`) matches in production lookup by design; no signature or verified-identity claim is made.
+
+Implementation-local validation:
+
+- Source-level replication of the builder lint passed with zero errors for 297 core entries, 782 core identifiers and 316 coverage rows. New-batch source counts are 74 entries, 231 identifiers (180 `exe_name`, 42 `bundle_id`, 7 `launchd_label`, 2 `systemd_unit`) and 167 coverage rows.
+- The prebuilt `target/debug/catalog-builder` was run exactly once after the TSV edits through `.devin/run-capped.sh`. It completed successfully with schema 2, `SRC-PROJECT core entries: 297`, `SRC-PROJECT icon-mapped core entries: 172`, and `build report: 14010 entries, 62593 identifiers`; the two remaining non-port entries without descriptions are pre-existing Microsoft Learn rows (`installservice` and `smsrouter`), not CB01b rows.
+- `catalog.sqlite` grew from 13,496,320 to 13,582,336 bytes, a delta of +86,016 bytes. Entry count increased from 13,936 to 14,010 (+74) and identifier count from 62,362 to 62,593 (+231). Schema remains 2 and catalog version is 2026-12-18.
+- Independent SQLite inspection recomputed the content checksum as `8fa1bf2a7552a7da3ceac18d292b7c9c9cde686ec1cf018714246e5087ec25d7`, exactly matching the embedded `sha256` value. A Python production-lookup simulation resolved all 316 coverage rows with zero errors, including all 167 new rows. The same single builder run necessarily regenerated `catalog-ccbysa.sqlite`.
+- `cargo fmt --check` and `git diff --check` pass. No Rust source was changed. Heavyweight workspace check/test/build execution is intentionally deferred to external verification; this implementation evidence is Linux-host static/builder/SQLite validation only, with no GUI smoke or Windows/macOS runtime validation claimed.
+
+Final external verification (2026-12-18):
+
+- `.devin/verification/CB01b.log` ended PASS at 2026-12-18T19:31:18+01:00. `cargo fmt --check` passed; `cargo check --workspace` passed in 0.68s; `cargo test --workspace --no-fail-fast` passed with an aggregate 743 passed / 0 failed / 6 ignored across 23 test targets, including the production coverage-resolution harness and catalog-builder lint/schema/icon/collision unit coverage; and `cargo build --release` passed in 0.38s. The change-dependent Windows `snm-fw` cross-check was correctly skipped because no firewall/core/daemon source changed. Cgroup memory peak was 2006 MiB.
+- Finalize read-only SQLite inspection independently confirmed 14,010 entries, 62,593 identifiers, schema 2, catalog version 2026-12-18, 13,582,336 bytes, and content checksum `8fa1bf2a7552a7da3ceac18d292b7c9c9cde686ec1cf018714246e5087ec25d7` matching the embedded SHA-256. Source inspection confirmed 74 unique well-formed new entries, 231 new identifiers (180 executable, 42 bundle-id, 7 launchd-label, 2 systemd-unit), 53 existing-icon mappings plus 21 deliberate empty icon fields, no entry lacking an identifier, no normalized core-identifier collision, no CAT-31/32 text-shape violation, and LF-only well-formed TSV rows. `catalog-ccbysa.sqlite` also remains schema 2/version 2026-12-18 at 65,536 bytes with its embedded checksum matching independent recomputation. Evidence remains Linux-host compile/test/static inspection only; no GUI smoke or Windows/macOS runtime validation is claimed.
 
 ### CB01c
 

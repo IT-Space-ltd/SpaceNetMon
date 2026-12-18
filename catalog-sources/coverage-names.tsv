@@ -148,3 +148,170 @@ windows	crowdstrike-falcon	CSFalconService.exe	CrowdStrike Falcon
 linux	crowdstrike-falcon	falcon-sensor	CrowdStrike Falcon
 macos	crowdstrike-falcon	com.crowdstrike.falcon.Agent	CrowdStrike Falcon
 windows	sentinelone	SentinelAgent.exe	SentinelOne
+windows	filezilla	filezilla.exe	FileZilla
+linux	filezilla	filezilla	FileZilla
+macos	filezilla	org.filezilla-project.filezilla	FileZilla
+windows	winscp	WinSCP.exe	WinSCP
+windows	putty	putty.exe	PuTTY
+any	putty	plink	PuTTY
+any	putty	pscp	PuTTY
+windows	cyberduck	Cyberduck.exe	Cyberduck
+macos	cyberduck	ch.sudo.cyberduck	Cyberduck
+macos	transmit	com.panic.Transmit	Transmit
+windows	termius	Termius.exe	Termius
+linux	termius	termius-app	Termius
+macos	termius	com.termius-dmg.mac	Termius
+any	rsync	rsync	rsync
+windows	nmap	nmap.exe	Nmap
+any	nmap	nmap	Nmap
+any	nmap	ncat	Nmap
+windows	wireshark	Wireshark.exe	Wireshark
+any	wireshark	wireshark	Wireshark
+any	wireshark	tshark	Wireshark
+macos	wireshark	org.wireshark.Wireshark	Wireshark
+any	tcpdump	tcpdump	tcpdump
+any	mtr	mtr	mtr
+windows	iperf3	iperf3.exe	iperf3
+any	iperf3	iperf3	iperf3
+windows	aria2	aria2c.exe	aria2
+any	aria2	aria2c	aria2
+windows	yt-dlp	yt-dlp.exe	yt-dlp
+any	yt-dlp	yt-dlp	yt-dlp
+windows	postman	Postman.exe	Postman
+linux	postman	Postman	Postman
+macos	postman	com.postmanlabs.mac	Postman
+windows	insomnia	Insomnia.exe	Insomnia
+linux	insomnia	insomnia	Insomnia
+macos	insomnia	com.insomnia.app	Insomnia
+windows	bruno	Bruno.exe	Bruno
+linux	bruno	bruno	Bruno
+macos	bruno	com.usebruno.app	Bruno
+windows	tor	tor.exe	Tor
+any	tor	tor	Tor
+windows	tailscale	tailscale-ipn.exe	Tailscale
+any	tailscale	tailscale	Tailscale
+macos	tailscale	io.tailscale.ipn.macsys	Tailscale
+windows	zerotier	zerotier-one_x64.exe	ZeroTier One
+any	zerotier	zerotier-one	ZeroTier One
+macos	zerotier	com.zerotier.ZeroTier-One	ZeroTier One
+windows	cloudflare-warp	warp-svc.exe	Cloudflare WARP
+linux	cloudflare-warp	warp-cli	Cloudflare WARP
+macos	cloudflare-warp	com.cloudflare.1dot1dot1dot1.macos	Cloudflare WARP
+windows	nordvpn	NordVPN.exe	NordVPN
+linux	nordvpn	nordvpn	NordVPN
+macos	nordvpn	com.nordvpn.macos	NordVPN
+windows	expressvpn	expressvpnctl.exe	ExpressVPN
+linux	expressvpn	expressvpnctl	ExpressVPN
+macos	expressvpn	com.express.vpn	ExpressVPN
+windows	protonvpn	ProtonVPN.exe	Proton VPN
+linux	protonvpn	protonvpn	Proton VPN
+macos	protonvpn	ch.protonvpn.mac	Proton VPN
+windows	mullvad-vpn	mullvad-daemon.exe	Mullvad VPN
+linux	mullvad-vpn	mullvad-daemon	Mullvad VPN
+macos	mullvad-vpn	net.mullvad.vpn	Mullvad VPN
+windows	surfshark	Surfshark.Service.exe	Surfshark
+macos	surfshark	com.surfshark.vpnclient.macos	Surfshark
+windows	private-internet-access	pia-client.exe	Private Internet Access
+linux	private-internet-access	pia-daemon	Private Internet Access
+macos	private-internet-access	com.privateinternetaccess.vpn	Private Internet Access
+windows	windscribe	Windscribe.exe	Windscribe
+any	windscribe	windscribe-cli	Windscribe
+macos	windscribe	com.windscribe.gui.macos	Windscribe
+windows	intellij-idea	idea64.exe	IntelliJ IDEA
+macos	intellij-idea	com.jetbrains.intellij	IntelliJ IDEA
+windows	webstorm	webstorm64.exe	WebStorm
+macos	webstorm	com.jetbrains.WebStorm	WebStorm
+windows	pycharm	pycharm64.exe	PyCharm
+macos	pycharm	com.jetbrains.pycharm	PyCharm
+windows	goland	goland64.exe	GoLand
+macos	goland	com.jetbrains.goland	GoLand
+windows	phpstorm	phpstorm64.exe	PhpStorm
+macos	phpstorm	com.jetbrains.PhpStorm	PhpStorm
+windows	rider	rider64.exe	JetBrains Rider
+macos	rider	com.jetbrains.rider	JetBrains Rider
+windows	clion	clion64.exe	CLion
+macos	clion	com.jetbrains.CLion	CLion
+windows	android-studio	studio64.exe	Android Studio
+macos	android-studio	com.google.android.studio	Android Studio
+macos	xcode	com.apple.dt.Xcode	Xcode
+windows	github-desktop	GitHubDesktop.exe	GitHub Desktop
+macos	github-desktop	com.github.GitHubClient	GitHub Desktop
+windows	github-cli	gh.exe	GitHub CLI
+any	github-cli	gh	GitHub CLI
+windows	gitkraken	gitkraken.exe	GitKraken Desktop
+linux	gitkraken	gitkraken	GitKraken Desktop
+macos	gitkraken	com.axosoft.gitkraken	GitKraken Desktop
+windows	sourcetree	SourceTree.exe	Sourcetree
+macos	sourcetree	com.torusknot.SourceTreeNotMAS	Sourcetree
+windows	cargo	cargo.exe	Cargo
+any	cargo	cargo	Cargo
+windows	rustup	rustup.exe	rustup
+any	rustup	rustup	rustup
+windows	go	go.exe	Go toolchain
+any	go	go	Go toolchain
+windows	deno	deno.exe	Deno
+any	deno	deno	Deno
+windows	bun	bun.exe	Bun
+any	bun	bun	Bun
+linux	npm	npm	npm
+windows	pnpm	pnpm.exe	pnpm
+any	pnpm	pnpm	pnpm
+any	yarn	yarn	Yarn
+linux	pip	pip3	pip
+any	gradle	gradle	Gradle
+any	maven	mvn	Apache Maven
+windows	kubectl	kubectl.exe	kubectl
+any	kubectl	kubectl	kubectl
+windows	helm	helm.exe	Helm
+any	helm	helm	Helm
+windows	terraform	terraform.exe	Terraform
+any	terraform	terraform	Terraform
+any	ansible	ansible-playbook	Ansible
+windows	vagrant	vagrant.exe	Vagrant
+any	vagrant	vagrant	Vagrant
+windows	podman	podman.exe	Podman
+any	podman	podman	Podman
+windows	cursor	Cursor.exe	Cursor
+macos	cursor	com.todesktop.230313mzl4w4u92	Cursor
+windows	zed	zed.exe	Zed
+linux	zed	zed	Zed
+macos	zed	dev.zed.Zed	Zed
+windows	sublime-text	sublime_text.exe	Sublime Text
+linux	sublime-text	sublime_text	Sublime Text
+macos	sublime-text	com.sublimetext.4	Sublime Text
+windows	notepadplusplus	notepad++.exe	Notepad++
+windows	neovim	nvim.exe	Neovim
+any	neovim	nvim	Neovim
+windows	vim	gvim.exe	Vim
+any	vim	vim	Vim
+linux	vim	vim.basic	Vim
+windows	emacs	runemacs.exe	GNU Emacs
+any	emacs	emacs	GNU Emacs
+macos	emacs	org.gnu.Emacs	GNU Emacs
+macos	coteditor	com.coteditor.CotEditor	CotEditor
+macos	bbedit	com.barebones.bbedit	BBEdit
+windows	virtualbox	VBoxSVC.exe	Oracle VirtualBox
+any	virtualbox	VirtualBoxVM	Oracle VirtualBox
+macos	virtualbox	org.virtualbox.app.VirtualBox	Oracle VirtualBox
+windows	vmware-workstation	vmware-vmx.exe	VMware desktop hypervisor
+linux	vmware-workstation	vmware-vmx	VMware desktop hypervisor
+macos	vmware-workstation	com.vmware.vmware-vmx	VMware desktop hypervisor
+macos	parallels-desktop	com.parallels.desktop.console	Parallels Desktop
+macos	utm	com.utmapp.UTM	UTM
+windows	qemu	qemu-system-x86_64.exe	QEMU
+any	qemu	qemu-system-x86_64	QEMU
+linux	libvirt	libvirtd	libvirt
+windows	multipass	multipassd.exe	Multipass
+any	multipass	multipass	Multipass
+any	multipass	multipassd	Multipass
+linux	intellij-idea	idea	IntelliJ IDEA
+linux	webstorm	webstorm	WebStorm
+linux	pycharm	pycharm	PyCharm
+linux	goland	goland	GoLand
+linux	phpstorm	phpstorm	PhpStorm
+linux	rider	rider	JetBrains Rider
+linux	clion	clion	CLion
+linux	android-studio	studio	Android Studio
+any	putty	puttygen	PuTTY
+macos	surfshark	com.surfshark.vpnclient.macos.direct	Surfshark
+macos	multipass	com.canonical.multipassGui	Multipass
