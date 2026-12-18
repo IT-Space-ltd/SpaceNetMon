@@ -3,6 +3,7 @@ slint::slint! {
     import { LineEdit, CheckBox, TabWidget, ListView, Palette, ScrollView, TextEdit } from "std-widgets.slint";
     import { FirewallTab, FirewallBlockedRow, FirewallExternalFirewallRow, FirewallDeviceRuleRow, FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow, FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow } from "firewall_tab.slint";
     import { ScorecardTab, ScoreRow } from "scorecard_tab.slint";
+    import { AssistantReviewPanel, AssistantFindingRow } from "assistant_review_panel.slint";
     import { NetworkGraphTab, NetworkGraphNodeRow, NetworkGraphEdgeRow } from "network_graph_tab.slint";
     import { AppButton, AppComboBox, ColumnResizer } from "controls.slint";
     import { ItSpaceTheme } from "theme.slint";
@@ -1264,8 +1265,8 @@ slint::slint! {
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
         private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
-        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications"];
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review and optional AI summaries"];
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -1297,6 +1298,17 @@ slint::slint! {
         in-out property <image> details_icon;
         in-out property <[DetailRow]> detail_rows: [];
         in-out property <bool> details_visible: false;
+        in-out property <bool> assistant_review_visible: false;
+        in-out property <string> assistant_badge_text: "";
+        in-out property <[AssistantFindingRow]> assistant_rows: [];
+        in-out property <string> assistant_last_review_text: "No review yet";
+        in-out property <string> assistant_status_text: "";
+        in-out property <string> assistant_empty_title_text: "No review yet";
+        in-out property <string> assistant_empty_detail_text: "";
+        in-out property <bool> assistant_rerun_enabled: true;
+        in-out property <bool> assistant_show_more_visible: false;
+        in-out property <string> assistant_show_more_text: "Show more";
+        in-out property <bool> assistant_enable_summaries_visible: true;
         in-out property <string> details_item_key: "";
         in-out property <string> details_kind: "";
         in-out property <string> details_platform: "";
@@ -1868,6 +1880,13 @@ slint::slint! {
         callback network_device_rule_edit(string);
         callback network_device_rule_remove(string);
         callback network_device_forget();
+        callback assistant_toggle();
+        callback assistant_close();
+        callback assistant_rerun();
+        callback assistant_show_more();
+        callback assistant_row_toggled(int);
+        callback assistant_adjust_requested(int, int);
+        callback assistant_enable_summaries();
         callback ui_wakeup();
 
         changed ui_wakeup_counter => {
@@ -1884,7 +1903,10 @@ slint::slint! {
 
         key_scope := FocusScope {
             capture-key-pressed(event) => {
-                if event.text == Key.Escape && root.details_visible {
+                if event.text == Key.Escape && root.assistant_review_visible {
+                    root.assistant_close();
+                    accept
+                } else if event.text == Key.Escape && root.details_visible {
                     root.close_details();
                     accept
                 } else {
@@ -1899,9 +1921,9 @@ slint::slint! {
             ScrollView {
                 height: 34px;
                 horizontal-stretch: 1;
-                content-width: max(1120px, root.width - 20px);
+                content-width: max(1200px, root.width - 20px);
             HorizontalLayout {
-                width: max(1120px, root.width - 20px);
+                width: max(1200px, root.width - 20px);
                 height: 34px;
                 spacing: 7px;
                 Rectangle {
@@ -1987,6 +2009,38 @@ slint::slint! {
                 ToolbarButton {
                     text: "Tray";
                     clicked => { root.hide_to_tray(); }
+                }
+                Rectangle {
+                    width: assistant_ai_button.width + (root.assistant_badge_text != "" ? 12px : 0px);
+                    height: 32px;
+                    background: transparent;
+                    assistant_ai_button := ToolbarButton {
+                        x: 0px;
+                        y: 0px;
+                        text: "AI";
+                        prominent: root.assistant_review_visible;
+                        clicked => { root.assistant_toggle(); }
+                    }
+                    if root.assistant_badge_text != "": Rectangle {
+                        x: assistant_ai_button.width - 5px;
+                        y: -3px;
+                        width: max(18px, assistant_badge.preferred-width + 9px);
+                        height: 17px;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.surface-opaque;
+                        background: ItSpaceTheme.danger;
+                        assistant_badge := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.assistant_badge_text;
+                            color: #ffffff;
+                            font-size: 9px;
+                            font-weight: 750;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
                 toolbar_interface_button := Rectangle {
                     width: 158px;
@@ -4437,6 +4491,36 @@ slint::slint! {
                                             }
                                         }
 
+                                        if root.settings_category_safe == 7: VerticalLayout {
+                                            spacing: 9px;
+                                            Panel {
+                                                height: 286px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Assistant"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Text {
+                                                        text: "The deterministic Assistant review runs locally without a model and never uploads network data. AI summaries are currently off because no local model is installed.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.18);
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: "Opening this page never starts a download. If optional model support is enabled in a future build, model download and use will require an explicit local consent control here.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.32);
+                                                        font-size: 11.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text {
+                                                        text: "Dismissal restore, retention, feedback review, and reset controls are intentionally not present yet.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.42);
+                                                        font-size: 11px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         if root.settings_category_safe == 2: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
@@ -5389,6 +5473,41 @@ slint::slint! {
                     Rectangle { horizontal-stretch: 1; }
                 }
             }
+        }
+
+        if root.assistant_review_visible: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            background: transparent;
+            TouchArea {
+                width: parent.width;
+                height: parent.height;
+                clicked => { root.assistant_close(); }
+            }
+        }
+
+        if root.assistant_review_visible: AssistantReviewPanel {
+            x: root.width - self.width - 10px;
+            y: 52px;
+            width: min(560px, max(280px, root.width - 24px));
+            height: max(300px, root.height - 82px);
+            rows: root.assistant_rows;
+            last_review_text: root.assistant_last_review_text;
+            status_text: root.assistant_status_text;
+            empty_title_text: root.assistant_empty_title_text;
+            empty_detail_text: root.assistant_empty_detail_text;
+            rerun_enabled: root.assistant_rerun_enabled;
+            show_more_visible: root.assistant_show_more_visible;
+            show_more_text: root.assistant_show_more_text;
+            enable_summaries_visible: root.assistant_enable_summaries_visible;
+            close_requested => { root.assistant_close(); }
+            rerun_requested => { root.assistant_rerun(); }
+            show_more_requested => { root.assistant_show_more(); }
+            row_toggled(index) => { root.assistant_row_toggled(index); }
+            adjust_requested(row, adjust) => { root.assistant_adjust_requested(row, adjust); }
+            enable_summaries_requested => { root.assistant_enable_summaries(); }
         }
 
         if root.details_visible: Rectangle {

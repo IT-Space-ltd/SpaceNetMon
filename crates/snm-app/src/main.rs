@@ -21,10 +21,10 @@ use notifier::Notifier;
 use security::{BlacklistMatcher, parse_indicators};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use snm_app_ui::{
-    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, BlacklistRow, ConnRow, CountryRow,
-    DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow, NetworkGraphEdgeRow,
-    NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow, SecurityHistoryRow,
-    SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
+    AdblockListRow, AdblockQueryRow, AppRow, AppWindow, AssistantFindingRow, BlacklistRow, ConnRow,
+    CountryRow, DetailRow, EventRow, FavoriteConnRow, FavoriteRow, FirewallPromptWindow,
+    NetworkGraphEdgeRow, NetworkGraphNodeRow, NetworkRow, ScoreRow, SecurityFeedRow,
+    SecurityHistoryRow, SecurityMatchRow, SimpleRow, SuggestedAdblockRow, TrayMenu, TrayPanel,
 };
 use snm_core::cache::LruCache;
 use snm_core::{
@@ -2086,12 +2086,24 @@ struct AppState {
     scorecard_last_submitted_at: Option<std::time::Instant>,
     scorecard_clear_clicked_at: Option<std::time::Instant>,
     scorecard_details_refresh_pending: bool,
+    assistant_throttle: assistant::ui_glue::AssistantReviewThrottle,
+    assistant_result: Option<assistant::ui_glue::AssistantReviewResult>,
+    assistant_visible_rows: usize,
+    assistant_expanded_keys: HashSet<String>,
+    assistant_firewall_signature: Option<(bool, u64)>,
+    assistant_adblock_signature: Option<(bool, u64)>,
+    assistant_scorecard_signature: Option<u64>,
+    assistant_firewall_state_known: bool,
+    assistant_firewall_status_available: bool,
+    assistant_adblock_state_known: bool,
+    assistant_adblock_status_available: bool,
     history_index: i32,
     map_points: Vec<MapPointInfo>,
     selected_map_country: Option<String>,
     mdns_inventory: crate::mdns::SharedMdnsInventory,
     network_inventory_signature: String,
     network_inventory_persisted_at: i64,
+    network_inventory: Option<network::NetworkInventory>,
     network_devices: Vec<network::NetworkDevice>,
     network_device_joins: network::notifications::NetworkDeviceJoinTracker,
     network_graph_manual_positions: BTreeMap<String, network::graph::GraphPosition>,
@@ -2181,12 +2193,24 @@ impl AppState {
             scorecard_last_submitted_at: None,
             scorecard_clear_clicked_at: None,
             scorecard_details_refresh_pending: false,
+            assistant_throttle: assistant::ui_glue::AssistantReviewThrottle::default(),
+            assistant_result: None,
+            assistant_visible_rows: assistant::ui_glue::INITIAL_PRESENTED_CASES,
+            assistant_expanded_keys: HashSet::new(),
+            assistant_firewall_signature: None,
+            assistant_adblock_signature: None,
+            assistant_scorecard_signature: None,
+            assistant_firewall_state_known: false,
+            assistant_firewall_status_available: false,
+            assistant_adblock_state_known: false,
+            assistant_adblock_status_available: false,
             history_index: 0,
             map_points: Vec::new(),
             selected_map_country: None,
             mdns_inventory: crate::mdns::start_mdns_discovery(),
             network_inventory_signature: String::new(),
             network_inventory_persisted_at: 0,
+            network_inventory: None,
             network_devices: Vec::new(),
             network_device_joins: network::notifications::NetworkDeviceJoinTracker::default(),
             network_graph_manual_positions: BTreeMap::new(),
@@ -2287,6 +2311,181 @@ impl AppState {
             Arc::clone(&self.threat_indicator_sources),
         )
     }
+}
+
+fn assistant_review_request(
+    state: &AppState,
+    trigger: assistant::ui_glue::AssistantReviewTrigger,
+) -> assistant::ui_glue::AssistantReviewRequest {
+    let adblock_status = LAST_ADBLOCK_STATUS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    assistant::ui_glue::AssistantReviewRequest {
+        trigger,
+        firewall_status: if state.assistant_firewall_status_available {
+            firewall_ui::last_firewall_status()
+        } else {
+            None
+        },
+        adblock_status: if state.assistant_adblock_status_available {
+            adblock_status
+        } else {
+            None
+        },
+        daemon_status: None,
+        tls_status: firewall_ui::last_tls_status(),
+        scorecard_items: state
+            .scorecard_review_published
+            .then(|| state.scorecard_items.clone()),
+        network_inventory: state.network_inventory.clone(),
+    }
+}
+
+fn send_assistant_review(
+    state: &mut AppState,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    trigger: assistant::ui_glue::AssistantReviewTrigger,
+) -> bool {
+    let request = assistant_review_request(state, trigger);
+    if tx.try_send(request).is_ok() {
+        true
+    } else {
+        state.assistant_throttle.cancel_in_flight(trigger);
+        false
+    }
+}
+
+fn queue_assistant_review(
+    state: &mut AppState,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    trigger: assistant::ui_glue::AssistantReviewTrigger,
+) -> bool {
+    state
+        .assistant_throttle
+        .request(std::time::Instant::now(), trigger)
+        && send_assistant_review(state, tx, trigger)
+}
+
+fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
+    app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
+    let Some(result) = state.assistant_result.clone() else {
+        app.set_assistant_badge_text("".into());
+        app.set_assistant_rows(ModelRc::new(VecModel::from(
+            Vec::<AssistantFindingRow>::new(),
+        )));
+        app.set_assistant_last_review_text("No review yet".into());
+        app.set_assistant_status_text(
+            if state.assistant_throttle.in_flight() {
+                "Running the first deterministic review…"
+            } else {
+                "The first deterministic review has not completed yet."
+            }
+            .into(),
+        );
+        app.set_assistant_empty_title_text("No review yet".into());
+        app.set_assistant_empty_detail_text(
+            "The first deterministic review has not completed yet.".into(),
+        );
+        app.set_assistant_show_more_visible(false);
+        app.set_assistant_enable_summaries_visible(true);
+        return;
+    };
+
+    let finished = format_unix_time(result.finished_unix_ms / 1000);
+    let last_review = format!("Last review: {finished}");
+    let visible_count = state.assistant_visible_rows.min(result.findings.len());
+    let expanded_keys = state.assistant_expanded_keys.clone();
+    let rows = result
+        .findings
+        .iter()
+        .take(visible_count)
+        .map(|finding| {
+            let adjust = |slot: usize| {
+                finding
+                    .adjusts
+                    .get(slot)
+                    .map(|adjust| {
+                        (
+                            SharedString::from(adjust.label.as_str()),
+                            SharedString::from(adjust.instruction.as_str()),
+                        )
+                    })
+                    .unwrap_or_else(|| (SharedString::default(), SharedString::default()))
+            };
+            let (adjust1_label, adjust1_instruction) = adjust(0);
+            let (adjust2_label, adjust2_instruction) = adjust(1);
+            let (adjust3_label, adjust3_instruction) = adjust(2);
+            AssistantFindingRow {
+                stable_key: finding.stable_key.as_str().into(),
+                severity_rank: finding.severity_rank,
+                severity_label: finding.severity_label.as_str().into(),
+                title: finding.title.as_str().into(),
+                context: finding.context.as_str().into(),
+                plain_words: finding.plain_words.as_str().into(),
+                why: finding.why.as_str().into(),
+                if_allowed_label: finding.if_allowed_label.as_str().into(),
+                if_allowed: finding.if_allowed.as_str().into(),
+                if_blocked_label: finding.if_blocked_label.as_str().into(),
+                if_blocked: finding.if_blocked.as_str().into(),
+                if_ignored_label: finding.if_ignored_label.as_str().into(),
+                if_ignored: finding.if_ignored.as_str().into(),
+                steps_text: finding.steps_text.as_str().into(),
+                adjust1_label,
+                adjust1_instruction,
+                adjust2_label,
+                adjust2_instruction,
+                adjust3_label,
+                adjust3_instruction,
+                expanded: expanded_keys.contains(&finding.stable_key),
+            }
+        })
+        .collect::<Vec<_>>();
+    app.set_assistant_rows(ModelRc::new(VecModel::from(rows)));
+    app.set_assistant_badge_text(result.badge_text().into());
+    app.set_assistant_last_review_text(last_review.clone().into());
+    let mut status_parts = vec![format!(
+        "{} open finding(s), {} case(s); showing {} of the top {}",
+        result.total_findings,
+        result.total_cases,
+        visible_count,
+        result.findings.len()
+    )];
+    if result.retained_findings < result.total_findings {
+        status_parts.push(format!(
+            "storage capped at {} findings",
+            result.retained_findings
+        ));
+    }
+    if !result.unavailable_sources.is_empty() {
+        let mut unavailable = result
+            .unavailable_sources
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if result.unavailable_sources.len() > 3 {
+            unavailable.push_str(&format!(" +{} more", result.unavailable_sources.len() - 3));
+        }
+        status_parts.push(format!("evidence unavailable: {unavailable}"));
+    }
+    if let Some(error) = result.errors.first() {
+        status_parts.push(format!("review warning: {error}"));
+    }
+    let empty_detail = if result.errors.is_empty() && result.unavailable_sources.is_empty() {
+        last_review
+    } else {
+        format!("{last_review} · {}", status_parts[1..].join(" · "))
+    };
+    app.set_assistant_empty_title_text("No issues found".into());
+    app.set_assistant_empty_detail_text(empty_detail.into());
+    app.set_assistant_status_text(status_parts.join(" · ").into());
+    app.set_assistant_show_more_visible(visible_count < result.findings.len());
+    app.set_assistant_show_more_text(
+        format!("Show more ({} of {})", visible_count, result.findings.len()).into(),
+    );
+    app.set_assistant_enable_summaries_visible(true);
 }
 
 /// Move one worker message into the UI drain channel and wake the Slint event
@@ -2475,6 +2674,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
     let (scorecard_event_tx, scorecard_rx) = bounded::<scorecard::ScorecardRunResult>(2);
+    let (assistant_tx, assistant_source_rx) =
+        assistant::ui_glue::start_review_worker(Arc::clone(&db));
+    let (assistant_event_tx, assistant_rx) =
+        bounded::<assistant::ui_glue::AssistantReviewResult>(2);
     let (network_graph_layout_tx, network_graph_layout_source_rx) =
         network::graph::start_layout_worker();
     let (network_graph_layout_event_tx, network_graph_layout_rx) =
@@ -2519,6 +2722,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
+    start_ui_event_forwarder(assistant_source_rx, assistant_event_tx, app.as_weak());
     start_ui_event_forwarder(
         network_graph_layout_source_rx,
         network_graph_layout_event_tx,
@@ -6384,6 +6588,109 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
+    app.on_assistant_toggle({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let visible = !app.get_assistant_review_visible();
+            app.set_assistant_review_visible(visible);
+            if visible {
+                app.set_details_visible(false);
+                app.set_details_rule_choice_open(false);
+                let mut state = state.borrow_mut();
+                refresh_assistant_panel(&app, &mut state);
+            }
+        }
+    });
+    app.on_assistant_close({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_assistant_review_visible(false);
+            }
+        }
+    });
+    app.on_assistant_rerun({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let tx = assistant_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                app.set_assistant_status_text("Running deterministic review…".into());
+            } else if state.assistant_throttle.in_flight() {
+                app.set_assistant_status_text("A deterministic review is already running.".into());
+            } else {
+                app.set_assistant_status_text(
+                    "Review queued; deterministic reviews are limited to one per minute.".into(),
+                );
+            }
+            app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
+        }
+    });
+    app.on_assistant_show_more({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            if let Some(result) = state.assistant_result.as_ref() {
+                state.assistant_visible_rows =
+                    assistant::ui_glue::presentation_count_after_show_more(
+                        state.assistant_visible_rows,
+                        result.total_cases,
+                    );
+            }
+            refresh_assistant_panel(&app, &mut state);
+        }
+    });
+    app.on_assistant_row_toggled({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let key = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(index.max(0) as usize))
+                .map(|finding| finding.stable_key.clone());
+            if let Some(key) = key {
+                if !state.assistant_expanded_keys.insert(key.clone()) {
+                    state.assistant_expanded_keys.remove(&key);
+                }
+                refresh_assistant_panel(&app, &mut state);
+            }
+        }
+    });
+    app.on_assistant_adjust_requested({
+        let weak = app.as_weak();
+        move |_, _| {
+            if let Some(app) = weak.upgrade() {
+                app.set_assistant_status_text(
+                    "Adjust editor opening is not enabled in this build; no change was applied."
+                        .into(),
+                );
+            }
+        }
+    });
+    app.on_assistant_enable_summaries({
+        let weak = app.as_weak();
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_assistant_review_visible(false);
+                app.set_current_tab(9);
+                app.set_settings_category(7);
+            }
+        }
+    });
+
     app.on_close_details({
         let weak = app.as_weak();
         move || {
@@ -7310,6 +7617,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
         let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
+        let assistant_tx = assistant_tx.clone();
         move || {
             let Some(app) = weak.upgrade() else { return };
             let main_window_visible = app.window().is_visible();
@@ -7355,6 +7663,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if main_window_visible {
                     render(&app, &mut state, &db, &tray, &panel);
                 }
+            }
+            let mut assistant_results = Vec::new();
+            while let Ok(result) = assistant_rx.try_recv() {
+                assistant_results.push(result);
+            }
+            for result in assistant_results {
+                let mut state = state.borrow_mut();
+                state.assistant_throttle.complete();
+                let current_keys = result
+                    .findings
+                    .iter()
+                    .map(|finding| finding.stable_key.clone())
+                    .collect::<HashSet<_>>();
+                state
+                    .assistant_expanded_keys
+                    .retain(|key| current_keys.contains(key));
+                state.assistant_result = Some(result);
+                refresh_assistant_panel(&app, &mut state);
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -7468,6 +7794,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.scorecard_details_refresh_pending = true;
                 }
             }
+            let scorecard_signature = {
+                let state = state.borrow();
+                state
+                    .scorecard_review_published
+                    .then(|| assistant::ui_glue::scorecard_review_signature(&state.scorecard_items))
+            };
+            if let Some(signature) = scorecard_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_scorecard_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_scorecard_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::ScorecardState,
+                    );
+                }
+            }
             let current_tab = app.get_current_tab();
             {
                 let visible_scorecard =
@@ -7521,6 +7872,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     FirewallUiMessage::Status(Ok(mut status)) => {
                         firewall_daemon_outage_notified = false;
                         let previous_overflow = app.get_firewall_prompt_overflow_count() as usize;
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_firewall_state_known = true;
+                            state.assistant_firewall_status_available = true;
+                        }
                         {
                             let state = state.borrow();
                             for rule in &mut status.rules {
@@ -8169,6 +8525,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_tls_error_text(e.into());
                     }
                     FirewallUiMessage::Status(Err(e)) => {
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_firewall_state_known = true;
+                            state.assistant_firewall_status_available = false;
+                        }
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;
                             let message = format!("Firewall daemon unavailable: {e}");
@@ -8274,6 +8635,40 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            let (firewall_state_known, firewall_status_available) = {
+                let state = state.borrow();
+                (
+                    state.assistant_firewall_state_known,
+                    state.assistant_firewall_status_available,
+                )
+            };
+            let firewall_signature = firewall_state_known.then(|| {
+                let hash = if firewall_status_available {
+                    firewall_ui::last_firewall_review_signature().unwrap_or(0)
+                } else {
+                    0
+                };
+                (firewall_status_available, hash)
+            });
+            if let Some(signature) = firewall_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_firewall_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_firewall_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::FirewallState,
+                    );
+                }
+            }
             let mut adblock_messages = Vec::new();
             while let Ok(message) = adblock_rx.try_recv() {
                 adblock_messages.push(message);
@@ -8284,6 +8679,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         adblock_daemon_outage_notified = false;
                         let load_personal = !adblock_personal_loaded;
                         let mut app_state = state.borrow_mut();
+                        app_state.assistant_adblock_state_known = true;
+                        app_state.assistant_adblock_status_available = true;
                         apply_adblock_status(&app, &status, load_personal, Some(&mut app_state));
                         drop(app_state);
                         let dns_error = status.encrypted_dns_status.last_error.clone();
@@ -8442,6 +8839,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_status_text("Adblock daemon status updated".into());
                     }
                     AdblockUiMessage::Status(Err(e)) => {
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_adblock_state_known = true;
+                            state.assistant_adblock_status_available = false;
+                        }
                         if !adblock_daemon_outage_notified {
                             adblock_daemon_outage_notified = true;
                             let message = format!("Adblock daemon unavailable: {e}");
@@ -8567,6 +8969,43 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            let (adblock_state_known, adblock_status_available) = {
+                let state = state.borrow();
+                (
+                    state.assistant_adblock_state_known,
+                    state.assistant_adblock_status_available,
+                )
+            };
+            let adblock_hash = if adblock_status_available {
+                LAST_ADBLOCK_STATUS.lock().ok().and_then(|status| {
+                    status
+                        .as_ref()
+                        .map(assistant::ui_glue::adblock_review_signature)
+                })
+            } else {
+                None
+            };
+            let adblock_signature =
+                adblock_state_known.then(|| (adblock_status_available, adblock_hash.unwrap_or(0)));
+            if let Some(signature) = adblock_signature {
+                let changed = {
+                    let mut state = state.borrow_mut();
+                    if state.assistant_adblock_signature == Some(signature) {
+                        false
+                    } else {
+                        state.assistant_adblock_signature = Some(signature);
+                        true
+                    }
+                };
+                if changed {
+                    let mut state = state.borrow_mut();
+                    queue_assistant_review(
+                        &mut state,
+                        &assistant_tx,
+                        assistant::ui_glue::AssistantReviewTrigger::AdblockState,
+                    );
+                }
+            }
             let mut latest = None;
             while let Ok(snapshot) = snapshot_rx.try_recv() {
                 latest = Some(snapshot);
@@ -8605,6 +9044,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         now,
                     );
                     state.network_devices = inventory.devices.clone();
+                    state.network_inventory = Some(inventory.clone());
                     {
                         let state = &mut *state;
                         prune_network_graph_manual_positions(
@@ -8741,6 +9181,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
+            let due_assistant_trigger = {
+                let mut state = state.borrow_mut();
+                state
+                    .assistant_throttle
+                    .pending_trigger_if_due(std::time::Instant::now())
+            };
+            if let Some(trigger) = due_assistant_trigger {
+                let mut state = state.borrow_mut();
+                send_assistant_review(&mut state, &assistant_tx, trigger);
+            }
         }
     };
     let process_ui_events = Rc::new(RefCell::new(process_ui_events));
@@ -8783,6 +9233,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let mut state = state.borrow_mut();
         render(&app, &mut state, &db, &tray, &tray_panel);
+        queue_assistant_review(
+            &mut state,
+            &assistant_tx,
+            assistant::ui_glue::AssistantReviewTrigger::Startup,
+        );
+        refresh_assistant_panel(&app, &mut state);
     }
     app.show()?;
     // The StatusNotifier item is not a Slint SystemTrayIcon, so Slint cannot
@@ -14298,6 +14754,15 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                     "Clear history",
                     "Deletes retained traffic and connection history. Settings, favorites, services, threat indicators, and user-catalog data are not removed.",
                 ),
+                detail_section("Assistant"),
+                detail_row(
+                    "Deterministic review",
+                    "The top-bar AI button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
+                ),
+                detail_row(
+                    "AI summaries",
+                    "The Assistant settings page is currently a consent/safety placeholder because no local model is installed. Opening it never starts a download; dismissal restore and data reset controls are added by a later Assistant row.",
+                ),
             ],
         ),
         6 => (
@@ -14532,6 +14997,11 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Interaction",
                     "Click a row to select it. Right-click to jump to the Connections or Apps view with a matching filter.",
+                ),
+                detail_section("Assistant"),
+                detail_row(
+                    "AI button",
+                    "AI opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero. Explanations and steps come from embedded playbook cards in this build, never from chat, free-text input, a cloud service, or automatic fixes.",
                 ),
             ],
         ),

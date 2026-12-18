@@ -486,7 +486,7 @@ pub fn settings_category_or_zero(category: i32, count: usize) -> usize {
     }
 }
 
-pub fn network_graph_settings_titles() -> [&'static str; 7] {
+pub fn network_graph_settings_titles() -> [&'static str; 8] {
     [
         "General",
         "Network",
@@ -495,6 +495,7 @@ pub fn network_graph_settings_titles() -> [&'static str; 7] {
         "Data & storage",
         "Scorecard",
         "Network graph",
+        "Assistant",
     ]
 }
 
@@ -730,7 +731,7 @@ mod tests {
             titles[NETWORK_GRAPH_SETTINGS_INDEX as usize],
             "Network graph"
         );
-        assert_eq!(titles.len(), NETWORK_GRAPH_SETTINGS_INDEX as usize + 1);
+        assert_eq!(titles.len(), 8);
         assert_eq!(settings_category_or_zero(-1, titles.len()), 0);
         assert_eq!(settings_category_or_zero(99, titles.len()), 0);
         assert_eq!(
@@ -742,7 +743,7 @@ mod tests {
         // declarations without compiling the UI crate in this library test.
         let ui_source = include_str!("../ui.rs");
         assert!(ui_source.contains(
-            r#"settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph"]"#
+            r#"settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant"]"#
         ));
         assert!(ui_source.contains("settings_category_safe"));
         assert!(ui_source.contains("selected: root.current_tab == 11"));

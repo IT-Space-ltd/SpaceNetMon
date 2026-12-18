@@ -1,1 +1,846 @@
+use super::facts::{
+    FactCollectorInput, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
+};
+use super::findings::{Finding, Severity};
+use super::playbooks::{
+    PlaybookSet, RenderedPlaybookCard, embedded_playbooks, render_playbook_card,
+};
+use super::review::{
+    MAX_PRESENTED_FINDINGS, finding_states_for_persistence, ordered_findings, presented_cases,
+    review_cases,
+};
+use super::rules_policy::{RulesPolicyContext, evaluate_rules_policy};
+use super::store;
+use super::threats_dns_network_tls::{
+    ThreatsDnsNetworkTlsContext, evaluate_threats_dns_network_tls,
+};
+use crate::db::Db;
+use crate::network::NetworkInventory;
+use crate::scorecard::ScoredItem;
+use crossbeam_channel::{Receiver, Sender, bounded};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use snm_core::{AdblockStatus, DaemonStatus, FirewallDaemonStatus, TlsInspectionStatus};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub const REVIEW_THROTTLE: Duration = Duration::from_secs(60);
+pub const INITIAL_PRESENTED_CASES: usize = 10;
+pub const SHOW_MORE_STEP: usize = 20;
+pub const MAX_PRESENTED_ADJUSTMENTS: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssistantReviewTrigger {
+    Startup,
+    FirewallState,
+    AdblockState,
+    ScorecardState,
+    Manual,
+}
+
+impl AssistantReviewTrigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "app start",
+            Self::FirewallState => "firewall state change",
+            Self::AdblockState => "adblock state change",
+            Self::ScorecardState => "scorecard state change",
+            Self::Manual => "manual re-run",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AssistantReviewRequest {
+    pub trigger: AssistantReviewTrigger,
+    pub firewall_status: Option<FirewallDaemonStatus>,
+    pub adblock_status: Option<AdblockStatus>,
+    pub daemon_status: Option<DaemonStatus>,
+    pub tls_status: Option<TlsInspectionStatus>,
+    pub scorecard_items: Option<Vec<ScoredItem>>,
+    pub network_inventory: Option<NetworkInventory>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssistantAdjustView {
+    pub label: String,
+    pub target: String,
+    pub instruction: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssistantFindingView {
+    pub stable_key: String,
+    pub severity_rank: i32,
+    pub severity_label: String,
+    pub title: String,
+    pub context: String,
+    pub plain_words: String,
+    pub why: String,
+    pub if_allowed_label: String,
+    pub if_allowed: String,
+    pub if_blocked_label: String,
+    pub if_blocked: String,
+    pub if_ignored_label: String,
+    pub if_ignored: String,
+    pub steps_text: String,
+    pub adjusts: Vec<AssistantAdjustView>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AssistantReviewResult {
+    pub trigger: AssistantReviewTrigger,
+    pub started_unix_ms: i64,
+    pub finished_unix_ms: i64,
+    pub findings: Vec<AssistantFindingView>,
+    pub total_findings: usize,
+    pub retained_findings: usize,
+    pub total_cases: usize,
+    pub unavailable_sources: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+impl AssistantReviewResult {
+    pub fn badge_text(&self) -> String {
+        assistant_badge_text(self.total_findings)
+    }
+}
+
+pub fn assistant_badge_text(total_findings: usize) -> String {
+    if total_findings == 0 {
+        String::new()
+    } else if total_findings > super::review::MAX_RETAINED_FINDINGS {
+        format!("{}+", super::review::MAX_RETAINED_FINDINGS)
+    } else {
+        total_findings.to_string()
+    }
+}
+
+pub fn initial_presentation_count(total_cases: usize) -> usize {
+    total_cases
+        .min(MAX_PRESENTED_FINDINGS)
+        .min(INITIAL_PRESENTED_CASES)
+}
+
+pub fn presentation_count_after_show_more(current: usize, total_cases: usize) -> usize {
+    let maximum = total_cases.min(MAX_PRESENTED_FINDINGS);
+    if current == 0 {
+        initial_presentation_count(total_cases)
+    } else {
+        current.saturating_add(SHOW_MORE_STEP).min(maximum)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct AssistantReviewThrottle {
+    last_started: Option<Instant>,
+    in_flight: bool,
+    pending_trigger: Option<AssistantReviewTrigger>,
+}
+
+impl AssistantReviewThrottle {
+    pub fn request(&mut self, now: Instant, trigger: AssistantReviewTrigger) -> bool {
+        if !self.in_flight
+            && self
+                .last_started
+                .is_none_or(|started| now.duration_since(started) >= REVIEW_THROTTLE)
+        {
+            self.in_flight = true;
+            self.last_started = Some(now);
+            self.pending_trigger = None;
+            return true;
+        }
+        self.pending_trigger = Some(
+            self.pending_trigger
+                .map_or(trigger, |pending| pending.max(trigger)),
+        );
+        false
+    }
+
+    pub fn complete(&mut self) {
+        self.in_flight = false;
+    }
+
+    pub fn cancel_in_flight(&mut self, trigger: AssistantReviewTrigger) {
+        self.in_flight = false;
+        self.pending_trigger = Some(
+            self.pending_trigger
+                .map_or(trigger, |pending| pending.max(trigger)),
+        );
+    }
+
+    pub fn pending_trigger_if_due(&mut self, now: Instant) -> Option<AssistantReviewTrigger> {
+        if self.in_flight
+            || self
+                .last_started
+                .is_some_and(|started| now.duration_since(started) < REVIEW_THROTTLE)
+        {
+            return None;
+        }
+        let trigger = self.pending_trigger?;
+        self.pending_trigger = None;
+        self.in_flight = true;
+        self.last_started = Some(now);
+        Some(trigger)
+    }
+
+    pub fn in_flight(&self) -> bool {
+        self.in_flight
+    }
+}
+
+fn now_unix_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+pub fn start_review_worker(
+    db: Arc<Db>,
+) -> (
+    Sender<AssistantReviewRequest>,
+    Receiver<AssistantReviewResult>,
+) {
+    let (request_tx, request_rx) = bounded::<AssistantReviewRequest>(1);
+    let (result_tx, result_rx) = bounded::<AssistantReviewResult>(2);
+    std::thread::spawn(move || {
+        while let Ok(first_request) = request_rx.recv() {
+            let mut request = first_request;
+            while let Ok(newer) = request_rx.try_recv() {
+                request = newer;
+            }
+            let result = run_review(&db, &request);
+            if result_tx.send(result).is_err() {
+                break;
+            }
+        }
+    });
+    (request_tx, result_rx)
+}
+
+pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewResult {
+    let started_unix_ms = now_unix_millis();
+    let collected_at = UnixMillis(started_unix_ms);
+    let snapshot = collect_facts(
+        FactCollectorInput {
+            firewall_status: request.firewall_status.as_ref(),
+            adblock_status: request.adblock_status.as_ref(),
+            daemon_status: request.daemon_status.as_ref(),
+            tls_status: request.tls_status.as_ref(),
+            scorecard_items: request.scorecard_items.as_deref(),
+            network_inventory: request.network_inventory.as_ref(),
+        },
+        collected_at,
+    );
+    let mut errors = Vec::new();
+    let prior_first_seen = match store::finding_first_seen_map(db) {
+        Ok(map) => map,
+        Err(error) => {
+            errors.push(format!("could not load prior finding state: {error}"));
+            BTreeMap::new()
+        }
+    };
+    let dismissals = match store::dismissals(db) {
+        Ok(dismissals) => dismissals,
+        Err(error) => {
+            errors.push(format!("could not load assistant dismissals: {error}"));
+            Vec::new()
+        }
+    };
+    let rules = evaluate_rules_policy(
+        &snapshot,
+        RulesPolicyContext {
+            prior_first_seen: Some(&prior_first_seen),
+            dismissals: Some(&dismissals),
+        },
+    );
+    let threats = evaluate_threats_dns_network_tls(
+        &snapshot,
+        ThreatsDnsNetworkTlsContext {
+            prior_first_seen: Some(&prior_first_seen),
+        },
+    );
+    let mut findings = rules.findings;
+    findings.extend(threats.findings);
+    let total_findings = findings.len();
+    let ordered = ordered_findings(findings);
+    let states = finding_states_for_persistence(&ordered, collected_at);
+    let retained_findings = states.len();
+    if let Err(error) = store::replace_finding_states(db, &states) {
+        errors.push(format!(
+            "could not persist assistant finding state: {error}"
+        ));
+    }
+    if let Err(error) = store::prune_expired(db, started_unix_ms / 1000) {
+        errors.push(format!("could not prune assistant local data: {error}"));
+    }
+
+    let cases = match review_cases(ordered) {
+        Ok(cases) => cases,
+        Err(error) => {
+            errors.push(format!(
+                "could not merge assistant findings into cases: {error}"
+            ));
+            Vec::new()
+        }
+    };
+    let total_cases = cases.len();
+    let mut findings_out = Vec::new();
+    match embedded_playbooks() {
+        Ok(playbooks) => {
+            for case in presented_cases(&cases) {
+                findings_out.push(render_case_view(case, playbooks, &mut errors));
+            }
+        }
+        Err(error) => {
+            errors.push(format!("embedded assistant playbooks are invalid: {error}"));
+            for case in presented_cases(&cases) {
+                if let Some(primary) = case.findings.first() {
+                    findings_out.push(unrendered_finding_view(primary));
+                }
+            }
+        }
+    }
+    let unavailable_sources = snapshot
+        .unavailable_sources
+        .iter()
+        .filter_map(|source| user_visible_source_label(*source).map(str::to_string))
+        .collect();
+    AssistantReviewResult {
+        trigger: request.trigger,
+        started_unix_ms,
+        finished_unix_ms: now_unix_millis(),
+        findings: findings_out,
+        total_findings,
+        retained_findings,
+        total_cases,
+        unavailable_sources,
+        errors,
+    }
+}
+
+fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
+    match source {
+        FactSource::FirewallRules => Some("firewall rules"),
+        FactSource::FirewallStatus => Some("firewall status"),
+        FactSource::AdblockStatus => Some("adblock status"),
+        FactSource::AdblockRecentQueries => Some("adblock query log"),
+        FactSource::DnsBypassConfig => Some("DNS bypass configuration"),
+        FactSource::ForwardedDeviceRules => Some("forwarded-device rules"),
+        FactSource::Scorecard => Some("scorecard"),
+        FactSource::ThreatIndicatorHits => Some("threat indicator hits"),
+        FactSource::NetworkInventory => Some("network inventory"),
+        FactSource::TlsInspectionStatus | FactSource::DaemonStatus | FactSource::DaemonAudit => {
+            None
+        }
+    }
+}
+
+fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
+    AssistantFindingView {
+        stable_key: finding.stable_key().to_string(),
+        severity_rank: severity_rank(finding.severity),
+        severity_label: severity_label(finding.severity).to_string(),
+        title: finding.kind.as_str().to_string(),
+        context: finding_context(finding),
+        plain_words: "The deterministic explanation for this finding could not be rendered. The finding is still shown rather than hidden.".to_string(),
+        why: "The playbook text is unavailable, so review the affected item manually before changing it.".to_string(),
+        if_allowed_label: "If allowed".to_string(),
+        if_allowed: String::new(),
+        if_blocked_label: "If blocked".to_string(),
+        if_blocked: String::new(),
+        if_ignored_label: "If ignored".to_string(),
+        if_ignored: String::new(),
+        steps_text: "1. Open the related settings or editor and inspect this item.".to_string(),
+        adjusts: Vec::new(),
+    }
+}
+
+fn render_case_view(
+    case: &super::review::FindingCase,
+    playbooks: &PlaybookSet,
+    errors: &mut Vec<String>,
+) -> AssistantFindingView {
+    let Some(primary) = case.findings.first() else {
+        return AssistantFindingView {
+            stable_key: String::new(),
+            severity_rank: 0,
+            severity_label: "Low".to_string(),
+            title: "Empty finding".to_string(),
+            context: String::new(),
+            plain_words: String::new(),
+            why: String::new(),
+            if_allowed_label: "If allowed".to_string(),
+            if_allowed: String::new(),
+            if_blocked_label: "If blocked".to_string(),
+            if_blocked: String::new(),
+            if_ignored_label: "If ignored".to_string(),
+            if_ignored: String::new(),
+            steps_text: String::new(),
+            adjusts: Vec::new(),
+        };
+    };
+    let mut rendered = Vec::new();
+    for finding in &case.findings {
+        let Some(card) = playbooks.get(finding.playbook_id.as_str()) else {
+            errors.push(format!(
+                "finding {} references missing playbook {}",
+                finding.stable_key(),
+                finding.playbook_id
+            ));
+            continue;
+        };
+        match render_playbook_card(card, &finding.facts) {
+            Ok(card) => rendered.push(card),
+            Err(error) => errors.push(format!(
+                "could not render playbook {} for {}: {error}",
+                finding.playbook_id,
+                finding.stable_key()
+            )),
+        }
+    }
+    if rendered.is_empty() {
+        return unrendered_finding_view(primary);
+    }
+    let first = &rendered[0];
+    let adjusts = rendered
+        .iter()
+        .flat_map(|card| card.adjust.iter())
+        .take(MAX_PRESENTED_ADJUSTMENTS)
+        .map(|adjust| AssistantAdjustView {
+            label: adjust_label(&adjust.target).to_string(),
+            target: adjust.target.clone(),
+            instruction: adjust.instruction.clone(),
+        })
+        .collect();
+    let mut context = finding_context(primary);
+    if case.findings.len() > 1 {
+        context = format!("{context} · {} related findings", case.findings.len());
+    }
+    AssistantFindingView {
+        stable_key: primary.stable_key().to_string(),
+        severity_rank: severity_rank(case.severity),
+        severity_label: severity_label(case.severity).to_string(),
+        title: first.title.clone(),
+        context,
+        plain_words: join_card_fields(&rendered, |card| card.meaning.as_str()),
+        why: join_card_fields(&rendered, |card| card.why.as_str()),
+        if_allowed_label: first.consequence_labels.if_allowed.to_string(),
+        if_allowed: join_card_fields(&rendered, |card| card.if_allowed.as_str()),
+        if_blocked_label: first.consequence_labels.if_blocked.to_string(),
+        if_blocked: join_card_fields(&rendered, |card| card.if_blocked.as_str()),
+        if_ignored_label: first.consequence_labels.if_ignored.to_string(),
+        if_ignored: join_card_fields(&rendered, |card| card.if_ignored.as_str()),
+        steps_text: numbered_steps(&rendered),
+        adjusts,
+    }
+}
+
+fn join_card_fields(
+    rendered: &[RenderedPlaybookCard],
+    field: impl Fn(&RenderedPlaybookCard) -> &str,
+) -> String {
+    if rendered.len() == 1 {
+        return field(&rendered[0]).to_string();
+    }
+    rendered
+        .iter()
+        .enumerate()
+        .map(|(index, card)| format!("{}. {}", index + 1, field(card)))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn numbered_steps(rendered: &[RenderedPlaybookCard]) -> String {
+    let mut number = 1;
+    let mut lines = Vec::new();
+    for card in rendered {
+        for step in &card.steps {
+            lines.push(format!("{number}. {step}"));
+            number += 1;
+        }
+    }
+    lines.join("\n")
+}
+
+fn severity_rank(severity: Severity) -> i32 {
+    match severity {
+        Severity::Low => 0,
+        Severity::Medium => 1,
+        Severity::High => 2,
+    }
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Low => "Low",
+        Severity::Medium => "Medium",
+        Severity::High => "High",
+    }
+}
+
+fn fact_text<'a>(finding: &'a Finding, key: &str) -> Option<&'a str> {
+    finding.facts.iter().find_map(|(fact_key, value)| {
+        if fact_key.as_str() != key {
+            return None;
+        }
+        match value {
+            FactValue::Text(value) if !value.trim().is_empty() => Some(value.as_str()),
+            _ => None,
+        }
+    })
+}
+
+fn finding_context(finding: &Finding) -> String {
+    for key in [
+        "item",
+        "rule_name",
+        "device_name",
+        "list_name",
+        "pattern",
+        "app",
+        "domain",
+        "service",
+        "address",
+        "ip",
+    ] {
+        if let Some(value) = fact_text(finding, key) {
+            return format!("{}: {}", finding.subject.kind.as_str(), value);
+        }
+    }
+    format!(
+        "{}: {}",
+        finding.subject.kind.as_str(),
+        sanitize_fact_text(&finding.subject.id)
+    )
+}
+
+fn adjust_label(target: &str) -> &'static str {
+    match target {
+        "firewall_rule_editor" => "Adjust rule",
+        "firewall_rule_group_assignment" => "Adjust group",
+        "firewall_rule_list_expired" => "Review rules",
+        "firewall_control_settings" => "Firewall settings",
+        "firewall_default_policy_settings" => "Policy settings",
+        "firewall_service_status_settings" => "Service settings",
+        "forwarded_device_rule_editor" => "Device rule",
+        "adblock_allow_list" => "Allow list",
+        "adblock_custom_block_list" => "Block list",
+        "adblock_list_settings" => "List settings",
+        "dns_bypass_settings" => "DNS bypass",
+        "encrypted_dns_settings" => "Encrypted DNS",
+        "resolver_settings" => "Resolver settings",
+        "tls_inspection_exclusions" => "TLS exclusions",
+        "tls_inspection_settings" => "TLS settings",
+        "network_device_details" => "Device details",
+        "network_graph_highlight_devices" => "Show devices",
+        "scorecard_details" => "Scorecard details",
+        "app_details" => "App details",
+        _ => "Adjust",
+    }
+}
+
+fn signature_update_bytes(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
+}
+
+fn signature_update_text(hasher: &mut Sha256, value: &str) {
+    signature_update_bytes(hasher, value.as_bytes());
+}
+
+fn signature_update_json<T: Serialize + ?Sized>(hasher: &mut Sha256, value: &T) {
+    let bytes = serde_json::to_vec(value).unwrap_or_default();
+    signature_update_bytes(hasher, &bytes);
+}
+
+fn signature_finish(hasher: Sha256) -> u64 {
+    let digest = hasher.finalize();
+    u64::from_be_bytes(digest[..8].try_into().unwrap_or([0; 8]))
+}
+
+pub fn firewall_review_signature(status: &FirewallDaemonStatus) -> u64 {
+    let mut hasher = Sha256::new();
+    signature_update_json(&mut hasher, &status.enabled);
+    signature_update_json(&mut hasher, &status.active);
+    signature_update_text(&mut hasher, &status.backend);
+    signature_update_text(&mut hasher, &status.input_policy);
+    signature_update_text(&mut hasher, &status.mode);
+    signature_update_json(&mut hasher, &status.prompt_fail_open);
+    signature_update_json(&mut hasher, &status.prompt_timeout_seconds);
+    signature_update_json(&mut hasher, &status.prompt_overflow_count);
+    signature_update_json(&mut hasher, &status.rule_count);
+    signature_update_json(&mut hasher, &status.inbound_service_count);
+    signature_update_json(&mut hasher, &status.inbound_services);
+    signature_update_json(&mut hasher, &status.rules);
+    signature_update_json(&mut hasher, &status.rule_groups);
+    signature_update_json(&mut hasher, &status.blocked);
+    signature_update_json(&mut hasher, &status.forwarding_detected);
+    signature_update_json(&mut hasher, &status.forwarding);
+    signature_update_json(&mut hasher, &status.forwarding_traffic);
+    signature_update_json(&mut hasher, &status.threat_firewall_enabled);
+    signature_update_json(&mut hasher, &status.threat_firewall_active);
+    signature_update_json(&mut hasher, &status.threat_firewall_indicators);
+    signature_update_json(&mut hasher, &status.threat_firewall_domain_indicators);
+    signature_update_json(&mut hasher, &status.threat_firewall_domains);
+    signature_update_json(&mut hasher, &status.threat_firewall_forward_exceptions);
+    signature_update_json(&mut hasher, &status.threat_indicator_hits);
+    signature_update_json(&mut hasher, &status.dns_bypass_enabled);
+    signature_update_json(&mut hasher, &status.dns_bypass_active);
+    signature_update_json(&mut hasher, &status.dns_bypass_exceptions);
+    signature_update_json(&mut hasher, &status.dns_bypass);
+    signature_update_json(&mut hasher, &status.essential_dns_upstreams);
+    signature_update_json(&mut hasher, &status.new_forwarded_devices);
+    signature_update_text(&mut hasher, &status.last_error);
+    signature_update_json(&mut hasher, &status.warnings);
+    signature_finish(hasher)
+}
+
+pub fn adblock_review_signature(status: &AdblockStatus) -> u64 {
+    let mut hasher = Sha256::new();
+    signature_update_json(&mut hasher, &status.enabled);
+    signature_update_json(&mut hasher, &status.resolver_running);
+    signature_update_json(&mut hasher, &status.paused_until_unix_ms);
+    signature_update_json(&mut hasher, &status.listen_port);
+    signature_update_json(&mut hasher, &status.bound_addresses);
+    signature_update_json(&mut hasher, &status.upstreams);
+    signature_update_text(&mut hasher, &status.blocked_answer);
+    signature_update_text(&mut hasher, &status.query_log_mode);
+    signature_update_json(&mut hasher, &status.encrypted_dns);
+    signature_update_json(&mut hasher, &status.encrypted_dns_status);
+    signature_update_json(&mut hasher, &status.lan_dns);
+    signature_update_json(&mut hasher, &status.domain_rule_count);
+    signature_update_json(&mut hasher, &status.network_rule_count);
+    signature_update_json(&mut hasher, &status.unsupported_lines);
+    signature_update_json(&mut hasher, &status.lists);
+    signature_update_json(&mut hasher, &status.stats);
+    signature_update_json(&mut hasher, &status.recent_queries);
+    signature_update_text(&mut hasher, &status.personal_allow_content);
+    signature_update_text(&mut hasher, &status.personal_block_content);
+    signature_update_json(&mut hasher, &status.last_error);
+    signature_finish(hasher)
+}
+
+pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
+    let mut rows = items.iter().collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.item_key.cmp(&right.item_key));
+    let mut hasher = Sha256::new();
+    signature_update_json(&mut hasher, &rows.len());
+    for item in rows {
+        signature_update_text(&mut hasher, &item.item_key);
+        signature_update_text(&mut hasher, &item.app_key);
+        signature_update_text(&mut hasher, &item.host_key);
+        signature_update_text(&mut hasher, &item.app_name);
+        signature_update_text(&mut hasher, &item.exe);
+        signature_update_text(&mut hasher, &item.destination);
+        signature_update_text(&mut hasher, &item.remote_ip);
+        signature_update_text(&mut hasher, &item.proto);
+        signature_update_json(&mut hasher, &item.ports);
+        signature_update_text(&mut hasher, &item.country);
+        signature_update_text(&mut hasher, &item.asn);
+        signature_update_text(&mut hasher, &item.service);
+        signature_update_json(&mut hasher, &item.first_seen);
+        signature_update_json(&mut hasher, &item.last_seen);
+        signature_update_json(&mut hasher, &item.result.rule_score);
+        signature_update_json(&mut hasher, &item.result.attention_score);
+        signature_update_json(&mut hasher, &item.band_index());
+        for hit in item
+            .result
+            .hits
+            .iter()
+            .chain(item.result.not_checked.iter())
+        {
+            signature_update_text(&mut hasher, hit.id);
+            signature_update_json(&mut hasher, &hit.points);
+            signature_update_text(&mut hasher, &hit.text);
+            signature_update_json(&mut hasher, &hit.inactive);
+        }
+        signature_update_json(&mut hasher, &item.decision);
+        signature_update_text(&mut hasher, &item.learning_status);
+        signature_update_text(&mut hasher, &item.suggestion);
+    }
+    signature_finish(hasher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn badge_is_hidden_at_zero_and_capped_with_plus() {
+        assert_eq!(assistant_badge_text(0), "");
+        assert_eq!(assistant_badge_text(1), "1");
+        assert_eq!(assistant_badge_text(200), "200");
+        assert_eq!(assistant_badge_text(201), "200+");
+    }
+
+    #[test]
+    fn presentation_caps_at_initial_step_and_fifty() {
+        assert_eq!(initial_presentation_count(0), 0);
+        assert_eq!(initial_presentation_count(7), 7);
+        assert_eq!(initial_presentation_count(80), 10);
+        assert_eq!(presentation_count_after_show_more(0, 80), 10);
+        assert_eq!(presentation_count_after_show_more(10, 80), 30);
+        assert_eq!(presentation_count_after_show_more(30, 80), 50);
+        assert_eq!(presentation_count_after_show_more(49, 80), 50);
+        assert_eq!(presentation_count_after_show_more(10, 12), 12);
+    }
+
+    #[test]
+    fn throttle_starts_immediately_then_defers_for_one_minute() {
+        let start = Instant::now();
+        let mut throttle = AssistantReviewThrottle::default();
+        assert!(throttle.request(start, AssistantReviewTrigger::Startup));
+        assert!(!throttle.request(start, AssistantReviewTrigger::FirewallState));
+        assert!(throttle.in_flight());
+        throttle.complete();
+        assert_eq!(
+            throttle.pending_trigger_if_due(start + Duration::from_secs(59)),
+            None
+        );
+        assert_eq!(
+            throttle.pending_trigger_if_due(start + Duration::from_secs(60)),
+            Some(AssistantReviewTrigger::FirewallState)
+        );
+        assert!(!throttle.request(
+            start + Duration::from_secs(60),
+            AssistantReviewTrigger::AdblockState
+        ));
+        assert!(!throttle.request(
+            start + Duration::from_secs(61),
+            AssistantReviewTrigger::Manual
+        ));
+        throttle.complete();
+        assert_eq!(
+            throttle.pending_trigger_if_due(start + Duration::from_secs(120)),
+            Some(AssistantReviewTrigger::Manual)
+        );
+    }
+
+    #[test]
+    fn repeated_identical_scorecard_input_has_identical_signature() {
+        let signature_a = scorecard_review_signature(&[]);
+        let signature_b = scorecard_review_signature(&[]);
+        assert_eq!(signature_a, signature_b);
+    }
+
+    #[test]
+    fn user_visible_unavailable_sources_are_specific() {
+        assert_eq!(
+            user_visible_source_label(FactSource::FirewallRules),
+            Some("firewall rules")
+        );
+        assert_eq!(
+            user_visible_source_label(FactSource::NetworkInventory),
+            Some("network inventory")
+        );
+        assert_eq!(user_visible_source_label(FactSource::DaemonAudit), None);
+        assert_eq!(user_visible_source_label(FactSource::DaemonStatus), None);
+        assert_eq!(
+            user_visible_source_label(FactSource::TlsInspectionStatus),
+            None
+        );
+    }
+
+    #[test]
+    fn case_view_renders_card_text_labels_steps_and_adjustment() {
+        let mut facts = super::super::facts::FactMap::new();
+        facts.insert(
+            super::super::facts::FactKey::new("rule_name").expect("valid key"),
+            FactValue::Text("Example rule".into()),
+        );
+        facts.insert(
+            super::super::facts::FactKey::new("days").expect("valid key"),
+            FactValue::Integer(31),
+        );
+        let finding = Finding::new(
+            super::super::findings::FindingKind::new("PB-R01").expect("valid kind"),
+            Severity::Low,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::Rule,
+                "rule-1",
+            )
+            .expect("valid subject"),
+            facts,
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new("PB-R01")
+                .expect("valid playbook reference"),
+        );
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
+        assert_eq!(view.title, "Unused rule");
+        assert!(view.plain_words.contains("Example rule"));
+        assert!(view.plain_words.contains("31 days"));
+        assert_eq!(view.if_allowed_label, "If you keep it as it is");
+        assert_eq!(view.if_blocked_label, "If you change or remove it");
+        assert_eq!(view.if_ignored_label, "If you ignore this");
+        assert!(view.steps_text.starts_with("1. "));
+        assert_eq!(view.adjusts.len(), 1);
+        assert_eq!(view.adjusts[0].target, "firewall_rule_editor");
+        assert!(!view.plain_words.contains("AI-generated summary"));
+    }
+
+    #[test]
+    fn review_panel_source_keeps_required_boundaries_visible() {
+        let ui_source = include_str!("../ui.rs");
+        let panel_source = include_str!("../assistant_review_panel.slint");
+        let main_source = include_str!("../main.rs");
+        assert!(ui_source.contains("text: \"AI\";"));
+        assert!(ui_source.contains("if root.assistant_badge_text != \"\": Rectangle"));
+        assert!(ui_source.contains("root.assistant_close();"));
+        assert!(ui_source.contains("AssistantReviewPanel"));
+        assert!(ui_source.contains("event.text == Key.Escape && root.assistant_review_visible"));
+        assert!(ui_source.contains("\"Assistant\""));
+        assert!(!panel_source.contains("LineEdit"));
+        assert!(!panel_source.contains("TextEdit"));
+        assert!(!panel_source.contains("AI-generated summary"));
+        assert!(panel_source.contains("In plain words"));
+        assert!(panel_source.contains("Why it matters"));
+        assert!(panel_source.contains("What you can do"));
+        assert!(panel_source.contains("Enable AI summaries"));
+        assert!(panel_source.contains("accessible-label: root.text"));
+        assert!(panel_source.contains("Editor opening is not enabled in this build"));
+        assert!(main_source.contains("app.set_current_tab(9);"));
+        assert!(
+            main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
+        );
+        assert!(main_source.contains("app.set_settings_category(7);"));
+    }
+
+    #[test]
+    fn missing_card_variables_are_reported_without_hiding_the_finding() {
+        let finding = Finding::new(
+            super::super::findings::FindingKind::new("PB-R01").expect("valid kind"),
+            Severity::Low,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::Rule,
+                "rule-1",
+            )
+            .expect("valid subject"),
+            super::super::facts::FactMap::new(),
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new("PB-R01")
+                .expect("valid playbook reference"),
+        );
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &mut errors,
+        );
+        assert_eq!(view.title, "PB-R01");
+        assert!(view.plain_words.contains("could not be rendered"));
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("missing fact values"));
+    }
+}

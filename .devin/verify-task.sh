@@ -160,6 +160,10 @@ if [ "$ID" = "AI05" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi
 
+if [ "$ID" = "AI06" ]; then
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/ai06-gui" || exit 1
+fi
+
 if [ "$ID" = "NG05" ]; then
     run_step ./.devin/test-lan-discovery-netns.sh || exit 1
 elif [ "$ID" = "NG03" ] && has_changed '^crates/snm-app/(src/network/discovery\.rs|tests/lan_discovery_netns\.rs)$'; then

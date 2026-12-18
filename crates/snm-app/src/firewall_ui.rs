@@ -3219,6 +3219,14 @@ pub fn last_firewall_status() -> Option<snm_core::FirewallDaemonStatus> {
         .and_then(|cached| cached.clone())
 }
 
+pub fn last_firewall_review_signature() -> Option<u64> {
+    LAST_FIREWALL_STATUS.lock().ok().and_then(|cached| {
+        cached
+            .as_ref()
+            .map(snm_app::assistant::ui_glue::firewall_review_signature)
+    })
+}
+
 fn split_tls_names(text: &str) -> Vec<String> {
     text.split([',', '\n', ';'])
         .map(str::trim)
