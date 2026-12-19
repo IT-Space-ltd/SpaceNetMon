@@ -770,6 +770,7 @@ fn windows_system_process_outside_expected_location(name: &str, path: &str) -> b
             | "fontdrvhost"
             | "logonui"
             | "lsass"
+            | "mscopilot"
             | "msdtc"
             | "msiexec"
             | "mstsc"
@@ -816,6 +817,7 @@ fn windows_system_process_outside_expected_location(name: &str, path: &str) -> b
         name,
         "searchapp"
             | "searchhost"
+            | "sechealthui"
             | "shellexperiencehost"
             | "startmenuexperiencehost"
             | "textinputhost"
@@ -947,6 +949,22 @@ mod tests {
         assert!(windows_system_process_outside_expected_location(
             "trustedinstaller",
             "c:\\windows\\system32\\trustedinstaller.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "mscopilot",
+            "c:\\windows\\system32\\microsoft-edge-webview\\mscopilot.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "mscopilot",
+            "c:\\users\\alice\\mscopilot.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "sechealthui",
+            "c:\\windows\\systemapps\\microsoft.windows.sechealthui_cw5n1h2txyewy\\sechealthui.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "sechealthui",
+            "c:\\users\\alice\\sechealthui.exe"
         ));
     }
 

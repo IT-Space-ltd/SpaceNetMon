@@ -917,3 +917,34 @@ windows	openssh-client	ssh.exe	OpenSSH client
 windows	curl	curl.exe	curl
 windows	wmiprvse	C:\Windows\SysWOW64\wbem\wmiprvse.exe	WMI Provider Host
 windows	explorer	C:\Windows\SysWOW64\explorer.exe	Windows Explorer
+windows	windows-widgets	Widgets.exe	Windows Widgets
+windows	windows-widgets	WidgetService.exe	Windows Widgets
+windows	phone-link	PhoneExperienceHost.exe	Phone Link
+windows	phone-link	YourPhone.exe	Phone Link
+windows	xbox-game-bar	GameBar.exe	Xbox Game Bar
+windows	xbox-game-bar	GameBarFTServer.exe	Xbox Game Bar
+windows	feedback-hub	PilotshubApp.exe	Feedback Hub
+windows	windows-copilot	mscopilot.exe	Microsoft Copilot in Windows
+windows	windows-security	SecHealthUI.exe	Windows Security
+windows	intel-driver-support-assistant	DSAService.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAServiceHelper.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSATray.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAUpdateService.exe	Intel Driver & Support Assistant
+windows	intel-driver-support-assistant	DSAArcDetect64.exe	Intel Driver & Support Assistant
+windows	asus-armoury-crate	ArmouryCrate.Service.exe	Armoury Crate
+windows	asus-armoury-crate	ArmouryCrate.UserSessionHelper.exe	Armoury Crate
+windows	asus-myasus	AsusSoftwareManager.exe	MyASUS
+windows	asus-myasus	AsusSystemDiagnosis.exe	MyASUS
+windows	msi-center	MSI_Central_Service.exe	MSI Center
+windows	msi-center	MSI.CentralServer.exe	MSI Center
+windows	steelseries-gg	SteelSeriesGG.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesGGClient.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesGGEZClient.exe	SteelSeries GG
+windows	steelseries-gg	SteelSeriesEngine.exe	SteelSeries GG
+windows	lenovo-vantage	LenovoVantageService.exe	Lenovo Vantage
+windows	dell-supportassist	SupportAssistAgent.exe	Dell SupportAssist
+windows	dell-supportassist	SupportAssist.exe	Dell SupportAssist
+windows	mozilla-maintenance	maintenanceservice.exe	Mozilla Maintenance Service
+windows	microsoft-outlook	olk.exe	Microsoft Outlook
+windows	xbox-app	XboxApp.exe	Xbox app
+windows	windows-copilot	C:\Windows\System32\Microsoft-Edge-WebView\mscopilot.exe	Microsoft Copilot in Windows
