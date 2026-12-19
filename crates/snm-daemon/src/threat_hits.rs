@@ -13,6 +13,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::nfq_wait::{DescriptorWait, ShutdownPipe, wait_for_queue};
 use nfq::{Queue, Verdict};
 use snm_core::{
     FirewallBlockedConnection, ThreatFirewallConfig, ThreatIndicatorHit, ThreatIndicatorIndex,
@@ -323,6 +324,7 @@ fn handle_threat_packet(
 pub struct ThreatHitEngine {
     shared: Arc<ThreatHitShared>,
     stop: Arc<AtomicBool>,
+    shutdown_pipe: ShutdownPipe,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -349,6 +351,9 @@ impl ThreatHitEngine {
             next_event_id: AtomicU64::new(1),
         });
         let stop = Arc::new(AtomicBool::new(false));
+        let shutdown_pipe = ShutdownPipe::new()
+            .map_err(|e| format!("cannot create threat-hit shutdown pipe: {e}"))?;
+        let shutdown_fd = shutdown_pipe.wait_fd();
         let worker = {
             let queue = Arc::clone(&queue);
             let shared = Arc::clone(&shared);
@@ -366,11 +371,33 @@ impl ThreatHitEngine {
                                 handle_threat_packet(message, &queue, &shared);
                             }
                             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                                std::thread::sleep(Duration::from_millis(5));
+                                match wait_for_queue(&queue, shutdown_fd, None) {
+                                    Ok(DescriptorWait::Ready) | Ok(DescriptorWait::Timeout) => {}
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Err(error) => {
+                                        eprintln!(
+                                            "spacenetmond: threat NFQUEUE wait failed: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
                             }
                             Err(e) => {
                                 eprintln!("spacenetmond: threat NFQUEUE receive failed: {e}");
-                                std::thread::sleep(Duration::from_millis(100));
+                                match wait_for_queue(
+                                    &queue,
+                                    shutdown_fd,
+                                    Some(Duration::from_millis(100)),
+                                ) {
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Ok(DescriptorWait::Ready | DescriptorWait::Timeout) => {}
+                                    Err(error) => {
+                                        eprintln!(
+                                            "spacenetmond: threat NFQUEUE wait failed: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
@@ -380,6 +407,7 @@ impl ThreatHitEngine {
         Ok(Self {
             shared,
             stop,
+            shutdown_pipe,
             worker: Some(worker),
         })
     }
@@ -426,6 +454,7 @@ impl ThreatHitEngine {
 
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shutdown_pipe.signal();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

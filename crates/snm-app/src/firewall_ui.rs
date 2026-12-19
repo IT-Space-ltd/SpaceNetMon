@@ -1,6 +1,7 @@
 use crate::firewall_client;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use snm_app::spawn_named;
 use snm_app_ui::{
     AppWindow, FirewallBlockedRow, FirewallDeviceRuleRow, FirewallExternalFirewallRow,
     FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
@@ -105,7 +106,7 @@ fn parse_firewall_group_import(text: &str) -> Result<FirewallGroupImport, String
 }
 
 pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
-    std::thread::spawn(move || {
+    spawn_named("snm-fw-status", move || {
         let mut socket_tick = 4_u32;
         loop {
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
@@ -250,7 +251,7 @@ pub fn start_threat_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
 ) {
-    std::thread::spawn(move || {
+    spawn_named("snm-threat-sync", move || {
         let retry_interval = Duration::from_secs(15);
         let mut synced_key = None::<(bool, u64, String)>;
         let mut last_attempt = None::<std::time::Instant>;
@@ -349,7 +350,7 @@ pub fn start_dns_bypass_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
 ) {
-    std::thread::spawn(move || {
+    spawn_named("snm-dns-bypass", move || {
         let retry_interval = Duration::from_secs(15);
         let mut synced_key = None::<(bool, bool, String)>;
         let mut last_attempt = None::<std::time::Instant>;

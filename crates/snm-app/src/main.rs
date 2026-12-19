@@ -3,9 +3,9 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
 use snm_app::{
-    ControlState, adblock_client, app_metadata, attention, capture, catalog, catalog_report, chart,
-    collector, db, firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network,
-    notifier, scorecard, security, userdb,
+    ChangeSignal, ControlState, adblock_client, app_metadata, attention, capture, catalog,
+    catalog_report, chart, collector, db, firewall_client, flags, flow, geo, icons, identify, map,
+    mdns, models, network, notifier, scorecard, security, spawn_named, userdb,
 };
 
 use crate::catalog::CatalogMatch;
@@ -1492,7 +1492,7 @@ fn encrypted_dns_status_text(status: &snm_core::AdblockStatus) -> String {
 }
 
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
-    std::thread::spawn(move || {
+    spawn_named("snm-adblock-ui", move || {
         loop {
             let mut status = adblock_client::status();
             // The two permissively licensed defaults ship compressed with the
@@ -2476,18 +2476,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let capture_enabled = db.get_setting("capture_enabled", "0") == "1";
-    let control = Arc::new(ControlState {
-        paused: AtomicBool::new(false),
-        show_listen: AtomicBool::new(show_listen),
-        interval_ms: AtomicU64::new(interval_ms),
-        capture_enabled: AtomicBool::new(capture_enabled),
-        interface: Mutex::new(selected_interface.clone()),
-        hidden: AtomicBool::new(false),
-    });
+    let control = Arc::new(ControlState::new(
+        show_listen,
+        interval_ms,
+        capture_enabled,
+        selected_interface.clone(),
+    ));
     let capture_state = crate::capture::new_shared_state();
     crate::capture::start_capture_worker(Arc::clone(&control), Arc::clone(&capture_state));
     let flow_state = crate::flow::new_shared_state();
-    crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
+    let flow_control = Arc::new(ChangeSignal::new());
+    crate::flow::start_flow_collector(
+        Arc::clone(&db),
+        Arc::clone(&flow_state),
+        Arc::clone(&flow_control),
+    );
     let lan_discovery_state = network::discovery::start_lan_discovery_worker(Arc::clone(&db));
     let (snapshot_tx, snapshot_source_rx) = bounded::<Snapshot>(2);
     let (snapshot_event_tx, snapshot_rx) = bounded::<Snapshot>(2);
@@ -2537,7 +2540,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     *SCORECARD_REQUEST_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(scorecard_tx.clone());
-    std::thread::spawn({
+    spawn_named("snm-collector", {
         let db = Arc::clone(&db);
         let control = Arc::clone(&control);
         move || collector_loop(db, snapshot_tx, control)
@@ -5228,6 +5231,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let control = Arc::clone(&control);
         move |enabled| {
             control.capture_enabled.store(enabled, Ordering::Relaxed);
+            control.notify_capture_changed();
             db.set_setting("capture_enabled", if enabled { "1" } else { "0" });
             db.log_event(
                 "settings",
@@ -5271,11 +5275,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_flow_collector_toggled({
         let db = Arc::clone(&db);
-        move |enabled| db.set_setting("flow_collector_enabled", if enabled { "1" } else { "0" })
+        let flow_control = Arc::clone(&flow_control);
+        move |enabled| {
+            db.set_setting("flow_collector_enabled", if enabled { "1" } else { "0" });
+            flow_control.notify();
+        }
     });
     app.on_flow_collector_port_changed({
         let db = Arc::clone(&db);
-        move |text| db.set_setting("flow_collector_port", &text)
+        let flow_control = Arc::clone(&flow_control);
+        move |text| {
+            db.set_setting("flow_collector_port", &text);
+            flow_control.notify();
+        }
     });
 
     app.on_lan_discovery_toggled({
@@ -5425,6 +5437,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_lan_discovery_retention_selected({
         let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
         move |index| {
             let days = match index {
                 0 => "7",
@@ -5433,6 +5446,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => "30",
             };
             db.set_setting("lan_device_retention_days", days);
+            state.borrow().lan_discovery.notify_settings_changed();
         }
     });
     app.on_lan_discovery_export_devices({
@@ -5983,6 +5997,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut control_interface) = control.interface.lock() {
                 *control_interface = raw.clone();
             }
+            control.notify_capture_changed();
             let text = interface_selection_text(&raw);
             app.set_selected_interface_text(text.clone().into());
             db.log_event("settings", &format!("Monitored interfaces: {text}"));
@@ -6039,6 +6054,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut interface) = control.interface.lock() {
                 *interface = "*".into();
             }
+            control.notify_capture_changed();
             if let Some(app) = weak.upgrade() {
                 app.set_selected_interface_text("All interfaces".into());
                 app.invoke_refresh_ui();
@@ -6055,6 +6071,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut interface) = control.interface.lock() {
                 *interface = "<none>".into();
             }
+            control.notify_capture_changed();
             if let Some(app) = weak.upgrade() {
                 app.set_selected_interface_text("None".into());
                 app.invoke_refresh_ui();

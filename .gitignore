@@ -19,5 +19,6 @@
 .devin/verification/
 .devin/.taskfile.lock
 .devin/leaklogs/
+.devin/pf05/
 .devin/*.log
 .devin/task-inputs/

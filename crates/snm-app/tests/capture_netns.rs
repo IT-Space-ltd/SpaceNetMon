@@ -4,8 +4,7 @@ use snm_app::models::Connection;
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -176,14 +175,7 @@ fn netns_high_rate_capture_preserves_counts_dns_and_sni() {
     }
 
     let interface = std::env::var("SNM_CAPTURE_INTERFACE").unwrap_or_else(|_| "lo".into());
-    let control = Arc::new(ControlState {
-        paused: AtomicBool::new(false),
-        show_listen: AtomicBool::new(false),
-        interval_ms: AtomicU64::new(1000),
-        capture_enabled: AtomicBool::new(true),
-        interface: Mutex::new(interface.clone()),
-        hidden: AtomicBool::new(false),
-    });
+    let control = Arc::new(ControlState::new(false, 1000, true, interface.clone()));
     let state = capture::new_shared_state();
     capture::start_capture_worker(Arc::clone(&control), Arc::clone(&state));
     wait_for_condition(Duration::from_secs(10), "capture activation", || {

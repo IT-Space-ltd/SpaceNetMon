@@ -18,10 +18,12 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `final-quality-gate.sh` — final continuation audit machinery: strict QL06 project-final prerequisite validation by default, or explicitly selected CB06 catalog-final validation; full fmt/check/workspace tests, Windows cross-checks, TLS feature-on/feature-off checks, release build, all quality gates, explicit namespace tests, reduced-width Scorecard GUI smoke, benchmarks, artifact sizes, and row-specific `<ROW>-FINAL.md` evidence reports for finalize commits. The CB06 mode additionally runs the catalog static consistency and process/metadata cache-miss budget gates without treating later non-catalog rows as complete.
 - `test-daemon-netns.sh` — final-gate runner that executes every `netns_*` daemon integration test in its own user/network namespace; missing namespace support is a failure in this final context.
 - `gui-smoke-scorecard.sh` — isolated Xvfb release-GUI smoke harness that forces the minimum 1280x720 window, clicks the Scorecard tab through XTEST, checks process/screenshot evidence, and retains PNG artifacts under the ignored verification directory for finalize review.
-- `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
+- `quality-gate.sh` — runs static, memory-leak, CPU/resource plus GUI scheduler-event, protection-enabled daemon wake-up, and security checks sequentially.
 - `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
 - `check-leaks.sh` — valgrind definite/indirect leak gate for support crates.
-- `check-cpu.sh` — isolated Xvfb release-GUI idle CPU/resource regression check.
+- `check-cpu.sh` — isolated Xvfb release-GUI idle CPU/RSS regression check plus Linux per-task schedstat steady-state wake-up budget and thread-name attribution.
+- `measure-pf05-protection-idle.sh` — Linux user/network-namespace protection-enabled daemon wake-up measurement with NFQUEUE worker presence and no-client IPC shutdown oracles.
+- `verify-pf05-wakeups.sh` — PF05 external-evidence generator that combines the post-build daemon/GUI gates with exact baselines and the loop-by-loop disposition report.
 - `check-security.sh` — cargo audit, cargo deny, and committed-secret scan.
 - `WORKLOG.md` — one-line completion log maintained by task agents.
 

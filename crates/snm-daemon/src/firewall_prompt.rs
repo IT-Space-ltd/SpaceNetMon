@@ -7,6 +7,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::nfq_wait::{DescriptorWait, ShutdownPipe, wait_for_queue};
 use nfq::{Queue, Verdict};
 use sha2::{Digest, Sha256};
 use snm_core::{
@@ -660,6 +661,7 @@ pub struct FirewallPromptEngine {
     queue: Arc<Mutex<Queue>>,
     program_queue_bound: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    shutdown_pipe: ShutdownPipe,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -689,6 +691,9 @@ impl FirewallPromptEngine {
             timeout_seconds: AtomicU64::new(u64::from(timeout_seconds.max(1))),
         });
         let stop = Arc::new(AtomicBool::new(false));
+        let shutdown_pipe = ShutdownPipe::new()
+            .map_err(|e| format!("cannot create firewall prompt shutdown pipe: {e}"))?;
+        let shutdown_fd = shutdown_pipe.wait_fd();
         let worker = {
             let queue = Arc::clone(&queue);
             let shared = Arc::clone(&shared);
@@ -722,11 +727,29 @@ impl FirewallPromptEngine {
                                 }
                             }
                             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                                std::thread::sleep(Duration::from_millis(5));
+                                match wait_for_queue(&queue, shutdown_fd, None) {
+                                    Ok(DescriptorWait::Ready) | Ok(DescriptorWait::Timeout) => {}
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Err(error) => {
+                                        eprintln!("spacenetmond: NFQUEUE wait failed: {error}");
+                                        break;
+                                    }
+                                }
                             }
                             Err(e) => {
                                 eprintln!("spacenetmond: NFQUEUE receive failed: {e}");
-                                std::thread::sleep(Duration::from_millis(100));
+                                match wait_for_queue(
+                                    &queue,
+                                    shutdown_fd,
+                                    Some(Duration::from_millis(100)),
+                                ) {
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Ok(DescriptorWait::Ready | DescriptorWait::Timeout) => {}
+                                    Err(error) => {
+                                        eprintln!("spacenetmond: NFQUEUE wait failed: {error}");
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
@@ -738,6 +761,7 @@ impl FirewallPromptEngine {
             queue,
             program_queue_bound: Arc::new(AtomicBool::new(false)),
             stop,
+            shutdown_pipe,
             worker: Some(worker),
         })
     }
@@ -862,6 +886,7 @@ impl FirewallPromptEngine {
 
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shutdown_pipe.signal();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -1310,6 +1335,7 @@ pub struct FirewallBlockLogEngine {
     events: Arc<Mutex<Vec<FirewallBlockedConnection>>>,
     rule_marks: Arc<Mutex<HashMap<u32, FirewallRule>>>,
     stop: Arc<AtomicBool>,
+    shutdown_pipe: ShutdownPipe,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -1328,6 +1354,9 @@ impl FirewallBlockLogEngine {
         let queue = Arc::new(Mutex::new(queue));
         let events = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let shutdown_pipe = ShutdownPipe::new()
+            .map_err(|e| format!("cannot create firewall block-log shutdown pipe: {e}"))?;
+        let shutdown_fd = shutdown_pipe.wait_fd();
         let rule_marks = Arc::new(Mutex::new(rule_marks));
         let worker = {
             let queue = Arc::clone(&queue);
@@ -1440,8 +1469,31 @@ impl FirewallBlockLogEngine {
                                 }
                                 verdict_message(&queue, message, Verdict::Drop);
                             }
-                            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
-                            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                                match wait_for_queue(&queue, shutdown_fd, None) {
+                                    Ok(DescriptorWait::Ready) | Ok(DescriptorWait::Timeout) => {}
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Err(error) => {
+                                        eprintln!("spacenetmond: firewall block-log NFQUEUE wait failed: {error}");
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("spacenetmond: firewall block-log NFQUEUE receive failed: {e}");
+                                match wait_for_queue(
+                                    &queue,
+                                    shutdown_fd,
+                                    Some(Duration::from_millis(100)),
+                                ) {
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Ok(DescriptorWait::Ready | DescriptorWait::Timeout) => {}
+                                    Err(error) => {
+                                        eprintln!("spacenetmond: firewall block-log NFQUEUE wait failed: {error}");
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                 })
@@ -1451,6 +1503,7 @@ impl FirewallBlockLogEngine {
             events,
             rule_marks,
             stop,
+            shutdown_pipe,
             worker: Some(worker),
         })
     }
@@ -1470,6 +1523,7 @@ impl FirewallBlockLogEngine {
 
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shutdown_pipe.signal();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

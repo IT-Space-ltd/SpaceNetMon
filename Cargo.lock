@@ -5132,6 +5132,7 @@ dependencies = [
  "dns-lookup",
  "embed-resource",
  "flate2",
+ "flume",
  "fst",
  "idna",
  "ipnet",

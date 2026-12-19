@@ -27,4 +27,4 @@ pub mod security;
 pub mod services;
 pub mod userdb;
 
-pub use control::ControlState;
+pub use control::{ChangeSignal, ControlState, spawn_named};

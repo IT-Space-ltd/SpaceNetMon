@@ -151,6 +151,13 @@ if [ "$ID" = "PF04" ]; then
     run_step ./.devin/measure-pf04-tls-idle.sh target/release/spacenetmond 10 || exit 1
 fi
 
+if [ "$ID" = "PF05" ]; then
+    run_step cargo check -p snm-daemon --features tls-inspection || exit 1
+    run_step cargo check -p snm-daemon --no-default-features || exit 1
+    run_step cargo test -p snm-daemon nfq_wait -- --test-threads=1 || exit 1
+    run_step ./.devin/verify-pf05-wakeups.sh || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

@@ -833,6 +833,7 @@ pub fn start_capture_worker(control: Arc<crate::ControlState>, state: SharedCapt
 
 fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
     loop {
+        let revision = control.capture_revision();
         if !control
             .capture_enabled
             .load(std::sync::atomic::Ordering::Relaxed)
@@ -842,14 +843,14 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 &state,
                 "Capture disabled in Settings — socket-table monitoring remains active",
             );
-            std::thread::sleep(Duration::from_secs(1));
+            control.wait_for_capture_change(revision, None);
             continue;
         }
         let library = match PcapLibrary::load() {
             Ok(library) => library,
             Err(error) => {
                 set_status(&state, format!("Capture unavailable — {error}"));
-                std::thread::sleep(Duration::from_secs(5));
+                control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
                 continue;
             }
         };
@@ -866,7 +867,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 &state,
                 "Capture disabled because no interfaces are selected",
             );
-            std::thread::sleep(Duration::from_secs(1));
+            control.wait_for_capture_change(revision, None);
             continue;
         }
 
@@ -879,7 +880,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                     selection.replace('\n', ", ")
                 ),
             );
-            std::thread::sleep(Duration::from_secs(3));
+            control.wait_for_capture_change(revision, Some(Duration::from_secs(3)));
             continue;
         }
 
@@ -909,7 +910,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                                 "Capture permission not granted — {error}. Turn capture off and on to try again."
                             ),
                         );
-                        std::thread::sleep(Duration::from_secs(2));
+                        control.wait_for_capture_change(revision, Some(Duration::from_secs(2)));
                         continue;
                     }
                 }
@@ -923,7 +924,7 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 &state,
                 format!("Capture permission unavailable — {detail}. {guidance}"),
             );
-            std::thread::sleep(Duration::from_secs(5));
+            control.wait_for_capture_change(revision, Some(Duration::from_secs(5)));
             continue;
         }
 

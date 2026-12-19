@@ -4,6 +4,8 @@ mod firewall;
 mod firewall_prompt;
 #[cfg(target_os = "linux")]
 mod inet_destroy;
+#[cfg(target_os = "linux")]
+mod nfq_wait;
 #[cfg(all(target_os = "linux", feature = "tls-inspection"))]
 mod quic;
 mod server;

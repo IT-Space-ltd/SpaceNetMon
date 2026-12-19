@@ -24,6 +24,7 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::nfq_wait::{DescriptorWait, ShutdownPipe, wait_for_queue};
 use crate::tls_proxy::TlsProxyStats;
 use nfq::{Queue, Verdict};
 use snm_core::cache::LruCache;
@@ -605,6 +606,14 @@ impl ClassifierState {
             .retain(|_, decided| decided.decided_at.elapsed() < DECISION_TTL);
     }
 
+    fn next_pending_wait(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.pending
+            .values()
+            .map(|pending| pending.deadline.saturating_duration_since(now))
+            .min()
+    }
+
     fn sweep(&mut self, queue: &Mutex<Queue>, stats: &TlsProxyStats) {
         let now = Instant::now();
         let expired = self
@@ -915,6 +924,7 @@ fn drop_flow(
 
 pub struct QuicClassifier {
     stop: Arc<AtomicBool>,
+    shutdown_pipe: ShutdownPipe,
     worker: Option<JoinHandle<()>>,
     queue: Arc<Mutex<Queue>>,
 }
@@ -942,6 +952,9 @@ impl QuicClassifier {
         queue.set_nonblocking(true);
         let queue = Arc::new(Mutex::new(queue));
         let stop = Arc::new(AtomicBool::new(false));
+        let shutdown_pipe = ShutdownPipe::new()
+            .map_err(|e| format!("cannot create the QUIC classifier shutdown pipe: {e}"))?;
+        let shutdown_fd = shutdown_pipe.wait_fd();
         let worker = {
             let queue = Arc::clone(&queue);
             let stop = Arc::clone(&stop);
@@ -972,11 +985,36 @@ impl QuicClassifier {
                             ),
                             Err(e) if e.kind() == ErrorKind::WouldBlock => {
                                 state.sweep(&queue, &stats);
-                                std::thread::sleep(Duration::from_millis(5));
+                                match wait_for_queue(&queue, shutdown_fd, state.next_pending_wait())
+                                {
+                                    Ok(DescriptorWait::Ready) => {}
+                                    Ok(DescriptorWait::Timeout) => state.sweep(&queue, &stats),
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Err(error) => {
+                                        eprintln!(
+                                            "spacenetmond: QUIC NFQUEUE wait failed: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
                             }
                             Err(e) => {
                                 eprintln!("spacenetmond: QUIC NFQUEUE receive failed: {e}");
-                                std::thread::sleep(Duration::from_millis(100));
+                                let retry = state
+                                    .next_pending_wait()
+                                    .unwrap_or(Duration::from_millis(100))
+                                    .min(Duration::from_millis(100));
+                                match wait_for_queue(&queue, shutdown_fd, Some(retry)) {
+                                    Ok(DescriptorWait::Shutdown) => break,
+                                    Ok(DescriptorWait::Ready) => {}
+                                    Ok(DescriptorWait::Timeout) => state.sweep(&queue, &stats),
+                                    Err(error) => {
+                                        eprintln!(
+                                            "spacenetmond: QUIC NFQUEUE wait failed: {error}"
+                                        );
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
@@ -985,6 +1023,7 @@ impl QuicClassifier {
         };
         Ok(Self {
             stop,
+            shutdown_pipe,
             worker: Some(worker),
             queue,
         })
@@ -992,6 +1031,7 @@ impl QuicClassifier {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shutdown_pipe.signal();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
