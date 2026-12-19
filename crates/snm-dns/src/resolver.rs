@@ -419,8 +419,8 @@ impl DnsAnswerCache {
     }
 
     /// Current snapshot revision with TTL pruning applied. This is the cheap
-    /// polling half of `snapshot`: callers that only need to know whether the
-    /// snapshot changed avoid cloning every name/address each poll.
+    /// revision-check half of `snapshot`: callers that only need to know
+    /// whether the snapshot changed avoid cloning every name/address.
     fn revision(&mut self) -> u64 {
         if self.prune_expired(now_unix_ms()) {
             self.revision = self.revision.wrapping_add(1);
@@ -726,9 +726,9 @@ impl FilterRuntime {
     }
 
     /// Current answer-snapshot revision with TTL pruning applied, without
-    /// cloning the map. Pollers that call [`Self::dns_answer_snapshot`] on a
-    /// fixed cadence can compare revisions first and only pay for a snapshot
-    /// clone when this value differs from the revision they last consumed.
+    /// cloning the map. Maintenance can compare revisions first and only pay
+    /// for a snapshot clone when this value differs from the revision it last
+    /// consumed.
     pub fn dns_answer_revision(&self) -> u64 {
         self.answer_cache
             .lock()
@@ -765,7 +765,7 @@ impl FilterRuntime {
     /// client's first connection after an answer. The observer must be
     /// reentrancy-safe and bounded: it runs on resolver and TLS proxy worker
     /// threads. Notifications skipped because the observer is absent are
-    /// covered by the daemon's periodic maintenance poll.
+    /// covered by the daemon's one-second maintenance fallback.
     ///
     /// The runtime owns the observer strongly. An observer that strongly
     /// captures the runtime (or any of its shared state) creates an Arc

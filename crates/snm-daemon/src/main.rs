@@ -28,8 +28,6 @@ mod win_service;
 use snm_ipc::{IpcCommand, IpcResult};
 use std::env;
 use std::process::ExitCode;
-#[cfg(unix)]
-use std::sync::{Arc, atomic::AtomicBool};
 
 fn usage() {
     eprintln!(
@@ -131,11 +129,20 @@ fn main() -> ExitCode {
 
 #[cfg(unix)]
 fn run_daemon() -> std::io::Result<()> {
-    let shutdown = Arc::new(AtomicBool::new(false));
-    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
-        signal_hook::flag::register(signal, Arc::clone(&shutdown))
-            .map_err(std::io::Error::other)?;
-    }
+    let shutdown = server::Shutdown::new();
+    let mut signals = signal_hook::iterator::Signals::new([
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+    ])
+    .map_err(std::io::Error::other)?;
+    let signal_shutdown = shutdown.clone();
+    std::thread::Builder::new()
+        .name("snm-signals".into())
+        .spawn(move || {
+            for _ in signals.forever() {
+                signal_shutdown.trigger();
+            }
+        })?;
     server::run_server_with_shutdown(Some(shutdown))
 }
 

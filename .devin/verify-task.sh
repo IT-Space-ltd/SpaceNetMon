@@ -113,6 +113,11 @@ if [ "$ID" = "PF02" ]; then
     run_step ./.devin/test-capture-netns.sh || exit 1
 fi
 
+if [ "$ID" = "PF03" ]; then
+    run_step ./.devin/test-pf03-daemon-netns.sh || exit 1
+    run_step ./.devin/measure-pf03-daemon-idle.sh target/release/spacenetmond 10 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

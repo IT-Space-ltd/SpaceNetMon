@@ -2,8 +2,6 @@
 
 use crate::server;
 use std::ffi::OsString;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
@@ -27,15 +25,14 @@ fn service_main(_arguments: Vec<OsString>) {
 }
 
 fn run_service() -> Result<()> {
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let shutdown_in_handler = Arc::clone(&shutdown);
+    let shutdown = server::Shutdown::new();
+    let shutdown_in_handler = shutdown.clone();
 
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         match control_event {
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
             ServiceControl::Stop => {
-                shutdown_in_handler.store(true, Ordering::SeqCst);
-                server::wake_listener();
+                shutdown_in_handler.trigger();
                 ServiceControlHandlerResult::NoError
             }
             _ => ServiceControlHandlerResult::NotImplemented,
