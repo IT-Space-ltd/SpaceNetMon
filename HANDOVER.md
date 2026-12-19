@@ -2,8 +2,8 @@
 
 ## Current state
 
-- Repo: `/home/szefi/Documents/Github/SpaceNetMon`
-- Branch: `main`
+- Repo: `/home/szefi/Documents/Github/SpaceNetMon-hotfix-1.0.2`
+- Branch: `hotfix/1.0.2`
 - Remote: `https://github.com/IT-Space-ltd/SpaceNetMon.git`
 - This handover was added in `c5d8594 docs: add autonomous hardening handover`; use `git log` for subsequent feature commits.
 - No running release GUI or privileged `spacenetmond` process was observed in the SC06 finalize check; start a new release GUI explicitly when runtime inspection is needed. A GUI restart does **not** update or restart an installed privileged daemon.
@@ -13,7 +13,7 @@
 - Push with the existing plaintext Git credential store, without printing it:
 
 ```bash
-git -c credential.helper=store push origin main
+git -c credential.helper=store push origin "hotfix/1.0.2"
 ```
 
 - Commit identity used in this session:
@@ -51,6 +51,14 @@ cargo check -p snm-fw --target x86_64-pc-windows-gnu
 Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu` passes. The system still has no installed generic `x86_64-w64-mingw32-gcc`; WM01 type-checked `snm-app`, and XP01 type-checked the TLS-enabled `snm-daemon`, with a temporary user-local Ubuntu MinGW package extraction at `/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix` (do not assume that ephemeral path persists). No Windows/macOS runtime validation is implied.
 
 ## Recently completed work
+
+### Curated antivirus/endpoint-security catalog batch (CB01j)
+
+- Complete and externally verified. The curated offline catalog now has 28 new product-level endpoint-security entries plus 9 extended existing entries, with 212 verified identifiers (146 executable names, 36 systemd units, 14 Windows services, 10 macOS bundle identifiers, 6 launchd labels) and 49 coverage rows. Of those identifiers, 156 belong to new entries and 56 extend existing entries; no existing product was duplicated and no security product received an `exe_path` identifier. Unverified products/platforms such as Cybereason, consumer F-Secure/McAfee, SentinelOne non-Windows identities, Webroot macOS, WatchGuard Linux, and several vendor-specific helper names were omitted and reported rather than guessed.
+- Final authoritative catalog artifact: schema 2, `catalog_version=2026-12-19`, 14,373 entries and 63,741 identifiers; `catalog.sqlite` is 13,836,288 bytes (+8,192 bytes from the pre-CB01j artifact), embedded content SHA-256 `6ee0c370d36c66900d5019b87b79b6ff301a8206aae9c299cc621aa5423645a8`, file SHA-256 `706dc1d928589001c914f0fa5d288c47d8aeb359eeefe4dc5b79b8adc1cfc648`, build date `2026-12-19T12:00:39.740381541Z`. `catalog-ccbysa.sqlite` remains 65,536 bytes with embedded content SHA-256 `2cba77f2776f7734b131289f5989031da123415f9d0d187ca93f4ee8b4c20304` and file SHA-256 `d719af837848a3a636bee43468ae970e6ff586469d6ee8111b5a1f45d35b2bf4`.
+- `.devin/verify-task.sh` now gives CB01j/CB01k/CB01l explicit external catalog verification: builder rebuild/lint evidence, cumulative catalog consistency gate, production coverage lookup, focused catalog/identify tests, workspace check, and the clippy warnings-denied static gate. CB01j external verification passed at `2026-12-19T13:06:39+01:00`: final catalog gate PASS with exact TSV/SQLite multisets and zero normalized duplicate core identifiers; coverage test 1/1, catalog tests 28 passed/1 ignored, identify tests 6/6, static PASS, workspace tests aggregate 784 passed/0 failed/8 ignored/95 filtered across 24 summaries, Windows `snm-fw` compile check PASS, release build PASS, cgroup peak exactly 4096 MiB.
+- Small semantics-preserving compile/clippy repairs were required before those gates could pass: avoid a partial move in the firewall catalog picker, use `unwrap_or_default` for daemon shutdown, group TLS proxy runtime state to satisfy the parameter-count lint, remove a redundant `into_iter`, and collapse a nested scorecard conditional. They do not change catalog data into enforcement, scorecard, firewall-prompt, rule, or default-decision input.
+- Caveats: identifier evidence is vendor documentation, inspectable installer/package evidence, or documented installed-copy evidence rather than endpoint runtime testing. This is Linux-host compile/test/static evidence plus compile-only Windows firewall evidence; no GUI smoke, real Windows/macOS inventory, real launchd/systemd runtime validation, or enforcement behavior change is claimed.
 
 ### Measured release profile and startup deferral experiment (PF07)
 

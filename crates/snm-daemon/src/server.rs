@@ -180,7 +180,7 @@ pub fn run_server() -> io::Result<()> {
 }
 
 pub fn run_server_with_shutdown(shutdown: Option<Shutdown>) -> io::Result<()> {
-    let shutdown = shutdown.unwrap_or_else(Shutdown::new);
+    let shutdown = shutdown.unwrap_or_default();
     let maintenance_wake = shutdown.maintenance_wake();
     let initial_maintenance_generation = maintenance_wake.generation();
     let state = Arc::new(Mutex::new(DaemonState::load()));

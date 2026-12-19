@@ -79,7 +79,24 @@ if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\
 fi
 
 run_step cargo fmt --check || exit 1
+
+case "$ID" in
+    CB01j|CB01k|CB01l)
+        run_step cargo run -p snm-app --bin catalog-builder || exit 1
+        run_step ./.devin/check-catalog-final.sh || exit 1
+        ;;
+esac
+
 run_step cargo check --workspace || exit 1
+
+case "$ID" in
+    CB01j|CB01k|CB01l)
+        run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+        run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+        run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+        run_step ./.devin/check-static.sh || exit 1
+        ;;
+esac
 
 if [ "$code_changed" -eq 1 ]; then
     run_step cargo test --workspace --no-fail-fast || exit 1

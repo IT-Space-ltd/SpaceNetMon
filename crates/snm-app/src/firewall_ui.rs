@@ -5692,7 +5692,7 @@ pub fn wire(
                     .cloned()
             });
             let mut expansion_rules = Vec::new();
-            let rule = if let Some(entry) = catalog_entry {
+            let rule = if let Some(ref entry) = catalog_entry {
                 if entry.domains.len() > 128 {
                     app.set_firewall_error_text(format!(
                         "{} has {} catalog domains; refusing to create more than 128 rules in one operation",

@@ -130,6 +130,14 @@ impl TlsProxyStats {
     }
 }
 
+#[derive(Clone)]
+struct TlsProxyRuntime {
+    config: TlsInspectionConfig,
+    stats: Arc<TlsProxyStats>,
+    leaf_issuer: Option<TlsLeafIssuer>,
+    filter_runtime: FilterRuntime,
+}
+
 /// Shutdown state shared by the TLS listener supervisor and accept loops.
 /// The condition variable is only for timed supervisor waits; accept loops use
 /// the operating-system readiness wake objects below. The boolean inside the
@@ -912,11 +920,8 @@ fn wait_for_next_accept(
 
 fn lan_proxy_accept_loop(
     listener: TcpListener,
-    config: TlsInspectionConfig,
     acl: Arc<Vec<ipnet::IpNet>>,
-    stats: Arc<TlsProxyStats>,
-    leaf_issuer: Option<TlsLeafIssuer>,
-    filter_runtime: FilterRuntime,
+    runtime: TlsProxyRuntime,
     shutdown: ShutdownSignal,
     waiter: AcceptWaiter,
 ) {
@@ -929,27 +934,15 @@ fn lan_proxy_accept_loop(
                 }
                 let allowed = acl.iter().any(|network| network.contains(&peer.ip()));
                 if !allowed {
-                    stats
+                    runtime
+                        .stats
                         .lan_proxy_rejected_total
                         .fetch_add(1, Ordering::Relaxed);
                     drop(stream);
                     continue;
                 }
-                let config = config.clone();
-                let stats = Arc::clone(&stats);
-                let leaf_issuer = leaf_issuer.clone();
-                let filter_runtime = filter_runtime.clone();
-                thread::spawn(move || {
-                    handle_client(
-                        stream,
-                        config,
-                        stats,
-                        leaf_issuer,
-                        filter_runtime,
-                        false,
-                        true,
-                    )
-                });
+                let runtime = runtime.clone();
+                thread::spawn(move || handle_client(stream, runtime, false, true));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if !wait_for_next_accept(&waiter, &listener, &shutdown) {
@@ -1089,11 +1082,13 @@ fn lan_proxy_supervisor(
                                 continue;
                             }
                         };
-                        let thread_config = config.clone();
                         let thread_acl = Arc::clone(&acl);
-                        let thread_stats = Arc::clone(&stats);
-                        let thread_leaf_issuer = leaf_issuer.clone();
-                        let thread_filter_runtime = filter_runtime.clone();
+                        let thread_runtime = TlsProxyRuntime {
+                            config: config.clone(),
+                            stats: Arc::clone(&stats),
+                            leaf_issuer: leaf_issuer.clone(),
+                            filter_runtime: filter_runtime.clone(),
+                        };
                         let thread_shutdown = listener_shutdown.clone();
                         let thread =
                             thread::Builder::new()
@@ -1101,11 +1096,8 @@ fn lan_proxy_supervisor(
                                 .spawn(move || {
                                     lan_proxy_accept_loop(
                                         listener,
-                                        thread_config,
                                         thread_acl,
-                                        thread_stats,
-                                        thread_leaf_issuer,
-                                        thread_filter_runtime,
+                                        thread_runtime,
                                         thread_shutdown,
                                         waiter,
                                     )
@@ -1369,13 +1361,13 @@ pub fn start_listener(
         wake_parts.push((wake, waiter));
     }
     let mut accept_wakes = Vec::with_capacity(listeners.len());
-    for ((listener, transparent_only), (wake, waiter)) in
-        listeners.into_iter().zip(wake_parts.into_iter())
-    {
-        let config = config.clone();
-        let stats = Arc::clone(&stats);
-        let leaf_issuer = leaf_issuer.clone();
-        let filter_runtime = filter_runtime.clone();
+    for ((listener, transparent_only), (wake, waiter)) in listeners.into_iter().zip(wake_parts) {
+        let runtime = TlsProxyRuntime {
+            config: config.clone(),
+            stats: Arc::clone(&stats),
+            leaf_issuer: leaf_issuer.clone(),
+            filter_runtime: filter_runtime.clone(),
+        };
         let thread_shutdown = shutdown.clone();
         accept_wakes.push(wake);
         let thread_name = if transparent_only {
@@ -1387,16 +1379,7 @@ pub fn start_listener(
             thread::Builder::new()
                 .name(thread_name.into())
                 .spawn(move || {
-                    proxy_loop(
-                        listener,
-                        config,
-                        stats,
-                        leaf_issuer,
-                        filter_runtime,
-                        thread_shutdown,
-                        transparent_only,
-                        waiter,
-                    )
+                    proxy_loop(listener, runtime, thread_shutdown, transparent_only, waiter)
                 })
                 .expect("spawn TLS accept loop"),
         );
@@ -1417,10 +1400,7 @@ pub fn start_listener(
 
 fn proxy_loop(
     listener: TcpListener,
-    config: TlsInspectionConfig,
-    stats: Arc<TlsProxyStats>,
-    leaf_issuer: Option<TlsLeafIssuer>,
-    filter_runtime: FilterRuntime,
+    runtime: TlsProxyRuntime,
     shutdown: ShutdownSignal,
     transparent_only: bool,
     waiter: AcceptWaiter,
@@ -1432,21 +1412,8 @@ fn proxy_loop(
                     drop(stream);
                     break;
                 }
-                let config = config.clone();
-                let stats = Arc::clone(&stats);
-                let leaf_issuer = leaf_issuer.clone();
-                let filter_runtime = filter_runtime.clone();
-                thread::spawn(move || {
-                    handle_client(
-                        stream,
-                        config,
-                        stats,
-                        leaf_issuer,
-                        filter_runtime,
-                        transparent_only,
-                        false,
-                    )
-                });
+                let runtime = runtime.clone();
+                thread::spawn(move || handle_client(stream, runtime, transparent_only, false));
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 if !wait_for_next_accept(&waiter, &listener, &shutdown) {
@@ -1631,13 +1598,16 @@ fn record_validated_tls_answer(
 
 fn handle_client(
     mut client: TcpStream,
-    config: TlsInspectionConfig,
-    stats: Arc<TlsProxyStats>,
-    leaf_issuer: Option<TlsLeafIssuer>,
-    filter_runtime: FilterRuntime,
+    runtime: TlsProxyRuntime,
     transparent_only: bool,
     lan_client: bool,
 ) {
+    let TlsProxyRuntime {
+        config,
+        stats,
+        leaf_issuer,
+        filter_runtime,
+    } = runtime;
     let _ = client.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = client.set_write_timeout(Some(Duration::from_secs(15)));
     #[cfg(not(target_os = "linux"))]
@@ -5700,16 +5670,13 @@ mod tests {
         let waiter = AcceptWaiter::new(Arc::clone(&wake)).unwrap();
         let thread_shutdown = shutdown.clone();
         let thread = thread::spawn(move || {
-            lan_proxy_accept_loop(
-                listener,
+            let runtime = TlsProxyRuntime {
                 config,
-                Arc::new(acl),
                 stats,
-                None,
-                FilterRuntime::default(),
-                thread_shutdown,
-                waiter,
-            )
+                leaf_issuer: None,
+                filter_runtime: FilterRuntime::default(),
+            };
+            lan_proxy_accept_loop(listener, Arc::new(acl), runtime, thread_shutdown, waiter)
         });
         (
             endpoint,

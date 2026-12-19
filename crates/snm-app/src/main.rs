@@ -4668,18 +4668,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
-            } else if tab == scorecard::SCORECARD_TAB_ID {
-                if submit_scorecard_run_if_possible(
+            } else if tab == scorecard::SCORECARD_TAB_ID
+                && submit_scorecard_run_if_possible(
                     &mut state,
                     app.get_current_tab(),
                     app.window().is_visible(),
                     app.get_details_visible(),
                     false,
-                ) {
-                    app.set_scorecard_status_text(
-                        "Scoring connections on the worker thread…".into(),
-                    );
-                }
+                )
+            {
+                app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
             }
             drop(state);
             app.invoke_refresh_ui();

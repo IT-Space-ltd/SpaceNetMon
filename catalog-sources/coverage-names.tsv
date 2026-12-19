@@ -948,3 +948,52 @@ windows	mozilla-maintenance	maintenanceservice.exe	Mozilla Maintenance Service
 windows	microsoft-outlook	olk.exe	Microsoft Outlook
 windows	xbox-app	XboxApp.exe	Xbox app
 windows	windows-copilot	C:\Windows\System32\Microsoft-Edge-WebView\mscopilot.exe	Microsoft Copilot in Windows
+windows	microsoft-defender-endpoint	MsSense.exe	Microsoft Defender for Endpoint
+macos	microsoft-defender-endpoint	wdavdaemon_enterprise	Microsoft Defender for Endpoint
+linux	microsoft-defender-endpoint	wdavdaemon	Microsoft Defender for Endpoint
+windows	cortex-xdr	cytool.exe	Cortex XDR
+linux	cortex-xdr	cytool	Cortex XDR
+macos	cortex-xdr	com.paloaltonetworks.traps.securityextension	Cortex XDR
+windows	carbon-black-cloud	RepMgr.exe	Carbon Black Cloud
+linux	carbon-black-cloud	cbagentd	Carbon Black Cloud
+windows	trend-micro-apex-one	TmListen.exe	Trend Micro Apex One
+windows	trellix-endpoint-security	mfetp.exe	Trellix Endpoint Security
+windows	trellix-agent	masvc.exe	Trellix Agent
+linux	trellix-agent	masvc	Trellix Agent
+windows	symantec-endpoint-protection	ccSvcHst.exe	Symantec Endpoint Protection
+linux	symantec-endpoint-protection	rtvscand	Symantec Endpoint Protection
+macos	cisco-secure-endpoint	ampcli	Cisco Secure Endpoint
+windows	elastic-defend	elastic-endpoint.exe	Elastic Defend
+linux	elastic-defend	elastic-endpoint	Elastic Defend
+macos	elastic-defend	co.elastic.systemextension	Elastic Defend
+macos	jamf-protect	com.jamf.protect.daemon	Jamf Protect
+macos	eset-management-agent	ERAAgent	ESET Management Agent
+windows	webroot-endpoint-protection	WRSA.exe	OpenText Core Endpoint Protection
+windows	gdata-total-security	avk.exe	G DATA Total Security
+linux	gdata-security-client	gdavclientd	G DATA Security Client
+windows	watchguard-endpoint-security	PSANHost.exe	WatchGuard Endpoint Security
+macos	watchguard-endpoint-security	AgentSvc	WatchGuard Endpoint Security
+windows	comodo-internet-security	cis.exe	Comodo Internet Security
+windows	drweb-security-space	dwscanner.exe	Dr.Web Security Space
+windows	drweb-enterprise-agent	es-service.exe	Dr.Web Enterprise Agent
+windows	microsoft-defender-endpoint	C:\Users\coverage-user\MsSense.exe	<no protected-path match>
+windows	cylance-protect	CylanceSvc.exe	Aurora Protect
+macos	cylance-protect	com.cylance.CylanceEndpointSecurity	Aurora Protect
+windows	cylance-optics	CyOptics.exe	Aurora Focus
+linux	cylance-optics	CyOptics	Aurora Focus
+windows	withsecure-endpoint-protection	fsscan.exe	WithSecure Endpoint Protection
+linux	withsecure-linux-protection	fsanalyze	WithSecure Linux Protection
+windows	trend-micro-security	ToolbarNativeMsgHost.exe	Trend Micro Security
+linux	drweb-server-security	drweb-ctl	Dr.Web Server Security Suite
+macos	intego-virusbarrier	virusbarrierd	Intego VirusBarrier
+macos	intego-virusbarrier	com.intego.virusbarrier.application	Intego VirusBarrier
+macos	intego-netupdate	com.intego.netupdated	Intego NetUpdate
+windows	avira-security	IPMgui.exe	Avira Security
+macos	cortex-xdr	com.paloaltonetworks.cortex.agent	Cortex XDR
+macos	carbon-black-cloud	repcli	Carbon Black Cloud
+windows	eset-management-agent	ERAAgent.exe	ESET Management Agent
+windows	trend-micro-security	coreServiceShell.exe	Trend Micro Security
+windows	comodo-internet-security	cmdagent.exe	Comodo Internet Security
+windows	kaspersky-network-agent	klnagent.exe	Kaspersky Network Agent
+linux	kaspersky-network-agent	klnagent	Kaspersky Network Agent
+linux	cortex-xdr	pmd	Cortex XDR
