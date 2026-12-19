@@ -5,7 +5,7 @@
 !define PRODUCT "Space Net Monitor"
 !define PUBLISHER "IT Space Ltd."
 !ifndef VERSION
-!define VERSION "1.0.1"
+!define VERSION "1.0.2"
 !endif
 !define PAYLOAD_DIR "dist\windows\payload"
 

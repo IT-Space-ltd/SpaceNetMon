@@ -3,7 +3,6 @@ use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 const SERVICE_TYPES: &[&str] = &[
     "_airplay._tcp.local.",
@@ -62,22 +61,33 @@ fn mdns_worker(inventory: SharedMdnsInventory) {
         return;
     }
 
-    loop {
-        let mut received = false;
-        for receiver in &receivers {
-            while let Ok(event) = receiver.try_recv() {
-                received = true;
+    let mut alive = vec![true; receivers.len()];
+    while alive.iter().any(|enabled| *enabled) {
+        let mut selector = flume::Selector::new();
+        for (index, receiver) in receivers.iter().enumerate() {
+            if alive[index] {
+                selector = selector.recv(receiver, move |event| (index, event));
+            }
+        }
+        let (index, event) = selector.wait();
+        if let Ok(event) = event {
+            if let ServiceEvent::ServiceResolved(info) = event {
+                record_service(&inventory, &info);
+            }
+            // Drain already batched events without sleeping; the next Selector
+            // wait then blocks until the multicast daemon actually has work.
+            while let Ok(event) = receivers[index].try_recv() {
                 if let ServiceEvent::ServiceResolved(info) = event {
                     record_service(&inventory, &info);
                 }
             }
-        }
-        prune_inventory(&inventory);
-        std::thread::sleep(if received {
-            Duration::from_millis(80)
+            prune_inventory(&inventory);
         } else {
-            Duration::from_millis(500)
-        });
+            // mdns-sd intentionally drops a subscription whose bounded event
+            // channel falls behind. Do not convert that terminal state into a
+            // polling loop; keep the remaining independent subscriptions.
+            alive[index] = false;
+        }
     }
 }
 

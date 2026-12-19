@@ -5122,7 +5122,7 @@ dependencies = [
 
 [[package]]
 name = "snm-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "arboard",
  "core-graphics 0.25.0",
@@ -5132,6 +5132,7 @@ dependencies = [
  "dns-lookup",
  "embed-resource",
  "flate2",
+ "flume",
  "fst",
  "idna",
  "ipnet",
@@ -5167,14 +5168,14 @@ dependencies = [
 
 [[package]]
 name = "snm-app-ui"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "slint",
 ]
 
 [[package]]
 name = "snm-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fst",
  "idna",
@@ -5187,7 +5188,7 @@ dependencies = [
 
 [[package]]
 name = "snm-daemon"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "hpack-patched",
  "interprocess",
@@ -5220,7 +5221,7 @@ dependencies = [
 
 [[package]]
 name = "snm-dns"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "futures-util",
  "hickory-net",
@@ -5238,7 +5239,7 @@ dependencies = [
 
 [[package]]
 name = "snm-fw"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ipnet",
  "libproc",
@@ -5253,7 +5254,7 @@ dependencies = [
 
 [[package]]
 name = "snm-ipc"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "interprocess",
  "serde",

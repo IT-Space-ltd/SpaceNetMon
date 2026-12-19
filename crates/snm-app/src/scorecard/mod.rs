@@ -33,8 +33,9 @@ pub use text::LEARNING_STORAGE_DISCLOSURE;
 pub use ui_glue::{
     LiveScorecardConnection, MAX_SCORECARD_ROWS, PresentationMode, SCORECARD_NOTIFICATION_TITLE,
     SCORECARD_TAB_ID, ScoreDetailRow, ScoreSort, ScorecardRunRequest, ScorecardRunResult,
-    ScoredItem, app_score_rows, attention_escalated, band_index, build_table_rows, is_stale_run,
-    item_key_for_connection, item_matches_filter, merge_stable_order, needs_review_count,
-    score_detail_rows, scorecard_help_rows, scorecard_notification_message, settings_subtitle,
-    settings_title, should_request_run, should_request_run_with_notifications, start_worker,
+    ScoredItem, SharedBlacklistMatcher, app_score_rows, attention_escalated, band_index,
+    build_table_rows, is_stale_run, item_key_for_connection, item_matches_filter,
+    merge_stable_order, needs_review_count, score_detail_rows, scorecard_help_rows,
+    scorecard_notification_message, settings_subtitle, settings_title, should_request_run,
+    should_request_run_with_notifications, start_worker,
 };

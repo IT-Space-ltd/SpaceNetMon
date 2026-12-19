@@ -228,6 +228,11 @@ run_step ".devin/quality-gate.sh" \
     "$CAPPED" ./.devin/quality-gate.sh
 run_step "daemon Linux namespace integration suite" \
     "$CAPPED" ./.devin/test-daemon-netns.sh
+run_step "capture Linux namespace stress test" \
+    "$CAPPED" ./.devin/test-capture-netns.sh
+require_no_skip_output "capture Linux namespace stress test" '^SKIP:'
+run_step "catalog final consistency gate" \
+    "$CAPPED" ./.devin/check-catalog-final.sh
 run_step "firewall Linux namespace integration tests" \
     "$CAPPED" cargo test -p snm-fw --lib namespace -- --nocapture --test-threads=1
 require_no_skip_output "firewall Linux namespace integration tests" 'skipping .*namespace test'
@@ -322,6 +327,9 @@ $(grep -hE 'daemon-netns-summary' "${STEP_LOGS[daemon Linux namespace integratio
 
 daemon individual results:
 $(grep -hE '^(==> netns_|<== (PASS|FAIL).*: netns_)' "${STEP_LOGS[daemon Linux namespace integration suite]}" 2>/dev/null || echo 'no daemon namespace individual results captured')
+
+capture/catalog evidence:
+$(grep -hE 'capture namespace stress test|catalog-final:' "${STEP_LOGS[capture Linux namespace stress test]}" "${STEP_LOGS[catalog final consistency gate]}" 2>/dev/null || echo 'no capture/catalog summary lines captured')
 
 firewall/DNS-bypass test result lines:
 $(grep -hE '^(test .*namespace.*(ok|FAILED)|test result:|test .*dns_bypass_netns_.*(ok|FAILED))' "${STEP_LOGS[firewall Linux namespace integration tests]}" "${STEP_LOGS[DNS bypass Linux namespace integration test]}" 2>/dev/null || echo 'no firewall namespace result lines captured')

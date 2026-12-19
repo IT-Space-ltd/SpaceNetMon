@@ -3,15 +3,15 @@ mod tray;
 #[cfg(target_os = "linux")]
 mod tray_x11;
 use snm_app::{
-    ControlState, adblock_client, assistant, attention, capture, catalog, chart, collector, db,
-    firewall_client, flags, flow, geo, icons, identify, map, mdns, models, network, notifier,
-    scorecard, security, userdb,
+    ChangeSignal, ControlState, adblock_client, app_metadata, assistant, attention, capture,
+    catalog, catalog_report, chart, collector, db, firewall_client, flags, flow, geo, icons,
+    identify, map, mdns, models, network, notifier, scorecard, security, spawn_named, userdb,
 };
 
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
 use collector::{collector_loop, fmt_rate};
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use db::Db;
 use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
@@ -45,6 +45,7 @@ static LAST_PANEL_FOCUS_CLOSE_MS: AtomicU64 = AtomicU64::new(0);
 static ADBLOCK_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_SEED_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ADBLOCK_INSTALL_RUNNING: AtomicBool = AtomicBool::new(false);
+static CATALOG_REPORT_EXPORT_RUNNING: AtomicBool = AtomicBool::new(false);
 static LAST_ADBLOCK_STATUS: Mutex<Option<snm_core::AdblockStatus>> = Mutex::new(None);
 static LAST_FIREWALL_PROMPT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static LAST_FIREWALL_PROMPTS: Mutex<Vec<snm_core::FirewallPrompt>> = Mutex::new(Vec::new());
@@ -57,6 +58,7 @@ static SCORECARD_REQUEST_TX: Mutex<Option<Sender<scorecard::ScorecardRunRequest>
 static NETWORK_GRAPH_LAYOUT_TX: Mutex<Option<Sender<network::graph::GraphLayoutRequest>>> =
     Mutex::new(None);
 static IDENTITY_REQUEST_TX: Mutex<Option<Sender<IdentityResolutionRequest>>> = Mutex::new(None);
+static METADATA_SUBMITTER: Mutex<Option<app_metadata::MetadataSubmitter>> = Mutex::new(None);
 static COLLAPSED_ADBLOCK_GROUPS: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 static ASSISTANT_ADBLOCK_LIST_FOCUS: Mutex<Option<u32>> = Mutex::new(None);
@@ -1491,7 +1493,7 @@ fn encrypted_dns_status_text(status: &snm_core::AdblockStatus) -> String {
 }
 
 fn start_adblock_status_worker(tx: crossbeam_channel::Sender<AdblockUiMessage>) {
-    std::thread::spawn(move || {
+    spawn_named("snm-adblock-ui", move || {
         loop {
             let mut status = adblock_client::status();
             // The two permissively licensed defaults ship compressed with the
@@ -2004,13 +2006,14 @@ struct MapPointInfo {
 }
 
 /// Per-feed security rows: `(source, total, enabled, matches, last_used)`.
-type BlacklistFeedStats = Rc<Vec<(String, usize, usize, i64, i64)>>;
+type BlacklistFeedStatRows = Vec<(String, usize, usize, i64, i64)>;
+type BlacklistFeedStats = Rc<BlacklistFeedStatRows>;
 /// Cached blacklist snapshot handed to each render pass. The final entry is
 /// the single canonical threat-indicator index used both for hit accounting
 /// and source attribution.
 type BlacklistData = (
     Rc<Vec<BlacklistEntry>>,
-    Rc<BlacklistMatcher>,
+    Arc<BlacklistMatcher>,
     BlacklistFeedStats,
     Arc<firewall_ui::ThreatIndicatorSourceMap>,
 );
@@ -2023,6 +2026,188 @@ const CONNECTION_ACTIVITY_ENTRIES: usize = 16_384;
 const CONNECTION_MODEL_ROWS: usize = 2048;
 const APP_MODEL_ROWS: usize = 1024;
 const APP_MODEL_OVERFLOW_ENTRY: &str = "__spacenetmon_app_model_overflow__";
+const SETTINGS_TAB_ID: i32 = 9;
+const SETTINGS_DATA_STORAGE_CATEGORY: i32 = 4;
+const METADATA_UI_CACHE_ENTRIES: usize = 2048;
+const METADATA_COMPLETED_RETRY: Duration = Duration::from_secs(30);
+const METADATA_PENDING_RETRY: Duration = Duration::from_secs(5);
+const DEFERRED_CONNECTION_ALERT_ENTRIES: usize = 256;
+const DEFERRED_THREAT_HIT_ENTRIES: usize = 4096;
+
+struct BlacklistSnapshot {
+    revision: u64,
+    preview: Vec<BlacklistEntry>,
+    matcher: Arc<BlacklistMatcher>,
+    feed_stats: BlacklistFeedStatRows,
+    threat_indicator_sources: firewall_ui::ThreatIndicatorSourceMap,
+}
+
+fn compile_blacklist_snapshot(
+    db: &Db,
+    shared: &scorecard::SharedBlacklistMatcher,
+    seed_in_progress: &AtomicBool,
+) -> BlacklistSnapshot {
+    while seed_in_progress.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    loop {
+        let revision = db.blacklist_revision();
+        let mut matcher = BlacklistMatcher::default();
+        let mut preview = Vec::new();
+        let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
+        let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
+        let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
+        let shared_current = {
+            let guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.as_ref().and_then(|(shared_revision, matcher)| {
+                (*shared_revision == revision).then(|| Arc::clone(matcher))
+            })
+        };
+        let mut after_id = 0_i64;
+        loop {
+            let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
+            let Some(last) = entries.last() else {
+                break;
+            };
+            after_id = last.id;
+            let count = entries.len();
+            if preview.len() < 500 {
+                let needed = 500 - preview.len();
+                preview.extend(entries.iter().take(needed).cloned());
+            }
+            for entry in entries {
+                let stat = match feed_stats.get_mut(&entry.source) {
+                    Some(stat) => stat,
+                    None => feed_stats.entry(entry.source.clone()).or_default(),
+                };
+                stat.0 += 1;
+                if entry.enabled {
+                    stat.1 += 1;
+                    // Kernel-attributed hits report the canonical enforcement
+                    // value, so index enabled numeric rows by that form rather
+                    // than the stored text.
+                    if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value) {
+                        let indicator = threat_indicator_sources
+                            .entry((entry.kind.clone(), key))
+                            .or_default();
+                        indicator.row_ids.push(entry.id);
+                        let interned =
+                            if let Some(existing) = threat_source_interner.get(&entry.source) {
+                                Arc::clone(existing)
+                            } else {
+                                let interned: Arc<str> = Arc::from(entry.source.as_str());
+                                threat_source_interner
+                                    .insert(entry.source.clone(), Arc::clone(&interned));
+                                interned
+                            };
+                        if !indicator
+                            .sources
+                            .iter()
+                            .any(|source| &**source == entry.source.as_str())
+                        {
+                            indicator.sources.push(interned);
+                        }
+                    }
+                }
+                stat.2 += entry.usage_count;
+                stat.3 = stat.3.max(entry.last_used);
+                if shared_current.is_none() {
+                    matcher.add_entry(entry);
+                }
+            }
+            if count < db::BLACKLIST_SCAN_BATCH_ROWS {
+                break;
+            }
+        }
+        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
+            continue;
+        }
+        let (matcher, newly_compiled) = if let Some(matcher) = shared_current {
+            (matcher, false)
+        } else {
+            (Arc::new(matcher.finish()), true)
+        };
+        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
+            continue;
+        }
+        if newly_compiled {
+            let mut guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let replace = guard
+                .as_ref()
+                .is_none_or(|(shared_revision, _)| *shared_revision <= revision);
+            if replace {
+                *guard = Some((revision, Arc::clone(&matcher)));
+            }
+        }
+        return BlacklistSnapshot {
+            revision,
+            preview,
+            matcher,
+            feed_stats: feed_stats
+                .into_iter()
+                .map(|(source, (total, enabled, matches, last_used))| {
+                    (source, total, enabled, matches, last_used)
+                })
+                .collect(),
+            threat_indicator_sources,
+        };
+    }
+}
+
+fn start_catalog_load_worker() -> Receiver<crate::catalog::Catalog> {
+    let (result_tx, result_rx) = bounded::<crate::catalog::Catalog>(1);
+    spawn_named("snm-catalog", move || {
+        let _ = result_tx.send(crate::catalog::Catalog::load());
+    });
+    result_rx
+}
+
+fn refresh_firewall_catalog_services(
+    app: &AppWindow,
+    catalog: &crate::catalog::Catalog,
+    catalog_services: &RefCell<Vec<crate::catalog::CatalogServiceEntry>>,
+) {
+    let entries = catalog.service_entries_with_domains();
+    catalog_services.replace(entries);
+    let borrowed = catalog_services.borrow();
+    firewall_ui::set_firewall_catalog_service_choices(app, borrowed.as_slice());
+}
+
+fn start_blacklist_snapshot_worker(
+    db: Arc<Db>,
+    shared: scorecard::SharedBlacklistMatcher,
+    seed_in_progress: Arc<AtomicBool>,
+) -> (Sender<u64>, Receiver<BlacklistSnapshot>) {
+    let (request_tx, request_rx) = bounded::<u64>(8);
+    let (result_tx, result_rx) = bounded::<BlacklistSnapshot>(2);
+    spawn_named("snm-blacklist", move || {
+        while request_rx.recv().is_ok() {
+            while request_rx.try_recv().is_ok() {}
+            let snapshot = compile_blacklist_snapshot(&db, &shared, &seed_in_progress);
+            if result_tx.send(snapshot).is_err() {
+                break;
+            }
+        }
+    });
+    (request_tx, result_rx)
+}
+
+#[derive(Clone, Copy)]
+struct MetadataUiRequestState {
+    completed: bool,
+    requested_at: std::time::Instant,
+}
+
+#[derive(Default)]
+struct CatalogCoverageUiState {
+    summary: Option<(usize, usize)>,
+    running: bool,
+    finished_at: Option<std::time::Instant>,
+}
 
 struct AppState {
     rows: HashMap<String, Connection>,
@@ -2041,9 +2226,17 @@ struct AppState {
     security_match_keys: Vec<String>,
     blacklist_revision: u64,
     blacklists: Rc<Vec<BlacklistEntry>>,
-    blacklist_matcher: Rc<BlacklistMatcher>,
+    blacklist_matcher: Arc<BlacklistMatcher>,
+    shared_blacklist_matcher: scorecard::SharedBlacklistMatcher,
+    blacklist_snapshot_tx: Sender<u64>,
+    blacklist_requested_revision: Option<u64>,
+    blacklist_loading: bool,
     blacklist_feed_stats: BlacklistFeedStats,
     threat_indicator_sources: Arc<firewall_ui::ThreatIndicatorSourceMap>,
+    deferred_connection_alerts: VecDeque<Connection>,
+    deferred_connection_alerts_dropped: usize,
+    pending_threat_indicator_hits: Vec<snm_core::ThreatIndicatorHit>,
+    pending_threat_indicator_hits_dropped: u64,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -2053,6 +2246,7 @@ struct AppState {
     port_catalog_cache: RefCell<LruCache<String, Option<CatalogMatch>>>,
     identity_cache: RefCell<LruCache<String, crate::identify::ItemIdentity>>,
     identity_full_inflight: RefCell<HashSet<String>>,
+    metadata_request_states: RefCell<LruCache<String, MetadataUiRequestState>>,
     ordering_signature: String,
     overview_keys: HashMap<String, Vec<String>>,
     collapsed_apps: HashSet<String>,
@@ -2063,9 +2257,11 @@ struct AppState {
     history: History,
     icon_cache: IconCache,
     icon_preferences: icons::IconPreferences,
-    geo: GeoResolver,
+    geo: Arc<GeoResolver>,
     catalog: crate::catalog::Catalog,
+    catalog_loading: bool,
     userdb: crate::userdb::UserDb,
+    catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
     selected_conn_key: Option<String>,
     selected_app: Option<String>,
     selected_overview: Option<(String, String)>,
@@ -2132,6 +2328,8 @@ impl AppState {
         lan_discovery: network::discovery::SharedLanDiscoveryState,
         capture_state: crate::capture::SharedCaptureState,
         flow_state: crate::flow::SharedFlowCollectorState,
+        shared_blacklist_matcher: scorecard::SharedBlacklistMatcher,
+        blacklist_snapshot_tx: Sender<u64>,
     ) -> Self {
         Self {
             rows: HashMap::new(),
@@ -2150,9 +2348,17 @@ impl AppState {
             security_match_keys: Vec::new(),
             blacklist_revision: u64::MAX,
             blacklists: Rc::new(Vec::new()),
-            blacklist_matcher: Rc::new(BlacklistMatcher::default()),
+            blacklist_matcher: Arc::new(BlacklistMatcher::default()),
+            shared_blacklist_matcher,
+            blacklist_snapshot_tx,
+            blacklist_requested_revision: None,
+            blacklist_loading: true,
             blacklist_feed_stats: Rc::new(Vec::new()),
             threat_indicator_sources: Arc::new(HashMap::new()),
+            deferred_connection_alerts: VecDeque::new(),
+            deferred_connection_alerts_dropped: 0,
+            pending_threat_indicator_hits: Vec::new(),
+            pending_threat_indicator_hits_dropped: 0,
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
@@ -2162,6 +2368,7 @@ impl AppState {
             port_catalog_cache: RefCell::new(LruCache::new(PORT_CATALOG_CACHE_ENTRIES)),
             identity_cache: RefCell::new(LruCache::new(IDENTITY_CACHE_ENTRIES)),
             identity_full_inflight: RefCell::new(HashSet::new()),
+            metadata_request_states: RefCell::new(LruCache::new(METADATA_UI_CACHE_ENTRIES)),
             ordering_signature: String::new(),
             overview_keys: HashMap::new(),
             collapsed_apps: HashSet::new(),
@@ -2172,9 +2379,11 @@ impl AppState {
             history: History::new(),
             icon_cache: IconCache::default(),
             icon_preferences: icons::IconPreferences::default(),
-            geo: GeoResolver::load_default(),
-            catalog: crate::catalog::Catalog::load(),
+            geo: Arc::new(GeoResolver::load_default()),
+            catalog: crate::catalog::Catalog::loading(),
+            catalog_loading: true,
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
+            catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
             selected_conn_key: None,
             selected_app: None,
             selected_overview: None,
@@ -2240,90 +2449,61 @@ impl AppState {
 
     fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
         let revision = db.blacklist_revision();
-        if revision != self.blacklist_revision {
-            let mut matcher = BlacklistMatcher::default();
-            let mut preview = Vec::new();
-            let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
-            let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
-            let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
-            let mut after_id = 0_i64;
-            loop {
-                let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
-                let Some(last) = entries.last() else {
-                    break;
-                };
-                after_id = last.id;
-                let count = entries.len();
-                if preview.len() < 500 {
-                    let needed = 500 - preview.len();
-                    preview.extend(entries.iter().take(needed).cloned());
-                }
-                for entry in entries {
-                    let stat = match feed_stats.get_mut(&entry.source) {
-                        Some(stat) => stat,
-                        None => feed_stats.entry(entry.source.clone()).or_default(),
-                    };
-                    stat.0 += 1;
-                    if entry.enabled {
-                        stat.1 += 1;
-                        // Kernel-attributed hits report the canonical
-                        // enforcement value, so index enabled numeric rows by
-                        // that form rather than the stored text.
-                        if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value)
-                        {
-                            let indicator = threat_indicator_sources
-                                .entry((entry.kind.clone(), key))
-                                .or_default();
-                            indicator.row_ids.push(entry.id);
-                            let interned =
-                                if let Some(existing) = threat_source_interner.get(&entry.source) {
-                                    Arc::clone(existing)
-                                } else {
-                                    let interned: Arc<str> = Arc::from(entry.source.as_str());
-                                    threat_source_interner
-                                        .insert(entry.source.clone(), Arc::clone(&interned));
-                                    interned
-                                };
-                            if !indicator
-                                .sources
-                                .iter()
-                                .any(|source| &**source == entry.source.as_str())
-                            {
-                                indicator.sources.push(interned);
-                            }
-                        }
-                    }
-                    stat.2 += entry.usage_count;
-                    stat.3 = stat.3.max(entry.last_used);
-                    matcher.add_entry(entry);
-                }
-                if count < db::BLACKLIST_SCAN_BATCH_ROWS {
-                    break;
-                }
-            }
-            self.blacklist_feed_stats = Rc::new(
-                feed_stats
-                    .into_iter()
-                    .map(|(source, (total, enabled, matches, last_used))| {
-                        (source, total, enabled, matches, last_used)
-                    })
-                    .collect(),
-            );
-            self.blacklists = Rc::new(preview);
-            self.blacklist_matcher = Rc::new(matcher.finish());
-            self.threat_indicator_sources = Arc::new(threat_indicator_sources);
-            self.blacklist_revision = revision;
-            #[cfg(target_os = "linux")]
-            unsafe {
-                libc::malloc_trim(0);
-            }
+        if revision != self.blacklist_revision
+            && self.blacklist_requested_revision != Some(revision)
+            && self.blacklist_snapshot_tx.try_send(revision).is_ok()
+        {
+            self.blacklist_requested_revision = Some(revision);
         }
+        self.blacklist_loading =
+            revision != self.blacklist_revision || self.blacklist_requested_revision.is_some();
         (
             Rc::clone(&self.blacklists),
-            Rc::clone(&self.blacklist_matcher),
+            Arc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
             Arc::clone(&self.threat_indicator_sources),
         )
+    }
+
+    fn install_catalog(&mut self, catalog: crate::catalog::Catalog) {
+        self.catalog = catalog;
+        self.catalog_loading = false;
+        self.domain_catalog_cache.clear();
+        self.process_catalog_cache.borrow_mut().clear();
+        self.port_catalog_cache.borrow_mut().clear();
+        self.force_render = true;
+    }
+
+    fn install_blacklist_snapshot(&mut self, db: &Db, snapshot: BlacklistSnapshot) {
+        self.blacklists = Rc::new(snapshot.preview);
+        self.blacklist_matcher = snapshot.matcher;
+        self.blacklist_feed_stats = Rc::new(snapshot.feed_stats);
+        self.threat_indicator_sources = Arc::new(snapshot.threat_indicator_sources);
+        self.blacklist_revision = snapshot.revision;
+        self.blacklist_requested_revision = None;
+        let _ = self.blacklist_data(db);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
+    fn defer_connection_alert(&mut self, conn: &Connection) {
+        if self.deferred_connection_alerts.len() < DEFERRED_CONNECTION_ALERT_ENTRIES {
+            self.deferred_connection_alerts.push_back(conn.clone());
+        } else {
+            self.deferred_connection_alerts_dropped += 1;
+        }
+    }
+
+    fn defer_threat_indicator_hits(&mut self, hits: &[snm_core::ThreatIndicatorHit]) {
+        for hit in hits {
+            if self.pending_threat_indicator_hits.len() < DEFERRED_THREAT_HIT_ENTRIES {
+                self.pending_threat_indicator_hits.push(hit.clone());
+            } else {
+                self.pending_threat_indicator_hits_dropped += 1;
+            }
+        }
     }
 }
 
@@ -3243,6 +3423,14 @@ fn print_icon_report() {
 fn main() -> Result<(), Box<dyn Error>> {
     snm_app::http::install_rustls_ring_provider();
     let args = std::env::args().collect::<Vec<_>>();
+    if args.iter().any(|arg| arg == "--catalog-report") {
+        let include_paths = args.iter().any(|arg| arg == "--include-paths");
+        print!(
+            "{}",
+            catalog_report::local_catalog_report_tsv(include_paths)?
+        );
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--icon-report") {
         print_icon_report();
         return Ok(());
@@ -3254,6 +3442,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         crate::capture::run_capture_helper(port, &args[3])?;
         return Ok(());
     }
+    notifier::initialize_platform_notifications();
 
     assistant::embedded_playbooks()?;
 
@@ -3300,18 +3489,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let capture_enabled = db.get_setting("capture_enabled", "0") == "1";
-    let control = Arc::new(ControlState {
-        paused: AtomicBool::new(false),
-        show_listen: AtomicBool::new(show_listen),
-        interval_ms: AtomicU64::new(interval_ms),
-        capture_enabled: AtomicBool::new(capture_enabled),
-        interface: Mutex::new(selected_interface.clone()),
-        hidden: AtomicBool::new(false),
-    });
+    let control = Arc::new(ControlState::new(
+        show_listen,
+        interval_ms,
+        capture_enabled,
+        selected_interface.clone(),
+    ));
     let capture_state = crate::capture::new_shared_state();
     crate::capture::start_capture_worker(Arc::clone(&control), Arc::clone(&capture_state));
     let flow_state = crate::flow::new_shared_state();
-    crate::flow::start_flow_collector(Arc::clone(&db), Arc::clone(&flow_state));
+    let flow_control = Arc::new(ChangeSignal::new());
+    crate::flow::start_flow_collector(
+        Arc::clone(&db),
+        Arc::clone(&flow_state),
+        Arc::clone(&flow_control),
+    );
     let lan_discovery_state = network::discovery::start_lan_discovery_worker(Arc::clone(&db));
     let (snapshot_tx, snapshot_source_rx) = bounded::<Snapshot>(2);
     let (snapshot_event_tx, snapshot_rx) = bounded::<Snapshot>(2);
@@ -3334,6 +3526,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         assistant::ui_glue::start_review_worker(Arc::clone(&db));
     let (assistant_event_tx, assistant_rx) =
         bounded::<assistant::ui_glue::AssistantReviewResult>(2);
+    let catalog_source_rx = start_catalog_load_worker();
+    let (catalog_event_tx, catalog_rx) = bounded::<crate::catalog::Catalog>(1);
+    let blacklist_seed_in_progress = Arc::new(AtomicBool::new(false));
+    let shared_blacklist_matcher: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+    let (blacklist_snapshot_request_tx, blacklist_snapshot_source_rx) =
+        start_blacklist_snapshot_worker(
+            Arc::clone(&db),
+            Arc::clone(&shared_blacklist_matcher),
+            Arc::clone(&blacklist_seed_in_progress),
+        );
+    let (blacklist_snapshot_event_tx, blacklist_snapshot_rx) = bounded::<BlacklistSnapshot>(2);
     let (network_graph_layout_tx, network_graph_layout_source_rx) =
         network::graph::start_layout_worker();
     let (network_graph_layout_event_tx, network_graph_layout_rx) =
@@ -3342,16 +3545,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (identity_result_tx, identity_result_source_rx) = bounded::<IdentityResolutionResult>(64);
     let (identity_result_event_tx, identity_result_rx) = bounded::<IdentityResolutionResult>(64);
     start_identity_worker(identity_request_rx, identity_result_tx);
+    let (metadata_result_tx, metadata_result_source_rx) =
+        bounded::<app_metadata::MetadataReadResult>(app_metadata::METADATA_QUEUE_LIMIT);
+    let (metadata_result_event_tx, metadata_result_rx) =
+        bounded::<app_metadata::MetadataReadResult>(app_metadata::METADATA_QUEUE_LIMIT);
+    let metadata_submitter = app_metadata::start_metadata_worker(metadata_result_tx);
+    if metadata_submitter.is_none() {
+        db.log_event(
+            "catalog",
+            "Application metadata fallback unavailable: worker thread could not start",
+        );
+    }
     *IDENTITY_REQUEST_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(identity_request_tx);
+    *METADATA_SUBMITTER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = metadata_submitter;
     *NETWORK_GRAPH_LAYOUT_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(network_graph_layout_tx);
     *SCORECARD_REQUEST_TX
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(scorecard_tx.clone());
-    std::thread::spawn({
+    spawn_named("snm-collector", {
         let db = Arc::clone(&db);
         let control = Arc::clone(&control);
         move || collector_loop(db, snapshot_tx, control)
@@ -3379,6 +3596,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
     start_ui_event_forwarder(assistant_source_rx, assistant_event_tx, app.as_weak());
+    start_ui_event_forwarder(catalog_source_rx, catalog_event_tx, app.as_weak());
+    start_ui_event_forwarder(
+        blacklist_snapshot_source_rx,
+        blacklist_snapshot_event_tx,
+        app.as_weak(),
+    );
     start_ui_event_forwarder(
         network_graph_layout_source_rx,
         network_graph_layout_event_tx,
@@ -3387,6 +3610,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(
         identity_result_source_rx,
         identity_result_event_tx,
+        app.as_weak(),
+    );
+    start_ui_event_forwarder(
+        metadata_result_source_rx,
+        metadata_result_event_tx,
         app.as_weak(),
     );
     // Match the window to the installed spacenetmon.desktop entry so Linux
@@ -3398,6 +3626,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         eprintln!("warning: could not set xdg app id for dock icon matching: {e}");
     }
     app.set_filter_text(filter.as_str().into());
+    app.set_about_version(env!("CARGO_PKG_VERSION").into());
+    app.set_about_changelog(include_str!("../../../CHANGELOG.md").into());
     app.set_show_listening(show_listen);
     app.set_dark_theme(dark);
     app.set_refresh_index(refresh_index);
@@ -3699,6 +3929,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&lan_discovery_state),
         Arc::clone(&capture_state),
         Arc::clone(&flow_state),
+        shared_blacklist_matcher,
+        blacklist_snapshot_request_tx,
     )));
     {
         let mut state = state.borrow_mut();
@@ -3714,6 +3946,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
         );
     }
+    let catalog_services = Rc::new(RefCell::new(
+        Vec::<crate::catalog::CatalogServiceEntry>::new(),
+    ));
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
     tray_panel.set_dark_theme(dark);
@@ -4166,6 +4401,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(app) = weak.upgrade() {
                 let _ = app.hide();
                 control.hidden.store(true, Ordering::Relaxed);
+                app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
         }
     });
@@ -4913,7 +5149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = crate::geo::import_mmdb(&path).unwrap_or_else(|err| err);
             db.log_event("intelligence", &message);
             let mut state = state.borrow_mut();
-            state.geo.reload();
+            state.geo = Arc::new(GeoResolver::load_default());
             render(&app, &mut state, &db, &tray, &panel);
         }
     });
@@ -5315,21 +5551,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut state = state.borrow_mut();
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
-                return;
-            }
-            if tab != scorecard::SCORECARD_TAB_ID {
-                return;
-            }
-            if submit_scorecard_run_if_possible(
-                &mut state,
-                app.get_current_tab(),
-                app.window().is_visible(),
-                app.get_details_visible(),
-                false,
-            ) {
+            } else if tab == scorecard::SCORECARD_TAB_ID
+                && submit_scorecard_run_if_possible(
+                    &mut state,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                    app.get_details_visible(),
+                    false,
+                )
+            {
                 app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
             }
-            refresh_scorecard_table(&app, &mut state);
+            drop(state);
+            app.invoke_refresh_ui();
         }
     });
 
@@ -5685,6 +5919,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Err(err) => format!("Could not import user catalog data: {err}"),
             };
             app.set_status_text(message.into());
+            invalidate_catalog_coverage(&state.borrow().catalog_coverage);
             let mut state = state.borrow_mut();
             refresh_open_details(&app, &mut state);
         }
@@ -5692,6 +5927,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_import_catalog_file({
         let state = Rc::clone(&state);
+        let catalog_services = Rc::clone(&catalog_services);
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
@@ -5705,10 +5941,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = match crate::catalog::import_catalog_file(&path) {
                 Ok(destination) => {
                     let mut state = state.borrow_mut();
-                    state.catalog = crate::catalog::Catalog::load();
-                    state.domain_catalog_cache.clear();
-                    state.process_catalog_cache.borrow_mut().clear();
-                    state.port_catalog_cache.borrow_mut().clear();
+                    state.install_catalog(crate::catalog::Catalog::load());
+                    refresh_firewall_catalog_services(
+                        &app,
+                        &state.catalog,
+                        catalog_services.as_ref(),
+                    );
+                    invalidate_catalog_coverage(&state.catalog_coverage);
                     format!(
                         "Imported verified offline catalog to {}",
                         destination.display()
@@ -5787,6 +6026,64 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = export_csv_report_files(&db, &directory, zoom);
             db.log_event("settings", &message);
             app.set_status_text(message.into());
+        }
+    });
+
+    app.on_export_catalog_report({
+        let db = Arc::clone(&db);
+        let weak = app.as_weak();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Tab-separated values", &["tsv"])
+                .set_file_name("spacenetmon-catalog-coverage.tsv")
+                .save_file()
+            else {
+                return;
+            };
+            if CATALOG_REPORT_EXPORT_RUNNING
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                app.set_status_text("Catalog coverage export is already running".into());
+                return;
+            }
+            app.set_status_text("Catalog coverage export is running in the background…".into());
+            let db = Arc::clone(&db);
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let message = (|| -> Result<String, String> {
+                    let report_db = Db::open()
+                        .map_err(|err| format!("could not open local database: {err}"))?;
+                    let report_userdb = userdb::UserDb::open()
+                        .map_err(|err| format!("could not open user catalog database: {err}"))?;
+                    let report_catalog = catalog::Catalog::load();
+                    let report = catalog_report::generate_catalog_report(
+                        &report_db,
+                        &report_catalog,
+                        &report_userdb,
+                    );
+                    let text = catalog_report::render_catalog_report_tsv(
+                        &report,
+                        false,
+                        dirs::home_dir().as_deref(),
+                    );
+                    std::fs::write(&path, text)
+                        .map_err(|err| format!("could not write report: {err}"))?;
+                    Ok(format!(
+                        "Catalog coverage list exported to {} (paths omitted)",
+                        path.display()
+                    ))
+                })()
+                .unwrap_or_else(|err| format!("Could not export catalog coverage list: {err}"));
+                db.log_event("settings", &message);
+                CATALOG_REPORT_EXPORT_RUNNING.store(false, Ordering::SeqCst);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_status_text(message.into());
+                    }
+                });
+            });
         }
     });
 
@@ -6003,6 +6300,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let control = Arc::clone(&control);
         move |enabled| {
             control.capture_enabled.store(enabled, Ordering::Relaxed);
+            control.notify_capture_changed();
             db.set_setting("capture_enabled", if enabled { "1" } else { "0" });
             db.log_event(
                 "settings",
@@ -6046,11 +6344,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_flow_collector_toggled({
         let db = Arc::clone(&db);
-        move |enabled| db.set_setting("flow_collector_enabled", if enabled { "1" } else { "0" })
+        let flow_control = Arc::clone(&flow_control);
+        move |enabled| {
+            db.set_setting("flow_collector_enabled", if enabled { "1" } else { "0" });
+            flow_control.notify();
+        }
     });
     app.on_flow_collector_port_changed({
         let db = Arc::clone(&db);
-        move |text| db.set_setting("flow_collector_port", &text)
+        let flow_control = Arc::clone(&flow_control);
+        move |text| {
+            db.set_setting("flow_collector_port", &text);
+            flow_control.notify();
+        }
     });
 
     app.on_lan_discovery_toggled({
@@ -6200,6 +6506,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_lan_discovery_retention_selected({
         let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
         move |index| {
             let days = match index {
                 0 => "7",
@@ -6208,6 +6515,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => "30",
             };
             db.set_setting("lan_device_retention_days", days);
+            state.borrow().lan_discovery.notify_settings_changed();
         }
     });
     app.on_lan_discovery_export_devices({
@@ -6761,6 +7069,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut control_interface) = control.interface.lock() {
                 *control_interface = raw.clone();
             }
+            control.notify_capture_changed();
             let text = interface_selection_text(&raw);
             app.set_selected_interface_text(text.clone().into());
             db.log_event("settings", &format!("Monitored interfaces: {text}"));
@@ -6817,6 +7126,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut interface) = control.interface.lock() {
                 *interface = "*".into();
             }
+            control.notify_capture_changed();
             if let Some(app) = weak.upgrade() {
                 app.set_selected_interface_text("All interfaces".into());
                 app.invoke_refresh_ui();
@@ -6833,6 +7143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Ok(mut interface) = control.interface.lock() {
                 *interface = "<none>".into();
             }
+            control.notify_capture_changed();
             if let Some(app) = weak.upgrade() {
                 app.set_selected_interface_text("None".into());
                 app.invoke_refresh_ui();
@@ -7270,6 +7581,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     ..Default::default()
                 };
                 state.userdb.upsert_entry(&entry, &identifiers);
+                invalidate_catalog_coverage(&state.catalog_coverage);
             }
             app.set_status_text("Description saved in your user catalog".into());
             {
@@ -7622,8 +7934,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let catalog_services = Rc::new(state.borrow().catalog.service_entries_with_domains());
-    firewall_ui::wire(&app, firewall_tx.clone(), Arc::clone(&db), catalog_services);
+    firewall_ui::wire(
+        &app,
+        firewall_tx.clone(),
+        Arc::clone(&db),
+        Rc::clone(&catalog_services),
+    );
 
     app.on_adblock_install_confirmed({
         let tx = adblock_tx.clone();
@@ -8472,26 +8788,34 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Seed the large bundled phishing database off the UI thread. The DB
     // writer works in small committed chunks so normal rendering can interleave.
     if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
+        db.set_setting("last_blacklist_update", &now_unix().to_string());
+        blacklist_seed_in_progress.store(true, Ordering::Relaxed);
         let seed_db = Arc::clone(&db);
-        let seed_tx = security_tx.clone();
+        let seed_in_progress = Arc::clone(&blacklist_seed_in_progress);
         std::thread::spawn(move || {
-            let (seeded_feeds, indicator_count) = seed_bundled_default_feeds(&seed_db);
-            seed_db.set_setting("seeded_default_feeds", "1");
-            seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
-            seed_db.log_event(
-                "security",
-                &format!(
-                    "Seeded {indicator_count} bundled threat indicators from feeds: {}",
-                    seeded_feeds.join(", ")
-                ),
-            );
-            seed_db.set_setting("last_blacklist_update", &now_unix().to_string());
-            let sources = RECOMMENDED_BLOCKLISTS
-                .iter()
-                .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
-                .map(|feed| feed.url.to_string())
-                .collect::<Vec<_>>();
-            start_blacklist_updates(sources, &seed_tx);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                seed_bundled_default_feeds(&seed_db)
+            }));
+            seed_in_progress.store(false, Ordering::Relaxed);
+            match result {
+                Ok((seeded_feeds, indicator_count)) => {
+                    seed_db.set_setting("seeded_default_feeds", "1");
+                    seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
+                    seed_db.log_event(
+                        "security",
+                        &format!(
+                            "Seeded {indicator_count} bundled threat indicators from feeds: {}",
+                            seeded_feeds.join(", ")
+                        ),
+                    );
+                }
+                Err(_) => {
+                    seed_db.log_event(
+                        "security",
+                        "Bundled threat-feed seeding failed unexpectedly; existing indicators remain in use",
+                    );
+                }
+            }
         });
     }
 
@@ -8514,6 +8838,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut last_adblock_enabled = false;
     let mut schedule_checked_at: Option<std::time::Instant> = None;
     let mut last_scorecard_tab: Option<i32> = None;
+    let mut hidden_window_models_released = false;
     let process_ui_events = {
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -8527,11 +8852,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
         let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
         let assistant_tx = assistant_tx.clone();
+        let catalog_services = Rc::clone(&catalog_services);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let main_window_visible = app.window().is_visible();
             let window_visible = main_window_visible || panel.window().is_visible();
             control.hidden.store(!window_visible, Ordering::Relaxed);
+            if !window_visible {
+                // Release immediately on the hide event rather than waiting for
+                // the collector's deliberately slowed hidden snapshot cadence.
+                if !hidden_window_models_released {
+                    hidden_window_models_released = true;
+                    release_hidden_window_models(&app);
+                    let mut state = state.borrow_mut();
+                    if app.get_details_visible() {
+                        state.scorecard_details_refresh_pending = true;
+                    }
+                    state.force_render = true;
+                }
+            } else {
+                hidden_window_models_released = false;
+            }
             // Update schedules work on hour/day granularity and persist their
             // own timestamps, so polling their settings every 150 ms only
             // repeats identical SQLite queries on the UI thread. Ten seconds
@@ -8541,6 +8882,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                 schedule_checked_at = Some(std::time::Instant::now());
                 maybe_schedule_blacklist_updates(&db, &security_tx);
                 maybe_schedule_adblock_updates(&db, &adblock_tx);
+            }
+            let mut catalog_update = None;
+            while let Ok(catalog) = catalog_rx.try_recv() {
+                catalog_update = Some(catalog);
+            }
+            if let Some(catalog) = catalog_update {
+                let mut state = state.borrow_mut();
+                if state.catalog_loading {
+                    state.install_catalog(catalog);
+                    refresh_firewall_catalog_services(
+                        &app,
+                        &state.catalog,
+                        catalog_services.as_ref(),
+                    );
+                    if main_window_visible {
+                        render(&app, &mut state, &db, &tray, &panel);
+                    }
+                }
+            }
+            let mut blacklist_snapshots = Vec::new();
+            while let Ok(snapshot) = blacklist_snapshot_rx.try_recv() {
+                blacklist_snapshots.push(snapshot);
+            }
+            if let Some(snapshot) = blacklist_snapshots.pop() {
+                let mut state = state.borrow_mut();
+                state.install_blacklist_snapshot(&db, snapshot);
+                flush_pending_blacklist_work(&mut state, &db, &notifier);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut identity_results = Vec::new();
             while let Ok(result) = identity_result_rx.try_recv() {
@@ -8557,6 +8928,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .identity_cache
                         .borrow_mut()
                         .insert(result.key, result.identity);
+                }
+                refresh_open_details(&app, &mut state);
+            }
+            let mut metadata_results = Vec::new();
+            while let Ok(result) = metadata_result_rx.try_recv() {
+                metadata_results.push(result);
+            }
+            if !metadata_results.is_empty() {
+                let mut state = state.borrow_mut();
+                for result in metadata_results {
+                    state.metadata_request_states.borrow_mut().insert(
+                        result.path,
+                        MetadataUiRequestState {
+                            completed: true,
+                            requested_at: std::time::Instant::now(),
+                        },
+                    );
                 }
                 refresh_open_details(&app, &mut state);
             }
@@ -8603,7 +8991,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 for result in geo_results {
                     let message = match result {
                         Ok(message) => {
-                            state.geo.reload();
+                            state.geo = Arc::new(GeoResolver::load_default());
                             db.set_setting("geo_auto_downloaded", "1");
                             message
                         }
@@ -8611,7 +8999,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     db.log_event("intelligence", &message);
                 }
-                render(&app, &mut state, &db, &tray, &panel);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut security_results = Vec::new();
             while let Ok(result) = security_rx.try_recv() {
@@ -8626,7 +9016,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     db.log_event("security", &message);
                 }
-                render(&app, &mut state, &db, &tray, &panel);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut scorecard_results = Vec::new();
             while let Ok(result) = scorecard_rx.try_recv() {
@@ -8832,22 +9224,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         // canonical row index and batch the usage updates so
                         // feed-size traffic cannot amplify database writes.
                         if !status.threat_indicator_hits.is_empty() {
-                            let indicator_rows = state.borrow_mut().blacklist_data(&db).3;
-                            let mut uses = Vec::new();
-                            for hit in &status.threat_indicator_hits {
-                                if let Some(indicator) =
-                                    indicator_rows.get(&(hit.kind.clone(), hit.value.clone()))
-                                {
-                                    for id in &indicator.row_ids {
-                                        uses.push((
-                                            *id,
-                                            hit.count,
-                                            (hit.last_unix_ms / 1000) as i64,
-                                        ));
-                                    }
-                                }
-                            }
-                            db.record_blacklist_indicator_uses(&uses);
+                            let mut state = state.borrow_mut();
+                            let _ = state.blacklist_data(&db);
+                            record_blacklist_indicator_hits(
+                                &mut state,
+                                &db,
+                                &status.threat_indicator_hits,
+                            );
                         }
                         let device_notifications_enabled =
                             network_device_notifications_enabled(&db);
@@ -9264,6 +9647,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 )
                                 .strongest_key();
                                 let process_note = state.userdb.note(&process_key);
+                                let process_match_present = process_match.is_some();
                                 window.set_app_catalog_text(
                                     catalog_prompt_line_with_note(
                                         "Application",
@@ -9272,6 +9656,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     )
                                     .into(),
                                 );
+                                let prompt_metadata_text = firewall_prompt_metadata_fallback(
+                                    &state,
+                                    &process_key,
+                                    prompt.process_path.as_deref().unwrap_or_default(),
+                                    process_match_present,
+                                )
+                                .unwrap_or_default();
+                                window.set_metadata_fallback_text(prompt_metadata_text.into());
                                 let domain_match =
                                     if prompt.destination.parse::<std::net::IpAddr>().is_err() {
                                         state.catalog.lookup_domain(&prompt.destination)
@@ -9444,22 +9836,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;
-                            let message = format!("Firewall daemon unavailable: {e}");
-                            db.log_event("firewall", &message);
+                            let technical_message = format!("Firewall daemon unavailable: {e}");
+                            db.log_event("firewall", &technical_message);
                             if notification_pref_enabled(&db, "notify_protection") {
+                                let message = firewall_ui::firewall_error_message_for_display(&e);
                                 notify_private(
                                     &db,
                                     &notifier,
                                     "firewall-daemon-unavailable",
-                                    "Space Net Monitor protection is not running",
+                                    "Space Net Monitor protection service",
                                     &message,
-                                    "Firewall protection is not running",
+                                    "Firewall protection is unavailable",
                                 );
                             }
                         }
-                        app.set_firewall_status_text("Daemon unavailable".into());
+                        app.set_firewall_status_text("Protection service unavailable".into());
                         app.set_firewall_backend_text("unknown".into());
-                        app.set_firewall_error_text(e.into());
+                        app.set_firewall_error_text(
+                            firewall_ui::firewall_error_message_for_display(&e).into(),
+                        );
                         app.set_firewall_active(false);
                         app.set_firewall_enabled(false);
                         app.set_firewall_pending_confirmation(false);
@@ -10611,6 +11006,8 @@ fn submit_scorecard_run(
         cutoff_unix: now.saturating_sub(retention),
         now_unix: now,
         live_connections,
+        blacklist: Arc::clone(&state.shared_blacklist_matcher),
+        geo: Arc::clone(&state.geo),
         resort,
     };
     if tx.try_send(request).is_ok() {
@@ -10823,6 +11220,22 @@ fn undo_scorecard_decision(
 }
 
 fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
+    // The bounded scorecard table is the only tab model the baseline profile
+    // showed as material. Keep scorecard's logical result/cache state intact,
+    // but do not retain a duplicate decoded UI row model while the tab/window
+    // is not visible; rebuilding it from ScoredItem state is bounded.
+    let scorecard_rows_visible =
+        app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
+    if !scorecard_rows_visible {
+        state.scorecard_display_keys.clear();
+        clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
+        app.set_scorecard_more_text("".into());
+        let (low, review, high) = state.scorecard_counts;
+        app.set_scorecard_low_count(low.to_string().into());
+        app.set_scorecard_review_count(review.to_string().into());
+        app.set_scorecard_high_count(high.to_string().into());
+        return;
+    }
     let mode = if app.get_scorecard_mode_index() == 0 {
         scorecard::PresentationMode::Applications
     } else {
@@ -10967,6 +11380,10 @@ fn open_scorecard_item_details(
 
 fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
     if !app.get_details_visible() {
+        return;
+    }
+    if !app.window().is_visible() {
+        state.scorecard_details_refresh_pending = true;
         return;
     }
     match app.get_details_context_kind().as_str() {
@@ -11965,14 +12382,14 @@ fn seed_embedded_blacklist_feed(
         parser.parse_line_unduplicated(&line, &mut entries);
         if entries.len() >= INSERT_BATCH_ROWS {
             saw_indicators = true;
-            inserted += db.add_blacklist_entries(&entries, source);
+            inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
             entries.clear();
             std::thread::yield_now();
         }
     }
     if !entries.is_empty() {
         saw_indicators = true;
-        inserted += db.add_blacklist_entries(&entries, source);
+        inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
     }
     Ok((saw_indicators, inserted))
 }
@@ -12023,9 +12440,6 @@ fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     }
     let parsed = entries.len();
     let added = db.add_blacklist_entries(&entries, source);
-    if added > 0 {
-        db.touch_blacklist_revision();
-    }
     format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
 }
 
@@ -12114,6 +12528,162 @@ fn maybe_schedule_blacklist_updates(
     start_blacklist_updates(sources, security_tx);
 }
 
+fn record_ready_blacklist_indicator_hits(
+    state: &AppState,
+    db: &Db,
+    hits: &[snm_core::ThreatIndicatorHit],
+) {
+    if hits.is_empty() {
+        return;
+    }
+    let indicator_rows = Arc::clone(&state.threat_indicator_sources);
+    let mut uses = Vec::new();
+    for hit in hits {
+        if let Some(indicator) = indicator_rows.get(&(hit.kind.clone(), hit.value.clone())) {
+            for id in &indicator.row_ids {
+                uses.push((*id, hit.count, (hit.last_unix_ms / 1000) as i64));
+            }
+        }
+    }
+    db.record_blacklist_indicator_uses(&uses);
+}
+
+fn record_blacklist_indicator_hits(
+    state: &mut AppState,
+    db: &Db,
+    hits: &[snm_core::ThreatIndicatorHit],
+) {
+    if hits.is_empty() {
+        return;
+    }
+    if state.blacklist_loading {
+        state.defer_threat_indicator_hits(hits);
+        return;
+    }
+    record_ready_blacklist_indicator_hits(state, db, hits);
+}
+
+fn flush_pending_blacklist_work(state: &mut AppState, db: &Db, notifier: &Notifier) {
+    if state.blacklist_loading {
+        return;
+    }
+    let hits = std::mem::take(&mut state.pending_threat_indicator_hits);
+    record_ready_blacklist_indicator_hits(state, db, &hits);
+    if state.pending_threat_indicator_hits_dropped > 0 {
+        db.log_event(
+            "security",
+            &format!(
+                "Dropped {} kernel threat-hit attribution updates while the indicator index was loading because the bounded queue was full",
+                state.pending_threat_indicator_hits_dropped
+            ),
+        );
+        state.pending_threat_indicator_hits_dropped = 0;
+    }
+
+    let favorites = db.favorites();
+    let matcher = Arc::clone(&state.blacklist_matcher);
+    while let Some(conn) = state.deferred_connection_alerts.pop_front() {
+        process_connection_alert(state, &conn, &favorites, &matcher, db, notifier);
+    }
+    if state.deferred_connection_alerts_dropped > 0 {
+        db.log_event(
+            "security",
+            &format!(
+                "Dropped {} deferred connection classifications while the indicator index was loading because the bounded queue was full",
+                state.deferred_connection_alerts_dropped
+            ),
+        );
+        state.deferred_connection_alerts_dropped = 0;
+    }
+}
+
+fn process_connection_alert(
+    state: &mut AppState,
+    conn: &Connection,
+    favorites: &[Favorite],
+    blacklist_matcher: &BlacklistMatcher,
+    db: &Db,
+    notifier: &Notifier,
+) {
+    if !conn.remote_ip.is_empty() {
+        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
+        state.connection_log.push_front((
+            now_unix(),
+            format!(
+                "{} started {} {}:{} ({}/{})",
+                app_label, conn.proto, conn.remote_host, conn.remote_port, conn.service, conn.state
+            ),
+        ));
+        while state.connection_log.len() > 200 {
+            state.connection_log.pop_back();
+        }
+    }
+    let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
+    let mut hits = Vec::new();
+    let mut favorite_hit = false;
+    let mut malware_hit = false;
+    let mut blacklist_hit = false;
+    if favorites
+        .iter()
+        .any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
+    {
+        favorite_hit = true;
+        hits.push(format!("favorite host {}", conn.remote_host));
+    }
+    if favorites
+        .iter()
+        .any(|f| f.kind == "app" && f.value == conn.app)
+    {
+        favorite_hit = true;
+        hits.push(format!("favorite app {}", conn.app));
+    }
+    if matches!(conn.service_category.as_str(), "trojan" | "worm") {
+        malware_hit = true;
+        hits.push(format!(
+            "known {} port {} ({})",
+            conn.service_category, conn.remote_port, conn.service
+        ));
+    }
+    if let Some(indicator) = blacklist_matcher.match_entry(conn) {
+        blacklist_hit = true;
+        db.record_blacklist_use(indicator.id);
+        hits.push(format!(
+            "blacklist match: {} {} ({})",
+            indicator.kind, indicator.value, indicator.source
+        ));
+    }
+    if !hits.is_empty() {
+        let text = format!(
+            "{} -> {}:{} — {}",
+            app_label,
+            conn.remote_host,
+            conn.remote_port,
+            hits.join("; ")
+        );
+        db.log_event("alert", &text);
+        let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
+            || (malware_hit && notification_pref_enabled(db, "notify_malware"))
+            || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
+        let hidden_text = if malware_hit {
+            "A malware-related network destination was detected"
+        } else if blacklist_hit {
+            "A threat-list network destination was detected"
+        } else {
+            "A favorite network destination was detected"
+        };
+        if notify {
+            let _ = notify_private(
+                db,
+                notifier,
+                &conn.key,
+                "Space Net Monitor alert",
+                &text,
+                hidden_text,
+            );
+        }
+    }
+}
+
 fn detect_events(
     state: &mut AppState,
     rows: &HashMap<String, Connection>,
@@ -12140,87 +12710,10 @@ fn detect_events(
     let (_blacklists, blacklist_matcher, ..) = state.blacklist_data(db);
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
-        if !conn.remote_ip.is_empty() {
-            let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-            state.connection_log.push_front((
-                now_unix(),
-                format!(
-                    "{} started {} {}:{} ({}/{})",
-                    app_label,
-                    conn.proto,
-                    conn.remote_host,
-                    conn.remote_port,
-                    conn.service,
-                    conn.state
-                ),
-            ));
-            while state.connection_log.len() > 200 {
-                state.connection_log.pop_back();
-            }
-        }
-        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-        let mut hits = Vec::new();
-        let mut favorite_hit = false;
-        let mut malware_hit = false;
-        let mut blacklist_hit = false;
-        if favorites
-            .iter()
-            .any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
-        {
-            favorite_hit = true;
-            hits.push(format!("favorite host {}", conn.remote_host));
-        }
-        if favorites
-            .iter()
-            .any(|f| f.kind == "app" && f.value == conn.app)
-        {
-            favorite_hit = true;
-            hits.push(format!("favorite app {}", conn.app));
-        }
-        if matches!(conn.service_category.as_str(), "trojan" | "worm") {
-            malware_hit = true;
-            hits.push(format!(
-                "known {} port {} ({})",
-                conn.service_category, conn.remote_port, conn.service
-            ));
-        }
-        if let Some(indicator) = blacklist_matcher.match_entry(conn) {
-            blacklist_hit = true;
-            db.record_blacklist_use(indicator.id);
-            hits.push(format!(
-                "blacklist match: {} {} ({})",
-                indicator.kind, indicator.value, indicator.source
-            ));
-        }
-        if !hits.is_empty() {
-            let text = format!(
-                "{} -> {}:{} — {}",
-                app_label,
-                conn.remote_host,
-                conn.remote_port,
-                hits.join("; ")
-            );
-            db.log_event("alert", &text);
-            let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
-                || (malware_hit && notification_pref_enabled(db, "notify_malware"))
-                || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
-            let hidden_text = if malware_hit {
-                "A malware-related network destination was detected"
-            } else if blacklist_hit {
-                "A threat-list network destination was detected"
-            } else {
-                "A favorite network destination was detected"
-            };
-            if notify {
-                let _ = notify_private(
-                    db,
-                    notifier,
-                    &key,
-                    "Space Net Monitor alert",
-                    &text,
-                    hidden_text,
-                );
-            }
+        if state.blacklist_loading {
+            state.defer_connection_alert(conn);
+        } else {
+            process_connection_alert(state, conn, &favorites, &blacklist_matcher, db, notifier);
         }
     }
     state.known_keys = rows.keys().cloned().collect();
@@ -13584,8 +14077,10 @@ fn catalog_prompt_confidence(label: &str, found: &CatalogMatch) -> String {
     if label == "Application" {
         if found.confidence == "probable" {
             "confidence: name only; another program can imitate this name".into()
+        } else if found.confidence == "protected_path" {
+            "confidence: matches the protected system file path; no signature check".into()
         } else {
-            "confidence: verified identity".into()
+            "confidence: exact service or catalog identifier; no signature check".into()
         }
     } else if label == "Destination" {
         "confidence: offline domain match; not a safety verdict".into()
@@ -14084,6 +14579,81 @@ fn cap_app_model_rows(app_rows: &mut Vec<AppRow>, visible_entries: &mut Vec<Stri
         expanded: false,
     });
     visible_entries.push(APP_MODEL_OVERFLOW_ENTRY.into());
+}
+
+fn invalidate_catalog_coverage(shared_state: &Arc<Mutex<CatalogCoverageUiState>>) {
+    shared_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .finished_at = None;
+}
+
+fn refresh_catalog_coverage(
+    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
+    app: slint::Weak<AppWindow>,
+) {
+    let should_start = {
+        let mut coverage = shared_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let due = coverage
+            .finished_at
+            .is_none_or(|finished| finished.elapsed() >= Duration::from_secs(30));
+        if due && !coverage.running {
+            coverage.running = true;
+            true
+        } else {
+            false
+        }
+    };
+    if !should_start {
+        return;
+    }
+    let worker_state = Arc::clone(shared_state);
+    std::thread::spawn(move || {
+        let summary = Db::open().ok().and_then(|report_db| {
+            userdb::UserDb::open().ok().map(|report_userdb| {
+                let report_catalog = catalog::Catalog::load();
+                let groups = report_db.connection_activity_app_groups();
+                let report = catalog_report::build_catalog_report(
+                    groups,
+                    catalog_report::current_platform(),
+                    |app_name, exe, _bundle_id| {
+                        catalog_report::process_has_catalog_information(
+                            &report_catalog,
+                            &report_userdb,
+                            app_name,
+                            exe,
+                        )
+                    },
+                );
+                (report.rows.len(), report.total_apps)
+            })
+        });
+        let mut coverage = worker_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(summary) = summary {
+            coverage.summary = Some(summary);
+        }
+        coverage.finished_at = Some(std::time::Instant::now());
+        coverage.running = false;
+        drop(coverage);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_refresh_ui();
+            }
+        });
+    });
+}
+
+fn catalog_coverage_summary(
+    shared_state: &Arc<Mutex<CatalogCoverageUiState>>,
+) -> Option<(usize, usize)> {
+    shared_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .summary
 }
 
 fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, panel: &TrayPanel) {
@@ -15091,17 +15661,20 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         security_match_rows,
         AppWindow::set_security_match_rows,
     );
-    app.set_security_indicator_count(blacklists.len().to_string().into());
-    app.set_security_match_count(live_matches.to_string().into());
-    app.set_security_source_count(
-        blacklists
+    app.set_security_indicators_loading(state.blacklist_loading);
+    if state.blacklist_loading {
+        app.set_security_indicator_count("loading".into());
+        app.set_security_match_count("loading".into());
+        app.set_security_source_count("loading".into());
+    } else {
+        let indicator_total = blacklist_feed_stats
             .iter()
-            .map(|entry| entry.source.as_str())
-            .collect::<HashSet<_>>()
-            .len()
-            .to_string()
-            .into(),
-    );
+            .map(|(_source, total, _enabled, _matches, _last_used)| *total)
+            .sum::<usize>();
+        app.set_security_indicator_count(indicator_total.to_string().into());
+        app.set_security_match_count(live_matches.to_string().into());
+        app.set_security_source_count(blacklist_feed_stats.len().to_string().into());
+    }
     app.set_geo_country_status(if state.geo.country_available() {
         "Ready".into()
     } else {
@@ -15134,6 +15707,16 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     app.set_history_sample_count(traffic_count.to_string().into());
     app.set_history_connection_count(connection_count.to_string().into());
     app.set_history_size_text(database_size_text().into());
+    if app.get_current_tab() == SETTINGS_TAB_ID
+        && app.get_settings_category() == SETTINGS_DATA_STORAGE_CATEGORY
+    {
+        refresh_catalog_coverage(&state.catalog_coverage, app.as_weak());
+    }
+    let (catalog_missing, catalog_seen) =
+        catalog_coverage_summary(&state.catalog_coverage).unwrap_or((0, 0));
+    app.set_catalog_coverage_text(
+        format!("{catalog_missing} of {catalog_seen} apps seen have no catalog information").into(),
+    );
     let icon_coverage = state.icon_cache.coverage();
     app.set_icon_coverage_value(
         format!(
@@ -15296,20 +15879,24 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         app.set_capture_status_text(capture.status.clone().into());
-        app.set_capture_stats_text(
-            format!(
-                "{} packets · {} attributed · {} passive DNS answers · {}",
-                capture.packets,
-                capture.matched_packets,
-                capture.dns_answers,
-                if capture.library_version.is_empty() {
-                    "capture library not loaded".to_string()
-                } else {
-                    capture.library_version.clone()
-                }
-            )
-            .into(),
+        let mut capture_stats = format!(
+            "{} packets · {} attributed · {} passive DNS answers · {}",
+            capture.packets,
+            capture.matched_packets,
+            capture.dns_answers,
+            if capture.library_version.is_empty() {
+                "capture library not loaded".to_string()
+            } else {
+                capture.library_version.clone()
+            }
         );
+        if capture.kernel_stats_available {
+            capture_stats.push_str(&format!(
+                " · pcap {} received / {} dropped / {} interface-dropped",
+                capture.kernel_received, capture.kernel_dropped, capture.kernel_interface_dropped
+            ));
+        }
+        app.set_capture_stats_text(capture_stats.into());
     }
     {
         let discovery = state.lan_discovery.status();
@@ -15338,12 +15925,15 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .into(),
         );
     }
-    let status = format!(
+    let mut status = format!(
         "{} connections · {} apps · {} destinations",
         total_connections,
         count_app_names(&source_conns, &query),
         destinations.len()
     );
+    if state.catalog_loading {
+        status.push_str(" · offline catalog validating");
+    }
     app.set_status_text(status.as_str().into());
     panel.set_status_text(status.as_str().into());
     panel.set_bandwidth_text(app.get_bandwidth_text());
@@ -15385,9 +15975,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
         update_network_graph_model(app, state);
     }
-    if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible() {
-        refresh_scorecard_table(app, state);
-    }
+    refresh_scorecard_table(app, state);
     apply_tray_panel_protection(panel, state);
     refresh_tray_protection_state();
     tray.update(&state.history);
@@ -15661,7 +16249,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Packet capture",
-                    "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal.",
+                    "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal. Packet waiting uses operating-system capture events where libpcap/Npcap supports them and otherwise an explicit bounded-timeout fallback. Receive/drop counters are libpcap-reported values; interface-drop counters can be zero on platforms that do not expose them.",
                 ),
                 detail_row(
                     "LAN device discovery",
@@ -15678,7 +16266,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Feeds",
-                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
+                    "Default redistributable feeds are seeded offline once. The first upstream refresh follows the configured automatic-update schedule rather than running concurrently with that seed; manual refresh remains available. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
                 ),
                 detail_section("Data and storage"),
                 detail_row(
@@ -15691,7 +16279,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Catalog",
-                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution.",
+                    "Import a replacement offline catalog after schema and checksum validation. Data sources & licences lists every bundled source and attribution. The catalog coverage line counts observed applications with no catalog information; Export list writes that local tab-separated report where you choose, without executable paths, and never uploads it. `spacenetmon --catalog-report` prints the same report, with optional home-redacted paths when `--include-paths` is added. For uncatalogued applications only, local desktop-entry, Info.plist, or Windows version-resource text may fill the report's metadata_name/metadata_publisher columns and the details/prompt fallback section. That text is sanitized offline informational metadata, never a trust or enforcement decision; catalog entries and your edits always take precedence.",
                 ),
                 detail_row(
                     "Icon coverage",
@@ -16213,35 +16801,24 @@ fn lookup_process_catalog_match(
     exe: &str,
 ) -> Option<CatalogMatch> {
     let identity = cached_catalog_identity(state, pid, app_name, exe);
-    if let Some((entry, confidence)) = find_user_match_with_confidence(state, &identity) {
-        let mut found = user_entry_as_match(&entry);
+    if let Some((entry, confidence)) =
+        crate::catalog::find_user_match_with_confidence(&state.userdb, &identity)
+    {
+        let mut found = crate::catalog::user_entry_as_match(&entry);
         found.confidence = confidence.into();
         return Some(found);
     }
     let item_key = identity.strongest_key();
-    let key = format!("{}|enriched={}", item_key, identity.enriched);
+    let key = format!(
+        "{}|exe_path={}|enriched={}",
+        item_key, identity.exe_path, identity.enriched
+    );
     let cached = state.process_catalog_cache.borrow_mut().get_cloned(&key);
     let found = if let Some(cached) = cached {
         cached
     } else {
-        let mut found = None;
-        for (kind, value) in &identity.service_identifiers {
-            found = state.catalog.lookup_service_identifier(kind, value);
-            if found.is_some() {
-                break;
-            }
-        }
-        if found.is_none() && !identity.signing_identity.is_empty() {
-            found = state
-                .catalog
-                .lookup_service_identifier("bundle_id", &identity.signing_identity);
-        }
-        if found.is_none() && !identity.exe_path.is_empty() {
-            found = state.catalog.lookup_exe_path(&identity.exe_path);
-        }
-        if found.is_none() {
-            found = state.catalog.lookup_process(app_name, exe);
-        }
+        let found =
+            crate::catalog::lookup_process_catalog_only(&state.catalog, &identity, app_name, exe);
         state
             .process_catalog_cache
             .borrow_mut()
@@ -16267,6 +16844,87 @@ fn lookup_process_catalog_match(
         found.user_overridden = true;
     }
     Some(found)
+}
+
+fn schedule_metadata_lookup(state: &AppState, exe: &str) {
+    let exe = exe.trim();
+    if exe.is_empty() || !std::path::Path::new(exe).is_absolute() {
+        return;
+    }
+    let now = std::time::Instant::now();
+    {
+        let mut requests = state.metadata_request_states.borrow_mut();
+        if let Some(existing) = requests.get(exe) {
+            let retry_after = if existing.completed {
+                METADATA_COMPLETED_RETRY
+            } else {
+                METADATA_PENDING_RETRY
+            };
+            if existing.requested_at.elapsed() < retry_after {
+                return;
+            }
+        }
+        let submitter = METADATA_SUBMITTER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let Some(submitter) = submitter else {
+            return;
+        };
+        match submitter.submit(exe) {
+            app_metadata::MetadataSubmitOutcome::Queued
+            | app_metadata::MetadataSubmitOutcome::Duplicate => {
+                requests.insert(
+                    exe.to_string(),
+                    MetadataUiRequestState {
+                        completed: false,
+                        requested_at: now,
+                    },
+                );
+            }
+            app_metadata::MetadataSubmitOutcome::Full
+            | app_metadata::MetadataSubmitOutcome::InvalidPath => {}
+        }
+    }
+}
+
+fn uncataloged_process_metadata(state: &AppState, exe: &str) -> Option<app_metadata::AppMetadata> {
+    let exe = exe.trim();
+    if exe.is_empty() {
+        return None;
+    }
+    schedule_metadata_lookup(state, exe);
+    app_metadata::cached_metadata_for_path(exe).flatten()
+}
+
+fn firewall_prompt_metadata_line(metadata: &app_metadata::AppMetadata) -> String {
+    let publisher = if metadata.publisher.is_empty() {
+        "publisher unknown"
+    } else {
+        metadata.publisher.as_str()
+    };
+    format!(
+        "Application: not in the offline catalog · from the app itself: {}, {}",
+        metadata.display_name, publisher
+    )
+}
+
+fn firewall_prompt_metadata_fallback(
+    state: &AppState,
+    process_key: &str,
+    exe: &str,
+    process_has_catalog_match: bool,
+) -> Option<String> {
+    let exe = exe.trim();
+    if exe.is_empty()
+        || process_has_catalog_match
+        || !state.userdb.overrides(process_key).is_empty()
+    {
+        return None;
+    }
+    uncataloged_process_metadata(state, exe)
+        .filter(|metadata| !metadata.display_name.is_empty())
+        .map(|metadata| firewall_prompt_metadata_line(&metadata))
 }
 
 fn lookup_port_catalog_match(state: &AppState, port: u16, protocol: &str) -> Option<CatalogMatch> {
@@ -16374,63 +17032,86 @@ fn catalog_detail_rows(
             .userdb
             .lookup_identifier("domain", &crate::identify::normalize_domain(host))
     } else {
-        find_user_match(state, &identity)
+        crate::catalog::find_user_match(&state.userdb, &identity)
     };
     let mut matches = Vec::new();
     let mut user_source = false;
     if let Some(entry) = user_match {
-        matches.push(user_entry_as_match(&entry));
+        matches.push(crate::catalog::user_entry_as_match(&entry));
         user_source = true;
     } else {
-        for (kind, value) in &identity.service_identifiers {
-            let mut all = state.catalog.lookup_service_identifier_all(kind, value);
-            if let Some(mut first) = all.first().cloned() {
-                first.alternative_descriptions = all.len().saturating_sub(1);
-                first.alternative_text = all
-                    .iter()
-                    .skip(1)
-                    .take(5)
-                    .map(|item| {
-                        let text = if item.description.is_empty() {
-                            item.summary.clone()
-                        } else {
-                            item.description.clone()
-                        };
-                        format!("{}: {}", item.source_label, text)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                all.clear();
-                if !matches
-                    .iter()
-                    .any(|existing: &CatalogMatch| existing.name == first.name)
-                {
-                    matches.push(first);
+        let bundle_id = crate::catalog::identity_catalog_bundle_id(&identity);
+        if let Some(found) = (!identity.exe_path.is_empty())
+            .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
+            .flatten()
+        {
+            matches.push(found);
+        } else if let Some(found) = bundle_id
+            .as_deref()
+            .and_then(|value| state.catalog.lookup_bundle_id_name_only(value))
+        {
+            matches.push(found);
+        } else if !identity.signing_identity.is_empty()
+            && let Some(found) = state
+                .catalog
+                .lookup_bundle_id_name_only(&identity.signing_identity)
+        {
+            matches.push(found);
+        }
+        if matches.is_empty() {
+            for (kind, value) in &identity.service_identifiers {
+                if kind == "bundle_id" {
+                    continue;
+                }
+                let mut all = state.catalog.lookup_service_identifier_all(kind, value);
+                if let Some(mut first) = all.first().cloned() {
+                    first.alternative_descriptions = all.len().saturating_sub(1);
+                    first.alternative_text = all
+                        .iter()
+                        .skip(1)
+                        .take(5)
+                        .map(|item| {
+                            let text = if item.description.is_empty() {
+                                item.summary.clone()
+                            } else {
+                                item.description.clone()
+                            };
+                            format!("{}: {}", item.source_label, text)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    all.clear();
+                    if !matches
+                        .iter()
+                        .any(|existing: &CatalogMatch| existing.name == first.name)
+                    {
+                        matches.push(first);
+                    }
                 }
             }
         }
-        if matches.is_empty() {
-            if !identity.signing_identity.is_empty()
-                && let Some(found) = state
+        if matches.is_empty()
+            && let Some(found) =
+                state
                     .catalog
-                    .lookup_service_identifier("bundle_id", &identity.signing_identity)
-            {
-                matches.push(found);
-            } else if let Some(found) = (!identity.exe_path.is_empty())
-                .then(|| state.catalog.lookup_exe_path(&identity.exe_path))
-                .flatten()
-            {
-                matches.push(found);
-            } else if let Some(found) = state.catalog.lookup_process(app_name, exe) {
-                matches.push(found);
-            } else if !host.trim().is_empty()
-                && host != "-"
-                && let Some(found) = state.catalog.lookup_domain(host)
-            {
-                matches.push(found);
-            }
+                    .lookup_process_with_bundle_id(app_name, exe, bundle_id.as_deref())
+        {
+            matches.push(found);
+        }
+        if matches.is_empty()
+            && !host.trim().is_empty()
+            && host != "-"
+            && let Some(found) = state.catalog.lookup_domain(host)
+        {
+            matches.push(found);
         }
     }
+
+    let metadata_fallback = if !cloud_only && matches.is_empty() && overrides.is_empty() {
+        uncataloged_process_metadata(state, exe)
+    } else {
+        None
+    };
 
     presentation.has_match = !matches.is_empty();
     if let Some(first) = matches.first() {
@@ -16506,6 +17187,10 @@ fn catalog_detail_rows(
         }
     }
 
+    if let Some(metadata) = metadata_fallback.as_ref() {
+        append_metadata_detail_rows(rows, metadata);
+    }
+
     append_network_rows(state, rows, &matches, host, seen_hosts, remote_port, proto);
 
     if !matches.is_empty() || remote_port != 0 {
@@ -16531,67 +17216,41 @@ fn catalog_detail_rows(
     presentation
 }
 
-fn find_user_match_with_confidence(
-    state: &AppState,
-    identity: &crate::identify::ItemIdentity,
-) -> Option<(crate::userdb::UserEntry, &'static str)> {
-    for (kind, value) in &identity.service_identifiers {
-        if let Some(entry) = state.userdb.lookup_identifier(kind, value) {
-            return Some((entry, "exact"));
-        }
+fn append_metadata_detail_rows(rows: &mut Vec<DetailRow>, metadata: &app_metadata::AppMetadata) {
+    rows.push(detail_section("About this app (from the app itself)"));
+    if !metadata.display_name.is_empty() {
+        rows.push(detail_row("Name (not verified)", &metadata.display_name));
     }
-    if !identity.exe_path.is_empty()
-        && let Some(entry) = state
-            .userdb
-            .lookup_identifier("exe_path", &identity.exe_path)
-    {
-        return Some((entry, "exact"));
+    if !metadata.publisher.is_empty() {
+        rows.push(detail_row("Publisher (not verified)", &metadata.publisher));
     }
-    for value in [
-        identity.exe_name.clone(),
-        crate::identify::normalize_exe_name(&identity.exe_name),
-        identity.app_name.to_lowercase(),
-    ] {
-        if !value.is_empty()
-            && let Some(entry) = state.userdb.lookup_identifier("exe_name", &value)
-        {
-            return Some((entry, "probable"));
-        }
+    if !metadata.version.is_empty() {
+        rows.push(detail_row("Version (not verified)", &metadata.version));
     }
-    None
+    if !metadata.description.is_empty() {
+        rows.push(detail_row(
+            "Description (not verified)",
+            &metadata.description,
+        ));
+    }
+    if !metadata.copyright.is_empty() {
+        rows.push(detail_row("Copyright (not verified)", &metadata.copyright));
+    }
+    rows.push(detail_row(
+        "Category hint (not verified)",
+        &metadata.category_hint,
+    ));
+    rows.push(detail_row(
+        "Source (not verified)",
+        metadata_origin_label(metadata.origin),
+    ));
 }
 
-fn find_user_match(
-    state: &AppState,
-    identity: &crate::identify::ItemIdentity,
-) -> Option<crate::userdb::UserEntry> {
-    find_user_match_with_confidence(state, identity).map(|(entry, _)| entry)
-}
-
-fn user_entry_as_match(entry: &crate::userdb::UserEntry) -> CatalogMatch {
-    CatalogMatch {
-        kind: entry.kind.clone(),
-        platform: entry.platform.clone(),
-        name: entry.name.clone(),
-        display_name: entry.display_name.clone(),
-        summary: entry.summary.clone(),
-        description: entry.description.clone(),
-        publisher: entry.publisher.clone(),
-        category: entry.category.clone(),
-        homepage_url: entry.homepage_url.clone(),
-        os_versions: entry.os_versions.clone(),
-        default_startup: entry.default_startup.clone(),
-        recommendation: entry.recommendation.clone(),
-        source_id: "USER".into(),
-        source_label: "Your entry".into(),
-        source_url: entry.homepage_url.clone(),
-        attribution: "User-provided information".into(),
-        licence: "User data".into(),
-        icon: String::new(),
-        confidence: "exact".into(),
-        alternative_descriptions: 0,
-        alternative_text: String::new(),
-        user_overridden: false,
+fn metadata_origin_label(origin: app_metadata::AppMetadataOrigin) -> &'static str {
+    match origin {
+        app_metadata::AppMetadataOrigin::MacosPlist => "macOS Info.plist",
+        app_metadata::AppMetadataOrigin::WindowsVersionInfo => "Windows version resource",
+        app_metadata::AppMetadataOrigin::LinuxDesktop => "Linux desktop entry",
     }
 }
 
@@ -18273,6 +18932,125 @@ where
     setter(app, ModelRc::from(model));
 }
 
+fn cached_vec_model<T>(key: &'static str) -> Option<Rc<VecModel<T>>>
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+{
+    MODEL_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .get(&(std::any::TypeId::of::<T>(), key))
+            .and_then(|entry| entry.downcast_ref::<Rc<VecModel<T>>>())
+            .cloned()
+    })
+}
+
+/// Replace one persistent row model with a newly allocated empty model. The
+/// diffing cache intentionally keeps Vec capacity for normal visible refreshes;
+/// hidden-window release must instead drop that capacity and every row object.
+fn replace_cached_vec_model<T>(key: &'static str) -> Rc<VecModel<T>>
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+{
+    let model = Rc::new(VecModel::<T>::default());
+    MODEL_CACHE.with(|cache| {
+        cache.borrow_mut().insert(
+            (std::any::TypeId::of::<T>(), key),
+            Rc::new(Rc::clone(&model)) as Rc<dyn std::any::Any>,
+        );
+    });
+    model
+}
+
+fn clear_model_inner<T, F>(app: &AppWindow, key: &'static str, setter: F, force: bool)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    let has_rows = cached_vec_model::<T>(key).is_some_and(|model| model.row_count() > 0);
+    if !force && !has_rows {
+        return;
+    }
+    let model = replace_cached_vec_model::<T>(key);
+    setter(app, ModelRc::from(model));
+}
+
+fn clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    clear_model_inner(app, key, setter, false);
+}
+
+/// Force replacement even when the visible row count is already zero: VecModel
+/// removal during ordinary refreshes can retain spare Vec capacity. Hidden
+/// release runs only once per hide transition, so this does not create churn.
+fn force_clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    clear_model_inner(app, key, setter, true);
+}
+
+/// Hidden windows do not need tabular row data. Rebuilding these bounded models
+/// from the already retained collector snapshot is much cheaper than keeping
+/// every hidden tab's rows, decoded row strings, and Vec spare capacity resident
+/// indefinitely. Logical state (selection, scorecard results, matcher/catalog
+/// snapshots, capture/history state) deliberately remains intact.
+fn release_hidden_window_models(app: &AppWindow) {
+    force_clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
+    force_clear_model(
+        app,
+        "network_graph_nodes",
+        AppWindow::set_network_graph_nodes,
+    );
+    force_clear_model(
+        app,
+        "network_graph_edges",
+        AppWindow::set_network_graph_edges,
+    );
+    force_clear_model(
+        app,
+        "network_device_rule_rows",
+        AppWindow::set_network_device_rule_rows,
+    );
+    force_clear_model(app, "detail_rows", AppWindow::set_detail_rows);
+    force_clear_model(app, "conn_rows", AppWindow::set_conn_rows);
+    force_clear_model(app, "app_rows", AppWindow::set_app_rows);
+    force_clear_model(app, "top_app_rows", AppWindow::set_top_app_rows);
+    force_clear_model(app, "top_host_rows", AppWindow::set_top_host_rows);
+    force_clear_model(app, "top_service_rows", AppWindow::set_top_service_rows);
+    force_clear_model(app, "favorite_rows", AppWindow::set_favorite_rows);
+    force_clear_model(app, "favorite_conn_rows", AppWindow::set_favorite_conn_rows);
+    force_clear_model(app, "blacklist_rows", AppWindow::set_blacklist_rows);
+    force_clear_model(app, "security_feed_rows", AppWindow::set_security_feed_rows);
+    force_clear_model(
+        app,
+        "security_history_rows",
+        AppWindow::set_security_history_rows,
+    );
+    force_clear_model(app, "lan_rows", AppWindow::set_lan_rows);
+    force_clear_model(app, "lan_device_rows", AppWindow::set_lan_device_rows);
+    force_clear_model(app, "network_rows", AppWindow::set_network_rows);
+    force_clear_model(
+        app,
+        "lan_discovery_interface_rows",
+        AppWindow::set_lan_discovery_interface_rows,
+    );
+    force_clear_model(
+        app,
+        "security_match_rows",
+        AppWindow::set_security_match_rows,
+    );
+    force_clear_model(app, "event_rows", AppWindow::set_event_rows);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 fn host_filter_matches(conn: &Connection, value: &str) -> bool {
     if conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value) {
         return true;
@@ -18863,6 +19641,28 @@ mod tests {
     }
 
     #[test]
+    fn prompt_catalog_line_describes_protected_path_without_signature_claim() {
+        let text = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("protected_path", "application")),
+        );
+        assert!(text.contains("matches the protected system file path"));
+        assert!(text.contains("no signature check"));
+        assert!(!text.contains("verified identity"));
+    }
+
+    #[test]
+    fn prompt_catalog_line_describes_service_match_without_signature_claim() {
+        let text = catalog_prompt_line(
+            "Application",
+            Some(prompt_catalog_match("exact", "application")),
+        );
+        assert!(text.contains("exact service or catalog identifier"));
+        assert!(text.contains("no signature check"));
+        assert!(!text.contains("verified identity"));
+    }
+
+    #[test]
     fn prompt_catalog_domain_line_is_associative_and_warns_about_shared_clouds() {
         let text = catalog_prompt_line(
             "Destination",
@@ -19274,6 +20074,37 @@ mod tests {
     }
 
     #[test]
+    fn hidden_release_replaces_cached_row_model_allocation() {
+        let key = "test_hidden_release_model_cache";
+        let original = Rc::new(VecModel::<i32>::default());
+        original.push(1);
+        original.push(2);
+        MODEL_CACHE.with(|cache| {
+            cache.borrow_mut().insert(
+                (std::any::TypeId::of::<i32>(), key),
+                Rc::new(Rc::clone(&original)) as Rc<dyn std::any::Any>,
+            );
+        });
+        assert_eq!(
+            cached_vec_model::<i32>(key).map(|model| model.row_count()),
+            Some(2)
+        );
+        let replacement = replace_cached_vec_model::<i32>(key);
+        assert_eq!(replacement.row_count(), 0);
+        assert!(!Rc::ptr_eq(&original, &replacement));
+        assert!(Rc::ptr_eq(
+            &cached_vec_model::<i32>(key).expect("replacement is cached"),
+            &replacement
+        ));
+        assert_eq!(original.row_count(), 2);
+        MODEL_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .remove(&(std::any::TypeId::of::<i32>(), key));
+        });
+    }
+
+    #[test]
     fn panel_domain_blocking_validation_keeps_existing_registrable_domain_rules() {
         let mut conn = Connection {
             remote_host: "WWW.Sub.Example.COM".into(),
@@ -19289,6 +20120,56 @@ mod tests {
         assert_eq!(adblock_domain_for_connection(&conn), None);
         conn.remote_host.clear();
         assert_eq!(adblock_domain_for_connection(&conn), None);
+    }
+
+    #[test]
+    fn metadata_fallback_prompt_and_detail_rows_have_explicit_non_trust_wording() {
+        let metadata = app_metadata::AppMetadata {
+            display_name: "Example Tool".into(),
+            publisher: "Example Publisher".into(),
+            version: "1.2".into(),
+            description: "Local example description".into(),
+            copyright: "Copyright Example".into(),
+            category_hint: "development".into(),
+            origin: app_metadata::AppMetadataOrigin::LinuxDesktop,
+        };
+        assert_eq!(
+            firewall_prompt_metadata_line(&metadata),
+            "Application: not in the offline catalog · from the app itself: Example Tool, Example Publisher"
+        );
+        let mut rows = Vec::new();
+        append_metadata_detail_rows(&mut rows, &metadata);
+        assert!(
+            rows.iter()
+                .any(|row| row.is_section && row.label == "About this app (from the app itself)")
+        );
+        for label in [
+            "Name (not verified)",
+            "Publisher (not verified)",
+            "Version (not verified)",
+            "Description (not verified)",
+            "Copyright (not verified)",
+            "Category hint (not verified)",
+            "Source (not verified)",
+        ] {
+            assert!(rows.iter().any(|row| row.label == label), "missing {label}");
+        }
+        assert_eq!(
+            detail_row_value(&rows, "Name (not verified)"),
+            "Example Tool"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Publisher (not verified)"),
+            "Example Publisher"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Category hint (not verified)"),
+            "development"
+        );
+        assert_eq!(
+            detail_row_value(&rows, "Source (not verified)"),
+            "Linux desktop entry"
+        );
     }
 
     #[test]
@@ -19339,5 +20220,76 @@ mod tests {
         assert!(matches!(rule.action, snm_core::RuleAction::Block));
         assert_eq!(rule.program.as_deref(), Some("/usr/bin/example"));
         assert!(rule.program_script.is_none());
+    }
+    #[test]
+    fn blacklist_snapshot_compile_produces_matcher_stats_and_hit_index() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[
+                    ("domain".to_string(), "example.com".to_string()),
+                    ("ip".to_string(), "192.0.2.10".to_string()),
+                ],
+                "fixture"
+            ),
+            2
+        );
+        let shared: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+        let seed_in_progress = AtomicBool::new(false);
+        let snapshot = compile_blacklist_snapshot(&db, &shared, &seed_in_progress);
+        assert_eq!(snapshot.revision, db.blacklist_revision());
+        let conn = Connection {
+            remote_host: "example.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot.matcher.match_entry(&conn).map(|hit| hit.value),
+            Some("example.com".to_string())
+        );
+        assert_eq!(snapshot.preview.len(), 2);
+        assert_eq!(
+            snapshot.feed_stats,
+            vec![("fixture".to_string(), 2, 2, 0, 0)]
+        );
+        let indicator = snapshot
+            .threat_indicator_sources
+            .get(&("ip".to_string(), "192.0.2.10".to_string()))
+            .expect("canonical ip hit row is indexed");
+        assert_eq!(indicator.row_ids.len(), 1);
+        assert_eq!(indicator.sources.len(), 1);
+    }
+
+    #[test]
+    fn blacklist_snapshot_worker_waits_for_seed_completion_before_compiling() {
+        let db = Arc::new(Db::open_in_memory().expect("in-memory database opens"));
+        let shared: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+        let seed_in_progress = Arc::new(AtomicBool::new(true));
+        let (request_tx, result_rx) =
+            start_blacklist_snapshot_worker(Arc::clone(&db), shared, Arc::clone(&seed_in_progress));
+        request_tx.try_send(0).expect("snapshot request queues");
+        assert!(matches!(
+            result_rx.recv_timeout(Duration::from_millis(75)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ));
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[("domain".to_string(), "deferred.example".to_string())],
+                "fixture"
+            ),
+            1
+        );
+        seed_in_progress.store(false, Ordering::Relaxed);
+        let snapshot = result_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("snapshot arrives after seed completion");
+        let conn = Connection {
+            remote_host: "deferred.example".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot.matcher.match_entry(&conn).map(|hit| hit.value),
+            Some("deferred.example".to_string())
+        );
+        drop(request_tx);
     }
 }

@@ -9,7 +9,7 @@ on:
       version:
         description: "Version to build without creating a GitHub release"
         required: true
-        default: "1.0.1"
+        default: "1.0.2"
 
 permissions:
   contents: write
@@ -382,7 +382,33 @@ jobs:
 
           Patch release of the local-first Rust/Slint network visibility and opt-in enforcement application.
 
-          ### Fixed in 1.0.1
+          ### Fixed and improved in 1.0.2
+
+          - macOS desktop notifications now initialize their notification application once at startup before the first notification. Installed `.app` runs use `com.spacenetmon.app`, while non-bundle runs fall back directly to Finder; no application-name lookup is performed, so the first notification no longer opens the “Where is use_default?” dialog.
+          - The Firewall overview protection-service-unavailable message now explains what is unavailable, states that normal network access is not affected, and offers the next action in a higher-contrast notice instead of exposing a raw `cannot connect to spacenetmond` IPC error.
+          - Added Settings → About with the application feature list and an embedded copy of the repository changelog.
+
+          ### Offline catalog and local application identification
+
+          - Improved offline catalog matching for application bundle identifiers, helper processes, versioned executable names, executable aliases, package aliases, platform-specific name casing, Linux user units, macOS launchd labels, Windows services, and protected system paths while keeping user overrides ahead of catalog matches.
+          - Expanded the curated offline application/service catalog across common desktop applications, browsers, network tools, VPNs, development tools, productivity and media software, Linux/macOS/Windows system processes, antivirus/endpoint-security products, defender-side monitoring/logging/vulnerability tools, and network/security-testing tools. The curated batch program added 572 project-written entries and also extended existing entries; the final main catalog database contains 14,464 entries and 64,144 identifiers.
+          - Added a local catalog coverage report (`spacenetmon --catalog-report`, exportable from Settings → Data & storage) showing retained local applications without offline catalog information. The report is generated locally and is never uploaded.
+          - Added display-only application metadata fallback for uncatalogued programs. Locally stored metadata supplied by the application itself is explicitly marked unverified and is not used for trust, scoring, firewall, or rule decisions.
+          - Strengthened catalog validation, final documentation, contributor rules, checksum/size gates, coverage regression rows, and collision checks. Catalog entries are factual identity metadata, not trust verdicts; they never automatically allow, block, or trust a program or change firewall/rule state by themselves. Generic catalog identity confidence remains advisory Scorecard evidence only.
+          - Added `docs/threat-feed-research.md`, a report-only upstream licence/terms review of 24 candidate threat feeds (7 class A, 6 class B, and 11 class C). It adds no feed and changes no parser, runtime state, restricted/permissive-feed list, or blocking behavior; it is not legal advice, and owner decisions remain required before adopting or reclassifying any feed.
+
+          ### Measured performance and correctness work
+
+          The measurements below are Linux host, Linux network-namespace, schedstat, or Xvfb evidence. They are not Windows or macOS runtime measurements.
+
+          - Packet capture now drains bursts up to a documented fairness bound and waits on capture-device readiness when idle. In the Linux high-rate namespace replay, the final result was exact at 24,000/24,000 packets and 3,312,000/3,312,000 bytes with zero kernel drops, while the reconstructed prior loop captured 12,302/24,000 packets with 23,395 kernel drops. Capture idle scheduling fell from 49.998 to 4.000 events/s in the loop-transport measurement.
+          - Daemon maintenance and shutdown no longer use two fixed 100 ms polling loops. Measured idle scheduling fell from 19.997 to 1.000 scheduler events/s; the remaining one-second fallback still performs required firewall/correlation maintenance.
+          - TLS explicit, transparent, forwarded-device, and LAN proxy accept loops now wait for operating-system readiness. In the TLS-enabled no-client namespace measurement, aggregate scheduling fell from 111.182 to 1.999 events/s, with zero steady-state accept-loop events.
+          - NFQUEUE prompt/block-log/threat/QUIC workers, mDNS waiting, disabled capture/flow control planes, and idle LAN-scan control flow were made event-driven where justified. The protection-enabled daemon measurement fell from 995.700 to 4.222 scheduler events/s, and new wake-up regression gates preserve the result.
+          - GUI memory use was profiled rather than guessed. Shared GeoIP/threat-matcher state, bounded hidden row-model release, and deferred hidden rendering reduced measured Linux/Xvfb software-renderer RSS by 50,340 KiB for the Scorecard tab and 57,360 KiB for the hidden-window case; hidden retained-over-startup memory fell by 53,892 KiB.
+          - Non-critical blacklist/catalog startup indexing is deferred race-safely with honest loading state, and `snm-core` uses a measured release `opt-level=3` override. Warm first paint improved from 1,879.1 ms to 584.4 ms and fresh first paint from 801.8 ms to 659.5 ms in the 393,142-row startup comparison. Repeated one-million-domain means improved parse time from 412.086 ms to 203.270 ms, hit throughput from 665,207 to 1,076,768 lookups/s, and miss throughput from 1,238,620 to 2,171,404 lookups/s. Deferred startup work is not eliminated, compile measurements are mixed, and the small binary-size costs are documented in the repository evidence.
+
+          ### Also included from 1.0.1
 
           - Scorecard sort, band, and needs-review controls now apply their selected state immediately and keep it across later scoring refreshes.
           - Manual Scorecard refresh no longer depends on platform window-visibility reporting, fixing swallowed refresh clicks observed on macOS.
@@ -406,11 +432,14 @@ jobs:
           - Optional packet capture using the operating-system libpcap/Npcap runtime, with local process byte attribution and passive DNS/TLS/HTTP metadata correlation.
           - Advisory local Scorecard with explainable factors, opt-in local learning, feedback suggestions, tray integration, and default-off notifications.
           - Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection. Daemon installation remains an explicit in-app action.
-          - Linux has the most complete runtime enforcement support. Windows and macOS compile/package the application and daemon but several enforcement backends remain compile-checked or platform-limited; exact boundaries are documented in the README and REQUIREMENTS.md.
 
-          ### Notes
+          ### Platform and validation notes
 
-          These CI-produced binaries are unsigned. Windows SmartScreen and macOS Gatekeeper may show an unsigned-application warning. Verify `SHA256SUMS.txt` before installation. Do not bypass operating-system warnings on machines you do not administer.
+          - Linux has the most complete runtime enforcement support and is the platform used for the performance/runtime measurements above. Windows and macOS compile and package the application and daemon, but several enforcement backends remain compile-checked or platform-limited, and no Windows or macOS runtime validation or runtime performance improvement is claimed. Exact boundaries are documented in README.md, REQUIREMENTS.md, HANDOVER.md, and `docs/platform-validation.md`.
+          - The macOS notification initialization fix has not been runtime-verified on a real macOS installation in this environment; it is not claimed as runtime-validated here.
+          - FreeBSD support is experimental: service integration, enforcement, and per-connection socket-table monitoring are not validated.
+          - Catalog evidence is static packaging, installer, archive, or vendor/project documentation evidence and does not mean cataloged software was installed or executed during validation. Protected-path rows have no signature validation, generic exact process names can collide outside the catalog, and the Scorecard remains advisory only.
+          - These CI-produced binaries are unsigned. Windows SmartScreen and macOS Gatekeeper may show an unsigned-application warning. Verify `SHA256SUMS.txt` before installation. Do not bypass operating-system warnings on machines you do not administer.
           NOTES
           cat release-notes.md
       - name: Create GitHub release

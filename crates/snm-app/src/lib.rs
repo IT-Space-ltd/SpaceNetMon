@@ -1,8 +1,10 @@
 pub mod adblock_client;
+pub mod app_metadata;
 pub mod assistant;
 pub mod attention;
 pub mod capture;
 pub mod catalog;
+pub mod catalog_report;
 pub mod chart;
 pub mod collector;
 mod control;
@@ -26,4 +28,4 @@ pub mod security;
 pub mod services;
 pub mod userdb;
 
-pub use control::ControlState;
+pub use control::{ChangeSignal, ControlState, spawn_named};

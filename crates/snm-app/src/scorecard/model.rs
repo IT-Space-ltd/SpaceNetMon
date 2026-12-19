@@ -177,7 +177,7 @@ pub const PREFERENCE_FEATURE_NAMES: [&str; PREFERENCE_FEATURE_COUNT] = [
     "U/100",
     "is_local",
     "remote_port<1024",
-    "catalog verified",
+    "catalog protected path",
     "bias",
 ];
 const PREFERENCE_MIN_DECISIONS: usize = 30;
@@ -257,7 +257,7 @@ pub fn preference_features(context: &ItemContext<'_>, result: &ScoreResult) -> P
     }
     if context.catalog_available {
         features[2] = match context.catalog.as_ref().map(|catalog| &catalog.confidence) {
-            Some(CatalogConfidence::ExactExePath) => 0.0,
+            Some(CatalogConfidence::ProtectedExePath) => 0.0,
             Some(CatalogConfidence::NameOnly) => 0.5,
             None => 1.0,
         };
@@ -276,7 +276,7 @@ pub fn preference_features(context: &ItemContext<'_>, result: &ScoreResult) -> P
     ));
     features[14] = f32::from(u8::from(matches!(
         context.catalog.as_ref().map(|catalog| &catalog.confidence),
-        Some(CatalogConfidence::ExactExePath)
+        Some(CatalogConfidence::ProtectedExePath)
     )));
     features[15] = 1.0;
     features
@@ -681,7 +681,7 @@ mod tests {
         let baseline = baseline();
         let mut context = context(&baseline);
         context.catalog = Some(crate::scorecard::CatalogInfo {
-            confidence: CatalogConfidence::ExactExePath,
+            confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".into(),
             source_label: "fixture".into(),
         });

@@ -131,7 +131,7 @@ fn collect_lightweight_service_identity(identity: &mut ItemIdentity) {
     linux_service_identity(identity);
     #[cfg(target_os = "macos")]
     {
-        if let Some(bundle_id) = macos_bundle_id_for_exe(&identity.exe_path) {
+        if let Some(bundle_id) = macos_bundle_identity(&identity.exe_path) {
             push_service_identifier(identity, "bundle_id", bundle_id);
         }
     }
@@ -155,6 +155,66 @@ pub fn normalize_exe_name(value: &str) -> String {
         .to_lowercase()
         .trim_end_matches(".exe")
         .to_string()
+}
+
+pub fn outermost_app_bundle(exe_path: &str) -> Option<String> {
+    if exe_path.is_empty() {
+        return None;
+    }
+    Path::new(exe_path)
+        .ancestors()
+        .filter(|ancestor| {
+            ancestor
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+        })
+        .last()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+pub fn plist_string_value(text: &str, key: &str) -> Option<String> {
+    let key_token = format!("<key>{key}</key>");
+    let key_pos = text.find(&key_token)? + key_token.len();
+    let after_key = &text[key_pos..];
+    let string_start = after_key.find("<string>")? + "<string>".len();
+    let value_text = &after_key[string_start..];
+    let string_end = value_text.find("</string>")?;
+    let value = value_text[..string_end].trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(
+        value
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+pub fn macos_bundle_identity(exe_path: &str) -> Option<String> {
+    let bundle = outermost_app_bundle(exe_path)?;
+    static IDENTITIES: std::sync::OnceLock<
+        std::sync::Mutex<snm_core::cache::LruCache<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    let identities =
+        IDENTITIES.get_or_init(|| std::sync::Mutex::new(snm_core::cache::LruCache::new(512)));
+    if let Ok(mut entries) = identities.lock()
+        && let Some(cached) = entries.get_cloned(&bundle)
+    {
+        return cached;
+    }
+    let plist = Path::new(&bundle).join("Contents/Info.plist");
+    let identity = std::fs::read_to_string(plist)
+        .ok()
+        .and_then(|text| plist_string_value(&text, "CFBundleIdentifier"))
+        .map(|value| value.to_lowercase());
+    if let Ok(mut entries) = identities.lock() {
+        entries.insert(bundle, identity.clone());
+    }
+    identity
 }
 
 pub fn normalize_domain(value: &str) -> String {
@@ -293,7 +353,7 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
             {
                 let label = label.trim().trim_matches('"').trim_end_matches(';');
                 if !label.is_empty() {
-                    push_service_identifier(identity, "launchd_label", label.to_lowercase());
+                    push_service_identifier(identity, "launchd_label", label.to_string());
                     break;
                 }
             }
@@ -307,18 +367,6 @@ fn macos_service_identity(identity: &mut ItemIdentity) {
     {
         push_service_identifier(identity, "launchd_label", label);
     }
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn macos_bundle_id_for_exe(exe_path: &str) -> Option<String> {
-    let bundle_root = Path::new(exe_path).ancestors().find(|path| {
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
-    })?;
-    let plist = bundle_root.join("Contents").join("Info.plist");
-    let text = std::fs::read_to_string(plist).ok()?;
-    plist_string_after_key(&text, "CFBundleIdentifier").map(|value| value.to_lowercase())
 }
 
 #[cfg(target_os = "macos")]
@@ -349,22 +397,12 @@ fn macos_launchd_label_for_program(program: &str) -> Option<String> {
             if !text.contains(program) {
                 continue;
             }
-            if let Some(label) = plist_string_after_key(&text, "Label") {
-                return Some(label.to_lowercase());
+            if let Some(label) = plist_string_value(&text, "Label") {
+                return Some(label);
             }
         }
     }
     None
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn plist_string_after_key(text: &str, key: &str) -> Option<String> {
-    let needle = format!("<key>{key}</key>");
-    let start = text.find(&needle)? + needle.len();
-    let rest = &text[start..];
-    let open = rest.find("<string>")? + 8;
-    let close = rest[open..].find("</string>")?;
-    Some(rest[open..open + close].trim().to_string())
 }
 
 pub fn local_system_text(identity: &ItemIdentity) -> (String, String) {
@@ -714,11 +752,90 @@ fn desktop_executable_name(exec: &str) -> String {
         .to_string()
 }
 
+fn windows_system_process_outside_expected_location(name: &str, path: &str) -> bool {
+    let system32_or_syswow64 = matches!(
+        name,
+        "applicationframehost"
+            | "audiodg"
+            | "backgroundtaskhost"
+            | "bitsadmin"
+            | "certutil"
+            | "conhost"
+            | "consent"
+            | "csrss"
+            | "ctfmon"
+            | "dashost"
+            | "dllhost"
+            | "dwm"
+            | "fontdrvhost"
+            | "logonui"
+            | "lsass"
+            | "mscopilot"
+            | "msdtc"
+            | "msiexec"
+            | "mstsc"
+            | "musnotification"
+            | "netsh"
+            | "nslookup"
+            | "rdpclip"
+            | "runtimebroker"
+            | "securityhealthservice"
+            | "services"
+            | "sgrmbroker"
+            | "sihost"
+            | "smss"
+            | "spoolsv"
+            | "sppsvc"
+            | "svchost"
+            | "taskhostw"
+            | "usoclient"
+            | "usocoreworker"
+            | "w32tm"
+            | "werfault"
+            | "wininit"
+            | "winlogon"
+            | "wmiprvse"
+            | "wudfhost"
+    );
+    if system32_or_syswow64 {
+        return !(path.starts_with("c:\\windows\\system32\\")
+            || path.starts_with("c:\\windows\\syswow64\\"));
+    }
+    if matches!(name, "mousocoreworker" | "wuauclt") {
+        return !(path.starts_with("c:\\windows\\system32\\")
+            || path.starts_with("c:\\windows\\syswow64\\")
+            || path.starts_with("c:\\windows\\uus\\"));
+    }
+    if name == "tiworker" {
+        return !(path.starts_with("c:\\windows\\servicing\\")
+            || path.starts_with("c:\\windows\\winsxs\\"));
+    }
+    if name == "trustedinstaller" {
+        return !path.starts_with("c:\\windows\\servicing\\");
+    }
+    if matches!(
+        name,
+        "searchapp"
+            | "searchhost"
+            | "sechealthui"
+            | "shellexperiencehost"
+            | "startmenuexperiencehost"
+            | "textinputhost"
+    ) {
+        return !path.starts_with("c:\\windows\\systemapps\\");
+    }
+    if name == "explorer" {
+        return !(path == "c:\\windows\\explorer.exe"
+            || path == "c:\\windows\\syswow64\\explorer.exe");
+    }
+    false
+}
+
 fn mark_unexpected_location(identity: &mut ItemIdentity) {
     let name = normalize_exe_name(&identity.exe_name);
     if cfg!(windows) {
         let path = identity.exe_path.to_lowercase().replace('/', "\\");
-        if name == "svchost" && !path.starts_with("c:\\windows\\system32\\") {
+        if windows_system_process_outside_expected_location(&name, &path) {
             identity.unexpected_location = true;
         }
     } else if matches!(
@@ -760,6 +877,112 @@ mod tests {
     }
 
     #[test]
+    fn windows_system_process_location_rules_are_conservative() {
+        assert!(windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\users\\alice\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\windows\\system32\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\windows\\syswow64\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "curl",
+            "c:\\users\\alice\\tools\\curl.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "netsh",
+            "c:\\users\\alice\\tools\\netsh.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "netsh",
+            "c:\\windows\\system32\\netsh.exe"
+        ));
+    }
+
+    #[test]
+    fn windows_versioned_system_locations_are_accepted_only_where_verified() {
+        assert!(!windows_system_process_outside_expected_location(
+            "mousocoreworker",
+            "c:\\windows\\uus\\amd64\\mousocoreworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "mousocoreworker",
+            "c:\\users\\alice\\mousocoreworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "startmenuexperiencehost",
+            "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost_cw5n1h2txyewy\\startmenuexperiencehost.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "startmenuexperiencehost",
+            "c:\\users\\alice\\startmenuexperiencehost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\syswow64\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\winsxs\\amd64_microsoft-windows-servicingstack\\tiworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\users\\alice\\tiworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\system32\\tiworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\servicing\\trustedinstaller.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\system32\\trustedinstaller.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "mscopilot",
+            "c:\\windows\\system32\\microsoft-edge-webview\\mscopilot.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "mscopilot",
+            "c:\\users\\alice\\mscopilot.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "sechealthui",
+            "c:\\windows\\systemapps\\microsoft.windows.sechealthui_cw5n1h2txyewy\\sechealthui.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "sechealthui",
+            "c:\\users\\alice\\sechealthui.exe"
+        ));
+    }
+
+    #[test]
+    fn outermost_app_bundle_wins_for_nested_helpers() {
+        let nested = "/Applications/Example.app/Contents/Frameworks/Example Helper.app/Contents/MacOS/Example Helper";
+        assert_eq!(
+            outermost_app_bundle(nested).as_deref(),
+            Some("/Applications/Example.app")
+        );
+        assert_eq!(
+            outermost_app_bundle("/Applications/Example.app/Contents/MacOS/Example").as_deref(),
+            Some("/Applications/Example.app")
+        );
+        assert!(outermost_app_bundle("/usr/bin/example").is_none());
+    }
+
+    #[test]
     fn macos_bundle_identifier_is_read_from_xml_info_plist() {
         let root = std::env::temp_dir().join(format!(
             "spacenetmon-bundle-test-{}-{}",
@@ -782,7 +1005,7 @@ mod tests {
         .expect("bundle test plist");
         let exe = contents.join("MacOS").join("TestApp");
         assert_eq!(
-            macos_bundle_id_for_exe(exe.to_str().expect("utf-8 test path")).as_deref(),
+            macos_bundle_identity(exe.to_str().expect("utf-8 test path")).as_deref(),
             Some("com.example.testapp")
         );
         let _ = std::fs::remove_dir_all(root);

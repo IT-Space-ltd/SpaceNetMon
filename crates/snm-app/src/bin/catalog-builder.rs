@@ -189,9 +189,30 @@ fn insert_entry(
     )?;
     let entry_id = conn.last_insert_rowid();
     for (id_type, value, protocol, platform) in identifiers {
+        let identifier_platform = if platform.is_empty() {
+            entry.platform.as_str()
+        } else {
+            platform
+        };
+        let normalized_identifier =
+            normalize_identifier_for_platform(id_type, value, identifier_platform);
+        if *id_type == "exe_path"
+            && !snm_core::catalog_path::is_protected_catalog_exe_path(
+                identifier_platform,
+                &normalized_identifier,
+            )
+        {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                Some(format!(
+                    "catalog row {} exe_path {} is outside the protected system locations",
+                    entry.name, normalized_identifier
+                )),
+            ));
+        }
         conn.execute(
             "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,?2,?3,NULLIF(?4,''),?5)",
-            params![entry_id, id_type, normalize_identifier(id_type, value), protocol, if platform.is_empty() { entry.platform.as_str() } else { platform }],
+            params![entry_id, id_type, normalized_identifier, protocol, identifier_platform],
         )?;
     }
     Ok(())
@@ -220,6 +241,80 @@ fn entry_template(
 }
 
 const MAX_PROCESS_ALIASES: usize = 256;
+const MAX_PROCESS_ALIASES_PER_ENTRY: usize = 2;
+
+const CORE_CATEGORY_VOCABULARY: &[&str] = &[
+    "audio",
+    "audio-video",
+    "backup",
+    "bluetooth",
+    "category",
+    "cloud-service",
+    "cloud-sync",
+    "collaboration",
+    "communication",
+    "connectivity-check",
+    "containers",
+    "creative",
+    "desktop",
+    "desktop-integration",
+    "development",
+    "dns",
+    "drivers",
+    "email",
+    "file-management",
+    "file-sharing",
+    "file-transfer",
+    "firmware-update",
+    "gaming",
+    "ipc",
+    "logging",
+    "network-discovery",
+    "network-tools",
+    "networking",
+    "notifications",
+    "office",
+    "operating-system",
+    "other",
+    "password-manager",
+    "power-management",
+    "printing",
+    "privacy",
+    "productivity",
+    "remote-access",
+    "runtime",
+    "scheduling",
+    "security",
+    "server",
+    "session-management",
+    "software-management",
+    "storage",
+    "streaming-media",
+    "system-management",
+    "telemetry",
+    "time-synchronization",
+    "update",
+    "user-management",
+    "virtualization",
+    "vpn",
+    "web-browser",
+];
+
+const FORBIDDEN_CORE_TEXT_WORDS: &[&str] = &[
+    "best",
+    "easiest",
+    "fastest",
+    "intuitive",
+    "leading",
+    "malware",
+    "powerful",
+    "recommended",
+    "revolutionary",
+    "safe",
+    "seamless",
+    "secure",
+    "ultimate",
+];
 
 #[derive(Default, Debug)]
 struct CoreImportStats {
@@ -241,6 +336,101 @@ struct CoreIdentifierSpec {
     value: String,
     protocol: String,
     platform: String,
+}
+
+fn contains_forbidden_core_word(text: &str, word: &str) -> bool {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|part| part.eq_ignore_ascii_case(word))
+}
+
+fn core_description_sentence_count(description: &str) -> usize {
+    let chars = description.trim().chars().collect::<Vec<_>>();
+    let mut count = 0;
+    for (index, ch) in chars.iter().enumerate() {
+        if matches!(*ch, '.' | '!' | '?')
+            && chars.get(index + 1).is_none_or(|next| next.is_whitespace())
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn validate_core_entry_lint(entry: &EntrySpec, line_number: usize) -> Result<(), Box<dyn Error>> {
+    if entry.summary.chars().count() > 60 {
+        return Err(
+            format!("core-entries.tsv line {line_number}: summary exceeds 60 characters").into(),
+        );
+    }
+    if entry.description.chars().count() > 240 {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: description exceeds 240 characters"
+        )
+        .into());
+    }
+    let sentence_count = core_description_sentence_count(&entry.description);
+    let ends_as_sentence = matches!(
+        entry.description.trim().chars().last(),
+        Some('.') | Some('!') | Some('?')
+    );
+    if !(1..=2).contains(&sentence_count) || !ends_as_sentence {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: description must be 1-2 factual sentences ending in punctuation"
+        )
+        .into());
+    }
+    let lint_text = format!("{} {}", entry.summary, entry.description);
+    for word in FORBIDDEN_CORE_TEXT_WORDS {
+        if contains_forbidden_core_word(&lint_text, word) {
+            return Err(format!(
+                "core-entries.tsv line {line_number}: forbidden marketing or safety-verdict word {word}"
+            )
+            .into());
+        }
+    }
+    if entry.homepage_url.trim().is_empty()
+        || !entry
+            .homepage_url
+            .to_ascii_lowercase()
+            .starts_with("https://")
+    {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: homepage must be a non-empty https URL"
+        )
+        .into());
+    }
+    if !CORE_CATEGORY_VOCABULARY.contains(&entry.category.as_str()) {
+        return Err(format!(
+            "core-entries.tsv line {line_number}: unknown category {}",
+            entry.category
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_core_entries_have_identifiers(
+    entries: &[EntrySpec],
+    identifiers: &[CoreIdentifierSpec],
+) -> Result<(), Box<dyn Error>> {
+    let mut missing = Vec::new();
+    for entry in entries {
+        let entry_name = normalize(&entry.name);
+        let covered = identifiers
+            .iter()
+            .any(|identifier| identifier.entry_name == entry_name);
+        if !covered {
+            missing.push(entry_name);
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "core catalog entries lack identifiers: {}",
+            missing.join(", ")
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn parse_core_entries(
@@ -315,6 +505,7 @@ fn parse_core_entries(
             .into());
         }
         entry.icon = icon.into();
+        validate_core_entry_lint(&entry, line_number)?;
         entries.push(entry);
     }
     Ok((entries, names))
@@ -379,7 +570,16 @@ fn parse_core_identifiers(
         {
             return Err(format!("core-identifiers.tsv line {line_number}: Windows executable identifiers must use the .exe form").into());
         }
-        let normalized_value = normalize_identifier(id_type, c[2]);
+        let platform = c[4].trim();
+        let normalized_value = normalize_identifier_for_platform(id_type, c[2], platform);
+        if id_type == "exe_path"
+            && !snm_core::catalog_path::is_protected_catalog_exe_path(platform, &normalized_value)
+        {
+            return Err(format!(
+                "core-identifiers.tsv line {line_number}: exe_path identifier {normalized_value} is outside the protected system locations"
+            )
+            .into());
+        }
         let key = (id_type.to_string(), normalized_value.clone());
         if let Some(existing) = owners.insert(key, entry_name.clone()) {
             return Err(format!(
@@ -391,7 +591,7 @@ fn parse_core_identifiers(
             id_type: id_type.into(),
             value: normalized_value,
             protocol: c[3].into(),
-            platform: c[4].into(),
+            platform: platform.into(),
         });
     }
     Ok(identifiers)
@@ -460,6 +660,7 @@ fn parse_core_aliases(
 ) -> Result<Vec<CoreAliasSpec>, Box<dyn Error>> {
     let mut aliases = Vec::new();
     let mut seen = HashSet::new();
+    let mut per_entry = HashMap::<String, usize>::new();
     for (line_index, line) in text
         .lines()
         .enumerate()
@@ -508,6 +709,14 @@ fn parse_core_aliases(
             )
             .into());
         }
+        let entry_alias_count = per_entry.entry(entry_name.clone()).or_insert(0);
+        *entry_alias_count += 1;
+        if *entry_alias_count > MAX_PROCESS_ALIASES_PER_ENTRY {
+            return Err(format!(
+                "core-process-aliases.tsv line {line_number}: entry {entry_name} exceeds the {MAX_PROCESS_ALIASES_PER_ENTRY}-alias-per-entry bound"
+            )
+            .into());
+        }
         aliases.push(CoreAliasSpec {
             alias,
             entry_name,
@@ -535,6 +744,7 @@ fn load_core_catalog(
     validate_entry_icons(&entries, pack_icon_ids)?;
     let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
     let aliases = parse_core_aliases(&aliases_text, &names)?;
+    validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
         identifiers,
@@ -853,7 +1063,7 @@ fn import_macos_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usi
             .and_then(|value| value.as_str())
             .unwrap_or_default()
             .trim();
-        if label.is_empty() || !seen.insert(label.to_lowercase()) {
+        if label.is_empty() || !seen.insert(label.to_string()) {
             continue;
         }
         let program = row
@@ -890,7 +1100,12 @@ fn import_macos_local(conn: &Connection, sources: &Path) -> rusqlite::Result<usi
         if !exe_name.is_empty() {
             identifiers.push(("exe_name", exe_name, "", "macos"));
         }
-        if !program.is_empty() {
+        if !program.is_empty()
+            && snm_core::catalog_path::is_protected_catalog_exe_path(
+                "macos",
+                &snm_core::catalog_path::normalize_catalog_exe_path("macos", program),
+            )
+        {
             identifiers.push(("exe_path", program, "", "macos"));
         }
         insert_entry(conn, &entry, &identifiers)?;
@@ -1177,12 +1392,12 @@ fn normalize(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
-fn normalize_identifier(kind: &str, value: &str) -> String {
+fn normalize_identifier_for_platform(kind: &str, value: &str, platform: &str) -> String {
     match kind {
         "exe_name" | "win_service" | "bundle_id" | "domain" | "domain_suffix" => {
             value.trim().trim_end_matches('.').to_lowercase()
         }
-        "exe_path" if cfg!(windows) => value.trim().to_lowercase(),
+        "exe_path" => snm_core::catalog_path::normalize_catalog_exe_path(platform, value),
         _ => value.trim().to_string(),
     }
 }
@@ -1431,7 +1646,7 @@ mod tests {
     }
 
     fn valid_entries_text() -> &'static str {
-        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription\tPublisher\tcategory\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\tbrand/example\n"
+        "kind\tplatform\tname\tdisplay_name\tsummary\tdescription\tpublisher\tcategory\thomepage_url\tsource_id\tlicence\tattribution\ticon\nprocess\twindows\ttest-app\tTest app\tSummary\tDescription.\tPublisher\tnetworking\thttps://example.com/\tSRC-PROJECT\tCC0\tProject text\tbrand/example\n"
     }
 
     fn valid_identifiers_text() -> &'static str {
@@ -1485,6 +1700,49 @@ mod tests {
     }
 
     #[test]
+    fn exe_path_identifiers_outside_protected_locations_are_rejected() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        for (platform, path) in [
+            ("macos", "/Applications/Safari.app/Contents/MacOS/Safari"),
+            ("macos", "/usr/local/bin/brew"),
+            ("macos", "/Systematic/configd"),
+            ("windows", r"C:\Program Files\Example\example.exe"),
+            ("windows", r"C:\Users\alice\svchost.exe"),
+            ("windows", r"C:\Windows\Temp\svchost.exe"),
+            ("any", "/usr/libexec/configd"),
+        ] {
+            let text = format!(
+                "entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_path\t{path}\t\t{platform}\n"
+            );
+            let error = parse_core_identifiers(&text, &names)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("outside the protected system locations"),
+                "{platform} {path}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn protected_exe_path_identifiers_are_normalized_host_independently() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let macos = parse_core_identifiers(
+            "entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_path\t/System/Library//CoreServices/ReportCrash\t\tmacos\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(macos[0].value, "/System/Library/CoreServices/ReportCrash");
+
+        let windows = parse_core_identifiers(
+            "entry_name\tid_type\tvalue\tprotocol\tplatform\ntest-app\texe_path\tC:\\Windows\\System32\\Svchost.EXE\t\twindows\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(windows[0].value, "c:/windows/system32/svchost.exe");
+    }
+
+    #[test]
     fn valid_core_catalog_rows_are_accepted() {
         let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
         let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
@@ -1523,12 +1781,124 @@ mod tests {
         .to_string();
         assert!(error.contains("duplicate process alias"));
         let error = parse_core_aliases(
+            "alias\tentry_name\tplatform\nfirst\ttest-app\twindows\nsecond\ttest-app\twindows\nthird\ttest-app\twindows\n",
+            &names,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("2-alias-per-entry bound"), "{error}");
+        let error = parse_core_aliases(
             "alias\tentry_name\tplatform\nmissing\tmissing-entry\twindows\n",
             &names,
         )
         .unwrap_err()
         .to_string();
         assert!(error.contains("missing entry"));
+    }
+
+    #[test]
+    fn core_lint_rejects_overlong_summary_and_description() {
+        let long_summary = "x".repeat(61);
+        let text = valid_entries_text().replace("\tSummary\t", &format!("\t{long_summary}\t"));
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(error.contains("summary exceeds 60 characters"), "{error}");
+
+        let long_description = format!("{}.", "x".repeat(240));
+        let text =
+            valid_entries_text().replace("\tDescription.\t", &format!("\t{long_description}\t"));
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("description exceeds 240 characters"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn core_lint_enforces_one_or_two_description_sentences() {
+        for description in [
+            "Sentence fragment without punctuation",
+            "One sentence. Two sentences. Three sentences.",
+        ] {
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+            assert!(
+                error.contains("1-2 factual sentences"),
+                "{description}: {error}"
+            );
+        }
+        for description in ["One factual sentence.", "One sentence. Two sentences."] {
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            assert!(
+                parse_core_entries(&text, "test").is_ok(),
+                "{description} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn core_lint_rejects_forbidden_marketing_and_safety_verdict_words() {
+        for word in [
+            "safe",
+            "secure",
+            "malware",
+            "recommended",
+            "best",
+            "leading",
+        ] {
+            let description = format!("This is {word} software.");
+            let text =
+                valid_entries_text().replace("\tDescription.\t", &format!("\t{description}\t"));
+            let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+            assert!(
+                error.contains("forbidden marketing or safety-verdict word"),
+                "{word}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn core_lint_rejects_non_https_homepage_and_unknown_category() {
+        let text = valid_entries_text().replace("https://example.com/", "http://example.com/");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("homepage must be a non-empty https URL"),
+            "{error}"
+        );
+        let text = valid_entries_text().replace("https://example.com/", "");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(
+            error.contains("homepage must be a non-empty https URL"),
+            "{error}"
+        );
+
+        let text = valid_entries_text().replace("\tnetworking\t", "\tmade-up-category\t");
+        let error = parse_core_entries(&text, "test").unwrap_err().to_string();
+        assert!(error.contains("unknown category"), "{error}");
+    }
+
+    #[test]
+    fn every_core_entry_needs_at_least_one_identifier() {
+        let (entries, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let error = validate_core_entries_have_identifiers(&entries, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lack identifiers"), "{error}");
+
+        let identifiers = parse_core_identifiers(valid_identifiers_text(), &names).unwrap();
+        assert!(validate_core_entries_have_identifiers(&entries, &identifiers).is_ok());
+
+        let aliases = parse_core_aliases(
+            "alias\tentry_name\tplatform\ntestapp-portable\ttest-app\twindows\n",
+            &names,
+        )
+        .unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert!(
+            validate_core_entries_have_identifiers(&entries, &[]).is_err(),
+            "process aliases alone must not satisfy the primary-identifier requirement"
+        );
     }
 
     #[test]

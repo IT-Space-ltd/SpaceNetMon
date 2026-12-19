@@ -18,6 +18,7 @@
 - Lint embedded assistant playbooks: `cargo run -p snm-app --bin playbook-lint` (implementation agents still defer this app-linked target to external verification)
 - Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
+- The measured release-profile exception is `[profile.release.package.snm-core] opt-level = 3`; keep its explicit `strip = true` alongside package-specific overrides. PF07 evidence showed that adding the override without repeating strip changed rustc from `-C strip=symbols` to `-C strip=debuginfo` even though the root release profile strips symbols.
 - `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. `vendor/netstat2` is upstream 0.11.2 plus only an empty unsupported-platform socket-table fallback needed for FreeBSD compilation; Linux/macOS/Windows integration code is unchanged. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 
@@ -56,6 +57,8 @@
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `crates/snm-app/src/services.rs` — curated service/malware-port metadata
 - `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, checksum validation, matching, source metadata, manual catalog import, and executable-relative packaged-catalog lookup before the compile-time source-tree fallback
+- `crates/snm-app/src/catalog_report.rs` — local-only catalog coverage TSV generation, sorting, path omission/home redaction, display-only metadata columns, and focused report tests
+- `crates/snm-app/src/app_metadata.rs` — bounded local application metadata fallback readers/cache/worker for uncatalogued executables; metadata is sanitized display-only evidence and must never become scorecard, firewall, rule-suggestion, auto-allow, or default-decision input
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export
 - `crates/snm-app/src/identify.rs` — platform-specific process/service identity collection and local system descriptions, split between lightweight render/catalog identity and fully enriched detail identity
 - `crates/snm-app/src/bin/catalog-builder.rs` — reproducible offline catalog build from licensed snapshots in `catalog-sources/`; `src/bin/icon-pack-builder.rs` rebuilds/checks the pinned permissive offline icon pack (`--check-icons` validates generated artifacts without overwriting them); `src/bin/oui-builder.rs` rebuilds/checks the pinned IEEE registry pack from exact CSV bytes in `oui-sources/`

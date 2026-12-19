@@ -6,7 +6,7 @@ use crate::models::Connection;
 use crate::security::BlacklistMatcher;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::context::{ConnectionObservation, ItemContext, Prefetch, build_item_contexts};
 use super::model::{
@@ -64,12 +64,14 @@ pub struct LiveScorecardConnection {
     pub last_seen: i64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ScorecardRunRequest {
     pub run_id: u64,
     pub cutoff_unix: i64,
     pub now_unix: i64,
     pub live_connections: Vec<LiveScorecardConnection>,
+    pub blacklist: SharedBlacklistMatcher,
+    pub geo: Arc<GeoResolver>,
     pub resort: bool,
 }
 
@@ -717,6 +719,13 @@ fn computer_learning_status(
     }
 }
 
+/// Shared immutable matcher snapshot holder. The UI and scorecard worker both
+/// replace this atomically reference-counted snapshot when the blacklist
+/// revision changes, avoiding a second permanently resident copy of the large
+/// compressed domain index. The mutex protects only the tiny revision/Arc cell,
+/// never matcher lookups.
+pub type SharedBlacklistMatcher = Arc<Mutex<Option<(u64, Arc<BlacklistMatcher>)>>>;
+
 fn compile_blacklist(db: &Db) -> BlacklistMatcher {
     let mut matcher = BlacklistMatcher::default();
     let mut after_id = 0_i64;
@@ -735,28 +744,52 @@ fn compile_blacklist(db: &Db) -> BlacklistMatcher {
     matcher.finish()
 }
 
+fn shared_blacklist_for_revision(
+    db: &Db,
+    shared: &SharedBlacklistMatcher,
+) -> Arc<BlacklistMatcher> {
+    loop {
+        let revision = db.blacklist_revision();
+        {
+            let guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((shared_revision, matcher)) = guard.as_ref()
+                && *shared_revision == revision
+            {
+                return Arc::clone(matcher);
+            }
+        }
+        let compiled = Arc::new(compile_blacklist(db));
+        if db.blacklist_revision() != revision {
+            continue;
+        }
+        let mut guard = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((shared_revision, matcher)) = guard.as_ref()
+            && *shared_revision == revision
+        {
+            return Arc::clone(matcher);
+        }
+        let replace = guard
+            .as_ref()
+            .is_none_or(|(shared_revision, _)| *shared_revision <= revision);
+        if replace {
+            *guard = Some((revision, Arc::clone(&compiled)));
+        }
+        return compiled;
+    }
+}
+
 struct WorkerResources {
     catalog: Catalog,
-    geo: GeoResolver,
-    blacklist_revision: u64,
-    blacklist: BlacklistMatcher,
 }
 
 impl WorkerResources {
-    fn load(db: &Db) -> Self {
+    fn load() -> Self {
         Self {
             catalog: Catalog::load(),
-            geo: GeoResolver::load_default(),
-            blacklist_revision: db.blacklist_revision(),
-            blacklist: compile_blacklist(db),
-        }
-    }
-
-    fn refresh_blacklist(&mut self, db: &Db) {
-        let revision = db.blacklist_revision();
-        if revision != self.blacklist_revision {
-            self.blacklist = compile_blacklist(db);
-            self.blacklist_revision = revision;
         }
     }
 }
@@ -776,8 +809,7 @@ pub fn start_worker(
             while let Ok(newer) = request_rx.try_recv() {
                 request = newer;
             }
-            let resources = resources.get_or_insert_with(|| WorkerResources::load(&db));
-            resources.refresh_blacklist(&db);
+            let resources = resources.get_or_insert_with(WorkerResources::load);
             let result = run_scoring(&db, &capture_state, resources, &request);
             if result_tx.send(result).is_err() {
                 break;
@@ -846,10 +878,11 @@ fn run_scoring(
     let start_series = store::load_start_series_for_items(db, &start_items);
     let feedback = store::load_feedback(db);
     let preference_state = store::load_or_train_preference_model(db, request.now_unix);
+    let blacklist = shared_blacklist_for_revision(db, &request.blacklist);
     let prefetch = Prefetch {
         catalog: Some(&resources.catalog),
-        blacklist: Some(&resources.blacklist),
-        geo: Some(&resources.geo),
+        blacklist: Some(blacklist.as_ref()),
+        geo: Some(request.geo.as_ref()),
         baselines: &baselines,
         start_series: &start_series,
         feedback: &feedback,
@@ -1368,5 +1401,39 @@ mod tests {
         assert_eq!(band_index(ScoreBand::Low), 0);
         assert_eq!(band_index(ScoreBand::Review), 1);
         assert_eq!(band_index(ScoreBand::HighAttention), 2);
+    }
+    #[test]
+    fn shared_blacklist_snapshot_is_reused_until_revision_changes() {
+        let db = crate::db::Db::open_in_memory().expect("in-memory database opens");
+        let shared: SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[("domain".to_string(), "example.com".to_string())],
+                "fixture"
+            ),
+            1
+        );
+        let first = shared_blacklist_for_revision(&db, &shared);
+        let second = shared_blacklist_for_revision(&db, &shared);
+        assert!(Arc::ptr_eq(&first, &second));
+        let conn = Connection {
+            remote_host: "www.example.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            first.match_entry(&conn).map(|hit| hit.value),
+            Some("example.com".to_string())
+        );
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[("domain".to_string(), "example.net".to_string())],
+                "fixture"
+            ),
+            1
+        );
+        let third = shared_blacklist_for_revision(&db, &shared);
+        assert!(!Arc::ptr_eq(&first, &third));
+        let fourth = shared_blacklist_for_revision(&db, &shared);
+        assert!(Arc::ptr_eq(&third, &fourth));
     }
 }

@@ -1266,8 +1266,10 @@ slint::slint! {
         in-out property <int> current_tab: 0;
         in-out property <int> settings_category: 0;
         private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
-        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review and optional AI summaries"];
+        private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant", "About"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review and optional AI summaries", "Features, version, and changelog"];
+        in-out property <string> about_version: "";
+        in-out property <string> about_changelog: "";
         in-out property <int> tray_backend_index: 0;
         in-out property <bool> tray_backend_visible: false;
         in-out property <image> chart_image;
@@ -1544,6 +1546,7 @@ slint::slint! {
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
+        in-out property <bool> security_indicators_loading: false;
         in-out property <int> security_update_index: 2;
         in-out property <string> geo_country_status: "Not installed";
         in-out property <string> geo_asn_status: "Not installed";
@@ -1557,6 +1560,7 @@ slint::slint! {
         in-out property <bool> prefer_builtin_icons: false;
         in-out property <bool> show_brand_logos: true;
         in-out property <string> history_hourly_count: "0";
+        in-out property <string> catalog_coverage_text: "0 of 0 apps seen have no catalog information";
         in-out property <string> longterm_stats_text: "";
         in-out property <image> map_image;
         in-out property <string> map_detail_text: "No public endpoints enriched yet";
@@ -1819,6 +1823,7 @@ slint::slint! {
         callback import_history();
         callback clear_history();
         callback export_csv_report();
+        callback export_catalog_report();
         callback home_location_changed(string);
         callback notify_favorites_changed(bool);
         callback notify_malware_changed(bool);
@@ -3196,7 +3201,7 @@ slint::slint! {
                                 horizontal-stretch: 3;
                                 spacing: 8px;
 
-                                if root.security_match_rows.length == 0: Panel {
+                                if root.security_match_rows.length == 0 || root.security_indicators_loading: Panel {
                                     height: 88px;
                                     HorizontalLayout {
                                         padding-left: 13px;
@@ -3213,12 +3218,12 @@ slint::slint! {
                                                 border-radius: 15px;
                                                 background: ItSpaceTheme.teal.transparentize(0.84);
                                                 Text {
-                                                    text: "✓";
+                                                    text: root.security_indicators_loading ? "…" : "✓";
                                                     width: parent.width;
                                                     height: parent.height;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
-                                                    color: ItSpaceTheme.teal;
+                                                    color: root.security_indicators_loading ? ItSpaceTheme.warning-text : ItSpaceTheme.teal;
                                                     font-size: 16px;
                                                     font-weight: 700;
                                                 }
@@ -3228,9 +3233,9 @@ slint::slint! {
                                             horizontal-stretch: 1;
                                             spacing: 3px;
                                             Rectangle { height: 22px; }
-                                            Text { text: "All clear"; color: ItSpaceTheme.teal; font-size: 18px; font-weight: 700; }
+                                            Text { text: root.security_indicators_loading ? "Loading threat indicators" : "All clear"; color: root.security_indicators_loading ? ItSpaceTheme.warning-text : ItSpaceTheme.teal; font-size: 18px; font-weight: 700; }
                                             Text {
-                                                text: "No current connection matches the local indicator set or a known malware service.";
+                                                text: root.security_indicators_loading ? "Preparing/updating local feed matching in the background; visible matches are not final until loading finishes." : "No current connection matches the local indicator set or a known malware service.";
                                                 color: ItSpaceTheme.foreground.transparentize(0.2);
                                                 font-size: 14px;
                                                 overflow: elide;
@@ -3977,7 +3982,7 @@ slint::slint! {
                                 for item[index] in root.settings_titles: SettingsNavButton {
                                     title: item;
                                     selected: root.settings_category_safe == index;
-                                    clicked => { root.settings_category = index; }
+                                    clicked => { root.settings_category = index; root.refresh_ui(); }
                                 }
                                 Rectangle { vertical-stretch: 1; }
                                 Rectangle { height: 1px; background: ItSpaceTheme.foreground.transparentize(0.9); }
@@ -5344,7 +5349,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 236px;
+                                                height: 282px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -5354,6 +5359,17 @@ slint::slint! {
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 14px;
                                                         wrap: word-wrap;
+                                                    }
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text {
+                                                            text: root.catalog_coverage_text;
+                                                            color: ItSpaceTheme.foreground;
+                                                            font-size: 13px;
+                                                            horizontal-stretch: 1;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        AppButton { text: "Export list…"; clicked => { root.export_catalog_report(); } }
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
@@ -5454,6 +5470,55 @@ slint::slint! {
                                                         font-size: 12px;
                                                         font-weight: 650;
                                                         wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.settings_category_safe == 8: VerticalLayout {
+                                            spacing: 9px;
+                                            Panel {
+                                                height: 320px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Space Net Monitor " + root.about_version; color: ItSpaceTheme.foreground; font-size: 16px; font-weight: 700; }
+                                                    Text {
+                                                        height: 38px;
+                                                        text: "Local-first network visibility and opt-in local enforcement. Monitoring data, catalogs, GeoIP lookups, scorecard evidence, and user decisions remain on this machine; no connection data is uploaded.";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.22);
+                                                        font-size: 12.5px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                    Text { text: "Feature list"; color: ItSpaceTheme.foreground; font-size: 14px; font-weight: 700; }
+                                                    Text {
+                                                        height: 188px;
+                                                        text: "• Live local TCP/UDP connection monitoring with process attribution, grouping, icons, filtering, charts, history, and export\n• Offline GeoIP/ASN enrichment, threat-indicator matching, and a validated offline application/service catalog\n• LAN device inventory, mDNS/OUI enrichment, consent-gated active discovery, and an interactive logical network graph\n• Optional packet capture with exact process byte attribution and passive DNS, TLS SNI, and plaintext HTTP metadata correlation\n• Advisory local Scorecard with explainable factors, opt-in learning, feedback suggestions, tray integration, and default-off notifications\n• Optional privileged daemon for adblock/personal DNS filtering, encrypted DNS upstreams, firewall rules, forwarding controls, and Linux TLS inspection\n• Catalog coverage reporting and display-only local application metadata for uncatalogued programs\n• Windows, macOS, Linux, and experimental FreeBSD packages with local-only storage and published checksums";
+                                                        color: ItSpaceTheme.foreground.transparentize(0.08);
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                            }
+                                            Panel {
+                                                height: 430px;
+                                                VerticalLayout {
+                                                    padding: 11px;
+                                                    spacing: 7px;
+                                                    Text { text: "Changelog"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
+                                                    Rectangle {
+                                                        vertical-stretch: 1;
+                                                        border-radius: 6px;
+                                                        background: ItSpaceTheme.background;
+                                                        TextEdit {
+                                                            x: 8px;
+                                                            y: 6px;
+                                                            width: parent.width - 16px;
+                                                            height: parent.height - 12px;
+                                                            text: root.about_changelog;
+                                                            read-only: true;
+                                                            font-size: 11px;
+                                                        }
                                                     }
                                                 }
                                             }
@@ -5966,6 +6031,7 @@ slint::slint! {
         in-out property <string> remaining_text: "";
         in-out property <string> queue_text: "";
         in-out property <string> app_catalog_text: "Application catalog: no match";
+        in-out property <string> metadata_fallback_text: "";
         in-out property <string> destination_catalog_text: "Destination catalog: no match";
         in-out property <string> geo_text: "Country/ASN: offline data unavailable";
         in-out property <string> threat_text: "Threat lists: no match";
@@ -6025,7 +6091,7 @@ slint::slint! {
                     wrap: word-wrap;
                 }
                 Rectangle {
-                    height: root.details_open ? 176px : 128px;
+                    height: root.details_open ? (root.metadata_fallback_text == "" ? 176px : 206px) : (root.metadata_fallback_text == "" ? 128px : 158px);
                     border-radius: 7px;
                     background: ItSpaceTheme.surface;
                     VerticalLayout {
@@ -6036,6 +6102,7 @@ slint::slint! {
                         Text { text: "SHA-256: " + root.hash_text; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; overflow: elide; }
                         Text { text: root.detail_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.app_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
+                        if root.metadata_fallback_text != "": Text { text: root.metadata_fallback_text; color: ItSpaceTheme.warning-text; font-size: 11px; wrap: word-wrap; }
                         Text { text: root.destination_catalog_text; color: ItSpaceTheme.foreground.transparentize(0.12); font-size: 11px; overflow: elide; }
                         if root.details_open: Text { text: root.geo_text + " · " + root.threat_text; color: root.threat_text == "Threat lists: no match" ? ItSpaceTheme.foreground.transparentize(0.25) : #ff6b78; font-size: 11px; wrap: word-wrap; }
                     }

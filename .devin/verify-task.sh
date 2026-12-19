@@ -69,7 +69,7 @@ has_changed() {
 # touches automation. The dedicated runner owns the full mandated ordering and
 # emits QL06-FINAL.md as stable evidence for the finalize review.
 if [ "$ID" = "QL06" ]; then
-    run_step ./.devin/final-quality-gate.sh || exit 1
+    run_step env SNM_FINAL_GATE_ROW=QL06 ./.devin/final-quality-gate.sh || exit 1
     echo
     echo "verification PASS for $ID: $(date -Is)"
     exit 0
@@ -81,14 +81,14 @@ if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\
 fi
 
 run_step cargo fmt --check || exit 1
-if [ "$ID" = "HF101" ]; then
+if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
     run_step_no_compiler_warnings cargo check --workspace || exit 1
 else
     run_step cargo check --workspace || exit 1
 fi
 
 if [ "$code_changed" -eq 1 ]; then
-    if [ "$ID" = "HF101" ]; then
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
         run_step_no_compiler_warnings cargo test --workspace --no-fail-fast || exit 1
     else
         run_step cargo test --workspace --no-fail-fast || exit 1
@@ -98,7 +98,7 @@ else
 fi
 
 if has_changed '^crates/(snm-fw|snm-core|snm-daemon)/'; then
-    if [ "$ID" = "HF101" ]; then
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
         run_step_no_compiler_warnings cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
     else
         run_step cargo check -p snm-fw --target x86_64-pc-windows-gnu || exit 1
@@ -107,7 +107,7 @@ else
     echo "skipping Windows snm-fw cross-check: no firewall/core/daemon source change"
 fi
 
-if [ "$ID" = "HF101" ]; then
+if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
     MINGW_CC=${SNM_MINGW_CC:-}
     if [ -z "$MINGW_CC" ]; then
         if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
@@ -136,14 +136,14 @@ if [ "$ID" = "HF101" ]; then
         echo "skipping full Windows workspace cross-check: x86_64-pc-windows-gnu target or MinGW C toolchain unavailable"
     fi
 
-    command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is required for HF101"; exit 1; }
-    command -v cargo-audit >/dev/null 2>&1 || { echo "cargo-audit is required for HF101"; exit 1; }
+    command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is required for HF101/HF102"; exit 1; }
+    command -v cargo-audit >/dev/null 2>&1 || { echo "cargo-audit is required for HF101/HF102"; exit 1; }
     run_step cargo deny check licenses || exit 1
     run_step cargo audit || exit 1
 fi
 
 if [ "$code_changed" -eq 1 ]; then
-    if [ "$ID" = "HF101" ]; then
+    if [ "$ID" = "HF101" ] || [ "$ID" = "HF102" ]; then
         run_step_no_compiler_warnings cargo build --release || exit 1
     else
         run_step cargo build --release || exit 1
@@ -172,6 +172,18 @@ fi
 
 if [ "$ID" = "FD03" ]; then
     run_step ./.devin/test-forwarded-device-netns.sh || exit 1
+fi
+
+
+if [ "$ID" = "HF102" ]; then
+    run_step ./.devin/check-hf101-hotfix.sh || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::coverage_names_resolve_through_production_catalog_lookup -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib identify::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant:: -- --test-threads=1 || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/hf102-gui" || exit 1
 fi
 
 case "$ID" in

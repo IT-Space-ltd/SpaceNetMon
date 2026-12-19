@@ -122,17 +122,34 @@ impl LanDiscoveryState {
         self.wake_condvar.notify_all();
     }
 
-    fn wait_for_settings_change(&self, generation: u64) {
+    fn wait_for_settings_change(&self, generation: u64, timeout: Option<Duration>) -> bool {
         let mut guard = self
             .wake
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         while self.settings_generation.load(Ordering::Relaxed) == generation {
-            guard = self
-                .wake_condvar
-                .wait(guard)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(timeout) = timeout {
+                if timeout.is_zero() {
+                    return false;
+                }
+                let (next_guard, result) = self
+                    .wake_condvar
+                    .wait_timeout(guard, timeout)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard = next_guard;
+                if result.timed_out()
+                    && self.settings_generation.load(Ordering::Relaxed) == generation
+                {
+                    return false;
+                }
+            } else {
+                guard = self
+                    .wake_condvar
+                    .wait(guard)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
         }
+        true
     }
 
     pub fn status(&self) -> LanDiscoveryStatus {
@@ -540,7 +557,7 @@ pub struct LanDiscoverySettings {
 pub fn start_lan_discovery_worker(db: Arc<Db>) -> SharedLanDiscoveryState {
     let shared = Arc::new(LanDiscoveryState::new());
     let worker_shared = Arc::clone(&shared);
-    thread::spawn(move || discovery_loop(db, worker_shared));
+    crate::control::spawn_named("snm-lan-scan", move || discovery_loop(db, worker_shared));
     shared
 }
 
@@ -571,7 +588,7 @@ fn discovery_loop(db: Arc<Db>, shared: SharedLanDiscoveryState) {
                 }
             });
             seen_manual = shared.manual_generation.load(Ordering::Relaxed);
-            shared.wait_for_settings_change(settings_generation);
+            shared.wait_for_settings_change(settings_generation, None);
             continue;
         }
 
@@ -595,7 +612,14 @@ fn discovery_loop(db: Arc<Db>, shared: SharedLanDiscoveryState) {
                 }
             });
         }
-        thread::sleep(Duration::from_millis(500));
+        let wait = if settings.scan_interval_minutes == 0 {
+            None
+        } else {
+            let interval = i64::from(settings.scan_interval_minutes) * 60;
+            let remaining = interval.saturating_sub(unix_now().saturating_sub(last_scan_started));
+            Some(Duration::from_secs(remaining.max(0) as u64))
+        };
+        shared.wait_for_settings_change(settings_generation, wait);
     }
 }
 
@@ -1471,6 +1495,21 @@ mod tests {
         let all = plan_scan(&inputs, "*");
         assert_eq!(all.interfaces.len(), MAX_SCAN_INTERFACES);
         assert_eq!(all.truncated_interfaces, 1);
+    }
+
+    #[test]
+    fn settings_wait_times_out_and_wakes_on_notification() {
+        let shared = Arc::new(LanDiscoveryState::new());
+        let generation = shared.settings_generation.load(Ordering::Relaxed);
+        assert!(!shared.wait_for_settings_change(generation, Some(Duration::from_millis(10))));
+
+        let waiter = {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || shared.wait_for_settings_change(generation, None))
+        };
+        thread::sleep(Duration::from_millis(20));
+        shared.notify_settings_changed();
+        assert!(waiter.join().expect("settings waiter"));
     }
 
     #[test]

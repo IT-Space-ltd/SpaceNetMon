@@ -898,7 +898,7 @@ mod tests {
         let ui_source = include_str!("../ui.rs");
         let main_source = include_str!("../main.rs");
         assert!(ui_source.contains(
-            "settings_titles: [\"General\", \"Network\", \"Threat intelligence\", \"Adblock lists\", \"Data & storage\", \"Scorecard\", \"Network graph\", \"Assistant\"]"
+            "settings_titles: [\"General\", \"Network\", \"Threat intelligence\", \"Adblock lists\", \"Data & storage\", \"Scorecard\", \"Network graph\", \"Assistant\", \"About\"]"
         ));
         assert!(ui_source.contains(
             "settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0"

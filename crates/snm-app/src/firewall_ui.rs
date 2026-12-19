@@ -1,11 +1,13 @@
 use crate::firewall_client;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use snm_app::spawn_named;
 use snm_app_ui::{
     AppWindow, FirewallBlockedRow, FirewallDeviceRuleRow, FirewallExternalFirewallRow,
     FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
     FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -105,7 +107,7 @@ fn parse_firewall_group_import(text: &str) -> Result<FirewallGroupImport, String
 }
 
 pub fn start_status_worker(tx: crossbeam_channel::Sender<FirewallUiMessage>) {
-    std::thread::spawn(move || {
+    spawn_named("snm-fw-status", move || {
         let mut socket_tick = 4_u32;
         loop {
             let _ = tx.send(FirewallUiMessage::Status(firewall_client::status()));
@@ -250,7 +252,7 @@ pub fn start_threat_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
 ) {
-    std::thread::spawn(move || {
+    spawn_named("snm-threat-sync", move || {
         let retry_interval = Duration::from_secs(15);
         let mut synced_key = None::<(bool, u64, String)>;
         let mut last_attempt = None::<std::time::Instant>;
@@ -349,7 +351,7 @@ pub fn start_dns_bypass_sync_worker(
     db: Arc<crate::db::Db>,
     tx: crossbeam_channel::Sender<FirewallUiMessage>,
 ) {
-    std::thread::spawn(move || {
+    spawn_named("snm-dns-bypass", move || {
         let retry_interval = Duration::from_secs(15);
         let mut synced_key = None::<(bool, bool, String)>;
         let mut last_attempt = None::<std::time::Instant>;
@@ -431,6 +433,16 @@ pub fn dns_bypass_status_text(status: &snm_core::FirewallDaemonStatus) -> String
             "DNS-bypass protection: configured; enforcement starts once the daemon resolver is running on loopback and system DNS is verified to point at it{exceptions}"
         )
     }
+}
+
+pub fn firewall_error_message_for_display(error: &str) -> String {
+    if error
+        .trim_start()
+        .starts_with("cannot connect to spacenetmond:")
+    {
+        return "The optional protection service is unavailable.\nSpace Net Monitor cannot show or change firewall, DNS filtering, or TLS-inspection protection right now. Your normal network access is not affected. If protection was already active, existing rules may still be active.\nChoose Install service, or start the service and then choose Refresh.".into();
+    }
+    error.to_string()
 }
 
 pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
@@ -1311,7 +1323,7 @@ fn catalog_service_expansion_text(entry: &crate::catalog::CatalogServiceEntry) -
     )
 }
 
-fn set_firewall_catalog_service_choices(
+pub fn set_firewall_catalog_service_choices(
     app: &AppWindow,
     entries: &[crate::catalog::CatalogServiceEntry],
 ) {
@@ -4428,26 +4440,27 @@ pub fn wire(
     app: &AppWindow,
     firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>,
     db: Arc<crate::db::Db>,
-    catalog_services: Rc<Vec<crate::catalog::CatalogServiceEntry>>,
+    catalog_services: Rc<RefCell<Vec<crate::catalog::CatalogServiceEntry>>>,
 ) {
     set_firewall_interface_choices(app, "");
-    set_firewall_catalog_service_choices(app, &catalog_services);
+    let entries = catalog_services.borrow();
+    set_firewall_catalog_service_choices(app, entries.as_slice());
 
     app.on_firewall_catalog_service_selected({
         let weak = app.as_weak();
         let services = Rc::clone(&catalog_services);
         move |index| {
             let Some(app) = weak.upgrade() else { return };
-            let Some(entry) = index
+            let entry = index
                 .checked_sub(1)
-                .and_then(|entry_index| services.get(entry_index as usize))
-            else {
+                .and_then(|entry_index| services.borrow().get(entry_index as usize).cloned());
+            let Some(entry) = entry else {
                 app.set_firewall_catalog_service_expansion("".into());
                 return;
             };
             app.set_firewall_rule_destination(format!("catalog:{}", entry.name).into());
             app.set_firewall_catalog_service_expansion(
-                catalog_service_expansion_text(entry).into(),
+                catalog_service_expansion_text(&entry).into(),
             );
         }
     });
@@ -5686,12 +5699,16 @@ pub fn wire(
                 .iter()
                 .map(|rule| rule.id.clone())
                 .collect::<HashSet<_>>();
-            let catalog_entry = app
-                .get_firewall_rule_destination()
-                .strip_prefix("catalog:")
-                .and_then(|name| catalog_services.iter().find(|entry| entry.name == name));
+            let destination = app.get_firewall_rule_destination();
+            let catalog_entry = destination.strip_prefix("catalog:").and_then(|name| {
+                catalog_services
+                    .borrow()
+                    .iter()
+                    .find(|entry| entry.name == name)
+                    .cloned()
+            });
             let mut expansion_rules = Vec::new();
-            let rule = if let Some(entry) = catalog_entry {
+            let rule = if let Some(ref entry) = catalog_entry {
                 if entry.domains.len() > 128 {
                     app.set_firewall_error_text(format!(
                         "{} has {} catalog domains; refusing to create more than 128 rules in one operation",
@@ -7147,5 +7164,24 @@ mod tests {
             false, stable_mac, false
         ));
         assert!(!forwarded_device_creation_prefers_mac(true, "", false));
+    }
+
+    #[test]
+    fn firewall_connection_error_is_explained_without_raw_ipc_text() {
+        let text = firewall_error_message_for_display(
+            "cannot connect to spacenetmond: No such file or directory (os error 2)",
+        );
+        assert!(text.contains("optional protection service is unavailable"));
+        assert!(text.contains("normal network access is not affected"));
+        assert!(text.contains("Install service"));
+        assert!(!text.contains("cannot connect to spacenetmond"));
+        assert!(!text.contains("os error"));
+    }
+
+    #[test]
+    fn firewall_non_connection_errors_remain_specific() {
+        let text =
+            firewall_error_message_for_display("rule validation failed: port range is invalid");
+        assert_eq!(text, "rule validation failed: port range is invalid");
     }
 }

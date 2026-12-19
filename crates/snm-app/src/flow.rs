@@ -1,3 +1,4 @@
+use crate::control::ChangeSignal;
 use crate::db::Db;
 use snm_core::cache::LruCache;
 use std::collections::VecDeque;
@@ -46,22 +47,27 @@ fn set_status(state: &SharedFlowCollectorState, text: impl Into<String>) {
     lock_state(state).status = text.into();
 }
 
-pub fn start_flow_collector(db: Arc<Db>, state: SharedFlowCollectorState) {
+pub fn start_flow_collector(
+    db: Arc<Db>,
+    state: SharedFlowCollectorState,
+    control: Arc<ChangeSignal>,
+) {
     std::thread::Builder::new()
         .name("spacenetmon-flows".into())
-        .spawn(move || flow_worker(db, state))
+        .spawn(move || flow_worker(db, state, control))
         .ok();
 }
 
-fn flow_worker(db: Arc<Db>, state: SharedFlowCollectorState) {
+fn flow_worker(db: Arc<Db>, state: SharedFlowCollectorState, control: Arc<ChangeSignal>) {
     let mut templates = TemplateCache::default();
     loop {
+        let revision = control.revision();
         let enabled = db.get_setting("flow_collector_enabled", "0") == "1";
         let port_text = db.get_setting("flow_collector_port", "2055");
         let port = port_text.trim().parse::<u16>().unwrap_or(2055);
         if !enabled {
             set_status(&state, "Flow collector disabled");
-            std::thread::sleep(Duration::from_secs(2));
+            control.wait_for_change(revision, None);
             continue;
         }
 
@@ -72,7 +78,7 @@ fn flow_worker(db: Arc<Db>, state: SharedFlowCollectorState) {
                     &state,
                     format!("Flow collector cannot bind UDP port {port}: {error}"),
                 );
-                std::thread::sleep(Duration::from_secs(4));
+                control.wait_for_change(revision, Some(Duration::from_secs(4)));
                 continue;
             }
         };

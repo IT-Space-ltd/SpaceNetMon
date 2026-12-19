@@ -20,7 +20,7 @@ const SAFE_APPLY_MS: u64 = 30_000;
 const ONCE_KERNEL_HIT_EXPIRY_GRACE_MS: u64 = 1_000;
 /// Minimum spacing between DNS-correlation-driven kernel reapplies. The
 /// first changed snapshot applies synchronously; further changes inside the
-/// interval stay pending for the maintenance poll, bounding `nft` churn.
+/// interval stay pending for observer-driven or fallback maintenance, bounding `nft` churn.
 const DNS_CORRELATION_APPLY_MIN_INTERVAL_MS: u64 = 100;
 
 fn default_prompt_fail_open() -> bool {
@@ -3361,18 +3361,18 @@ impl FirewallManager {
     /// trigger a kernel reapply; ordinary numeric rules are completely
     /// unaffected by resolver traffic.
     ///
-    /// `None` means "no new snapshot since the last delivery" — the fixed-rate
-    /// maintenance poll passes it after comparing revisions so unchanged
-    /// answer maps are not cloned every tick. Pending deferred reapplies still
-    /// advance on `None` calls so a queued correlation is never stranded.
+    /// `None` means "no new snapshot since the last delivery" — maintenance
+    /// passes it after comparing revisions so unchanged answer maps are not
+    /// cloned every tick. Pending deferred reapplies still advance on `None`
+    /// calls so a queued correlation is never stranded.
     ///
     /// The first changed snapshot applies immediately so the correlation is
     /// in the kernel before the triggering DNS response/TLS flow proceeds.
     /// Bursts coalesce to at most one reapply per
     /// `DNS_CORRELATION_APPLY_MIN_INTERVAL_MS`; deferred snapshots stay
-    /// pending and are picked up by the next maintenance-poll or observer
-    /// call once the interval elapses, keeping the apply rate bounded under
-    /// hostile or pathological resolver churn.
+    /// pending and are picked up by the next observer-driven fast-maintenance
+    /// or one-second fallback call once the interval elapses, keeping the
+    /// apply rate bounded under hostile or pathological resolver churn.
     pub fn update_dns_answers(
         &mut self,
         revision: u64,
@@ -4676,10 +4676,10 @@ mod tests {
         manager.update_dns_answers(2, Some(wider.clone()));
         assert_eq!(calls.lock().unwrap().len(), baseline + 1);
         assert_eq!(manager.dns_answers, wider);
-        // The deferred snapshot is applied by the next maintenance-poll or
-        // observer call once the interval has elapsed; the revision-gated
-        // poll passes `None` when no newer snapshot exists, and the pending
-        // apply must still advance.
+        // The deferred snapshot is applied by the next observer-driven fast
+        // maintenance or one-second fallback call once the interval has
+        // elapsed; the revision-gated path passes `None` when no newer
+        // snapshot exists, and the pending apply must still advance.
         manager.dns_apply_not_before_unix_ms = 0;
         manager.update_dns_answers(2, None);
         assert_eq!(calls.lock().unwrap().len(), baseline + 2);

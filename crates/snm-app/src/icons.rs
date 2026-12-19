@@ -556,6 +556,20 @@ pub fn category_icon_id(category: &str) -> Option<&'static str> {
         Some("category/time")
     } else if category.contains("update") || category.contains("upgrade") {
         Some("category/update")
+    } else if category.contains("backup") {
+        Some("category/cloud")
+    } else if category == "password-manager" {
+        Some("glyph/unknown")
+    } else if category == "network-tools" {
+        Some("category/local")
+    } else if category == "productivity" || category == "creative" {
+        Some("glyph/unknown")
+    } else if category == "file-transfer" {
+        Some("category/local")
+    } else if category == "email" {
+        Some("category/domain")
+    } else if category == "security" {
+        Some("glyph/system-service")
     } else if category.contains("cloud") {
         Some("category/cloud")
     } else if category.contains("web-browser") || category == "browser" {
@@ -967,45 +981,8 @@ fn enclosing_app_bundle(exe: &str) -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-fn plist_string_value(text: &str, key: &str) -> Option<String> {
-    let key_token = format!("<key>{key}</key>");
-    let key_pos = text.find(&key_token)? + key_token.len();
-    let after_key = &text[key_pos..];
-    let string_start = after_key.find("<string>")? + "<string>".len();
-    let value_text = &after_key[string_start..];
-    let string_end = value_text.find("</string>")?;
-    let value = value_text[..string_end].trim();
-    if value.is_empty() {
-        return None;
-    }
-    Some(
-        value
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&"),
-    )
-}
-
 fn macos_bundle_identity(exe: &str) -> Option<String> {
-    let bundle = enclosing_app_bundle(exe)?;
-    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<LruCache<String, Option<String>>>> =
-        std::sync::OnceLock::new();
-    let identities = IDENTITIES.get_or_init(|| std::sync::Mutex::new(LruCache::new(512)));
-    if let Ok(mut entries) = identities.lock()
-        && let Some(cached) = entries.get_cloned(&bundle)
-    {
-        return cached;
-    }
-    let plist = Path::new(&bundle).join("Contents/Info.plist");
-    let identity = std::fs::read_to_string(plist)
-        .ok()
-        .and_then(|text| plist_string_value(&text, "CFBundleIdentifier"));
-    if let Ok(mut entries) = identities.lock() {
-        entries.insert(bundle, identity.clone());
-    }
-    identity
+    crate::identify::macos_bundle_identity(exe)
 }
 
 #[cfg(target_os = "windows")]
@@ -1162,7 +1139,7 @@ fn linux_icon_with_index(index: &LinuxIconIndex, app: &str, exe: &str) -> Option
         }
     }
     for candidate in &candidates {
-        for entry in &index.desktop_entries {
+        for entry in index.desktop_entries.iter() {
             if let Some(icon) = entry.icon_for_candidate(candidate)
                 && let Some(image) = load_named_icon(index, &icon)
             {
@@ -1274,18 +1251,28 @@ fn name_aliases(value: &str) -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LinuxDesktopEntryMetadata {
+    pub name: String,
+    pub generic_name: String,
+    pub comment: String,
+    pub categories: String,
+}
+
+#[cfg(target_os = "linux")]
 struct DesktopEntry {
     desktop_stem: String,
     exec_names: Vec<String>,
-    icon: String,
+    icon: Option<String>,
+    metadata: LinuxDesktopEntryMetadata,
 }
 
 #[cfg(target_os = "linux")]
 impl DesktopEntry {
-    fn icon_for_candidate(&self, candidate: &str) -> Option<String> {
+    fn matches_candidate(&self, candidate: &str) -> bool {
         let candidate_aliases = name_aliases(candidate);
         let desktop_aliases = name_aliases(&self.desktop_stem);
-        if candidate_aliases
+        candidate_aliases
             .iter()
             .any(|alias| desktop_aliases.contains(alias))
             || self.exec_names.iter().any(|name| {
@@ -1294,19 +1281,26 @@ impl DesktopEntry {
                     .iter()
                     .any(|alias| exec_aliases.contains(alias))
             })
-        {
-            return Some(self.icon.clone());
-        }
-        None
+    }
+
+    fn icon_for_candidate(&self, candidate: &str) -> Option<String> {
+        self.matches_candidate(candidate)
+            .then(|| self.icon.clone())
+            .flatten()
     }
 }
 
 #[cfg(target_os = "linux")]
 fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
+    const DESKTOP_ENTRY_READ_CAP_BYTES: u64 = 64 * 1024;
+    if std::fs::metadata(path).ok()?.len() > DESKTOP_ENTRY_READ_CAP_BYTES {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
     let mut exec = None;
     let mut try_exec = None;
     let mut icon = None;
+    let mut metadata = LinuxDesktopEntryMetadata::default();
     let mut desktop_entry_section = false;
     for line in text.lines() {
         let line = line.trim_end();
@@ -1323,6 +1317,14 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
             try_exec = Some(value.to_string());
         } else if let Some(value) = line.strip_prefix("Icon=") {
             icon = Some(value.trim().to_string());
+        } else if let Some(value) = line.strip_prefix("Name=") {
+            metadata.name = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("GenericName=") {
+            metadata.generic_name = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("Comment=") {
+            metadata.comment = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("Categories=") {
+            metadata.categories = value.trim().to_string();
         }
     }
     let mut exec_names = Vec::new();
@@ -1343,7 +1345,34 @@ fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
                 .unwrap_or_default(),
         ),
         exec_names,
-        icon: icon?,
+        icon,
+        metadata,
+    })
+}
+
+/// Resolve unlocalized Linux desktop-entry display metadata using the same
+/// background-scanned desktop-entry index and candidate normalization as icon
+/// matching. The index is shared rather than duplicated per process.
+#[cfg(target_os = "linux")]
+pub fn desktop_entry_metadata_for_executable(exe_path: &str) -> Option<LinuxDesktopEntryMetadata> {
+    // Metadata reads deliberately use only the shared desktop-file scan. They
+    // do not trigger icon-theme probing or helper process execution.
+    let desktop_entries = shared_desktop_entries();
+    let stem = Path::new(exe_path).file_stem()?.to_str()?;
+    let mut candidates = Vec::new();
+    add_candidate(&mut candidates, stem);
+    for candidate in candidates.clone() {
+        for alias in name_aliases(&candidate) {
+            if !candidates.contains(&alias) {
+                candidates.push(alias);
+            }
+        }
+    }
+    candidates.iter().find_map(|candidate| {
+        desktop_entries
+            .iter()
+            .find(|entry| entry.matches_candidate(candidate))
+            .map(|entry| entry.metadata.clone())
     })
 }
 
@@ -1492,7 +1521,7 @@ struct IconFile {
 
 #[cfg(target_os = "linux")]
 struct LinuxIconIndex {
-    desktop_entries: Vec<DesktopEntry>,
+    desktop_entries: std::sync::Arc<Vec<DesktopEntry>>,
     themes: HashMap<String, HashMap<String, Vec<IconFile>>>,
     theme_chain: Vec<String>,
     unthemed: HashMap<String, PathBuf>,
@@ -1601,6 +1630,37 @@ fn linux_icon_index() -> Option<std::sync::Arc<LinuxIconIndex>> {
 }
 
 #[cfg(target_os = "linux")]
+struct LinuxDesktopEntryScan {
+    entries: std::sync::Arc<Vec<DesktopEntry>>,
+    built_at: Instant,
+}
+
+#[cfg(target_os = "linux")]
+fn shared_desktop_entries() -> std::sync::Arc<Vec<DesktopEntry>> {
+    static SCAN: std::sync::OnceLock<std::sync::Mutex<Option<LinuxDesktopEntryScan>>> =
+        std::sync::OnceLock::new();
+    let scan_lock = SCAN.get_or_init(|| std::sync::Mutex::new(None));
+    let mut scan = scan_lock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(existing) = scan.as_ref()
+        && existing.built_at.elapsed() < NEGATIVE_CACHE_TTL
+    {
+        return std::sync::Arc::clone(&existing.entries);
+    }
+    let mut entries = Vec::new();
+    for dir in desktop_entry_dirs() {
+        scan_desktop_entries(&dir, &mut entries);
+    }
+    let entries = std::sync::Arc::new(entries);
+    *scan = Some(LinuxDesktopEntryScan {
+        entries: std::sync::Arc::clone(&entries),
+        built_at: Instant::now(),
+    });
+    entries
+}
+
+#[cfg(target_os = "linux")]
 fn build_linux_icon_index() -> LinuxIconIndex {
     let roots = linux_icon_roots();
     let definitions = read_theme_definitions(&roots);
@@ -1629,10 +1689,7 @@ fn build_linux_icon_index() -> LinuxIconIndex {
         }
         themes.insert(theme_key.clone(), icons);
     }
-    let mut desktop_entries = Vec::new();
-    for dir in desktop_entry_dirs() {
-        scan_desktop_entries(&dir, &mut desktop_entries);
-    }
+    let desktop_entries = shared_desktop_entries();
     let mut unthemed = HashMap::new();
     for root in unthemed_icon_roots() {
         scan_unthemed_icons(&root, 0, &mut unthemed, &mut file_budget);
@@ -3168,13 +3225,40 @@ mod tests {
         let desktop = root.join("org.example.Test.desktop");
         std::fs::write(
             &desktop,
-            "[Desktop Entry]\nExec=env TEST_VALUE=1 \"/opt/example/bin/example app\" --flag %u\nIcon=example-test\n[Desktop Action other]\nExec=other-binary\nIcon=other-icon\n",
+            "[Desktop Entry]\nName=Example Application\nGenericName=Example Tool\nComment=Runs example workflows\nCategories=Development;Utility;\nExec=env TEST_VALUE=1 \"/opt/example/bin/example app\" --flag %u\nIcon=example-test\n[Desktop Action other]\nExec=other-binary\nName=Wrong Section Name\nIcon=other-icon\n",
         )
         .expect("write desktop entry");
         let entry = parse_desktop_entry(&desktop).expect("parse desktop entry");
-        assert_eq!(entry.icon, "example-test");
+        assert_eq!(entry.icon.as_deref(), Some("example-test"));
+        assert_eq!(entry.metadata.name, "Example Application");
+        assert_eq!(entry.metadata.generic_name, "Example Tool");
+        assert_eq!(entry.metadata.comment, "Runs example workflows");
+        assert_eq!(entry.metadata.categories, "Development;Utility;");
         assert!(entry.exec_names.contains(&"example app".to_string()));
         assert!(!entry.exec_names.contains(&"env".to_string()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_parser_rejects_oversized_files_and_reads_only_unlocalized_names() {
+        let root = linux_test_dir("desktop-metadata");
+        let desktop = root.join("example.desktop");
+        std::fs::write(
+            &desktop,
+            "[Desktop Entry]\nName[en_US]=Localized Wrong\nName=Base Name\nGenericName=Generic\nComment=Comment\nCategories=Network;\nExec=/usr/bin/example\n",
+        )
+        .expect("write desktop entry");
+        let entry = parse_desktop_entry(&desktop).expect("parse desktop entry");
+        assert_eq!(entry.metadata.name, "Base Name");
+        assert_eq!(entry.metadata.categories, "Network;");
+        let oversized = root.join("oversized.desktop");
+        std::fs::write(
+            &oversized,
+            format!("[Desktop Entry]\nName={}\n", "x".repeat(70_000)),
+        )
+        .expect("write oversized desktop entry");
+        assert!(parse_desktop_entry(&oversized).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -3221,7 +3305,7 @@ mod tests {
         std::fs::write(&pixmap_path, png.as_slice()).expect("write pixmap png");
         unthemed.insert("example".to_string(), pixmap_path);
         let index = LinuxIconIndex {
-            desktop_entries: Vec::new(),
+            desktop_entries: std::sync::Arc::new(Vec::new()),
             themes,
             theme_chain: vec!["child".into(), "parent".into(), "hicolor".into()],
             unthemed,
@@ -3320,7 +3404,7 @@ mod tests {
         let mut unthemed = HashMap::new();
         unthemed.insert("example".to_string(), unthemed_path);
         let index = LinuxIconIndex {
-            desktop_entries: Vec::new(),
+            desktop_entries: std::sync::Arc::new(Vec::new()),
             themes,
             theme_chain: vec!["hicolor".into()],
             unthemed,
@@ -3335,7 +3419,7 @@ mod tests {
             <key>CFBundleIdentifier</key><string>com.example.App&amp;Tools</string>
         </dict></plist>"#;
         assert_eq!(
-            plist_string_value(plist, "CFBundleIdentifier").as_deref(),
+            crate::identify::plist_string_value(plist, "CFBundleIdentifier").as_deref(),
             Some("com.example.App&Tools")
         );
     }
@@ -3483,6 +3567,14 @@ mod tests {
             ("software-management", "glyph/package-manager"),
             ("containers", "glyph/container"),
             ("virtualization", "glyph/container"),
+            ("backup", "category/cloud"),
+            ("password-manager", "glyph/unknown"),
+            ("network-tools", "category/local"),
+            ("productivity", "glyph/unknown"),
+            ("creative", "glyph/unknown"),
+            ("file-transfer", "category/local"),
+            ("email", "category/domain"),
+            ("security", "glyph/system-service"),
         ] {
             assert_eq!(category_icon_id(category), Some(expected), "{category}");
         }

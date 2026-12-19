@@ -849,9 +849,9 @@ impl AdblockManager {
         self.runtime.dns_answer_snapshot()
     }
 
-    /// Revision-only variant of [`Self::dns_answer_snapshot`] for fixed-cadence
-    /// pollers; the maintenance loop uses it to avoid cloning the whole answer
-    /// map on every tick.
+    /// Revision-only variant of [`Self::dns_answer_snapshot`] for maintenance
+    /// scheduling; the loop uses it to avoid cloning the whole answer map on
+    /// every idle fallback or post-change tick.
     pub fn dns_answer_revision(&self) -> u64 {
         self.runtime.dns_answer_revision()
     }

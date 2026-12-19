@@ -161,7 +161,7 @@ component FirewallActionButton inherits Rectangle {
 }
 
 export component FirewallTab inherits Rectangle {
-    in-out property <string> status_text: "Daemon not connected";
+    in-out property <string> status_text: "Protection service unavailable";
     in-out property <string> backend_text: "unknown";
     in-out property <string> error_text: "";
     in-out property <bool> enabled: false;
@@ -448,10 +448,24 @@ export component FirewallTab inherits Rectangle {
                         }
                     }
                     if !root.error_text.is-empty: Rectangle {
-                        height: 58px;
+                        height: 104px;
                         border-radius: 7px;
-                        background: #5a3036;
-                        Text { x: 10px; width: parent.width - 20px; height: parent.height; text: root.error_text; color: #ffb4bd; font-size: 11.5px; vertical-alignment: center; wrap: word-wrap; }
+                        border-width: 1px;
+                        border-color: ItSpaceTheme.warning-text.transparentize(0.35);
+                        background: ItSpaceTheme.surface-strong;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                height: parent.height;
+                                text: root.error_text;
+                                color: ItSpaceTheme.foreground;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
                     }
                     if root.pending_confirmation: Text {
                         text: "Safe apply is active. If you do not confirm, the previous firewall configuration is restored automatically.";

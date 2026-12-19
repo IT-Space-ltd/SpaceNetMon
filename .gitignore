@@ -19,6 +19,10 @@
 .devin/verification/
 .devin/.taskfile.lock
 .devin/leaklogs/
+.devin/pf05/
+.devin/pf06/
+.devin/pf07/
+.devin/__pycache__/
 .devin/*.log
 # Task-input packages are local by default; the assistant requirements are
 # tracked because exact approved wording is part of the implementation contract.

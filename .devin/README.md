@@ -14,14 +14,19 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `taskloop.sh` — picks the first pending/in-progress/verify/finalize row and drives its implementation, external verification, repair, and finalize phases strictly sequentially.
 - `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly; it can also append new pending rows and detail sections when rebuilding the queue.
 - `run-capped.sh` — fail-closed 4 GiB cgroup wrapper plus serializing build/test environment.
-- `verify-task.sh` — external heavyweight verification runner. It starts only after implementation/repair agents exit, so rustc does not share a cgroup with agent memory; it logs exact commands/results under the ignored `verification/` directory. For QL06 it delegates to the unconditional final-gate sequence rather than the ordinary change-dependent subset.
-- `final-quality-gate.sh` — QL06-only final continuation audit: prerequisite queue validation, full fmt/check/workspace tests, Windows cross-checks, TLS feature-on/feature-off checks, release build, all quality gates, explicit namespace tests, reduced-width Scorecard GUI smoke, benchmarks, artifact sizes, and a `QL06-FINAL.md` evidence report for the finalize commit.
+- `verify-task.sh` — external heavyweight verification runner. It starts only after implementation/repair agents exit, so rustc does not share a cgroup with agent memory; it logs exact commands/results under the ignored `verification/` directory. For QL06 it delegates to the unconditional project-final sequence rather than the ordinary change-dependent subset. HF102 additionally runs the packaged-catalog/staged executable-relative harness, catalog consistency, focused Assistant/catalog regressions, playbook lint, and the lightweight Assistant review-panel smoke required for the 1.0.2 merge.
+- `final-quality-gate.sh` — strict QL06 project-final validation: queue prerequisites, fmt/check/workspace tests, Windows cross-checks, TLS feature-on/feature-off checks, release build, all quality gates, explicit daemon/capture/firewall/DNS/LAN namespace tests, catalog consistency, reduced-width Scorecard GUI smoke, benchmarks, artifact sizes, and the QL06-FINAL.md evidence report for finalize review.
 - `test-daemon-netns.sh` — final-gate runner that executes every `netns_*` daemon integration test in its own user/network namespace; missing namespace support is a failure in this final context.
 - `gui-smoke-scorecard.sh` — isolated Xvfb release-GUI smoke harness that forces the minimum 1280x720 window, clicks the Scorecard tab through XTEST, checks process/screenshot evidence, and retains PNG artifacts under the ignored verification directory for finalize review.
-- `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
+- `quality-gate.sh` — runs static, memory-leak, CPU/resource plus GUI scheduler-event, protection-enabled daemon wake-up, and security checks sequentially.
 - `check-static.sh` — SonarLint-equivalent local Rust static analysis. SonarLint has no standalone local Rust CLI here, so clippy with warnings denied is enforced.
 - `check-leaks.sh` — valgrind definite/indirect leak gate for support crates.
-- `check-cpu.sh` — isolated Xvfb release-GUI idle CPU/resource regression check.
+- `check-cpu.sh` — isolated Xvfb release-GUI steady-state idle CPU/RSS regression check with a bounded startup-quiescence boundary, plus Linux per-task schedstat steady-state wake-up budget and thread-name attribution.
+- `measure-pf03-daemon-idle.sh`, `measure-pf04-tls-idle.sh`, and `measure-pf05-protection-idle.sh` — Linux daemon/TLS/protection wake-up measurement harnesses. The protection-enabled PF05-derived measurement is the enforced quality-gate regression oracle; the earlier harnesses remain focused diagnostics.
+- `measure-pf06-gui-memory.sh` and `measure-pf07-startup.sh` — isolated Xvfb GUI memory/startup measurement harnesses using throwaway data directories. Their hotfix before/after comparison reports and immutable baseline directories were one-time release evidence, not portable 2.0 regression state.
+- `test-capture-netns.sh` — isolated loopback high-rate capture correctness regression harness with passive-DNS/SNI correlation checks.
+- `test-pf03-daemon-netns.sh` — focused regression runner for the two daemon maintenance/process-lifetime namespace tests affected by event-driven maintenance; the final gate's all-netns runner remains authoritative.
+- `check-catalog-final.sh` — read-only cumulative catalog source/artifact/checksum/coverage/documentation consistency gate.
 - `check-security.sh` — cargo audit, cargo deny, and committed-secret scan.
 - `WORKLOG.md` — one-line completion log maintained by task agents.
 
@@ -65,7 +70,7 @@ Run the component quality sequence only after requirement tasks:
 ./.devin/quality-gate.sh
 ```
 
-QL06 must not be reduced to that component sequence: its external verification runs `./.devin/final-quality-gate.sh`, which includes the component quality gates plus the full final continuation audit described above.
+QL06 must not be reduced to that component sequence: its external verification runs `./.devin/final-quality-gate.sh` in strict QL06 mode, which includes the component quality gates plus the full final continuation audit described above.
 
 Individual checks:
 

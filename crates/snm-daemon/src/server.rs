@@ -9,17 +9,180 @@ use snm_ipc::{
 };
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const MAINTENANCE_IDLE_INTERVAL: Duration = Duration::from_secs(1);
+const MAINTENANCE_DNS_INTERVAL: Duration = Duration::from_millis(100);
+const MAINTENANCE_DNS_BURST: Duration = Duration::from_secs(2);
+const MAINTENANCE_SLOW_SYSTEM_INTERVAL: Duration = Duration::from_secs(30);
+const SHUTDOWN_LISTENER_WAKE_ATTEMPTS: u32 = 10;
+const SHUTDOWN_LISTENER_WAKE_RETRY: Duration = Duration::from_millis(10);
+
+/// Shared shutdown state for the IPC listener, maintenance waiters, service
+/// control handlers, and signal handling. `trigger` is evented: it wakes the
+/// condition-variable waiters and uses an empty local IPC connection to
+/// interrupt the blocking accept loop. The maintenance thread provides a
+/// bounded redundant wake in case that first connection happens before the
+/// listener is ready or hits a transient local-IPC error.
+#[derive(Clone)]
+pub struct Shutdown {
+    flag: Arc<AtomicBool>,
+    wake: MaintenanceWake,
+}
+
+impl Default for Shutdown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Shutdown {
+    pub fn new() -> Self {
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+            wake: MaintenanceWake::default(),
+        }
+    }
+
+    pub fn is_set(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+
+    pub fn trigger(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+        self.wake.notify_shutdown();
+        wake_listener();
+    }
+
+    fn maintenance_wake(&self) -> MaintenanceWake {
+        self.wake.clone()
+    }
+}
+
+#[derive(Clone, Default)]
+struct MaintenanceWake {
+    inner: Arc<MaintenanceWakeInner>,
+}
+
+#[derive(Default)]
+struct MaintenanceWakeInner {
+    state: Mutex<MaintenanceWakeState>,
+    condvar: Condvar,
+}
+
+#[derive(Default)]
+struct MaintenanceWakeState {
+    generation: u64,
+    shutdown: bool,
+}
+
+impl MaintenanceWakeInner {
+    fn lock_state(&self) -> MutexGuard<'_, MaintenanceWakeState> {
+        // The state is two independent progress fields with no invariant that
+        // can be broken by a panic while the lock is held, so recovering the
+        // guard is safer than losing every future maintenance notification.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl MaintenanceWake {
+    fn dns_changed(&self) {
+        let mut state = self.inner.lock_state();
+        state.generation = state.generation.wrapping_add(1);
+        self.inner.condvar.notify_one();
+    }
+
+    fn notify_shutdown(&self) {
+        let mut state = self.inner.lock_state();
+        state.shutdown = true;
+        self.inner.condvar.notify_all();
+    }
+
+    fn generation(&self) -> u64 {
+        self.inner.lock_state().generation
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MaintenanceWait {
+    Timer,
+    DnsEvent(u64),
+    Shutdown,
+}
+
+fn wait_for_maintenance(
+    wake: &MaintenanceWake,
+    seen_generation: u64,
+    deadline: Instant,
+    shutdown: &Shutdown,
+) -> MaintenanceWait {
+    if shutdown.is_set() {
+        return MaintenanceWait::Shutdown;
+    }
+    let mut guard = wake.inner.lock_state();
+    loop {
+        if shutdown.is_set() || guard.shutdown {
+            return MaintenanceWait::Shutdown;
+        }
+        if guard.generation != seen_generation {
+            return MaintenanceWait::DnsEvent(guard.generation);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return MaintenanceWait::Timer;
+        }
+        let remaining = deadline.duration_since(now);
+        let (next_guard, _) = wake
+            .inner
+            .condvar
+            .wait_timeout(guard, remaining)
+            .unwrap_or_else(|e| e.into_inner());
+        guard = next_guard;
+    }
+}
+
+struct MaintenanceSchedule {
+    next_due: Instant,
+    fast_until: Option<Instant>,
+}
+
+impl MaintenanceSchedule {
+    fn new(now: Instant) -> Self {
+        Self {
+            next_due: now + MAINTENANCE_IDLE_INTERVAL,
+            fast_until: None,
+        }
+    }
+
+    fn dns_event(&mut self, now: Instant) {
+        self.fast_until = Some(now + MAINTENANCE_DNS_BURST);
+        let fast_due = now + MAINTENANCE_DNS_INTERVAL;
+        if fast_due < self.next_due {
+            self.next_due = fast_due;
+        }
+    }
+
+    fn after_tick(&mut self, now: Instant) {
+        if self.fast_until.is_some_and(|until| now < until) {
+            self.next_due = now + MAINTENANCE_DNS_INTERVAL;
+        } else {
+            self.fast_until = None;
+            self.next_due = now + MAINTENANCE_IDLE_INTERVAL;
+        }
+    }
+}
 
 #[cfg(not(unix))]
 pub fn run_server() -> io::Result<()> {
     run_server_with_shutdown(None)
 }
 
-pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result<()> {
-    let shutdown = shutdown.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+pub fn run_server_with_shutdown(shutdown: Option<Shutdown>) -> io::Result<()> {
+    let shutdown = shutdown.unwrap_or_default();
+    let maintenance_wake = shutdown.maintenance_wake();
+    let initial_maintenance_generation = maintenance_wake.generation();
     let state = Arc::new(Mutex::new(DaemonState::load()));
     // Push changed DNS/TLS hostname correlations into the firewall
     // synchronously. The resolver records answers before its response reaches
@@ -27,10 +190,14 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
     // forwarded, so — while the state lock is uncontended — hostname rules
     // are already in the kernel for the client's first connection after an
     // answer. `try_lock` keeps the resolver/TLS record paths free of
-    // lock-ordering hazards; a skipped notification is picked up by the
-    // maintenance loop's 100 ms snapshot poll below.
+    // lock-ordering hazards. Every change also notifies the evented
+    // maintenance waiter, which uses a short 100 ms burst to finish deferred
+    // coalesced reapplies or catch a notification skipped because the state
+    // lock was contended; the one-second fallback retains TTL pruning and
+    // firewall timer maintenance without a fixed fast poll.
     {
         let weak = Arc::downgrade(&state);
+        let observer_wake = maintenance_wake.clone();
         if let Ok(guard) = state.lock() {
             guard.adblock.set_answer_observer(Arc::new(move || {
                 let Some(state) = weak.upgrade() else {
@@ -42,65 +209,10 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
                         .firewall
                         .update_dns_answers(dns_revision, Some(dns_answers));
                 }
+                observer_wake.dns_changed();
             }));
         }
     }
-    let maintenance = {
-        let state = Arc::clone(&state);
-        let shutdown = Arc::clone(&shutdown);
-        thread::spawn(move || {
-            let mut dns_maintenance_ticks = 0_u32;
-            let mut last_dns_revision = u64::MAX;
-            loop {
-                // Poll DNS observations and firewall timers at 100 ms rather
-                // than once per second. The first packets after a DNS answer
-                // can arrive almost immediately; a faster reapply narrows the
-                // correlation gap without doing resolver work in this loop.
-                thread::sleep(Duration::from_millis(100));
-                if shutdown.load(Ordering::SeqCst) {
-                    break;
-                }
-                if let Ok(mut guard) = state.lock() {
-                    dns_maintenance_ticks += 1;
-                    if dns_maintenance_ticks >= 300 {
-                        dns_maintenance_ticks = 0;
-                        guard.adblock.ensure_system_dns();
-                        guard.adblock.maintain_lan_dns();
-                        // Re-probe the loopback-resolver gate on the same slow
-                        // cadence: `ensure_system_dns` may have just restored
-                        // loopback DNS, or an outside change may have broken it.
-                        guard.sync_dns_bypass_runtime();
-                    }
-                    guard.sync_threat_domain_runtime(false);
-                    guard.sync_doh_bypass_domain_runtime(false);
-                    // Compare revisions first: the full snapshot clone (every
-                    // cached name and address) only happens when the answer
-                    // map actually changed or when no snapshot was applied
-                    // yet, instead of unconditionally on every 100 ms tick.
-                    let dns_revision = guard.adblock.dns_answer_revision();
-                    if dns_revision != last_dns_revision {
-                        let (applied_revision, dns_answers) = guard.adblock.dns_answer_snapshot();
-                        last_dns_revision = applied_revision;
-                        guard
-                            .firewall
-                            .update_dns_answers(applied_revision, Some(dns_answers));
-                    } else {
-                        guard.firewall.update_dns_answers(dns_revision, None);
-                    }
-                    guard.firewall.tick();
-                }
-            }
-        })
-    };
-    let shutdown_waker = {
-        let shutdown = Arc::clone(&shutdown);
-        thread::spawn(move || {
-            while !shutdown.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(100));
-            }
-            wake_listener();
-        })
-    };
     let name = endpoint_name()?;
     if !name.is_namespaced() {
         #[cfg(unix)]
@@ -124,15 +236,87 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
     let listener = options.create_sync()?;
     eprintln!("spacenetmond: IPC listener ready (protocol {IPC_PROTOCOL_VERSION})");
 
+    let maintenance = {
+        let state = Arc::clone(&state);
+        let shutdown = shutdown.clone();
+        let maintenance_wake = maintenance_wake.clone();
+        thread::Builder::new()
+            .name("snm-maintenance".into())
+            .spawn(move || {
+                let mut schedule = MaintenanceSchedule::new(Instant::now());
+                let mut seen_generation = initial_maintenance_generation;
+                let mut last_system_maintenance = Instant::now();
+                let mut last_dns_revision = u64::MAX;
+                loop {
+                    match wait_for_maintenance(
+                        &maintenance_wake,
+                        seen_generation,
+                        schedule.next_due,
+                        &shutdown,
+                    ) {
+                        MaintenanceWait::Shutdown => {
+                            wake_listener_for_shutdown();
+                            break;
+                        }
+                        MaintenanceWait::DnsEvent(generation) => {
+                            seen_generation = generation;
+                            schedule.dns_event(Instant::now());
+                        }
+                        MaintenanceWait::Timer => {
+                            if shutdown.is_set() {
+                                break;
+                            }
+                            if let Ok(mut guard) = state.lock() {
+                                if last_system_maintenance.elapsed()
+                                    >= MAINTENANCE_SLOW_SYSTEM_INTERVAL
+                                {
+                                    last_system_maintenance = Instant::now();
+                                    guard.adblock.ensure_system_dns();
+                                    guard.adblock.maintain_lan_dns();
+                                    // Re-probe the loopback-resolver gate on the
+                                    // same slow cadence: `ensure_system_dns` may
+                                    // have just restored loopback DNS, or an
+                                    // outside change may have broken it.
+                                    guard.sync_dns_bypass_runtime();
+                                }
+                                guard.sync_threat_domain_runtime(false);
+                                guard.sync_doh_bypass_domain_runtime(false);
+                                // Compare revisions first: the full snapshot clone
+                                // (every cached name and address) only happens when
+                                // the answer map actually changed or when no
+                                // snapshot was applied yet. Answer expiry is still
+                                // pruned by this one-second fallback; fresh records
+                                // use the observer-driven fast burst instead of a
+                                // fixed 100 ms poll.
+                                let dns_revision = guard.adblock.dns_answer_revision();
+                                if dns_revision != last_dns_revision {
+                                    let (applied_revision, dns_answers) =
+                                        guard.adblock.dns_answer_snapshot();
+                                    last_dns_revision = applied_revision;
+                                    guard
+                                        .firewall
+                                        .update_dns_answers(applied_revision, Some(dns_answers));
+                                } else {
+                                    guard.firewall.update_dns_answers(dns_revision, None);
+                                }
+                                guard.firewall.tick();
+                            }
+                            schedule.after_tick(Instant::now());
+                        }
+                    }
+                }
+            })?
+    };
+
     loop {
-        if shutdown.load(Ordering::SeqCst) {
+        if shutdown.is_set() {
             eprintln!("spacenetmond: IPC listener stopping");
             break;
         }
         match listener.accept() {
             Ok(stream) => {
                 let state = Arc::clone(&state);
-                let shutdown = Arc::clone(&shutdown);
+                let shutdown = shutdown.clone();
                 thread::spawn(move || {
                     if let Err(e) = handle_connection(stream, state, shutdown) {
                         eprintln!("spacenetmond: IPC connection failed: {e}");
@@ -147,25 +331,46 @@ pub fn run_server_with_shutdown(shutdown: Option<Arc<AtomicBool>>) -> io::Result
         guard.tls.shutdown();
     }
     let _ = maintenance.join();
-    let _ = shutdown_waker.join();
     Ok(())
 }
 
 /// Wake a blocking accept loop after setting its shutdown flag. The connection
 /// is deliberately empty; the accept loop checks the flag before accepting again.
+/// A successful connection is enough because it is already queued in the
+/// listener backlog even when the accept loop has not entered `accept` yet.
 #[cfg(unix)]
-pub fn wake_listener() {
+fn wake_listener() -> bool {
     use interprocess::local_socket::{ConnectOptions, Stream};
-    if let Ok(name) = endpoint_name() {
-        let _ = ConnectOptions::new().name(name).connect_sync_as::<Stream>();
-    }
+    endpoint_name().is_ok_and(|name| {
+        ConnectOptions::new()
+            .name(name)
+            .connect_sync_as::<Stream>()
+            .is_ok()
+    })
 }
 
 #[cfg(windows)]
-pub fn wake_listener() {
+fn wake_listener() -> bool {
     use interprocess::local_socket::{ConnectOptions, Stream};
-    if let Ok(name) = endpoint_name() {
-        let _ = ConnectOptions::new().name(name).connect_sync_as::<Stream>();
+    endpoint_name().is_ok_and(|name| {
+        ConnectOptions::new()
+            .name(name)
+            .connect_sync_as::<Stream>()
+            .is_ok()
+    })
+}
+
+/// Shutdown wake-up is deliberately redundant but bounded: transient local IPC
+/// connect errors must not strand the blocking accept loop, while the retry
+/// loop itself runs only after shutdown was requested and never adds idle cost.
+fn wake_listener_for_shutdown() {
+    for attempt in 0..SHUTDOWN_LISTENER_WAKE_ATTEMPTS {
+        if wake_listener() {
+            break;
+        }
+        if attempt + 1 < SHUTDOWN_LISTENER_WAKE_ATTEMPTS {
+            thread::sleep(SHUTDOWN_LISTENER_WAKE_RETRY);
+        }
     }
 }
 
@@ -178,7 +383,7 @@ fn firewall_status_with_lan(guard: &DaemonState) -> snm_core::FirewallDaemonStat
 fn handle_connection<S>(
     mut stream: S,
     state: Arc<Mutex<DaemonState>>,
-    shutdown: Arc<AtomicBool>,
+    shutdown: Shutdown,
 ) -> io::Result<()>
 where
     S: interprocess::local_socket::traits::Stream,
@@ -384,7 +589,7 @@ fn dispatch(
     command: IpcCommand,
     state: Arc<Mutex<DaemonState>>,
     actor: Actor,
-    shutdown: Arc<AtomicBool>,
+    shutdown: Shutdown,
 ) -> IpcResult {
     match command {
         IpcCommand::Hello { client } => {
@@ -740,8 +945,7 @@ fn dispatch(
             IpcResult::DisableReport(Box::new(report))
         }
         IpcCommand::Shutdown => {
-            shutdown.store(true, Ordering::SeqCst);
-            wake_listener();
+            shutdown.trigger();
             IpcResult::Ack
         }
     }
@@ -839,5 +1043,127 @@ pub fn disable_all(state: &Arc<Mutex<DaemonState>>, actor: Actor) -> DisableRepo
         firewall_removed,
         kernel_objects_removed: dns_removed && firewall_removed,
         warnings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maintenance_schedule_uses_slow_idle_interval_without_dns_events() {
+        let start = Instant::now();
+        let mut schedule = MaintenanceSchedule::new(start);
+        assert_eq!(schedule.next_due, start + MAINTENANCE_IDLE_INTERVAL);
+
+        let first_tick = schedule.next_due;
+        schedule.after_tick(first_tick);
+        assert_eq!(schedule.next_due, first_tick + MAINTENANCE_IDLE_INTERVAL);
+        assert_eq!(schedule.fast_until, None);
+    }
+
+    #[test]
+    fn dns_event_bounds_fast_maintenance_burst() {
+        let start = Instant::now();
+        let event = start + Duration::from_millis(300);
+        let mut schedule = MaintenanceSchedule::new(start);
+        schedule.dns_event(event);
+
+        let first_fast_tick = event + MAINTENANCE_DNS_INTERVAL;
+        assert_eq!(schedule.next_due, first_fast_tick);
+        schedule.after_tick(first_fast_tick);
+        assert_eq!(
+            schedule.next_due,
+            first_fast_tick + MAINTENANCE_DNS_INTERVAL
+        );
+        assert!(schedule.fast_until.is_some());
+
+        let burst_end = event + MAINTENANCE_DNS_BURST;
+        schedule.after_tick(burst_end);
+        assert_eq!(schedule.fast_until, None);
+        assert_eq!(schedule.next_due, burst_end + MAINTENANCE_IDLE_INTERVAL);
+    }
+
+    #[test]
+    fn later_dns_events_extend_only_the_bounded_fast_burst() {
+        let start = Instant::now();
+        let mut schedule = MaintenanceSchedule::new(start);
+        schedule.dns_event(start);
+        let later = start + Duration::from_millis(1_500);
+        schedule.dns_event(later);
+        assert_eq!(schedule.fast_until, Some(later + MAINTENANCE_DNS_BURST));
+
+        let still_inside = later + MAINTENANCE_DNS_BURST - Duration::from_millis(1);
+        schedule.after_tick(still_inside);
+        assert_eq!(schedule.next_due, still_inside + MAINTENANCE_DNS_INTERVAL);
+
+        let outside = later + MAINTENANCE_DNS_BURST;
+        schedule.after_tick(outside);
+        assert_eq!(schedule.fast_until, None);
+        assert_eq!(schedule.next_due, outside + MAINTENANCE_IDLE_INTERVAL);
+    }
+
+    #[test]
+    fn maintenance_wake_reports_an_already_recorded_dns_event() {
+        let wake = MaintenanceWake::default();
+        let shutdown = Shutdown::new();
+        let seen = wake.generation();
+        wake.dns_changed();
+        assert_eq!(
+            wait_for_maintenance(
+                &wake,
+                seen,
+                Instant::now() + Duration::from_secs(30),
+                &shutdown,
+            ),
+            MaintenanceWait::DnsEvent(seen.wrapping_add(1))
+        );
+    }
+
+    #[test]
+    fn maintenance_waiter_observes_dns_notification_while_blocked() {
+        let wake = MaintenanceWake::default();
+        let shutdown = Shutdown::new();
+        let seen = wake.generation();
+        let waiter_wake = wake.clone();
+        let waiter_shutdown = shutdown.clone();
+        let waiter = thread::spawn(move || {
+            wait_for_maintenance(
+                &waiter_wake,
+                seen,
+                Instant::now() + Duration::from_secs(30),
+                &waiter_shutdown,
+            )
+        });
+        thread::sleep(Duration::from_millis(20));
+        wake.dns_changed();
+        assert_eq!(
+            waiter.join().expect("maintenance waiter panicked"),
+            MaintenanceWait::DnsEvent(seen.wrapping_add(1))
+        );
+    }
+
+    #[test]
+    fn maintenance_waiter_observes_shutdown_while_blocked() {
+        let wake = MaintenanceWake::default();
+        let shutdown = Shutdown::new();
+        let seen = wake.generation();
+        let waiter_wake = wake.clone();
+        let waiter_shutdown = shutdown.clone();
+        let waiter = thread::spawn(move || {
+            wait_for_maintenance(
+                &waiter_wake,
+                seen,
+                Instant::now() + Duration::from_secs(30),
+                &waiter_shutdown,
+            )
+        });
+        thread::sleep(Duration::from_millis(20));
+        shutdown.flag.store(true, Ordering::SeqCst);
+        wake.notify_shutdown();
+        assert_eq!(
+            waiter.join().expect("maintenance waiter panicked"),
+            MaintenanceWait::Shutdown
+        );
     }
 }

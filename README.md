@@ -2,7 +2,7 @@
 
 Space Net Monitor is a local-first, cross-platform network visibility and opt-in local enforcement application written in Rust. It uses a native Slint desktop interface — no browser, web UI, Python runtime, or cloud service.
 
-Current release: **1.0.1**.
+Current release: **1.0.2**.
 
 ## Download and installation
 
@@ -14,11 +14,11 @@ Download `NetMoninstall.exe` and run it. The NSIS installer installs the GUI and
 
 ### macOS
 
-Download `spacenetmon-1.0.1-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
+Download `spacenetmon-1.0.2-macos-universal.dmg`, open it, and drag `Space Net Monitor.app` onto the included `Applications` link. The DMG contains a universal2 Apple Silicon/Intel app bundle with the application icon, daemon payload, licenses, and notices. It does **not** install or start the daemon automatically; use **Install service** in the app if needed. Because the bundle is unsigned, the first launch may require right-click → Open or approval in System Settings depending on Gatekeeper policy.
 
 ### Linux
 
-Download `spacenetmon-1.0.1-linux-universal.zip`, extract it, and run:
+Download `spacenetmon-1.0.2-linux-universal.zip`, extract it, and run:
 
 ```sh
 cd spacenetmon-extracted-directory
@@ -30,11 +30,11 @@ The installer selects the matching x86_64 or aarch64 binary, copies the GUI to `
 
 ### FreeBSD
 
-Download `spacenetmon-1.0.1-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
+Download `spacenetmon-1.0.2-freebsd-x86_64.zip`, extract it, and run its `./install.sh`. This is an experimental FreeBSD x86_64 package using the same install-model boundary: the GUI and daemon binary are installed with desktop/icon integration where available, but service installation and firewall/DNS enforcement are not validated or supported there. FreeBSD also lacks the socket-table backend used for per-connection/process rows on Linux, Windows, and macOS, so the initial artifact is primarily an interface/traffic and UI evaluation build rather than a full network-monitor or enforcement release. If a minimal FreeBSD desktop cannot start the GUI, install the runtime libraries with `pkg install fontconfig libxkbcommon libxcb wayland dbus`.
 
 ### Building a release
 
-The release workflow runs on a semantic version tag such as `v1.0.1` (`git tag v1.0.1 && git push origin v1.0.1`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
+The release workflow runs on a semantic version tag such as `v1.0.2` (`git tag v1.0.2 && git push origin v1.0.2`). It builds the Windows installer, universal macOS DMG, universal Linux zip, experimental FreeBSD zip, checksums, and then creates the GitHub release. Manual `workflow_dispatch` executions build and validate the same artifacts without publishing a release.
 
 ## Version 1.0 feature overview
 
@@ -45,7 +45,7 @@ The release workflow runs on a semantic version tag such as `v1.0.1` (`git tag v
 - Persistent traffic-rate and connection-lifetime history with retention limits, JSON import/export, CSV reports, and cleanup controls
 - Offline GeoIP/ASN enrichment using DB-IP Lite or compatible MMDB databases
 - Local threat-indicator matching for domains, URLs, IP addresses, CIDR ranges, and IP:port pairs
-- Recommended threat feeds (only permissively licensed sources load automatically; restricted feeds are manual user-added URLs after terms review), manual/automatic URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
+- Recommended threat feeds (only permissively licensed sources load automatically; restricted feeds are manual user-added URLs after terms review), bundled offline first-use seeding with upstream refreshes on the configured automatic schedule plus manual URL-list updates, usage statistics, enable/disable controls, alert highlighting, and configurable notification categories and optional alert sounds
 - Country-level offline world map, network-interface inventory, multi-interface selection with live per-interface rates, LAN endpoints, and passive neighbor/mDNS device inventory with offline IEEE OUI vendor labels plus confidence-scored kind guesses; optional consent-gated active LAN discovery uses bounded unprivileged probes only inside directly attached private ranges
 - Interactive Network graph tab with deterministic worker-thread layout, pan/zoom/fit, draggable pinned nodes, device pictograms, local type-confidence labels, details actions, an optional current-traffic overlay whose width uses measured capture bytes when available and otherwise only connection-count evidence, and a default-off new-device notification plus Events row
 - Optional packet capture through the operating-system libpcap/Npcap runtime, with explicit enablement, permission/status reporting, per-process byte attribution, passive DNS, plaintext HTTP metadata, TLS SNI hostname correlation, and protocol anomaly detection
@@ -55,6 +55,20 @@ The release workflow runs on a semantic version tag such as `v1.0.1` (`git tag v
 - Tokenized filtering, live connection log, interactive chart hover inspection, clickable country-endpoint map details, small-resolution scrolling, tray/quick-activity panel, and native desktop notifications
 - Advisory local Scorecard with explainable rule factors, opt-in behavior baselines, user feedback suggestions, an optional tray Review count, and default-off per-item notifications with a 24-hour cooldown
 - Optional privileged `spacenetmond` daemon: adblock/personal DNS filtering on loopback, encrypted DNS-over-TLS and DNS-over-HTTPS/2 upstreams, and local firewall/TLS enforcement (see below)
+
+## Version 1.0.2 patch notes
+
+- Fixed macOS desktop-notification initialization so the first notification no longer triggers the system “Where is use_default?” application lookup dialog. When running as an installed `.app` bundle, notifications are associated with `com.spacenetmon.app` and can use the Space Net Monitor icon; non-bundle development or command-line runs use Finder as the notification fallback without searching for an application by name. This specific macOS behavior has not been runtime-verified on a real macOS installation in this environment.
+- Improved the Firewall overview protection-service-unavailable message. It now explains what is unavailable, reassures the user that normal network access is not affected, and offers the next action in a larger higher-contrast notice instead of showing a raw `cannot connect to spacenetmond` IPC error.
+- Added Settings → About with the application feature list and an embedded copy of the repository-root `CHANGELOG.md`.
+- Improved offline catalog matching for bundle identifiers, helper processes, versioned executables, aliases, package names, platform-specific casing, Linux user units, macOS launchd labels, Windows services, and protected system paths. The curated offline catalog expanded across desktop applications, platform system software, antivirus/endpoint-security products, monitoring/logging/vulnerability tools, and network/security-testing tools; the final main database contains 14,464 entries and 64,144 identifiers. Catalog rows remain factual identity metadata and never automatically allow, block, or trust software; generic catalog identity confidence is advisory Scorecard evidence only.
+- Added the local catalog coverage report (`spacenetmon --catalog-report`, also exportable from Settings → Data & storage) and display-only, explicitly unverified application metadata fallback for uncatalogued programs. Neither feature uploads local data or changes firewall/rule decisions.
+- Added `docs/threat-feed-research.md`, a report-only licence/terms review of 24 candidate threat feeds. It adds no feed, changes no runtime behavior, and is not legal advice; adopting or reclassifying any feed remains an owner decision.
+- Corrected high-rate packet-capture loss and replaced fixed polling with event or readiness waits in capture, daemon maintenance/shutdown, TLS listener accept loops, NFQUEUE workers, mDNS/control planes, and LAN-scan control flow where justified. Linux/network-namespace measurements include exact 24,000/24,000 high-rate capture packets with zero kernel drops, daemon idle scheduling reduced from 19.997 to 1.000 events/s, TLS-enabled no-client scheduling reduced from 111.182 to 1.999 events/s, and protection-enabled daemon scheduling reduced from 995.700 to 4.222 events/s.
+- Reduced measured GUI memory retention by sharing GeoIP/threat-matcher state, releasing bounded hidden row models, and deferring hidden rendering. Linux/Xvfb software-renderer measurements reduced Scorecard RSS by 50,340 KiB and hidden-window RSS by 57,360 KiB.
+- Deferred race-safe blacklist/catalog startup indexing with honest loading state and kept a measured `snm-core` release optimization override. Warm first paint improved from 1,879.1 ms to 584.4 ms in the 393,142-row Linux/Xvfb comparison; repeated one-million-domain parse and lookup benchmarks also improved. Deferred startup work is not eliminated, compile measurements are mixed, and the small binary-size costs are documented in repository evidence.
+
+All performance numbers in these notes are Linux host, Linux network-namespace, schedstat, or Xvfb measurements. They are not Windows or macOS runtime measurements, and no Windows/macOS enforcement runtime validation is implied.
 
 ## Version 1.0.1 patch notes
 
@@ -139,11 +153,17 @@ If opt-in Scorecard learning is enabled, its compact local behavior rows are sto
 
 Network-device inventory rows are stored in the same local SQLite database with bounded addresses/services/evidence. Offline-device retention defaults to 30 days and can be changed to 7, 30, or 90 days or keep-forever in Settings → Network graph; the same panel exports local JSON and clears retained device rows plus in-memory scan evidence. Graph positions remain in local settings. No hostname, MAC, open-port, SSDP, vendor, or device-identity data is uploaded. Removing `spacenetmon.db` or the whole data directory after uninstall/stopping the application deletes those retained device rows together with the rest of local application state.
 
-## Application icons
+## Application icons and offline catalog
 
 Application icons are resolved locally only. Linux uses the active freedesktop icon theme on a background worker, including theme inheritance, scalable/size matching, hicolor/pixmaps and Flatpak/Snap/AppImage integration locations; rows initially show a deterministic fallback and update when the index is ready. Windows uses executable/Store-package resources where available, including best-effort process-path recovery for empty paths, and macOS resolves the enclosing `.app` bundle. Icons are loaded at approximately 64 px source size where available and downscaled by the UI for sharp standard and HiDPI rows. The default resolution order is installed platform icon, bundled catalog brand mark, category or process-type glyph, then a deterministic colored letter tile, so rows never use an empty image. Settings → Data & storage provides `Prefer built-in icons` for a uniform offline look and `Show brand logos` (default on); turning brand logos off hides third-party brand marks and uses glyphs only. Both settings persist and refresh rows immediately. Adblock, Firewall and connection rows also show small offline catalog/category glyphs resolved only at display time from local catalog/list data. `spacenetmon --icon-report` prints the real pack size, resolution-stage counts, cache use and fallback entries; Settings → Data & storage shows the same coverage summary. Brand marks are trademarks of their owners and are shown only to identify the software being run. No runtime icon lookup uses the network.
 
-The bundled catalog is schema version 2, adding validated bundled-icon ids to entries and checksum coverage for those ids. Previously valid schema-1 catalog files remain readable in compatibility mode with empty icon ids; files whose schema version and table shape disagree are rejected rather than silently migrated.
+The bundled application/service catalog is an offline schema-2 SQLite database with validated bundled-icon ids and checksum coverage. Previously valid schema-1 catalog files remain readable in compatibility mode with empty icon ids; files whose schema version and table shape disagree are rejected rather than silently migrated. The curated catalog is factual identification metadata, not a trust database: it does not verify signatures, does not decide whether software is safe, and never automatically allows, blocks, trusts, or treats a program as safe. Generic catalog identity confidence is one input to the local advisory Scorecard, but it is not a verdict and never changes firewall or rule state by itself.
+
+Process catalog lookup remains offline and is ordered from more specific to less specific evidence: user overrides, same-OS protected system executable paths, macOS outer `.app` bundle identifiers, collected operating-system service identifiers, executable names, bounded process aliases (including derivable Flatpak/Snap package names), and finally one version-stripped executable-name lookup. Nested macOS helpers resolve to the outermost `.app` for catalog identity, while icon extraction may still use the closest bundle resource. Version stripping is deliberately narrow (for example a trailing version such as `python3.12` can fall back to a less specific name only within the documented grammar). Protected-path matches are labelled as matching the protected system file path with no signature check; bundle, name, alias, package, and version-suffix matches remain labelled `name only; another program can imitate this name`.
+
+When neither the catalog nor a user override explains an application, Space Net Monitor may read metadata supplied by the application itself: macOS `Info.plist` fields (XML and bounded binary plist parsing), Windows version resources, or Linux desktop-entry metadata. These reads are local file I/O on a bounded worker, never network lookups or helper-process execution. The resulting name/publisher/version/description/copyright/category hint is sanitized, length-capped, labelled “from the app itself”/not verified, and used only as display or report fallback evidence. It never overrides catalog or user data and never drives scorecard, firewall, trust, rule-suggestion, auto-allow, or default decisions. Platform availability is uneven: Linux desktop-entry reading has Linux host test evidence, while Windows resource and macOS plist behavior has fixture/compile evidence but remains platform-runtime-unvalidated until the manual Windows/macOS validation kit is executed.
+
+`spacenetmon --catalog-report` prints a local tab-separated coverage report of applications recorded in the connection-activity database that have no catalog information, sorted by connection count. Its columns are application name, executable file name, platform, macOS bundle id, fallback metadata name/publisher when locally available, connection count, and last-seen time. Executable paths are omitted by default; adding `--include-paths` appends a path column with the user's exact home-directory prefix replaced by `~`. Settings → Data & storage shows the same coverage count and its `Export list…` action writes the no-paths TSV only where the user chooses. The report is generated entirely from the local database, catalog, user catalog, and local fallback metadata; nothing is uploaded or sent anywhere. Historical rows do not retain every live operating-system service identifier, so the report can only apply service evidence that was persisted or is derivable from the stored application/executable identity. See `docs/catalog-contributing.md` for the curated-entry verification and rebuild policy.
 
 ## Map and icon assets
 

@@ -120,6 +120,29 @@ fn daemon_exits_gracefully_on_sigterm() {
 }
 
 #[test]
+fn daemon_exits_gracefully_on_ipc_shutdown() {
+    let mut daemon = TestDaemon::start();
+    let response = snm_ipc::request_with_namespace(&daemon.namespace, IpcCommand::Shutdown)
+        .expect("shutdown request");
+    assert!(
+        matches!(response, IpcResult::Ack),
+        "unexpected shutdown response: {response:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(Some(status)) = daemon.child.try_wait() {
+            assert!(status.success(), "daemon exited unsuccessfully: {status}");
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "daemon did not exit after IPC shutdown"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn daemon_serves_versioned_typed_ipc_and_rejects_wrong_version() {
     let daemon = TestDaemon::start();
     let namespace = daemon.namespace.as_str();
