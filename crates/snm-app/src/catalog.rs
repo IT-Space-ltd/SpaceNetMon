@@ -261,7 +261,7 @@ impl Catalog {
             .into_iter()
             .flatten()
         {
-            let mut stmt = match conn.prepare(
+            let mut stmt = match conn.prepare_cached(
                 "SELECT COALESCE(platform,'') FROM identifier WHERE id_type='process_alias' AND value=?1",
             ) {
                 Ok(stmt) => stmt,
@@ -764,7 +764,7 @@ fn current_catalog_platform() -> &'static str {
 }
 
 fn lookup_process_alias_identifier(conn: &Connection, value: &str) -> Option<CatalogMatch> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
          FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
          WHERE i.id_type='process_alias' AND i.value=?1 AND (i.platform='any' OR i.platform=?2)
@@ -782,7 +782,7 @@ fn lookup_protected_exe_path_identifier(
     value: &str,
     platform: &str,
 ) -> Option<CatalogMatch> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
          FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
          WHERE i.id_type='exe_path' AND i.value=?1 AND i.platform=?2
@@ -801,7 +801,7 @@ fn lookup_identifier(
     confidence: &str,
 ) -> Option<CatalogMatch> {
     if protocol.is_empty() {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
              FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
              WHERE i.id_type=?1 AND i.value=?2 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
@@ -810,7 +810,7 @@ fn lookup_identifier(
         let row = rows.next().ok()??;
         Some(catalog_match(row, confidence))
     } else {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare_cached(
             "SELECT e.kind,e.platform,e.name,e.display_name,e.summary,e.description,e.publisher,e.category,e.homepage_url,e.os_versions,e.default_startup,e.recommendation,e.source_id,e.source_url,e.attribution,e.licence,e.icon
              FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
              WHERE i.id_type=?1 AND i.value=?2 AND i.protocol=?3 ORDER BY CASE e.source_id WHEN 'SRC-MSDOCS' THEN 1 WHEN 'SRC-WIN-LOCAL' THEN 2 WHEN 'SRC-MAC-LOCAL' THEN 2 WHEN 'SRC-LINUX-LOCAL' THEN 2 WHEN 'SRC-PROJECT' THEN 3 WHEN 'SRC-V2FLY' THEN 4 WHEN 'SRC-WIKI' THEN 5 WHEN 'SRC-IANA' THEN 6 ELSE 3 END, e.id LIMIT 1",
@@ -1523,6 +1523,73 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "performance benchmark evidence; run serially in the final gate"]
+    fn process_lookup_cache_misses_measure_below_one_millisecond() {
+        // Open the exact bundled artifacts rather than Catalog::load so a
+        // user-imported replacement catalog cannot change the benchmark input.
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let catalog = Catalog {
+            conn: Some(
+                open_valid_catalog(&assets.join("catalog.sqlite"))
+                    .expect("bundled checksummed catalog must open for budget test"),
+            ),
+            ccbysa_conn: Some(
+                open_valid_catalog(&assets.join("catalog-ccbysa.sqlite"))
+                    .expect("bundled CC BY-SA catalog must open for budget test"),
+            ),
+            status: "ready".into(),
+        };
+
+        // Each measured sample is the production catalog-only body used after
+        // the UI process LRU misses: protected-path/platform gate,
+        // service-identifier, three distinct exact-name candidates, aliases,
+        // incompatible-alias, and version-fallback lookups for a previously
+        // unseen Linux-shaped identity. One untimed identical lookup warms
+        // catalog pages and the fixed prepared statements; SQLite does not cache
+        // negative query results, and the timed call still bypasses the UI LRU.
+        let mut timings = Vec::new();
+        for index in 0..160 {
+            let prefix = char::from(b'a' + (index % 26) as u8);
+            let name = format!("{prefix}zzuncatalogued{index}");
+            let exe = format!("/opt/{name}/bin/{name}-worker.bin");
+            let identity = crate::identify::ItemIdentity {
+                pid: 1,
+                app_name: name.clone(),
+                exe_path: exe.clone(),
+                exe_name: name.clone(),
+                service_identifiers: vec![("systemd_unit".to_string(), format!("{name}.service"))],
+                enriched: true,
+                ..Default::default()
+            };
+            assert!(lookup_process_catalog_only(&catalog, &identity, &name, &exe).is_none());
+            let start = std::time::Instant::now();
+            assert!(lookup_process_catalog_only(&catalog, &identity, &name, &exe).is_none());
+            timings.push(start.elapsed());
+        }
+        timings.sort();
+        let p50 = timings[timings.len() / 2];
+        let p95_index = (timings.len() * 95).div_ceil(100) - 1;
+        let p95 = timings[p95_index];
+        let maximum = timings[timings.len() - 1];
+        let over_budget = timings
+            .iter()
+            .filter(|timing| **timing >= std::time::Duration::from_millis(1))
+            .count();
+        println!(
+            "CB06 catalog process lookup cache-miss evidence (catalog pages and fixed prepared statements pre-warmed): {} samples, p50 {:?}, p95 {:?}, max {:?}, over_1ms={}",
+            timings.len(),
+            p50,
+            p95,
+            maximum,
+            over_budget
+        );
+        assert!(
+            p95 < std::time::Duration::from_millis(1),
+            "process lookup cache-miss p95 was {p95:?}"
+        );
+    }
+
     type LookupTestIdentifier = (usize, String, String, String);
 
     fn lookup_test_path(label: &str) -> PathBuf {
@@ -1555,7 +1622,7 @@ mod tests {
                 if matches!(id_type.as_str(), "exe_name" | "bundle_id" | "process_alias") {
                     value.to_lowercase()
                 } else if id_type.as_str() == "exe_path" {
-                    snm_core::catalog_path::normalize_catalog_exe_path(platform, &value)
+                    snm_core::catalog_path::normalize_catalog_exe_path(platform, value)
                 } else {
                     value.clone()
                 };

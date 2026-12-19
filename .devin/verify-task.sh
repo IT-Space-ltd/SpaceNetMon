@@ -56,7 +56,18 @@ has_changed() {
 # touches automation. The dedicated runner owns the full mandated ordering and
 # emits QL06-FINAL.md as stable evidence for the finalize review.
 if [ "$ID" = "QL06" ]; then
-    run_step ./.devin/final-quality-gate.sh || exit 1
+    run_step env SNM_FINAL_GATE_ROW=QL06 ./.devin/final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
+# CB06 is the catalog-final row, not the project-final QL06 row. Reuse the
+# generalized final-gate audit in CB06 mode so the row still receives complete
+# ordinary verification plus static/leak/CPU/security/resource evidence without
+# pretending that later non-catalog PF/RL rows are complete.
+if [ "$ID" = "CB06" ]; then
+    run_step env SNM_FINAL_GATE_ROW=CB06 ./.devin/final-quality-gate.sh || exit 1
     echo
     echo "verification PASS for $ID: $(date -Is)"
     exit 0

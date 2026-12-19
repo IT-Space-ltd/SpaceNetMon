@@ -100,11 +100,7 @@ fn finalize_metadata(
 /// vocabulary. Unknown or ambiguous hints deliberately become `other`; the raw
 /// application-provided value is never exposed as a category.
 pub fn map_category_hint(raw_hint: &str) -> String {
-    let normalized = raw_hint
-        .trim()
-        .to_lowercase()
-        .replace('_', "-")
-        .replace(' ', "-");
+    let normalized = raw_hint.trim().to_lowercase().replace(['_', ' '], "-");
     if normalized.is_empty() {
         return "other".to_string();
     }
@@ -365,12 +361,14 @@ fn read_u16_le(bytes: &[u8], position: usize) -> Option<u16> {
 
 #[cfg(any(target_os = "windows", test))]
 fn utf16le_string(bytes: &[u8]) -> Option<String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let units = bytes
-        .chunks_exact(2)
-        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| u16::from_le_bytes(*chunk))
         .take_while(|unit| *unit != 0)
         .collect::<Vec<_>>();
     String::from_utf16(&units).ok()
@@ -467,7 +465,7 @@ fn parse_version_node(
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn choose_string_table<'a>(root: &'a VersionNode) -> Option<&'a VersionNode> {
+fn choose_string_table(root: &VersionNode) -> Option<&VersionNode> {
     let string_file_info = root
         .children
         .iter()
@@ -649,8 +647,10 @@ impl<'a> BinaryPlist<'a> {
                     return None;
                 }
                 let units = raw
-                    .chunks_exact(2)
-                    .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|chunk| u16::from_be_bytes(*chunk))
                     .collect::<Vec<_>>();
                 Some(BinaryPlistValue::String(String::from_utf16(&units).ok()?))
             }
@@ -826,6 +826,10 @@ impl MetadataReadCache {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
@@ -1225,7 +1229,7 @@ mod tests {
     }
 
     fn pad4(bytes: &mut Vec<u8>) {
-        while bytes.len() % 4 != 0 {
+        while !bytes.len().is_multiple_of(4) {
             bytes.push(0);
         }
     }
@@ -1448,5 +1452,48 @@ mod tests {
             elapsed / READS as u32
         );
         assert!(elapsed < Duration::from_millis(20 * READS as u64));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "performance benchmark evidence; run serially in the final gate"]
+    fn linux_metadata_worker_cache_misses_measure_below_twenty_milliseconds_per_app() {
+        // Prime the shared desktop-entry scan outside the measured samples,
+        // then use distinct real probe files so every read is a metadata-cache
+        // miss. This is the same read wrapper used by the asynchronous worker.
+        let _ = read_app_metadata("/definitely/not/a-real-spacenetmon-metadata-prime");
+        let root = temp_root("cache-miss-budget");
+        std::fs::create_dir_all(&root).expect("create metadata budget probe directory");
+        let mut timings = Vec::new();
+        for index in 0..64 {
+            let path = root.join(format!("snm-metadata-probe-{index}"));
+            std::fs::write(&path, b"").expect("create metadata budget probe executable");
+            let path = path.to_string_lossy().into_owned();
+            let start = Instant::now();
+            assert!(read_app_metadata_cached(&path).is_none());
+            timings.push(start.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        timings.sort();
+        let p50 = timings[timings.len() / 2];
+        let p95_index = (timings.len() * 95).div_ceil(100) - 1;
+        let p95 = timings[p95_index];
+        let maximum = timings[timings.len() - 1];
+        let over_budget = timings
+            .iter()
+            .filter(|timing| **timing >= Duration::from_millis(20))
+            .count();
+        println!(
+            "CB06 Linux metadata worker cache-miss evidence (shared desktop scan pre-warmed): {} samples, p50 {:?}, p95 {:?}, max {:?}, over_20ms={}",
+            timings.len(),
+            p50,
+            p95,
+            maximum,
+            over_budget
+        );
+        assert!(
+            p95 < Duration::from_millis(20),
+            "metadata worker cache-miss p95 was {p95:?}"
+        );
     }
 }

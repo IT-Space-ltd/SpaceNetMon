@@ -7374,8 +7374,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Seed the large bundled phishing database off the UI thread. The DB
     // writer works in small committed chunks so normal rendering can interleave.
     if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
+        db.set_setting("last_blacklist_update", &now_unix().to_string());
         let seed_db = Arc::clone(&db);
-        let seed_tx = security_tx.clone();
         std::thread::spawn(move || {
             let (seeded_feeds, indicator_count) = seed_bundled_default_feeds(&seed_db);
             seed_db.set_setting("seeded_default_feeds", "1");
@@ -7387,13 +7387,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                     seeded_feeds.join(", ")
                 ),
             );
-            seed_db.set_setting("last_blacklist_update", &now_unix().to_string());
-            let sources = RECOMMENDED_BLOCKLISTS
-                .iter()
-                .filter(|feed| PERMISSIVE_FEED_LICENSES.contains(&feed.license))
-                .map(|feed| feed.url.to_string())
-                .collect::<Vec<_>>();
-            start_blacklist_updates(sources, &seed_tx);
         });
     }
 
@@ -14506,7 +14499,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Feeds",
-                    "Default redistributable feeds are seeded offline once and can be refreshed. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
+                    "Default redistributable feeds are seeded offline once. The first upstream refresh follows the configured automatic-update schedule rather than running concurrently with that seed; manual refresh remains available. Import additional local indicator files or URL feeds manually after reviewing each source's license and terms. URL refreshes download only indicator lists; connection data is never uploaded. The numeric firewall-enforcement switch is opt-in and Linux-only in this slice.",
                 ),
                 detail_section("Data and storage"),
                 detail_row(

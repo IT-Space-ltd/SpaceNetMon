@@ -14,8 +14,8 @@ This directory contains a sequential command-line task queue modeled on the earl
 - `taskloop.sh` — picks the first pending/in-progress/verify/finalize row and drives its implementation, external verification, repair, and finalize phases strictly sequentially.
 - `taskfile.sh` — flock-serialized row updater/reader. Agents must use it instead of editing table rows directly; it can also append new pending rows and detail sections when rebuilding the queue.
 - `run-capped.sh` — fail-closed 4 GiB cgroup wrapper plus serializing build/test environment.
-- `verify-task.sh` — external heavyweight verification runner. It starts only after implementation/repair agents exit, so rustc does not share a cgroup with agent memory; it logs exact commands/results under the ignored `verification/` directory. For QL06 it delegates to the unconditional final-gate sequence rather than the ordinary change-dependent subset.
-- `final-quality-gate.sh` — QL06-only final continuation audit: prerequisite queue validation, full fmt/check/workspace tests, Windows cross-checks, TLS feature-on/feature-off checks, release build, all quality gates, explicit namespace tests, reduced-width Scorecard GUI smoke, benchmarks, artifact sizes, and a `QL06-FINAL.md` evidence report for the finalize commit.
+- `verify-task.sh` — external heavyweight verification runner. It starts only after implementation/repair agents exit, so rustc does not share a cgroup with agent memory; it logs exact commands/results under the ignored `verification/` directory. For QL06 it delegates to the unconditional project-final sequence rather than the ordinary change-dependent subset; for CB06 it uses the same generalized audit in catalog-final mode because later non-catalog rows remain legitimately pending.
+- `final-quality-gate.sh` — final continuation audit machinery: strict QL06 project-final prerequisite validation by default, or explicitly selected CB06 catalog-final validation; full fmt/check/workspace tests, Windows cross-checks, TLS feature-on/feature-off checks, release build, all quality gates, explicit namespace tests, reduced-width Scorecard GUI smoke, benchmarks, artifact sizes, and row-specific `<ROW>-FINAL.md` evidence reports for finalize commits. The CB06 mode additionally runs the catalog static consistency and process/metadata cache-miss budget gates without treating later non-catalog rows as complete.
 - `test-daemon-netns.sh` — final-gate runner that executes every `netns_*` daemon integration test in its own user/network namespace; missing namespace support is a failure in this final context.
 - `gui-smoke-scorecard.sh` — isolated Xvfb release-GUI smoke harness that forces the minimum 1280x720 window, clicks the Scorecard tab through XTEST, checks process/screenshot evidence, and retains PNG artifacts under the ignored verification directory for finalize review.
 - `quality-gate.sh` — runs static, memory-leak, CPU/resource, and security checks sequentially.
@@ -65,7 +65,7 @@ Run the component quality sequence only after requirement tasks:
 ./.devin/quality-gate.sh
 ```
 
-QL06 must not be reduced to that component sequence: its external verification runs `./.devin/final-quality-gate.sh`, which includes the component quality gates plus the full final continuation audit described above.
+QL06 must not be reduced to that component sequence: its external verification runs `./.devin/final-quality-gate.sh` in strict QL06 mode, which includes the component quality gates plus the full final continuation audit described above. CB06 uses `SNM_FINAL_GATE_ROW=CB06` as a catalog-scope adaptation of the same audit; it does not weaken the strict QL06 prerequisite mode or claim project completion.
 
 Individual checks:
 

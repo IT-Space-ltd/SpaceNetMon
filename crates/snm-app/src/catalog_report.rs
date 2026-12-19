@@ -218,7 +218,7 @@ fn redact_home_prefix(path: &str, home: &str) -> String {
     if home.is_empty() {
         return path.to_string();
     }
-    let trimmed = home.trim_end_matches(|ch| ch == '/' || ch == '\\');
+    let trimmed = home.trim_end_matches(['/', '\\']);
     let prefix = if trimmed.is_empty() { home } else { trimmed };
     if prefix.is_empty() {
         return path.to_string();

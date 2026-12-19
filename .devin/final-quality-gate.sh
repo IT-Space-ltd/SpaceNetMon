@@ -1,14 +1,33 @@
 #!/usr/bin/env bash
-# QL06 final continuation quality gate. This script is deliberately separate
-# from implementation agents: it is executed by verify-task.sh after they exit,
-# so rustc and the GUI never share a memory cgroup with an agent.
+# Final continuation quality-gate machinery. QL06 is the strict project-final
+# default; CB06 explicitly selects the catalog-scope adaptation. This script is
+# deliberately separate from implementation agents: it is executed by
+# verify-task.sh after they exit, so rustc and the GUI never share a memory
+# cgroup with an agent.
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 CAPPED="$ROOT/.devin/run-capped.sh"
-REPORT="$ROOT/.devin/QL06-FINAL.md"
-STEP_DIR="$ROOT/.devin/verification/ql06-steps"
+# QL06 remains the strict project-final default. CB06 reuses the same audit
+# machinery as a catalog-scope final gate because catalog batch rows are complete
+# while later non-catalog performance/release rows legitimately remain pending.
+GATE_ROW=${SNM_FINAL_GATE_ROW:-QL06}
+case "$GATE_ROW" in
+    QL06)
+        GATE_TITLE="QL06 final continuation quality gate"
+        ;;
+    CB06)
+        GATE_TITLE="CB06 catalog final quality gate"
+        ;;
+    *)
+        echo "final-quality-gate: unsupported SNM_FINAL_GATE_ROW=$GATE_ROW" >&2
+        exit 64
+        ;;
+esac
+ROW_SLUG=$(printf '%s' "$GATE_ROW" | tr '[:upper:]' '[:lower:]')
+REPORT=${SNM_FINAL_GATE_REPORT:-$ROOT/.devin/$GATE_ROW-FINAL.md}
+STEP_DIR=${SNM_FINAL_GATE_STEP_DIR:-$ROOT/.devin/verification/$ROW_SLUG-steps}
 mkdir -p "$STEP_DIR"
 
 START_EPOCH=$(date +%s)
@@ -25,7 +44,7 @@ append_report() {
 }
 
 cat >"$REPORT" <<REPORT_HEADER
-# QL06 final continuation quality gate
+# $GATE_TITLE
 
 - started: $STARTED
 - host: $(uname -srmo 2>/dev/null || echo unknown)
@@ -68,6 +87,14 @@ require_no_skip_output() {
     fi
 }
 
+require_output() {
+    local label=$1 pattern=$2 message=$3
+    local log=${STEP_LOGS[$label]:-}
+    if [ -z "$log" ] || ! grep -Eq "$pattern" "$log" 2>/dev/null; then
+        fail_after_step "$label" "$message"
+    fi
+}
+
 run_step() {
     local label=$1
     shift
@@ -101,11 +128,16 @@ REPORT_FAIL
 
 # Queue preflight: QL06 must genuinely be last. PL03 is the accepted terminal
 # architectural-boundary row; WM02 is the only accepted manual-hardware row.
+# CB06 deliberately uses a narrower catalog-final prerequisite: the already
+# completed QL06 project gate remains the baseline, every other CB row must be
+# done, and later non-catalog PF/RL rows may honestly remain pending.
 set +e
-python3 - >"$STEP_DIR/00-queue-preflight.log" 2>&1 <<'PY'
+GATE_ROW="$GATE_ROW" python3 - >"$STEP_DIR/00-queue-preflight.log" 2>&1 <<'PY'
+import os
 import sys
 from pathlib import Path
 path = Path('.devin/SpaceNetMon-Task.md')
+gate_row = os.environ.get('GATE_ROW', 'QL06')
 rows = {}
 for line in path.read_text(encoding='utf-8').splitlines():
     if line.startswith('## Task details'):
@@ -117,38 +149,62 @@ for line in path.read_text(encoding='utf-8').splitlines():
     if len(cells) == 5 and cells[0] not in ('ID', '----') and not cells[0].startswith('---'):
         rows[cells[0]] = cells
 errors = []
-if 'QL06' not in rows:
-    errors.append('QL06 row is missing')
-elif rows['QL06'][2] not in ('verify', 'finalize', 'in_progress'):
-    errors.append(f"QL06 has unexpected verification-time status {rows['QL06'][2]!r}")
-for task_id, cells in sorted(rows.items()):
-    if task_id == 'QL06':
-        continue
-    status = cells[2]
-    if status in ('pending', 'in_progress', 'verify', 'finalize'):
-        errors.append(f'{task_id} is non-terminal ({status})')
-    if status == 'blocked-manual' and task_id != 'WM02':
-        errors.append(f'{task_id} is blocked-manual, but only WM02 may use that state')
-    if status == 'blocked' and task_id != 'PL03':
-        errors.append(f'{task_id} is blocked without being the accepted PL03 architectural boundary')
-for required in ('FD03', 'ME01', 'SL01'):
-    if rows.get(required, [None, None, 'missing'])[2] != 'done':
-        errors.append(f'mandatory prerequisite {required} is not done')
-if rows.get('WM02', [None, None, 'missing'])[2] != 'blocked-manual':
-    errors.append('WM02 is not blocked-manual with the committed manual validation kit')
-elif 'docs/platform-validation.md' not in rows['WM02'][4] and 'validation kit' not in rows['WM02'][4]:
-    errors.append('WM02 notes do not identify the manual validation kit evidence')
-if not Path('docs/platform-validation.md').is_file():
-    errors.append('docs/platform-validation.md is missing')
+if gate_row == 'QL06':
+    if 'QL06' not in rows:
+        errors.append('QL06 row is missing')
+    elif rows['QL06'][2] not in ('verify', 'finalize', 'in_progress'):
+        errors.append(f"QL06 has unexpected verification-time status {rows['QL06'][2]!r}")
+    for task_id, cells in sorted(rows.items()):
+        if task_id == 'QL06':
+            continue
+        status = cells[2]
+        if status in ('pending', 'in_progress', 'verify', 'finalize'):
+            errors.append(f'{task_id} is non-terminal ({status})')
+        if status == 'blocked-manual' and task_id != 'WM02':
+            errors.append(f'{task_id} is blocked-manual, but only WM02 may use that state')
+        if status == 'blocked' and task_id != 'PL03':
+            errors.append(f'{task_id} is blocked without being the accepted PL03 architectural boundary')
+    for required in ('FD03', 'ME01', 'SL01'):
+        if rows.get(required, [None, None, 'missing'])[2] != 'done':
+            errors.append(f'mandatory prerequisite {required} is not done')
+    if rows.get('WM02', [None, None, 'missing'])[2] != 'blocked-manual':
+        errors.append('WM02 is not blocked-manual with the committed manual validation kit')
+    elif 'docs/platform-validation.md' not in rows['WM02'][4] and 'validation kit' not in rows['WM02'][4]:
+        errors.append('WM02 notes do not identify the manual validation kit evidence')
+    if not Path('docs/platform-validation.md').is_file():
+        errors.append('docs/platform-validation.md is missing')
+    else:
+        import subprocess
+        tracked = subprocess.run(['git', 'ls-files', '--error-unmatch', 'docs/platform-validation.md'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if tracked.returncode != 0:
+            errors.append('docs/platform-validation.md is not tracked in git')
+    if rows.get('PL03', [None, None, 'missing'])[2] != 'blocked':
+        errors.append('PL03 is not the documented terminal architectural-boundary row')
+    elif 'kernel-mode WFP callout' not in rows['PL03'][4] and 'architectural boundary' not in rows['PL03'][4]:
+        errors.append('PL03 notes lack precise architectural-boundary evidence')
+elif gate_row == 'CB06':
+    if rows.get('QL06', [None, None, 'missing'])[2] != 'done':
+        errors.append('QL06 project-final baseline is not done')
+    if 'CB06' not in rows:
+        errors.append('CB06 row is missing')
+    elif rows['CB06'][2] not in ('verify', 'finalize', 'in_progress'):
+        errors.append(f"CB06 has unexpected verification-time status {rows['CB06'][2]!r}")
+    catalog_rows = sorted(task_id for task_id in rows if task_id.startswith('CB'))
+    if len(catalog_rows) < 2:
+        errors.append('catalog task rows are missing')
+    for task_id in catalog_rows:
+        if task_id != 'CB06' and rows[task_id][2] != 'done':
+            errors.append(f'catalog prerequisite {task_id} is {rows[task_id][2]}, not done')
+    for required_doc in ('docs/catalog-contributing.md', 'docs/catalog-final-report.md'):
+        if not Path(required_doc).is_file():
+            errors.append(f'{required_doc} is missing')
+    for artifact in ('crates/snm-app/assets/catalog.sqlite', 'crates/snm-app/assets/catalog-ccbysa.sqlite'):
+        if not Path(artifact).is_file():
+            errors.append(f'{artifact} is missing')
+    if not Path('.devin/check-catalog-final.sh').is_file():
+        errors.append('.devin/check-catalog-final.sh is missing')
 else:
-    import subprocess
-    tracked = subprocess.run(['git', 'ls-files', '--error-unmatch', 'docs/platform-validation.md'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if tracked.returncode != 0:
-        errors.append('docs/platform-validation.md is not tracked in git')
-if rows.get('PL03', [None, None, 'missing'])[2] != 'blocked':
-    errors.append('PL03 is not the documented terminal architectural-boundary row')
-elif 'kernel-mode WFP callout' not in rows['PL03'][4] and 'architectural boundary' not in rows['PL03'][4]:
-    errors.append('PL03 notes lack precise architectural-boundary evidence')
+    errors.append(f'unsupported gate row {gate_row}')
 if errors:
     print('queue preflight: FAIL')
     for error in errors:
@@ -156,8 +212,12 @@ if errors:
     sys.exit(1)
 print('queue preflight: PASS')
 print('terminal rows:', sum(1 for cells in rows.values() if cells[2] in ('done', 'blocked', 'blocked-manual')))
-print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
-print('QL06 is the only non-terminal requirement row')
+if gate_row == 'QL06':
+    print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
+    print('QL06 is the only non-terminal requirement row')
+else:
+    print('catalog-final scope: every CB row except active CB06 is done; later non-catalog rows may remain pending')
+    print('QL06 is the completed project-final baseline reused by this catalog-scope gate')
 PY
 preflight_rc=$?
 set -e
@@ -165,8 +225,8 @@ cat "$STEP_DIR/00-queue-preflight.log"
 [ "$preflight_rc" -eq 0 ] || fail_before_steps "queue preflight failed"
 printf '| queue prerequisite preflight | PASS | 0 |\n' >>"$REPORT"
 
-# 1-3: formatting, host compile check, and complete workspace tests. These are
-# unconditional for QL06 even though this row normally changes only automation.
+# Formatting, host compile check, and complete workspace tests. These are
+# unconditional in both gate modes even though these rows often change only automation.
 run_step "cargo fmt --check" \
     "$CAPPED" cargo fmt --check
 run_step "cargo check --workspace" \
@@ -174,7 +234,22 @@ run_step "cargo check --workspace" \
 run_step "cargo test --workspace --no-fail-fast" \
     "$CAPPED" cargo test --workspace --no-fail-fast
 
-# 4: Windows cross-target compile evidence. Tray/platform code changed during
+if [ "$GATE_ROW" = "CB06" ]; then
+    run_step "catalog static final consistency gate" \
+        "$CAPPED" ./.devin/check-catalog-final.sh
+    run_step "catalog process lookup cache-miss budget" \
+        "$CAPPED" cargo test -p snm-app --lib process_lookup_cache_misses_measure_below_one_millisecond -- --ignored --nocapture --test-threads=1
+    run_step "metadata worker cache-miss budget" \
+        "$CAPPED" cargo test -p snm-app --lib linux_metadata_worker_cache_misses_measure_below_twenty_milliseconds_per_app -- --ignored --nocapture --test-threads=1
+    require_output "catalog static final consistency gate" '^catalog-final: PASS$' \
+        "catalog static consistency gate did not print explicit PASS evidence"
+    require_output "catalog process lookup cache-miss budget" 'CB06 catalog process lookup cache-miss evidence' \
+        "process lookup cache-miss budget did not print measurement evidence"
+    require_output "metadata worker cache-miss budget" 'CB06 Linux metadata worker cache-miss evidence' \
+        "metadata worker cache-miss budget did not print measurement evidence"
+fi
+
+# Windows cross-target compile evidence. Tray/platform code changed during
 # the continuation rows, so snm-app is included in addition to the mandatory
 # firewall and daemon crates. The temporary user-local MinGW root is never
 # installed system-wide; if it is absent, the gate fails rather than silently
@@ -210,7 +285,7 @@ run_step "cargo check -p snm-daemon --target x86_64-pc-windows-gnu" \
 run_step "cargo check -p snm-app --target x86_64-pc-windows-gnu" \
     "$CAPPED" "${windows_env[@]}" cargo check -p snm-app --target x86_64-pc-windows-gnu
 
-# 5: TL02 added the tls-inspection Cargo feature. Make both sides explicit in
+# TL02 added the tls-inspection Cargo feature. Make both sides explicit in
 # the final audit even though the default workspace steps already exercise the
 # feature-on compilation and test corpus.
 run_step "TLS feature-on daemon check" \
@@ -220,7 +295,7 @@ run_step "cargo check -p snm-daemon --no-default-features" \
 run_step "TLS feature-off focused tests" \
     "$CAPPED" cargo test -p snm-daemon --no-default-features feature_off -- --nocapture --test-threads=1
 
-# 6-10: release executable, all quality gates, explicit namespace acceptance,
+# Release executable, all quality gates, explicit namespace acceptance,
 # reduced-width GUI smoke, and final performance evidence.
 run_step "cargo build --release" \
     "$CAPPED" cargo build --release
@@ -238,7 +313,7 @@ run_step "LAN discovery namespace integration test" \
     "$CAPPED" ./.devin/test-lan-discovery-netns.sh
 require_no_skip_output "LAN discovery namespace integration test" '^SKIP:'
 run_step "reduced-width Scorecard release GUI smoke" \
-    "$CAPPED" ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/ql06-gui"
+    "$CAPPED" ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/$ROW_SLUG-gui"
 run_step "scorecard release benchmark" \
     "$CAPPED" cargo test -p snm-app --release --lib scorecard_benchmark_scores_ten_thousand_items_under_budget -- --ignored --nocapture --test-threads=1
 run_step "adblock ignored release benchmark acceptance test" \
@@ -345,6 +420,28 @@ $(sed -n '/^fixture:/,$p' "${STEP_LOGS[adblock compiled-index release benchmark]
 Ignored encrypted-DNS/GeoIP download tests are network-dependent utility tests, not required offline release benchmarks, and are intentionally outside this final gate.
 \`\`\`
 
+REPORT_SUMMARY
+
+if [ "$GATE_ROW" = "CB06" ]; then
+    append_report <<REPORT_CATALOG_SECTION
+
+## Catalog final evidence
+
+\`\`\`text
+static consistency:
+$(grep -h '^catalog-final:' "${STEP_LOGS[catalog static final consistency gate]}" 2>/dev/null || echo 'no catalog static output captured')
+
+process lookup budget:
+$(grep -hE 'CB06 catalog process lookup|^test result:' "${STEP_LOGS[catalog process lookup cache-miss budget]}" 2>/dev/null || echo 'no process lookup budget output captured')
+
+metadata worker budget:
+$(grep -hE 'CB06 Linux metadata worker|^test result:' "${STEP_LOGS[metadata worker cache-miss budget]}" 2>/dev/null || echo 'no metadata worker budget output captured')
+\`\`\`
+REPORT_CATALOG_SECTION
+fi
+
+append_report <<REPORT_COMPLETION
+
 ## Completion
 
 - finished: $FINISHED
@@ -352,7 +449,7 @@ Ignored encrypted-DNS/GeoIP download tests are network-dependent utility tests, 
 - Windows cross C compiler: $MINGW_CC
 - cgroup memory peak while final gate was active: $cgroup_peak_mib
 - result: PASS
-REPORT_SUMMARY
+REPORT_COMPLETION
 
 echo
 echo "final-quality-gate: PASS; report: $REPORT"
