@@ -664,3 +664,143 @@ macos	mobileassetd	com.apple.mobileassetd	mobileassetd
 macos	reportcrash	/System/Library/CoreServices/ReportCrash	ReportCrash
 macos	reportcrash	com.apple.ReportCrash.Root	ReportCrash
 macos	securityd	/usr/sbin/securityd	securityd
+macos	apple-news	News	News
+macos	apple-news	com.apple.news	News
+macos	apple-stocks	Stocks	Stocks
+macos	apple-stocks	com.apple.stocks	Stocks
+macos	apple-weather	Weather	Weather
+macos	apple-weather	com.apple.weather	Weather
+macos	apple-maps	Maps	Maps
+macos	apple-maps	com.apple.Maps	Maps
+macos	apple-podcasts	Podcasts	Podcasts
+macos	apple-podcasts	com.apple.podcasts	Podcasts
+macos	apple-tv	TV	TV
+macos	apple-tv	com.apple.TV	TV
+macos	apple-notes	Notes	Notes
+macos	apple-notes	com.apple.Notes	Notes
+macos	apple-reminders	Reminders	Reminders
+macos	apple-reminders	com.apple.reminders	Reminders
+macos	apple-calendar	Calendar	Calendar
+macos	apple-calendar	com.apple.iCal	Calendar
+macos	apple-contacts	Contacts	Contacts
+macos	apple-contacts	com.apple.AddressBook	Contacts
+macos	apple-photos	Photos	Photos
+macos	apple-photos	com.apple.Photos	Photos
+macos	apple-books	Books	Books
+macos	apple-books	com.apple.iBooksX	Books
+macos	apple-home	Home	Home
+macos	apple-home	com.apple.Home	Home
+macos	apple-shortcuts	Shortcuts	Shortcuts
+macos	apple-shortcuts	com.apple.shortcuts	Shortcuts
+macos	apple-system-settings	System Settings	System Settings
+macos	apple-system-settings	com.apple.systempreferences	System Settings
+macos	newsd	newsd	newsd
+macos	newsd	/System/Library/PrivateFrameworks/NewsDaemon.framework/newsd	newsd
+macos	newsd	com.apple.newsd	newsd
+macos	weatherd	weatherd	weatherd
+macos	weatherd	/System/Library/PrivateFrameworks/WeatherDaemon.framework/weatherd	weatherd
+macos	weatherd	com.apple.weatherd	weatherd
+macos	sportsd	sportsd	sportsd
+macos	sportsd	/usr/libexec/sportsd	sportsd
+macos	sportsd	com.apple.sportsd	sportsd
+macos	mapspushd	mapspushd	mapspushd
+macos	mapspushd	/System/Library/CoreServices/mapspushd	mapspushd
+macos	mapspushd	com.apple.Maps.mapspushd	mapspushd
+macos	mapssyncd	mapssyncd	mapssyncd
+macos	mapssyncd	/System/Library/PrivateFrameworks/MapsSync.framework/mapssyncd	mapssyncd
+macos	mapssyncd	com.apple.Maps.mapssyncd	mapssyncd
+macos	destinationd	destinationd	destinationd
+macos	destinationd	/System/Library/CoreServices/destinationd	destinationd
+macos	destinationd	com.apple.maps.destinationd	destinationd
+macos	navd	navd	navd
+macos	navd	/System/Library/CoreServices/navd	navd
+macos	navd	com.apple.navd	navd
+macos	homed	homed	homed
+macos	homed	/System/Library/PrivateFrameworks/HomeKitDaemon.framework/Support/homed	homed
+macos	homed	com.apple.homed	homed
+macos	calaccessd	calaccessd	calaccessd
+macos	calaccessd	/System/Library/PrivateFrameworks/CalendarDaemon.framework/Support/calaccessd	calaccessd
+macos	calaccessd	com.apple.calaccessd	calaccessd
+macos	contactsd	contactsd	contactsd
+macos	contactsd	/System/Library/Frameworks/Contacts.framework/Support/contactsd	contactsd
+macos	contactsd	com.apple.contactsd	contactsd
+macos	dataaccessd	dataaccessd	dataaccessd
+macos	dataaccessd	/System/Library/PrivateFrameworks/DataAccess.framework/Support/dataaccessd	dataaccessd
+macos	dataaccessd	com.apple.dataaccess.dataaccessd	dataaccessd
+macos	exchangesyncd	exchangesyncd	exchangesyncd
+macos	exchangesyncd	/System/Library/PrivateFrameworks/ExchangeSync.framework/Versions/Current/exchangesyncd	exchangesyncd
+macos	exchangesyncd	com.apple.exchange.exchangesyncd	exchangesyncd
+macos	exchangenotesd	exchangenotesd	exchangenotesd
+macos	exchangenotesd	/System/Library/PrivateFrameworks/ExchangeNotes.framework/Versions/Current/exchangenotesd	exchangenotesd
+macos	exchangenotesd	com.apple.notes.exchangenotesd	exchangenotesd
+macos	remindd	remindd	remindd
+macos	remindd	/usr/libexec/remindd	remindd
+macos	remindd	com.apple.remindd	remindd
+macos	maild	maild	maild
+macos	maild	/System/Library/PrivateFrameworks/EmailDaemon.framework/Versions/A/maild	maild
+macos	maild	com.apple.email.maild	maild
+macos	mstreamd	mstreamd	mstreamd
+macos	mstreamd	/System/Library/PrivateFrameworks/MediaStream.framework/Versions/A/Support/mstreamd	mstreamd
+macos	mstreamd	com.apple.mediastream.mstreamd	mstreamd
+macos	itunescloudd	itunescloudd	itunescloudd
+macos	itunescloudd	/System/Library/PrivateFrameworks/iTunesCloud.framework/Support/itunescloudd	itunescloudd
+macos	itunescloudd	com.apple.itunescloudd	itunescloudd
+macos	bookassetd	bookassetd	bookassetd
+macos	bookassetd	/System/Library/PrivateFrameworks/BookLibraryCore.framework/Support/bookassetd	bookassetd
+macos	bookassetd	com.apple.bookassetd	bookassetd
+macos	mediasharingd	mediasharingd	mediasharingd
+macos	mediasharingd	/System/Library/PrivateFrameworks/AMPSharing.framework/Versions/A/Support/mediasharingd	mediasharingd
+macos	mediasharingd	com.apple.amp.mediasharingd	mediasharingd
+macos	ampartworkagent	AMPArtworkAgent	AMPArtworkAgent
+macos	ampartworkagent	/System/Library/PrivateFrameworks/AMPLibrary.framework/Versions/A/Support/AMPArtworkAgent	AMPArtworkAgent
+macos	ampartworkagent	com.apple.AMPArtworkAgent	AMPArtworkAgent
+macos	videosubscriptionsd	videosubscriptionsd	videosubscriptionsd
+macos	videosubscriptionsd	/usr/libexec/videosubscriptionsd	videosubscriptionsd
+macos	videosubscriptionsd	com.apple.videosubscriptionsd	videosubscriptionsd
+macos	screensharingd	screensharingd	screensharingd
+macos	screensharingd	/System/Library/CoreServices/RemoteManagement/screensharingd.bundle/Contents/MacOS/screensharingd	screensharingd
+macos	screensharingd	com.apple.screensharing	screensharingd
+macos	applevncserver	AppleVNCServer	AppleVNCServer
+macos	applevncserver	/System/Library/CoreServices/RemoteManagement/AppleVNCServer.bundle/Contents/MacOS/AppleVNCServer	AppleVNCServer
+macos	applevncserver	com.apple.screensharing.MessagesAgent	AppleVNCServer
+macos	ardagent	ARDAgent	ARDAgent
+macos	ardagent	/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/MacOS/ARDAgent	ARDAgent
+macos	ardagent	com.apple.RemoteDesktop.agent	ARDAgent
+macos	apple-smb-server	/usr/sbin/smbd	macOS SMB server
+macos	apple-smb-server	com.apple.smbd	macOS SMB server
+macos	airplayxpchelper	AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayxpchelper	/usr/libexec/AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayxpchelper	com.apple.AirPlayXPCHelper	AirPlayXPCHelper
+macos	airplayuiagent	AirPlayUIAgent	AirPlayUIAgent
+macos	airplayuiagent	/System/Library/CoreServices/AirPlayUIAgent.app/Contents/MacOS/AirPlayUIAgent	AirPlayUIAgent
+macos	airplayuiagent	com.apple.AirPlayUIAgent	AirPlayUIAgent
+macos	universalcontrol	UniversalControl	UniversalControl
+macos	universalcontrol	/System/Library/CoreServices/UniversalControl.app/Contents/MacOS/UniversalControl	UniversalControl
+macos	universalcontrol	com.apple.ensemble	UniversalControl
+macos	mdmclient	mdmclient	mdmclient
+macos	mdmclient	/usr/libexec/mdmclient	mdmclient
+macos	mdmclient	com.apple.mdmclient.daemon	mdmclient
+macos	teslad	teslad	teslad
+macos	teslad	/usr/libexec/teslad	teslad
+macos	teslad	com.apple.devicemanagementclient.teslad	teslad
+macos	remotemanagementd	remotemanagementd	remotemanagementd
+macos	remotemanagementd	/System/Library/PrivateFrameworks/RemoteManagement.framework/remotemanagementd	remotemanagementd
+macos	remotemanagementd	com.apple.remotemanagementd	remotemanagementd
+macos	profiles	profiles	profiles
+macos	profiles	/usr/bin/profiles	profiles
+macos	sshd	/usr/sbin/sshd	OpenSSH server
+macos	sshd	com.openssh.sshd	OpenSSH server
+macos	google-update	GoogleUpdater	Google Update
+macos	google-update	com.google.GoogleUpdater	Google Update
+macos	google-update	com.google.keystone.agent	Google Update
+macos	adobe-creative-cloud	Creative Cloud	Adobe Creative Cloud
+macos	adobe-creative-cloud	com.adobe.acc.installer.v2	Adobe Creative Cloud
+macos	microsoft-autoupdate	Microsoft AutoUpdate	Microsoft AutoUpdate
+macos	microsoft-autoupdate	com.microsoft.autoupdate2	Microsoft AutoUpdate
+macos	microsoft-autoupdate	com.microsoft.update.agent	Microsoft AutoUpdate
+macos	zoom-updater	ZoomUpdater	Zoom updater
+macos	zoom-updater	us.zoom.ZoomAutoUpdater	Zoom updater
+macos	microsoft-teams-updater	TeamsUpdaterDaemon	Microsoft Teams updater
+macos	microsoft-teams-updater	com.microsoft.teams.TeamsUpdaterDaemon	Microsoft Teams updater
+macos	adobe-creative-cloud	Adobe Content Synchronizer	Adobe Creative Cloud
+macos	zoom-updater	us.zoom.updater.login.check	Zoom updater
