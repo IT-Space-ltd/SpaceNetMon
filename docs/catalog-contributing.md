@@ -4,8 +4,11 @@ This document is the maintenance contract for the curated application/service
 catalog. The catalog is a local/offline identification database: entries explain
 what a process, service, bundle, or network endpoint appears to be, but they do
 not establish cryptographic identity, safety, or trust. Catalog data must never
-be used as an automatic allow/block/trust decision; it never automatically
-allows, blocks, or scores a program.
+be used as an automatic allow/block/trust decision; it does not itself decide
+or treat a program as safe or unsafe. The pre-existing generic catalog identity
+lookup can supply advisory identity-confidence evidence to the Scorecard, but
+that evidence is not a product exception, automatic decision, or firewall state
+change.
 
 ## Files and data model
 
@@ -40,6 +43,106 @@ description of at most 240 characters in one or two sentences ending in
 punctuation, and rejection of token-matched forbidden words such as `safe`,
 `secure`, `malware`, `recommended`, `best`, `fastest`, and similar marketing or
 verdict language.
+
+## Durable security and network-tool batch rules
+
+These rules are the maintenance form of SEC-02 through SEC-08. They apply to
+security agents, monitoring/logging tools, scanners, and dual-use network tools
+in addition to every general catalog rule above.
+
+### Extend existing products
+
+Check the existing catalog before adding a row. One product gets one entry:
+extend the existing entry with missing executables, services, bundle ids, or
+launchd/systemd identities instead of creating a second entry for the same
+product. This applied to endpoint-security products such as Avast, AVG,
+Bitdefender, ClamAV, CrowdStrike, ESET, Kaspersky, Malwarebytes, Microsoft
+Defender, Norton, SentinelOne, and Sophos. Existing network/system tools such
+as Nmap, Wireshark, tcpdump, mtr, iperf3, Tor, curl, wget, ssh, nslookup, and
+ncat were reused or extended only where the evidence justified it. Do not
+attach process identifiers to a generated domain/cloud entry
+merely because its display name resembles the product; if the source model
+cannot represent the distinction, report the structural limitation instead of
+duplicating or misusing an entry.
+
+Use the existing category boundary: `security` for antivirus/endpoint agents,
+`logging` or `system-management` for monitoring/management agents as
+appropriate, and `network-tools` for scanners and diagnostics. Do not invent a
+new category for these batches; uncertain entries use `other` under the general
+category rule.
+
+### Neutral dual-use and forbidden verdict wording
+
+Descriptions state what the program is and who uses it. They must not advise,
+endorse, or condemn. A dual-use scanner, proxy, password-auditing, or wireless
+tool says both uses in one neutral sentence, for example that administrators
+and security testers use it and that attackers also use it. Security agents
+state that they report to a management console or cloud service configured by
+the organisation or user; do not name vendor server addresses in process-entry
+prose.
+
+Never use verdict or marketing words such as `safe`, `secure`, `malware`,
+`recommended`, `dangerous`, `hacking tool`, `trusted`, `best`, or `fastest` in
+catalog text. The builder token lint blocks many of these, but contributors
+must enforce the complete policy even where the linter has no special-case
+phrase matching. The narrow approved dual-use phrase “used by attackers” is
+factual context, not a verdict.
+
+### Script and generic-name exclusion policy
+
+Scripts and interpreter entry points are not identifiable product process
+names. Do not catalogue a tool whose runtime identity is `python`, `perl`,
+`ruby`, `java`, `sh`, or another interpreter merely because the launcher has a
+useful filename. Add the tool only when it ships a native executable, packaged
+application identity, or a Go/Rust-style binary whose platform-specific name is
+verified. This is why tools or platforms such as sqlmap, nikto, enum4linux,
+Metasploit script entry points, Responder, fail2ban, Fluentd, `ospd-openvas`,
+Lynis, rkhunter, chkrootkit, Zenmap, `ndiff`, and speedtest-cli were skipped or
+narrowed. Record each skipped script tool/platform in the batch report.
+
+Very short or generic names (`nc`, `host`, `john`, `trip`, `agent`, `zap`,
+`telegraf`, and similar forms) require an explicit normalized-collision check
+and a batch-report warning. Prefer a verified service, systemd unit, launchd
+label, bundle identifier, or exact architecture/versioned native executable
+over a generic process name. If only a generic manually started process name is
+available, omit it; name-only matches always retain the standard “another
+program can imitate this name” caveat.
+
+### Protected-path limits
+
+`exe_path` is never a vendor-installation convenience identifier. It is limited
+to the operating-system-protected locations documented below. Security agents
+and monitoring products normally install under Program Files, `/Library`,
+`/Applications`, `/opt`, or `/usr/local`, so they must use executable,
+service, bundle, systemd, or launchd identifiers instead. A protected path is
+path-shape evidence only; it is not signature verification and must never be
+used merely because a security or system vendor feels important.
+
+### Excluded credential-theft, command-and-control, and tunnelling classes
+
+Do not add credential-stealing tools (for example Mimikatz, LaZagne, or
+Rubeus), tunnelling/command-and-control tools (for example Chisel, Ligolo,
+Cobalt Strike, Sliver, or Empire), or reverse-proxy tools whose primary use is
+exposing internal services (for example frp), even when they appear in a
+candidate list. If a maintainer believes a borderline vendor-supported tool
+belongs, document the question in the batch report instead of adding it
+unilaterally. Vendor-supported cloudflared was catalogued only after exact
+native process/service evidence and neutral wording were verified; that narrow
+precedent does not reopen the excluded classes.
+
+### Verification-source expectations
+
+Every identifier needs product-specific evidence: a real installed copy,
+official installer/archive/bundle contents, operating-system package file
+lists, vendor/project documentation or repositories, Homebrew/winget/package
+metadata, or documented installed-copy/version-resource observations. Record
+the exact source type, retrieval date or version where practical, OS/platform
+coverage, skipped products/platforms, collisions, and generic-name risks in the
+batch report. If a platform cannot be verified, leave it out and say so;
+absence means insufficient evidence, not proof that the platform does not
+exist. Blog posts, forums, memory, and third-party process lists are not enough
+by themselves, although they may corroborate an official source when the batch
+report labels them as corroboration.
 
 ## Identifier verification standards
 

@@ -1,6 +1,6 @@
 # Static analysis gate
 
-Date: 2026-12-19T14:39:26Z
+Date: 2026-12-19T16:20:49Z
 
 SonarLint note: there is no standalone local SonarLint CLI for Rust. This gate uses Rust clippy with warnings denied as the local static-analysis enforcement point.
 
@@ -9,5 +9,5 @@ SonarLint note: there is no standalone local SonarLint CLI for Rust. This gate u
 - result: PASS
 
 ```text
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.28s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.47s
 ```

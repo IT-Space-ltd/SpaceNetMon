@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Final continuation quality-gate machinery. QL06 is the strict project-final
-# default; CB06 explicitly selects the catalog-scope adaptation. This script is
+# default; CB06/CB07 explicitly select catalog-scope adaptations. This script is
 # deliberately separate from implementation agents: it is executed by
 # verify-task.sh after they exit, so rustc and the GUI never share a memory
 # cgroup with an agent.
@@ -9,9 +9,9 @@ set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 CAPPED="$ROOT/.devin/run-capped.sh"
-# QL06 remains the strict project-final default. CB06 reuses the same audit
-# machinery as a catalog-scope final gate because catalog batch rows are complete
-# while later non-catalog performance/release rows legitimately remain pending.
+# QL06 remains the strict project-final default. CB06/CB07 reuse the same audit
+# machinery as catalog-scope final gates because their rows are catalog-scoped
+# closeouts while the release row legitimately remains pending.
 GATE_ROW=${SNM_FINAL_GATE_ROW:-QL06}
 case "$GATE_ROW" in
     QL06)
@@ -19,6 +19,9 @@ case "$GATE_ROW" in
         ;;
     CB06)
         GATE_TITLE="CB06 catalog final quality gate"
+        ;;
+    CB07)
+        GATE_TITLE="CB07 catalog security-batch closeout quality gate"
         ;;
     *)
         echo "final-quality-gate: unsupported SNM_FINAL_GATE_ROW=$GATE_ROW" >&2
@@ -128,9 +131,10 @@ REPORT_FAIL
 
 # Queue preflight: QL06 must genuinely be last. PL03 is the accepted terminal
 # architectural-boundary row; WM02 is the only accepted manual-hardware row.
-# CB06 deliberately uses a narrower catalog-final prerequisite: the already
+# CB06/CB07 deliberately use a narrower catalog-final prerequisite: the already
 # completed QL06 project gate remains the baseline, every other CB row must be
-# done, and later non-catalog PF/RL rows may honestly remain pending.
+# done, and later non-catalog PF/RL rows may honestly remain pending. CB07 is
+# the security/network-batch closeout; RL102 remains the only release/tag row.
 set +e
 GATE_ROW="$GATE_ROW" python3 - >"$STEP_DIR/00-queue-preflight.log" 2>&1 <<'PY'
 import os
@@ -182,18 +186,18 @@ if gate_row == 'QL06':
         errors.append('PL03 is not the documented terminal architectural-boundary row')
     elif 'kernel-mode WFP callout' not in rows['PL03'][4] and 'architectural boundary' not in rows['PL03'][4]:
         errors.append('PL03 notes lack precise architectural-boundary evidence')
-elif gate_row == 'CB06':
+elif gate_row in ('CB06', 'CB07'):
     if rows.get('QL06', [None, None, 'missing'])[2] != 'done':
         errors.append('QL06 project-final baseline is not done')
-    if 'CB06' not in rows:
-        errors.append('CB06 row is missing')
-    elif rows['CB06'][2] not in ('verify', 'finalize', 'in_progress'):
-        errors.append(f"CB06 has unexpected verification-time status {rows['CB06'][2]!r}")
+    if gate_row not in rows:
+        errors.append(f'{gate_row} row is missing')
+    elif rows[gate_row][2] not in ('verify', 'finalize', 'in_progress'):
+        errors.append(f"{gate_row} has unexpected verification-time status {rows[gate_row][2]!r}")
     catalog_rows = sorted(task_id for task_id in rows if task_id.startswith('CB'))
     if len(catalog_rows) < 2:
         errors.append('catalog task rows are missing')
     for task_id in catalog_rows:
-        if task_id != 'CB06' and rows[task_id][2] != 'done':
+        if task_id != gate_row and rows[task_id][2] != 'done':
             errors.append(f'catalog prerequisite {task_id} is {rows[task_id][2]}, not done')
     for required_doc in ('docs/catalog-contributing.md', 'docs/catalog-final-report.md'):
         if not Path(required_doc).is_file():
@@ -203,6 +207,8 @@ elif gate_row == 'CB06':
             errors.append(f'{artifact} is missing')
     if not Path('.devin/check-catalog-final.sh').is_file():
         errors.append('.devin/check-catalog-final.sh is missing')
+    if gate_row == 'CB07' and rows.get('RL102', [None, None, 'missing'])[2] != 'pending':
+        errors.append(f"RL102 must remain pending during the CB07 closeout gate, not {rows.get('RL102', [None, None, 'missing'])[2]!r}")
 else:
     errors.append(f'unsupported gate row {gate_row}')
 if errors:
@@ -216,8 +222,10 @@ if gate_row == 'QL06':
     print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
     print('QL06 is the only non-terminal requirement row')
 else:
-    print('catalog-final scope: every CB row except active CB06 is done; later non-catalog rows may remain pending')
+    print(f'catalog-final scope: every CB row except active {gate_row} is done; later non-catalog rows may remain pending')
     print('QL06 is the completed project-final baseline reused by this catalog-scope gate')
+    if gate_row == 'CB07':
+        print('CB07 is a catalog/security-batch closeout only; RL102 remains the only release/tag row')
 PY
 preflight_rc=$?
 set -e
@@ -234,7 +242,7 @@ run_step "cargo check --workspace" \
 run_step "cargo test --workspace --no-fail-fast" \
     "$CAPPED" cargo test --workspace --no-fail-fast
 
-if [ "$GATE_ROW" = "CB06" ]; then
+if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ]; then
     run_step "catalog static final consistency gate" \
         "$CAPPED" ./.devin/check-catalog-final.sh
     run_step "catalog process lookup cache-miss budget" \
@@ -422,10 +430,12 @@ Ignored encrypted-DNS/GeoIP download tests are network-dependent utility tests, 
 
 REPORT_SUMMARY
 
-if [ "$GATE_ROW" = "CB06" ]; then
+if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ]; then
     append_report <<REPORT_CATALOG_SECTION
 
 ## Catalog final evidence
+
+The process/metadata cache-miss measurements reuse the production budget tests introduced by CB06; their test-output labels retain \`CB06\` as the introducing row even when this report is generated for CB07.
 
 \`\`\`text
 static consistency:

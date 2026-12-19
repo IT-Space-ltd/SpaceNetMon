@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only cumulative catalog consistency gate for CB06. This does not rebuild
+# Read-only cumulative catalog consistency gate for CB06/CB07. This does not rebuild
 # or mutate catalog data; it checks final source/artifact consistency,
 # including exact project TSV/SQLite multisets, and prints stable summary lines
 # for the verification report.
@@ -263,10 +263,29 @@ if sa_path.is_file():
 # start of CB01a and before the CB02 matching/source cleanup respectively.
 pre_batch_size = 13_459_456
 pre_program_size = 13_451_264
+# Immutable CB01j/CB01k/CB01l artifact sizes recorded by their externally
+# verified batch reports. These per-batch budgets remain meaningful even if a
+# future catalog row changes the current artifact size.
+pre_cb01j_size = 13_828_096
+cb01j_size = 13_836_288
+cb01k_size = 13_926_400
+cb01l_size = 13_955_072
+cb01j_growth = cb01j_size - pre_cb01j_size
+cb01k_growth = cb01k_size - cb01j_size
+cb01l_growth = cb01l_size - cb01k_size
+security_batch_growth = cb01l_size - pre_cb01j_size
+current_security_growth = main_size - pre_cb01j_size
 growth = main_size - pre_batch_size
 program_growth = main_size - pre_program_size
 if growth >= 1024 * 1024 or program_growth >= 1024 * 1024:
     fail(f'catalog growth budget exceeded: batch {growth}, program {program_growth}')
+for label, batch_growth in (
+    ('CB01j', cb01j_growth),
+    ('CB01k', cb01k_growth),
+    ('CB01l', cb01l_growth),
+):
+    if batch_growth >= 150 * 1024:
+        fail(f'{label} catalog growth budget exceeded: {batch_growth} bytes')
 
 for doc, required in {
     'docs/catalog-contributing.md': (
@@ -274,15 +293,30 @@ for doc, required in {
         'cargo run -p snm-app --bin catalog-builder',
         'coverage-names.tsv',
         'automatic allow/block/trust decision',
+        'Durable security and network-tool batch rules',
+        'Extend existing products',
+        'Neutral dual-use and forbidden verdict wording',
+        'Script and generic-name exclusion policy',
+        'Protected-path limits',
+        'Excluded credential-theft, command-and-control, and tunnelling classes',
+        'Verification-source expectations',
     ),
     'docs/catalog-final-report.md': (
         'Entries and coverage added per batch',
         'Skipped applications, platforms, and unverified identities',
         'CB06 size/performance budget evidence',
+        'CB01j closeout',
+        'CB01k closeout',
+        'CB01l closeout',
+        'Decision-input and behavior boundary confirmation',
+        'CB07 final catalog quality-gate wiring',
+        'RL102 remains the only row allowed',
+        '126,976 bytes',
         'zero unresolved normalized',
     ),
     'README.md': (
-        'never automatically allows, blocks, or scores a program',
+        'never automatically allows, blocks, trusts, or treats a program as safe',
+        'Generic catalog identity confidence is one input to the local advisory Scorecard',
         'metadata supplied by the application itself',
         'spacenetmon --catalog-report',
         'docs/catalog-contributing.md',
@@ -302,6 +336,7 @@ for doc, required in {
 
 print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} coverage_rows={len(coverage)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
+print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')
 print(f'catalog-final: sqlite metadata schema={metadata.get("schema_version")} catalog_version={metadata.get("catalog_version")} embedded_sha256={metadata.get("sha256")}')
 print('catalog-final: embedded content checksums=' + ('match' if not any('checksum' in error for error in errors) else 'MISMATCH'))
 print('catalog-final: normalized duplicate core identifiers=0' if not any('collision' in error for error in errors) else 'catalog-final: collisions detected')

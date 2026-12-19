@@ -1,6 +1,6 @@
 # Security gate
 
-Date: 2026-12-19T05:12:15Z
+Date: 2026-12-19T16:28:26Z
 
 - cargo audit with warnings denied
 - cargo deny license/advisory/ban/source checks
@@ -11,28 +11,25 @@ Date: 2026-12-19T05:12:15Z
 ## Final-state notes
 
 - cargo audit exited zero without emitting vulnerability or unsoundness
-  advisories; the active remaining advisories are transitive-only
+  advisories; the only remaining advisories are transitive-only
   'unmaintained' notices, each individually justified in .cargo/audit.toml
-  (chrono, pin-utils, bincode, ttf-parser, zvariant, zbus_names,
-  zvariant_derive). The configuration still carries the historical paste
-  ignore, but paste is absent from the current lock graph; cargo deny visibly
-  reports that stale ignore as an advisory-not-detected warning below.
+  (chrono, paste, pin-utils, bincode, ttf-parser, zvariant, zbus_names,
+  zvariant_derive).
 - Tool divergence: cargo-audit flags bincode 2.0.1 under RUSTSEC-2025-0141
   (patched = [] covers all versions) while cargo-deny's matching does not
   detect that advisory for bincode 2.x; the ignore therefore lives only in
   .cargo/audit.toml. deny.toml sets unmaintained = "all" so future
   transitive unmaintained advisories are still linted by both tools.
-- cargo deny warnings are the disclosed stale paste advisory-not-detected
-  warning plus informational duplicate-version entries (for example bitflags
-  and zbus majors via disjoint upstream chains); no bans, license, or source
-  violations. The only license exceptions are the recorded Slint GPL-3.0-only
-  carve-out and MPL-2.0 option-ext.
+- cargo deny warnings are informational duplicate-version entries only
+  (e.g. two base64/zbus majors via disjoint upstream chains); no bans,
+  license, or source violations. The only license exceptions are the
+  recorded Slint GPL-3.0-only carve-out and MPL-2.0 option-ext.
 - Secret scan covers tracked files only (git grep), excluding target/.
 
 ```text
 == cargo audit --deny warnings ==
     Fetching advisory database from `https://github.com/RustSec/advisory-db.git`
-      Loaded 1662 security advisories (from /home/szefi/.cargo/advisory-db)
+      Loaded 1663 security advisories (from /home/szefi/.cargo/advisory-db)
     Updating crates.io index
     Scanning Cargo.lock for vulnerabilities (717 crate dependencies)
 rc=0

@@ -62,12 +62,13 @@ if [ "$ID" = "QL06" ]; then
     exit 0
 fi
 
-# CB06 is the catalog-final row, not the project-final QL06 row. Reuse the
-# generalized final-gate audit in CB06 mode so the row still receives complete
-# ordinary verification plus static/leak/CPU/security/resource evidence without
-# pretending that later non-catalog PF/RL rows are complete.
-if [ "$ID" = "CB06" ]; then
-    run_step env SNM_FINAL_GATE_ROW=CB06 ./.devin/final-quality-gate.sh || exit 1
+# CB06 and CB07 are catalog-final rows, not the project-final QL06 row or the
+# RL102 release row. Reuse the generalized final-gate audit in the explicitly
+# selected catalog mode so each row still receives complete ordinary verification
+# plus static/leak/CPU/security/resource evidence without pretending that the
+# release row is complete.
+if [ "$ID" = "CB06" ] || [ "$ID" = "CB07" ]; then
+    run_step env "SNM_FINAL_GATE_ROW=$ID" ./.devin/final-quality-gate.sh || exit 1
     echo
     echo "verification PASS for $ID: $(date -Is)"
     exit 0
