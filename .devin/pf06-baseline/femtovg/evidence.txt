@@ -1,0 +1,53 @@
+PF06 GUI memory measurement evidence
+backend selection: <default>
+binary size: 47896568 bytes
+window title: Space Net Monitor
+window geometry: 1280x720+0+0
+02-connections: click x=169 content-difference=0.5864
+03-applications: click x=390 content-difference=0.2851
+04-network-graph: click x=296 content-difference=0.1239
+05-scorecard: click x=945 content-difference=0.2142
+06-return-overview: click x=67 content-difference=0.2352
+hidden: main window became unviewable after Tray control
+
+phase summary:
+waiting-for-window: rss 81988 -> 249320 KiB (peak 249320), anon/file 148816/100504 KiB, cpu 104.733%, sched 174.554/s
+  thread spacenetmon-pf0: 109.493 events/s, 126 ticks
+  thread async-io: 23.803 events/s, 0 ticks
+  thread mDNS_daemon: 20.629 events/s, 0 ticks
+  thread spacenetmon-mdn: 17.455 events/s, 0 ticks
+01-startup-overview: rss 327508 -> 343516 KiB (peak 343516), anon/file 222572/110484 KiB, cpu 23.333%, sched 980.212/s
+  thread llvmpipe-4: 81.664 events/s, 7 ticks
+  thread llvmpipe-3: 79.522 events/s, 7 ticks
+  thread llvmpipe-1: 78.093 events/s, 8 ticks
+  thread llvmpipe-0: 77.855 events/s, 8 ticks
+02-connections: rss 343724 -> 344352 KiB (peak 344352), anon/file 222960/110932 KiB, cpu 9.667%, sched 490.999/s
+  thread llvmpipe-3: 40.000 events/s, 1 ticks
+  thread llvmpipe-0: 39.667 events/s, 1 ticks
+  thread llvmpipe-4: 38.667 events/s, 1 ticks
+  thread llvmpipe-1: 37.333 events/s, 1 ticks
+03-applications: rss 344364 -> 344368 KiB (peak 344368), anon/file 222976/110932 KiB, cpu 6.000%, sched 285.989/s
+  thread spacenetmon-pf0: 30.332 events/s, 5 ticks
+  thread llvmpipe-0: 21.666 events/s, 1 ticks
+  thread llvmpipe-1: 21.333 events/s, 1 ticks
+  thread llvmpipe-2: 21.333 events/s, 0 ticks
+04-network-graph: rss 344368 -> 344896 KiB (peak 344896), anon/file 223148/111288 KiB, cpu 9.523%, sched 430.457/s
+  thread llvmpipe-0: 34.998 events/s, 2 ticks
+  thread llvmpipe-6: 34.760 events/s, 2 ticks
+  thread llvmpipe-1: 33.094 events/s, 2 ticks
+  thread llvmpipe-9: 33.094 events/s, 1 ticks
+05-scorecard: rss 344904 -> 403324 KiB (peak 407392), anon/file 281484/111380 KiB, cpu 35.662%, sched 679.532/s
+  thread spacenetmon-pf0: 61.844 events/s, 137 ticks
+  thread llvmpipe-8: 52.665 events/s, 6 ticks
+  thread llvmpipe-4: 52.364 events/s, 7 ticks
+  thread llvmpipe-0: 52.063 events/s, 8 ticks
+06-return-overview: rss 403320 -> 403580 KiB (peak 403580), anon/file 281744/111376 KiB, cpu 11.665%, sched 443.263/s
+  thread spacenetmon-pf0: 37.327 events/s, 4 ticks
+  thread llvmpipe-0: 37.327 events/s, 2 ticks
+  thread llvmpipe-4: 36.994 events/s, 2 ticks
+  thread llvmpipe-3: 35.328 events/s, 2 ticks
+07-hidden: rss 403680 -> 403684 KiB (peak 403684), anon/file 281848/111376 KiB, cpu 0.657%, sched 7.722/s
+  thread spacenetmon-pf0: 2.465 events/s, 0 ticks
+  thread blocking-1: 1.972 events/s, 0 ticks
+  thread async-io: 1.150 events/s, 0 ticks
+  thread snm-fw-status: 0.493 events/s, 0 ticks

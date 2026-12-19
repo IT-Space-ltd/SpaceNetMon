@@ -4,7 +4,7 @@ use ipnet::IpNet;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub type ParsedIndicator = (&'static str, String);
 
@@ -187,8 +187,8 @@ pub struct BlacklistMatcher {
     ips: HashMap<IpAddr, MatchMeta>,
     ipports: HashMap<(IpAddr, u16), MatchMeta>,
     cidrs: Vec<(IpNet, MatchMeta)>,
-    sources: HashMap<String, Rc<str>>,
-    source_ranges: Vec<(i64, i64, Rc<str>)>,
+    sources: HashMap<String, Arc<str>>,
+    source_ranges: Vec<(i64, i64, Arc<str>)>,
 }
 
 #[derive(Clone)]
@@ -279,16 +279,16 @@ impl BlacklistMatcher {
 
     fn record_source(&mut self, id: i64, source: &str) {
         let interned = if let Some(existing) = self.sources.get(source) {
-            Rc::clone(existing)
+            Arc::clone(existing)
         } else {
-            let interned: Rc<str> = Rc::from(source);
+            let interned: Arc<str> = Arc::from(source);
             self.sources
-                .insert(source.to_string(), Rc::clone(&interned));
+                .insert(source.to_string(), Arc::clone(&interned));
             interned
         };
         if let Some((_, end, range_source)) = self.source_ranges.last_mut()
             && id > *end
-            && Rc::ptr_eq(range_source, &interned)
+            && Arc::ptr_eq(range_source, &interned)
         {
             *end = id;
             return;
@@ -614,5 +614,10 @@ under_score.example
         );
         assert!(matcher.domains.contains_key("example.com"));
         assert!(!matcher.domains.contains_key("disabled.example"));
+    }
+    #[test]
+    fn compiled_matcher_is_thread_shareable() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<BlacklistMatcher>();
     }
 }

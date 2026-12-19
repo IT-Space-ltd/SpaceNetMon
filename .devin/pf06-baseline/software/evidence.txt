@@ -1,0 +1,53 @@
+PF06 GUI memory measurement evidence
+backend selection: winit-software
+binary size: 47896568 bytes
+window title: Space Net Monitor
+window geometry: 1280x720+0+0
+02-connections: click x=169 content-difference=0.6100
+03-applications: click x=390 content-difference=0.2540
+04-network-graph: click x=296 content-difference=0.1211
+05-scorecard: click x=945 content-difference=0.2126
+06-return-overview: click x=67 content-difference=0.2282
+hidden: main window became unviewable after Tray control
+
+phase summary:
+waiting-for-window: rss 84204 -> 123164 KiB (peak 123164), anon/file 85084/38080 KiB, cpu 100.194%, sched 53.569/s
+  thread mDNS_daemon: 19.840 events/s, 0 ticks
+  thread spacenetmon-mdn: 17.856 events/s, 0 ticks
+  thread spacenetmon-pf0: 13.888 events/s, 100 ticks
+  thread blocking-1: 1.984 events/s, 0 ticks
+01-startup-overview: rss 118884 -> 119524 KiB (peak 119524), anon/file 71176/41532 KiB, cpu 4.524%, sched 35.474/s
+  thread spacenetmon-pf0: 16.666 events/s, 12 ticks
+  thread mDNS_daemon: 7.142 events/s, 0 ticks
+  thread spacenetmon-mdn: 4.524 events/s, 0 ticks
+  thread async-io: 2.143 events/s, 0 ticks
+02-connections: rss 119536 -> 119844 KiB (peak 119844), anon/file 71272/41756 KiB, cpu 1.333%, sched 24.332/s
+  thread mDNS_daemon: 7.333 events/s, 1 ticks
+  thread spacenetmon-mdn: 5.666 events/s, 0 ticks
+  thread spacenetmon-pf0: 5.333 events/s, 3 ticks
+  thread blocking-1: 2.000 events/s, 0 ticks
+03-applications: rss 120168 -> 120168 KiB (peak 120168), anon/file 71596/41756 KiB, cpu 3.333%, sched 21.999/s
+  thread spacenetmon-pf0: 10.000 events/s, 3 ticks
+  thread async-io: 2.667 events/s, 0 ticks
+  thread blocking-1: 2.333 events/s, 0 ticks
+  thread snm-dns-bypass: 2.333 events/s, 0 ticks
+04-network-graph: rss 120168 -> 120632 KiB (peak 120632), anon/file 71620/42196 KiB, cpu 2.857%, sched 24.522/s
+  thread mDNS_daemon: 6.190 events/s, 0 ticks
+  thread spacenetmon-pf0: 5.952 events/s, 5 ticks
+  thread spacenetmon-mdn: 4.047 events/s, 0 ticks
+  thread snm-collector: 2.143 events/s, 7 ticks
+05-scorecard: rss 120660 -> 172928 KiB (peak 181220), anon/file 123852/42260 KiB, cpu 22.577%, sched 28.334/s
+  thread spacenetmon-pf0: 20.910 events/s, 142 ticks
+  thread blocking-1: 1.970 events/s, 0 ticks
+  thread async-io: 1.818 events/s, 0 ticks
+  thread snm-dns-bypass: 1.364 events/s, 0 ticks
+06-return-overview: rss 172928 -> 172936 KiB (peak 172936), anon/file 123860/42260 KiB, cpu 2.667%, sched 11.999/s
+  thread spacenetmon-pf0: 6.000 events/s, 4 ticks
+  thread blocking-1: 2.000 events/s, 0 ticks
+  thread async-io: 1.333 events/s, 0 ticks
+  thread snm-fw-status: 0.667 events/s, 1 ticks
+07-hidden: rss 172608 -> 172256 KiB (peak 172608), anon/file 123860/41580 KiB, cpu 0.828%, sched 10.437/s
+  thread spacenetmon-pf0: 2.154 events/s, 1 ticks
+  thread mDNS_daemon: 1.988 events/s, 0 ticks
+  thread blocking-1: 1.988 events/s, 0 ticks
+  thread snm-dns-bypass: 1.822 events/s, 0 ticks

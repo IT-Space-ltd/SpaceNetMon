@@ -158,6 +158,16 @@ if [ "$ID" = "PF05" ]; then
     run_step ./.devin/verify-pf05-wakeups.sh || exit 1
 fi
 
+if [ "$ID" = "PF06" ]; then
+    run_step ./.devin/measure-pf06-gui-memory.sh target/release/spacenetmon .devin/pf06/after-software winit-software 0.6 || exit 1
+    run_step python3 ./.devin/compare-pf06-memory.py .devin/pf06-baseline/software .devin/pf06/after-software || exit 1
+    # The default renderer run is retained as renderer-inventory evidence rather
+    # than as a strict cross-host budget: Xvfb llvmpipe/femtovg memory depends
+    # strongly on the host Mesa build. The strict before/after gate above uses
+    # the selectable software renderer to isolate application row/cache changes.
+    run_step ./.devin/measure-pf06-gui-memory.sh target/release/spacenetmon .devin/pf06/after-femtovg default 0.6 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

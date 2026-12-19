@@ -181,4 +181,9 @@ mod tests {
         assert!(geo.country_available());
         assert!(geo.asn_available());
     }
+    #[test]
+    fn geo_resolver_is_thread_shareable() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<super::GeoResolver>();
+    }
 }

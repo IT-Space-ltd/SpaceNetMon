@@ -2006,7 +2006,7 @@ type BlacklistFeedStats = Rc<Vec<(String, usize, usize, i64, i64)>>;
 /// and source attribution.
 type BlacklistData = (
     Rc<Vec<BlacklistEntry>>,
-    Rc<BlacklistMatcher>,
+    Arc<BlacklistMatcher>,
     BlacklistFeedStats,
     Arc<firewall_ui::ThreatIndicatorSourceMap>,
 );
@@ -2055,7 +2055,8 @@ struct AppState {
     security_match_keys: Vec<String>,
     blacklist_revision: u64,
     blacklists: Rc<Vec<BlacklistEntry>>,
-    blacklist_matcher: Rc<BlacklistMatcher>,
+    blacklist_matcher: Arc<BlacklistMatcher>,
+    shared_blacklist_matcher: scorecard::SharedBlacklistMatcher,
     blacklist_feed_stats: BlacklistFeedStats,
     threat_indicator_sources: Arc<firewall_ui::ThreatIndicatorSourceMap>,
     group_order: Vec<String>,
@@ -2078,7 +2079,7 @@ struct AppState {
     history: History,
     icon_cache: IconCache,
     icon_preferences: icons::IconPreferences,
-    geo: GeoResolver,
+    geo: Arc<GeoResolver>,
     catalog: crate::catalog::Catalog,
     userdb: crate::userdb::UserDb,
     catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
@@ -2150,7 +2151,8 @@ impl AppState {
             security_match_keys: Vec::new(),
             blacklist_revision: u64::MAX,
             blacklists: Rc::new(Vec::new()),
-            blacklist_matcher: Rc::new(BlacklistMatcher::default()),
+            blacklist_matcher: Arc::new(BlacklistMatcher::default()),
+            shared_blacklist_matcher: Arc::new(Mutex::new(None)),
             blacklist_feed_stats: Rc::new(Vec::new()),
             threat_indicator_sources: Arc::new(HashMap::new()),
             group_order: Vec::new(),
@@ -2173,7 +2175,7 @@ impl AppState {
             history: History::new(),
             icon_cache: IconCache::default(),
             icon_preferences: icons::IconPreferences::default(),
-            geo: GeoResolver::load_default(),
+            geo: Arc::new(GeoResolver::load_default()),
             catalog: crate::catalog::Catalog::load(),
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
             catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
@@ -2232,6 +2234,15 @@ impl AppState {
             let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
             let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
             let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
+            let shared_current = {
+                let guard = self
+                    .shared_blacklist_matcher
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.as_ref().and_then(|(shared_revision, matcher)| {
+                    (*shared_revision == revision).then(|| Arc::clone(matcher))
+                })
+            };
             let mut after_id = 0_i64;
             loop {
                 let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
@@ -2281,7 +2292,9 @@ impl AppState {
                     }
                     stat.2 += entry.usage_count;
                     stat.3 = stat.3.max(entry.last_used);
-                    matcher.add_entry(entry);
+                    if shared_current.is_none() {
+                        matcher.add_entry(entry);
+                    }
                 }
                 if count < db::BLACKLIST_SCAN_BATCH_ROWS {
                     break;
@@ -2296,7 +2309,17 @@ impl AppState {
                     .collect(),
             );
             self.blacklists = Rc::new(preview);
-            self.blacklist_matcher = Rc::new(matcher.finish());
+            self.blacklist_matcher = if let Some(matcher) = shared_current {
+                matcher
+            } else {
+                let compiled = Arc::new(matcher.finish());
+                let mut guard = self
+                    .shared_blacklist_matcher
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *guard = Some((revision, Arc::clone(&compiled)));
+                compiled
+            };
             self.threat_indicator_sources = Arc::new(threat_indicator_sources);
             self.blacklist_revision = revision;
             #[cfg(target_os = "linux")]
@@ -2306,7 +2329,7 @@ impl AppState {
         }
         (
             Rc::clone(&self.blacklists),
-            Rc::clone(&self.blacklist_matcher),
+            Arc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
             Arc::clone(&self.threat_indicator_sources),
         )
@@ -3344,6 +3367,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(app) = weak.upgrade() {
                 let _ = app.hide();
                 control.hidden.store(true, Ordering::Relaxed);
+                app.set_ui_wakeup_counter(app.get_ui_wakeup_counter().wrapping_add(1));
             }
         }
     });
@@ -4091,7 +4115,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = crate::geo::import_mmdb(&path).unwrap_or_else(|err| err);
             db.log_event("intelligence", &message);
             let mut state = state.borrow_mut();
-            state.geo.reload();
+            state.geo = Arc::new(GeoResolver::load_default());
             render(&app, &mut state, &db, &tray, &panel);
         }
     });
@@ -4487,28 +4511,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |tab| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            if tab == SETTINGS_TAB_ID {
-                drop(state);
-                app.invoke_refresh_ui();
-                return;
-            }
             if tab == network::graph::NETWORK_GRAPH_TAB_ID {
                 update_network_graph_model(&app, &mut state);
-                return;
+            } else if tab == scorecard::SCORECARD_TAB_ID {
+                if submit_scorecard_run_if_possible(
+                    &mut state,
+                    app.get_current_tab(),
+                    app.window().is_visible(),
+                    app.get_details_visible(),
+                    false,
+                ) {
+                    app.set_scorecard_status_text(
+                        "Scoring connections on the worker thread…".into(),
+                    );
+                }
             }
-            if tab != scorecard::SCORECARD_TAB_ID {
-                return;
-            }
-            if submit_scorecard_run_if_possible(
-                &mut state,
-                app.get_current_tab(),
-                app.window().is_visible(),
-                app.get_details_visible(),
-                false,
-            ) {
-                app.set_scorecard_status_text("Scoring connections on the worker thread…".into());
-            }
-            refresh_scorecard_table(&app, &mut state);
+            drop(state);
+            app.invoke_refresh_ui();
         }
     });
 
@@ -7426,6 +7445,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut last_adblock_enabled = false;
     let mut schedule_checked_at: Option<std::time::Instant> = None;
     let mut last_scorecard_tab: Option<i32> = None;
+    let mut hidden_window_models_released = false;
     let process_ui_events = {
         let state = Rc::clone(&state);
         let db = Arc::clone(&db);
@@ -7443,6 +7463,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             let main_window_visible = app.window().is_visible();
             let window_visible = main_window_visible || panel.window().is_visible();
             control.hidden.store(!window_visible, Ordering::Relaxed);
+            if !window_visible {
+                // Release immediately on the hide event rather than waiting for
+                // the collector's deliberately slowed hidden snapshot cadence.
+                if !hidden_window_models_released {
+                    hidden_window_models_released = true;
+                    release_hidden_window_models(&app);
+                    let mut state = state.borrow_mut();
+                    if app.get_details_visible() {
+                        state.scorecard_details_refresh_pending = true;
+                    }
+                    state.force_render = true;
+                }
+            } else {
+                hidden_window_models_released = false;
+            }
             // Update schedules work on hour/day granularity and persist their
             // own timestamps, so polling their settings every 150 ms only
             // repeats identical SQLite queries on the UI thread. Ten seconds
@@ -7510,7 +7545,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 for result in geo_results {
                     let message = match result {
                         Ok(message) => {
-                            state.geo.reload();
+                            state.geo = Arc::new(GeoResolver::load_default());
                             db.set_setting("geo_auto_downloaded", "1");
                             message
                         }
@@ -7518,7 +7553,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     db.log_event("intelligence", &message);
                 }
-                render(&app, &mut state, &db, &tray, &panel);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut security_results = Vec::new();
             while let Ok(result) = security_rx.try_recv() {
@@ -7533,7 +7570,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     };
                     db.log_event("security", &message);
                 }
-                render(&app, &mut state, &db, &tray, &panel);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut scorecard_results = Vec::new();
             while let Ok(result) = scorecard_rx.try_recv() {
@@ -9368,6 +9407,8 @@ fn submit_scorecard_run(
         cutoff_unix: now.saturating_sub(retention),
         now_unix: now,
         live_connections,
+        blacklist: Arc::clone(&state.shared_blacklist_matcher),
+        geo: Arc::clone(&state.geo),
         resort,
     };
     if tx.try_send(request).is_ok() {
@@ -9580,6 +9621,22 @@ fn undo_scorecard_decision(
 }
 
 fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
+    // The bounded scorecard table is the only tab model the baseline profile
+    // showed as material. Keep scorecard's logical result/cache state intact,
+    // but do not retain a duplicate decoded UI row model while the tab/window
+    // is not visible; rebuilding it from ScoredItem state is bounded.
+    let scorecard_rows_visible =
+        app.window().is_visible() && app.get_current_tab() == scorecard::SCORECARD_TAB_ID;
+    if !scorecard_rows_visible {
+        state.scorecard_display_keys.clear();
+        clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
+        app.set_scorecard_more_text("".into());
+        let (low, review, high) = state.scorecard_counts;
+        app.set_scorecard_low_count(low.to_string().into());
+        app.set_scorecard_review_count(review.to_string().into());
+        app.set_scorecard_high_count(high.to_string().into());
+        return;
+    }
     let mode = if app.get_scorecard_mode_index() == 0 {
         scorecard::PresentationMode::Applications
     } else {
@@ -9724,6 +9781,10 @@ fn open_scorecard_item_details(
 
 fn refresh_open_details(app: &AppWindow, state: &mut AppState) {
     if !app.get_details_visible() {
+        return;
+    }
+    if !app.window().is_visible() {
+        state.scorecard_details_refresh_pending = true;
         return;
     }
     match app.get_details_context_kind().as_str() {
@@ -14230,9 +14291,7 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
     if app.get_current_tab() == network::graph::NETWORK_GRAPH_TAB_ID && app.window().is_visible() {
         update_network_graph_model(app, state);
     }
-    if app.get_current_tab() == scorecard::SCORECARD_TAB_ID && app.window().is_visible() {
-        refresh_scorecard_table(app, state);
-    }
+    refresh_scorecard_table(app, state);
     apply_tray_panel_protection(panel, state);
     refresh_tray_protection_state();
     tray.update(&state.history);
@@ -17175,6 +17234,125 @@ where
     setter(app, ModelRc::from(model));
 }
 
+fn cached_vec_model<T>(key: &'static str) -> Option<Rc<VecModel<T>>>
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+{
+    MODEL_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .get(&(std::any::TypeId::of::<T>(), key))
+            .and_then(|entry| entry.downcast_ref::<Rc<VecModel<T>>>())
+            .cloned()
+    })
+}
+
+/// Replace one persistent row model with a newly allocated empty model. The
+/// diffing cache intentionally keeps Vec capacity for normal visible refreshes;
+/// hidden-window release must instead drop that capacity and every row object.
+fn replace_cached_vec_model<T>(key: &'static str) -> Rc<VecModel<T>>
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+{
+    let model = Rc::new(VecModel::<T>::default());
+    MODEL_CACHE.with(|cache| {
+        cache.borrow_mut().insert(
+            (std::any::TypeId::of::<T>(), key),
+            Rc::new(Rc::clone(&model)) as Rc<dyn std::any::Any>,
+        );
+    });
+    model
+}
+
+fn clear_model_inner<T, F>(app: &AppWindow, key: &'static str, setter: F, force: bool)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    let has_rows = cached_vec_model::<T>(key).is_some_and(|model| model.row_count() > 0);
+    if !force && !has_rows {
+        return;
+    }
+    let model = replace_cached_vec_model::<T>(key);
+    setter(app, ModelRc::from(model));
+}
+
+fn clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    clear_model_inner(app, key, setter, false);
+}
+
+/// Force replacement even when the visible row count is already zero: VecModel
+/// removal during ordinary refreshes can retain spare Vec capacity. Hidden
+/// release runs only once per hide transition, so this does not create churn.
+fn force_clear_model<T, F>(app: &AppWindow, key: &'static str, setter: F)
+where
+    T: Clone + PartialEq + std::fmt::Debug + 'static,
+    F: FnOnce(&AppWindow, ModelRc<T>),
+{
+    clear_model_inner(app, key, setter, true);
+}
+
+/// Hidden windows do not need tabular row data. Rebuilding these bounded models
+/// from the already retained collector snapshot is much cheaper than keeping
+/// every hidden tab's rows, decoded row strings, and Vec spare capacity resident
+/// indefinitely. Logical state (selection, scorecard results, matcher/catalog
+/// snapshots, capture/history state) deliberately remains intact.
+fn release_hidden_window_models(app: &AppWindow) {
+    force_clear_model(app, "scorecard_rows", AppWindow::set_scorecard_rows);
+    force_clear_model(
+        app,
+        "network_graph_nodes",
+        AppWindow::set_network_graph_nodes,
+    );
+    force_clear_model(
+        app,
+        "network_graph_edges",
+        AppWindow::set_network_graph_edges,
+    );
+    force_clear_model(
+        app,
+        "network_device_rule_rows",
+        AppWindow::set_network_device_rule_rows,
+    );
+    force_clear_model(app, "detail_rows", AppWindow::set_detail_rows);
+    force_clear_model(app, "conn_rows", AppWindow::set_conn_rows);
+    force_clear_model(app, "app_rows", AppWindow::set_app_rows);
+    force_clear_model(app, "top_app_rows", AppWindow::set_top_app_rows);
+    force_clear_model(app, "top_host_rows", AppWindow::set_top_host_rows);
+    force_clear_model(app, "top_service_rows", AppWindow::set_top_service_rows);
+    force_clear_model(app, "favorite_rows", AppWindow::set_favorite_rows);
+    force_clear_model(app, "favorite_conn_rows", AppWindow::set_favorite_conn_rows);
+    force_clear_model(app, "blacklist_rows", AppWindow::set_blacklist_rows);
+    force_clear_model(app, "security_feed_rows", AppWindow::set_security_feed_rows);
+    force_clear_model(
+        app,
+        "security_history_rows",
+        AppWindow::set_security_history_rows,
+    );
+    force_clear_model(app, "lan_rows", AppWindow::set_lan_rows);
+    force_clear_model(app, "lan_device_rows", AppWindow::set_lan_device_rows);
+    force_clear_model(app, "network_rows", AppWindow::set_network_rows);
+    force_clear_model(
+        app,
+        "lan_discovery_interface_rows",
+        AppWindow::set_lan_discovery_interface_rows,
+    );
+    force_clear_model(
+        app,
+        "security_match_rows",
+        AppWindow::set_security_match_rows,
+    );
+    force_clear_model(app, "event_rows", AppWindow::set_event_rows);
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 fn host_filter_matches(conn: &Connection, value: &str) -> bool {
     if conn.remote_host.to_lowercase().contains(value) || conn.remote_ip.contains(value) {
         return true;
@@ -18195,6 +18373,37 @@ mod tests {
             connection_tls_text(&conn, Some(&quic)),
             "Passed through — never-intercept list"
         );
+    }
+
+    #[test]
+    fn hidden_release_replaces_cached_row_model_allocation() {
+        let key = "test_hidden_release_model_cache";
+        let original = Rc::new(VecModel::<i32>::default());
+        original.push(1);
+        original.push(2);
+        MODEL_CACHE.with(|cache| {
+            cache.borrow_mut().insert(
+                (std::any::TypeId::of::<i32>(), key),
+                Rc::new(Rc::clone(&original)) as Rc<dyn std::any::Any>,
+            );
+        });
+        assert_eq!(
+            cached_vec_model::<i32>(key).map(|model| model.row_count()),
+            Some(2)
+        );
+        let replacement = replace_cached_vec_model::<i32>(key);
+        assert_eq!(replacement.row_count(), 0);
+        assert!(!Rc::ptr_eq(&original, &replacement));
+        assert!(Rc::ptr_eq(
+            &cached_vec_model::<i32>(key).expect("replacement is cached"),
+            &replacement
+        ));
+        assert_eq!(original.row_count(), 2);
+        MODEL_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .remove(&(std::any::TypeId::of::<i32>(), key));
+        });
     }
 
     #[test]
