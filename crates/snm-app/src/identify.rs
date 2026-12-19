@@ -752,11 +752,88 @@ fn desktop_executable_name(exec: &str) -> String {
         .to_string()
 }
 
+fn windows_system_process_outside_expected_location(name: &str, path: &str) -> bool {
+    let system32_or_syswow64 = matches!(
+        name,
+        "applicationframehost"
+            | "audiodg"
+            | "backgroundtaskhost"
+            | "bitsadmin"
+            | "certutil"
+            | "conhost"
+            | "consent"
+            | "csrss"
+            | "ctfmon"
+            | "dashost"
+            | "dllhost"
+            | "dwm"
+            | "fontdrvhost"
+            | "logonui"
+            | "lsass"
+            | "msdtc"
+            | "msiexec"
+            | "mstsc"
+            | "musnotification"
+            | "netsh"
+            | "nslookup"
+            | "rdpclip"
+            | "runtimebroker"
+            | "securityhealthservice"
+            | "services"
+            | "sgrmbroker"
+            | "sihost"
+            | "smss"
+            | "spoolsv"
+            | "sppsvc"
+            | "svchost"
+            | "taskhostw"
+            | "usoclient"
+            | "usocoreworker"
+            | "w32tm"
+            | "werfault"
+            | "wininit"
+            | "winlogon"
+            | "wmiprvse"
+            | "wudfhost"
+    );
+    if system32_or_syswow64 {
+        return !(path.starts_with("c:\\windows\\system32\\")
+            || path.starts_with("c:\\windows\\syswow64\\"));
+    }
+    if matches!(name, "mousocoreworker" | "wuauclt") {
+        return !(path.starts_with("c:\\windows\\system32\\")
+            || path.starts_with("c:\\windows\\syswow64\\")
+            || path.starts_with("c:\\windows\\uus\\"));
+    }
+    if name == "tiworker" {
+        return !(path.starts_with("c:\\windows\\servicing\\")
+            || path.starts_with("c:\\windows\\winsxs\\"));
+    }
+    if name == "trustedinstaller" {
+        return !path.starts_with("c:\\windows\\servicing\\");
+    }
+    if matches!(
+        name,
+        "searchapp"
+            | "searchhost"
+            | "shellexperiencehost"
+            | "startmenuexperiencehost"
+            | "textinputhost"
+    ) {
+        return !path.starts_with("c:\\windows\\systemapps\\");
+    }
+    if name == "explorer" {
+        return !(path == "c:\\windows\\explorer.exe"
+            || path == "c:\\windows\\syswow64\\explorer.exe");
+    }
+    false
+}
+
 fn mark_unexpected_location(identity: &mut ItemIdentity) {
     let name = normalize_exe_name(&identity.exe_name);
     if cfg!(windows) {
         let path = identity.exe_path.to_lowercase().replace('/', "\\");
-        if name == "svchost" && !path.starts_with("c:\\windows\\system32\\") {
+        if windows_system_process_outside_expected_location(&name, &path) {
             identity.unexpected_location = true;
         }
     } else if matches!(
@@ -795,6 +872,82 @@ mod tests {
         assert!(identity.desktop_name.is_empty());
         assert!(identity.service_descriptions.is_empty());
         assert!(!identity.enriched);
+    }
+
+    #[test]
+    fn windows_system_process_location_rules_are_conservative() {
+        assert!(windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\users\\alice\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\windows\\system32\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "svchost",
+            "c:\\windows\\syswow64\\svchost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "curl",
+            "c:\\users\\alice\\tools\\curl.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "netsh",
+            "c:\\users\\alice\\tools\\netsh.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "netsh",
+            "c:\\windows\\system32\\netsh.exe"
+        ));
+    }
+
+    #[test]
+    fn windows_versioned_system_locations_are_accepted_only_where_verified() {
+        assert!(!windows_system_process_outside_expected_location(
+            "mousocoreworker",
+            "c:\\windows\\uus\\amd64\\mousocoreworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "mousocoreworker",
+            "c:\\users\\alice\\mousocoreworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "startmenuexperiencehost",
+            "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost_cw5n1h2txyewy\\startmenuexperiencehost.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "startmenuexperiencehost",
+            "c:\\users\\alice\\startmenuexperiencehost.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "explorer",
+            "c:\\windows\\syswow64\\explorer.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\winsxs\\amd64_microsoft-windows-servicingstack\\tiworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\users\\alice\\tiworker.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "tiworker",
+            "c:\\windows\\system32\\tiworker.exe"
+        ));
+        assert!(!windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\servicing\\trustedinstaller.exe"
+        ));
+        assert!(windows_system_process_outside_expected_location(
+            "trustedinstaller",
+            "c:\\windows\\system32\\trustedinstaller.exe"
+        ));
     }
 
     #[test]

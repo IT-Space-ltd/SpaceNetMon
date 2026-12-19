@@ -804,3 +804,116 @@ macos	microsoft-teams-updater	TeamsUpdaterDaemon	Microsoft Teams updater
 macos	microsoft-teams-updater	com.microsoft.teams.TeamsUpdaterDaemon	Microsoft Teams updater
 macos	adobe-creative-cloud	Adobe Content Synchronizer	Adobe Creative Cloud
 macos	zoom-updater	us.zoom.updater.login.check	Zoom updater
+windows	wininit	wininit.exe	Windows Start-Up Application
+windows	wininit	C:\Windows\System32\wininit.exe	Windows Start-Up Application
+windows	winlogon	winlogon.exe	Windows Logon
+windows	winlogon	C:\Windows\System32\winlogon.exe	Windows Logon
+windows	csrss	csrss.exe	Client Server Runtime Process
+windows	csrss	C:\Windows\System32\csrss.exe	Client Server Runtime Process
+windows	smss	smss.exe	Windows Session Manager
+windows	smss	C:\Windows\System32\smss.exe	Windows Session Manager
+windows	taskhostw	taskhostw.exe	Host Process for Windows Tasks
+windows	taskhostw	C:\Windows\System32\taskhostw.exe	Host Process for Windows Tasks
+windows	sihost	sihost.exe	Shell Infrastructure Host
+windows	sihost	C:\Windows\System32\sihost.exe	Shell Infrastructure Host
+windows	ctfmon	ctfmon.exe	CTF Loader
+windows	ctfmon	C:\Windows\System32\ctfmon.exe	CTF Loader
+windows	ctfmon	C:\Windows\SysWOW64\ctfmon.exe	CTF Loader
+windows	dwm	dwm.exe	Desktop Window Manager
+windows	dwm	C:\Windows\System32\dwm.exe	Desktop Window Manager
+windows	fontdrvhost	fontdrvhost.exe	User-mode Font Driver Host
+windows	fontdrvhost	C:\Windows\System32\fontdrvhost.exe	User-mode Font Driver Host
+windows	fontdrvhost	C:\Windows\SysWOW64\fontdrvhost.exe	User-mode Font Driver Host
+windows	conhost	conhost.exe	Console Window Host
+windows	conhost	C:\Windows\System32\conhost.exe	Console Window Host
+windows	startmenuexperiencehost	startmenuexperiencehost.exe	Start Menu Experience Host
+windows	shellexperiencehost	shellexperiencehost.exe	Windows Shell Experience Host
+windows	textinputhost	textinputhost.exe	Text Input Host
+windows	backgroundtaskhost	backgroundtaskhost.exe	Background Task Host
+windows	backgroundtaskhost	C:\Windows\System32\backgroundtaskhost.exe	Background Task Host
+windows	backgroundtaskhost	C:\Windows\SysWOW64\backgroundtaskhost.exe	Background Task Host
+windows	applicationframehost	applicationframehost.exe	Application Frame Host
+windows	applicationframehost	C:\Windows\System32\applicationframehost.exe	Application Frame Host
+windows	securityhealthservice	securityhealthservice.exe	Windows Security Health Service
+windows	securityhealthservice	C:\Windows\System32\securityhealthservice.exe	Windows Security Health Service
+windows	dllhost	dllhost.exe	COM Surrogate
+windows	dllhost	C:\Windows\System32\dllhost.exe	COM Surrogate
+windows	dllhost	C:\Windows\SysWOW64\dllhost.exe	COM Surrogate
+windows	spoolsv	spoolsv.exe	Print Spooler
+windows	spoolsv	C:\Windows\System32\spoolsv.exe	Print Spooler
+windows	audiodg	audiodg.exe	Windows Audio Device Graph Isolation
+windows	audiodg	C:\Windows\System32\audiodg.exe	Windows Audio Device Graph Isolation
+windows	dashost	dashost.exe	Device Association Framework Provider Host
+windows	dashost	C:\Windows\System32\dashost.exe	Device Association Framework Provider Host
+windows	wudfhost	wudfhost.exe	Windows User-mode Driver Framework Host
+windows	wudfhost	C:\Windows\System32\wudfhost.exe	Windows User-mode Driver Framework Host
+windows	msdtc	msdtc.exe	Microsoft Distributed Transaction Coordinator
+windows	msdtc	C:\Windows\System32\msdtc.exe	Microsoft Distributed Transaction Coordinator
+windows	sppsvc	sppsvc.exe	Software Protection Platform Service
+windows	sppsvc	C:\Windows\System32\sppsvc.exe	Software Protection Platform Service
+windows	sgrmbroker	sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	sgrmbroker	C:\Windows\System32\sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	sgrmbroker	C:\Windows\System32\Sgrm\sgrmbroker.exe	System Guard Runtime Monitor Broker
+windows	werfault	werfault.exe	Windows Problem Reporting
+windows	werfault	C:\Windows\System32\werfault.exe	Windows Problem Reporting
+windows	werfault	C:\Windows\SysWOW64\werfault.exe	Windows Problem Reporting
+windows	consent	consent.exe	Consent UI for administrative applications
+windows	consent	C:\Windows\System32\consent.exe	Consent UI for administrative applications
+windows	logonui	logonui.exe	Windows Logon User Interface Host
+windows	logonui	C:\Windows\System32\logonui.exe	Windows Logon User Interface Host
+windows	tiworker	tiworker.exe	Windows Modules Installer Worker
+windows	uso-core-worker	usocoreworker.exe	Update Orchestrator worker
+windows	uso-core-worker	C:\Windows\System32\usocoreworker.exe	Update Orchestrator worker
+windows	uso-core-worker	C:\Windows\System32\mousocoreworker.exe	Update Orchestrator worker
+windows	musnotification	musnotification.exe	Windows Update notification broker
+windows	musnotification	C:\Windows\System32\musnotification.exe	Windows Update notification broker
+windows	msiexec	msiexec.exe	Windows Installer
+windows	msiexec	C:\Windows\System32\msiexec.exe	Windows Installer
+windows	msiexec	C:\Windows\SysWOW64\msiexec.exe	Windows Installer
+windows	winget	winget.exe	Windows Package Manager client
+windows	microsoft-store	winstore.app.exe	Microsoft Store
+windows	mstsc	mstsc.exe	Remote Desktop Connection
+windows	mstsc	C:\Windows\System32\mstsc.exe	Remote Desktop Connection
+windows	mstsc	C:\Windows\SysWOW64\mstsc.exe	Remote Desktop Connection
+windows	rdpclip	rdpclip.exe	RDP Clipboard Monitor
+windows	rdpclip	C:\Windows\System32\rdpclip.exe	RDP Clipboard Monitor
+windows	certutil	certutil.exe	CertUtil
+windows	certutil	C:\Windows\System32\certutil.exe	CertUtil
+windows	certutil	C:\Windows\SysWOW64\certutil.exe	CertUtil
+windows	bitsadmin	bitsadmin.exe	BITS administration utility
+windows	bitsadmin	C:\Windows\System32\bitsadmin.exe	BITS administration utility
+windows	bitsadmin	C:\Windows\SysWOW64\bitsadmin.exe	BITS administration utility
+windows	nslookup	nslookup.exe	nslookup
+windows	nslookup	C:\Windows\System32\nslookup.exe	nslookup
+windows	nslookup	C:\Windows\SysWOW64\nslookup.exe	nslookup
+windows	netsh	netsh.exe	Network Command Shell
+windows	netsh	C:\Windows\System32\netsh.exe	Network Command Shell
+windows	netsh	C:\Windows\SysWOW64\netsh.exe	Network Command Shell
+windows	w32tm	w32tm.exe	Windows Time diagnostic tool
+windows	w32tm	C:\Windows\System32\w32tm.exe	Windows Time diagnostic tool
+windows	w32tm	C:\Windows\SysWOW64\w32tm.exe	Windows Time diagnostic tool
+windows	svchost.exe	svchost.exe	Host Process for Windows Services
+windows	svchost.exe	C:\Windows\System32\svchost.exe	Host Process for Windows Services
+windows	svchost.exe	C:\Windows\SysWOW64\svchost.exe	Host Process for Windows Services
+windows	runtimebroker	C:\Windows\System32\runtimebroker.exe	Runtime Broker
+windows	wmiprvse	C:\Windows\System32\wbem\wmiprvse.exe	WMI Provider Host
+windows	lsass	C:\Windows\System32\lsass.exe	Local Security Authority
+windows	services	C:\Windows\System32\services.exe	Service Control Manager
+windows	explorer	C:\Windows\explorer.exe	Windows Explorer
+windows	usoclient	C:\Windows\System32\usoclient.exe	Update Session Orchestrator
+windows	wuauclt	C:\Windows\System32\wuauclt.exe	Windows Update client
+windows	openssh-client	C:\Windows\System32\OpenSSH\ssh.exe	OpenSSH client
+windows	curl	C:\Windows\System32\curl.exe	curl
+windows	curl	C:\Windows\SysWOW64\curl.exe	curl
+windows	svchost.exe	C:\Users\coverage-user\svchost.exe	<no protected-path match>
+windows	uso-core-worker	mousocoreworker.exe	Update Orchestrator worker
+windows	searchhost	searchhost.exe	Windows Search
+windows	searchhost	searchapp.exe	Windows Search
+windows	wmiprvse	wmiprvse.exe	WMI Provider Host
+windows	usoclient	usoclient.exe	Update Session Orchestrator
+windows	wuauclt	wuauclt.exe	Windows Update client
+windows	trustedinstaller-app	trustedinstaller.exe	Windows Modules Installer
+windows	openssh-client	ssh.exe	OpenSSH client
+windows	curl	curl.exe	curl
+windows	wmiprvse	C:\Windows\SysWOW64\wbem\wmiprvse.exe	WMI Provider Host
+windows	explorer	C:\Windows\SysWOW64\explorer.exe	Windows Explorer

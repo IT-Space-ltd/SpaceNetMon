@@ -1236,6 +1236,8 @@ mod tests {
             || identifier_platform == row_platform
     }
 
+    const COVERAGE_NO_PROTECTED_PATH_MATCH: &str = "<no protected-path match>";
+
     fn coverage_identifier_rows(conn: &Connection, value: &str) -> Vec<(String, String, String)> {
         let normalized_name = value.trim().trim_end_matches('.').to_lowercase();
         let normalized_path = snm_core::catalog_path::normalize_runtime_exe_path(value);
@@ -1292,6 +1294,17 @@ mod tests {
         };
         let conn = catalog.conn.as_ref().expect("coverage catalog connection");
         for row in rows {
+            if row.expected_display_name == COVERAGE_NO_PROTECTED_PATH_MATCH {
+                assert!(
+                    catalog
+                        .lookup_exe_path_for_platform(&row.exe_or_bundle_id, &row.platform)
+                        .is_none(),
+                    "coverage line {}: {} must not match a protected executable path",
+                    row.line_number,
+                    row.exe_or_bundle_id
+                );
+                continue;
+            }
             let identifier_rows = coverage_identifier_rows(conn, &row.exe_or_bundle_id);
             assert!(
                 !identifier_rows.is_empty(),
@@ -1358,6 +1371,12 @@ mod tests {
                 row.line_number, row.exe_or_bundle_id
             );
         }
+        assert!(
+            catalog
+                .lookup_exe_path_for_platform(r"C:\Users\coverage-user\svchost.exe", "windows")
+                .is_none(),
+            "a user-writable svchost.exe copy must not match the protected System32 catalog path"
+        );
     }
 
     #[test]
