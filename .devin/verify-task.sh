@@ -62,12 +62,14 @@ if [ "$ID" = "QL06" ]; then
     exit 0
 fi
 
-# CB06 and CB07 are catalog-final rows, not the project-final QL06 row or the
-# RL102 release row. Reuse the generalized final-gate audit in the explicitly
-# selected catalog mode so each row still receives complete ordinary verification
-# plus static/leak/CPU/security/resource evidence without pretending that the
-# release row is complete.
-if [ "$ID" = "CB06" ] || [ "$ID" = "CB07" ]; then
+# CB06 and CB07 are catalog-final rows, while RL102 is the release-final row.
+# Reuse the generalized final-gate audit in the explicitly selected mode so each
+# row still receives complete unconditional verification plus static/leak/CPU/
+# security/resource evidence. RL102 additionally validates release metadata,
+# workflow syntax/shape, embedded release notes, catalog identity, and report-only
+# threat-feed research boundaries, but the external gate still performs no tag,
+# push, release publication, asset download, or merge.
+if [ "$ID" = "CB06" ] || [ "$ID" = "CB07" ] || [ "$ID" = "RL102" ]; then
     run_step env "SNM_FINAL_GATE_ROW=$ID" ./.devin/final-quality-gate.sh || exit 1
     echo
     echo "verification PASS for $ID: $(date -Is)"

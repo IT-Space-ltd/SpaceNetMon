@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Final continuation quality-gate machinery. QL06 is the strict project-final
-# default; CB06/CB07 explicitly select catalog-scope adaptations. This script is
+# default; CB06/CB07 explicitly select catalog-scope adaptations, and RL102
+# selects the release-final adaptation. This script is
 # deliberately separate from implementation agents: it is executed by
 # verify-task.sh after they exit, so rustc and the GUI never share a memory
 # cgroup with an agent.
@@ -11,7 +12,9 @@ cd "$ROOT"
 CAPPED="$ROOT/.devin/run-capped.sh"
 # QL06 remains the strict project-final default. CB06/CB07 reuse the same audit
 # machinery as catalog-scope final gates because their rows are catalog-scoped
-# closeouts while the release row legitimately remains pending.
+# closeouts while the release row legitimately remains pending. RL102 reuses the
+# complete audit as the release-final gate and adds release-metadata/readiness
+# evidence, but it still performs no tag, push, publication, or network mutation.
 GATE_ROW=${SNM_FINAL_GATE_ROW:-QL06}
 case "$GATE_ROW" in
     QL06)
@@ -22,6 +25,9 @@ case "$GATE_ROW" in
         ;;
     CB07)
         GATE_TITLE="CB07 catalog security-batch closeout quality gate"
+        ;;
+    RL102)
+        GATE_TITLE="RL102 final v1.0.2 release validation gate"
         ;;
     *)
         echo "final-quality-gate: unsupported SNM_FINAL_GATE_ROW=$GATE_ROW" >&2
@@ -134,7 +140,9 @@ REPORT_FAIL
 # CB06/CB07 deliberately use a narrower catalog-final prerequisite: the already
 # completed QL06 project gate remains the baseline, every other CB row must be
 # done, and later non-catalog PF/RL rows may honestly remain pending. CB07 is
-# the security/network-batch closeout; RL102 remains the only release/tag row.
+# the security/network-batch closeout. RL102 is stricter: every prerequisite row
+# must be terminal, with only the documented PL03/WM02 terminal exceptions, and
+# RL102 itself is the sole active release/tag row.
 set +e
 GATE_ROW="$GATE_ROW" python3 - >"$STEP_DIR/00-queue-preflight.log" 2>&1 <<'PY'
 import os
@@ -209,6 +217,47 @@ elif gate_row in ('CB06', 'CB07'):
         errors.append('.devin/check-catalog-final.sh is missing')
     if gate_row == 'CB07' and rows.get('RL102', [None, None, 'missing'])[2] != 'pending':
         errors.append(f"RL102 must remain pending during the CB07 closeout gate, not {rows.get('RL102', [None, None, 'missing'])[2]!r}")
+elif gate_row == 'RL102':
+    if 'RL102' not in rows:
+        errors.append('RL102 row is missing')
+    elif rows['RL102'][2] not in ('verify', 'finalize', 'in_progress'):
+        errors.append(f"RL102 has unexpected verification-time status {rows['RL102'][2]!r}")
+    for task_id, cells in sorted(rows.items()):
+        if task_id == 'RL102':
+            continue
+        status = cells[2]
+        if status in ('pending', 'in_progress', 'verify', 'finalize'):
+            errors.append(f'release prerequisite {task_id} is non-terminal ({status})')
+        elif status == 'blocked-manual' and task_id != 'WM02':
+            errors.append(f'{task_id} is blocked-manual, but only WM02 may use that state')
+        elif status == 'blocked' and task_id != 'PL03':
+            errors.append(f'{task_id} is blocked without being the accepted PL03 architectural boundary')
+        elif status not in ('done', 'blocked', 'blocked-manual'):
+            errors.append(f'release prerequisite {task_id} has unrecognized status {status!r}')
+    for required in ('QL06', 'CB07', 'TI-R', 'PF02', 'PF03', 'PF04', 'PF05', 'PF06', 'PF07'):
+        if rows.get(required, [None, None, 'missing'])[2] != 'done':
+            errors.append(f'mandatory release prerequisite {required} is not done')
+    if rows.get('WM02', [None, None, 'missing'])[2] != 'blocked-manual':
+        errors.append('WM02 is not blocked-manual with the committed manual validation kit')
+    elif 'docs/platform-validation.md' not in rows['WM02'][4] and 'validation kit' not in rows['WM02'][4]:
+        errors.append('WM02 notes do not identify the manual validation kit evidence')
+    if rows.get('PL03', [None, None, 'missing'])[2] != 'blocked':
+        errors.append('PL03 is not the documented terminal architectural-boundary row')
+    elif 'kernel-mode WFP callout' not in rows['PL03'][4] and 'architectural boundary' not in rows['PL03'][4]:
+        errors.append('PL03 notes lack precise architectural-boundary evidence')
+    for required_path in (
+        'docs/platform-validation.md',
+        'docs/catalog-contributing.md',
+        'docs/catalog-final-report.md',
+        'docs/threat-feed-research.md',
+        '.github/workflows/release.yml',
+        '.devin/check-catalog-final.sh',
+        '.devin/check-release-readiness.sh',
+        'crates/snm-app/assets/catalog.sqlite',
+        'crates/snm-app/assets/catalog-ccbysa.sqlite',
+    ):
+        if not Path(required_path).is_file():
+            errors.append(f'{required_path} is missing')
 else:
     errors.append(f'unsupported gate row {gate_row}')
 if errors:
@@ -221,6 +270,10 @@ print('terminal rows:', sum(1 for cells in rows.values() if cells[2] in ('done',
 if gate_row == 'QL06':
     print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
     print('QL06 is the only non-terminal requirement row')
+elif gate_row == 'RL102':
+    print('accepted terminal exceptions: PL03=blocked architectural boundary; WM02=blocked-manual validation kit')
+    print('release-final scope: every row except active RL102 is terminal; all CB, TI-R, and PF02-PF07 prerequisites are done')
+    print('RL102 is the only row permitted to tag/release v1.0.2 after this validation passes')
 else:
     print(f'catalog-final scope: every CB row except active {gate_row} is done; later non-catalog rows may remain pending')
     print('QL06 is the completed project-final baseline reused by this catalog-scope gate')
@@ -242,7 +295,7 @@ run_step "cargo check --workspace" \
 run_step "cargo test --workspace --no-fail-fast" \
     "$CAPPED" cargo test --workspace --no-fail-fast
 
-if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ]; then
+if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ] || [ "$GATE_ROW" = "RL102" ]; then
     run_step "catalog static final consistency gate" \
         "$CAPPED" ./.devin/check-catalog-final.sh
     run_step "catalog process lookup cache-miss budget" \
@@ -255,6 +308,13 @@ if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ]; then
         "process lookup cache-miss budget did not print measurement evidence"
     require_output "metadata worker cache-miss budget" 'CB06 Linux metadata worker cache-miss evidence' \
         "metadata worker cache-miss budget did not print measurement evidence"
+fi
+
+if [ "$GATE_ROW" = "RL102" ]; then
+    run_step "release metadata workflow notes readiness" \
+        "$CAPPED" ./.devin/check-release-readiness.sh
+    require_output "release metadata workflow notes readiness" '^release-readiness: PASS$' \
+        "release readiness gate did not print explicit PASS evidence"
 fi
 
 # Windows cross-target compile evidence. Tray/platform code changed during
@@ -430,12 +490,12 @@ Ignored encrypted-DNS/GeoIP download tests are network-dependent utility tests, 
 
 REPORT_SUMMARY
 
-if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ]; then
+if [ "$GATE_ROW" = "CB06" ] || [ "$GATE_ROW" = "CB07" ] || [ "$GATE_ROW" = "RL102" ]; then
     append_report <<REPORT_CATALOG_SECTION
 
 ## Catalog final evidence
 
-The process/metadata cache-miss measurements reuse the production budget tests introduced by CB06; their test-output labels retain \`CB06\` as the introducing row even when this report is generated for CB07.
+The process/metadata cache-miss measurements reuse the production budget tests introduced by CB06; their test-output labels retain \`CB06\` as the introducing row even when this report is generated for CB07 or RL102.
 
 \`\`\`text
 static consistency:
@@ -448,6 +508,19 @@ metadata worker budget:
 $(grep -hE 'CB06 Linux metadata worker|^test result:' "${STEP_LOGS[metadata worker cache-miss budget]}" 2>/dev/null || echo 'no metadata worker budget output captured')
 \`\`\`
 REPORT_CATALOG_SECTION
+fi
+
+if [ "$GATE_ROW" = "RL102" ]; then
+    append_report <<REPORT_RELEASE_SECTION
+
+## Release readiness evidence
+
+This release-final gate validates release metadata, workflow syntax/shape, embedded release-note evidence, exact catalog artifact identity, and TI-R report-only boundaries before any tag exists. It deliberately performs no tag, push, GitHub release publication, asset download, or merge; those live release operations and their evidence remain finalize-phase requirements after this validation passes.
+
+\`\`\`text
+$(cat "${STEP_LOGS[release metadata workflow notes readiness]}" 2>/dev/null || echo 'no release readiness output captured')
+\`\`\`
+REPORT_RELEASE_SECTION
 fi
 
 append_report <<REPORT_COMPLETION
