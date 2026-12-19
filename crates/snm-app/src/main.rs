@@ -2734,6 +2734,12 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 adjust3_label,
                 adjust3_instruction,
                 adjust3_enabled,
+                feedback_vote: match finding.feedback_vote {
+                    Some(assistant::FeedbackVote::Up) => 1,
+                    Some(assistant::FeedbackVote::Down) => 2,
+                    None => 0,
+                },
+                feedback_mixed: finding.feedback_mixed,
                 expanded: expanded_keys.contains(&finding.stable_key),
             }
         })
@@ -2748,7 +2754,13 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
         visible_count,
         result.findings.len()
     )];
-    if result.retained_findings < result.total_findings {
+    if result.dismissed_findings > 0 {
+        status_parts.push(format!(
+            "{} finding(s) hidden by local dismissals",
+            result.dismissed_findings
+        ));
+    }
+    if result.retained_findings < result.active_findings {
         status_parts.push(format!(
             "storage capped at {} findings",
             result.retained_findings
@@ -5421,7 +5433,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            let tab = app.get_current_tab();
+            let tab = if app.get_assistant_review_visible() {
+                100
+            } else {
+                app.get_current_tab()
+            };
             let icon = state.icon_cache.icon_for("help", "");
             show_help_details(&app, tab, icon);
         }
@@ -7687,6 +7703,192 @@ fn main() -> Result<(), Box<dyn Error>> {
             handle_assistant_adjust_request(&app, &mut state, row, slot);
         }
     });
+    app.on_assistant_dismiss_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |row, scope_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(finding) = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(row.max(0) as usize))
+                .cloned()
+            else {
+                app.set_assistant_status_text(
+                    "The finding is no longer current; no dismissal was stored.".into(),
+                );
+                return;
+            };
+            let keys = finding
+                .finding_keys
+                .iter()
+                .filter_map(|key| assistant::StableKey::from_canonical(key.clone()).ok())
+                .collect::<Vec<_>>();
+            if keys.is_empty() {
+                app.set_assistant_status_text(
+                    "The finding key is invalid; no dismissal was stored.".into(),
+                );
+                return;
+            }
+            let (scope, until, label) = match scope_index {
+                0 => (assistant::DismissalScope::Once, None, "this once"),
+                1 => (
+                    assistant::DismissalScope::ThirtyDays,
+                    Some(now_unix().saturating_add(30 * 24 * 60 * 60)),
+                    "for 30 days",
+                ),
+                2 => (
+                    assistant::DismissalScope::AlwaysForItem,
+                    None,
+                    "always for this item",
+                ),
+                _ => {
+                    app.set_assistant_status_text(
+                        "Unknown dismissal choice; no dismissal was stored.".into(),
+                    );
+                    return;
+                }
+            };
+            let dismissals = keys
+                .iter()
+                .map(|finding_key| assistant::AssistantDismissal {
+                    finding_key: finding_key.clone(),
+                    scope,
+                    until,
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = assistant::store::save_dismissals(&db, &dismissals) {
+                app.set_assistant_status_text(
+                    format!("Could not store the local dismissal: {error}. Nothing was hidden.").into(),
+                );
+                return;
+            }
+            let hidden_count = dismissals.len().max(1);
+            if let Some(result) = state.assistant_result.as_mut()
+                && let Some(position) = result
+                    .findings
+                    .iter()
+                    .position(|candidate| candidate.stable_key == finding.stable_key)
+            {
+                result.findings.remove(position);
+                result.total_findings = result.total_findings.saturating_sub(hidden_count);
+                result.total_cases = result.total_cases.saturating_sub(1);
+                result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
+            }
+            state
+                .assistant_expanded_keys
+                .remove(&finding.stable_key);
+            refresh_assistant_local_data_status(&app, &db);
+            let review_message = if !state.assistant_review_enabled {
+                "Review is off, so no follow-up review was queued."
+            } else if queue_assistant_review(
+                &mut state,
+                &tx,
+                assistant::ui_glue::AssistantReviewTrigger::Manual,
+            ) {
+                "A deterministic review is refreshing the remaining results."
+            } else if state.assistant_throttle.in_flight() {
+                "A follow-up review is queued after the current review."
+            } else {
+                "A follow-up review is queued behind the one-minute throttle."
+            };
+            refresh_assistant_panel(&app, &mut state);
+            app.set_assistant_status_text(
+                format!(
+                    "Dismissed {hidden_count} finding(s) {label}; stored only on this device. Restore is available in Settings > Assistant. {review_message}"
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_feedback_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move |row, vote_index| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let Some(finding) = state
+                .assistant_result
+                .as_ref()
+                .and_then(|result| result.findings.get(row.max(0) as usize))
+                .cloned()
+            else {
+                app.set_assistant_status_text(
+                    "The finding is no longer current; no feedback was stored.".into(),
+                );
+                return;
+            };
+            let vote = match vote_index {
+                1 => assistant::FeedbackVote::Up,
+                2 => assistant::FeedbackVote::Down,
+                _ => {
+                    app.set_assistant_status_text(
+                        "Unknown feedback choice; no feedback was stored.".into(),
+                    );
+                    return;
+                }
+            };
+            let keys = finding
+                .finding_keys
+                .iter()
+                .filter_map(|key| assistant::StableKey::from_canonical(key.clone()).ok())
+                .collect::<Vec<_>>();
+            if keys.is_empty() {
+                app.set_assistant_status_text(
+                    "The finding key is invalid; no feedback was stored.".into(),
+                );
+                return;
+            }
+            let created = now_unix();
+            let entries = keys
+                .iter()
+                .map(|finding_key| assistant::AssistantFeedback {
+                    finding_key: finding_key.clone(),
+                    vote,
+                    created,
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = assistant::store::record_feedback_entries(&db, &entries) {
+                app.set_assistant_status_text(
+                    format!("Could not store local feedback: {error}").into(),
+                );
+                return;
+            }
+            if let Some(result) = state.assistant_result.as_mut()
+                && let Some(current) = result
+                    .findings
+                    .iter_mut()
+                    .find(|candidate| candidate.stable_key == finding.stable_key)
+            {
+                current.feedback_vote = Some(vote);
+                current.feedback_mixed = false;
+            }
+            refresh_assistant_local_data_status(&app, &db);
+            refresh_assistant_panel(&app, &mut state);
+            app.set_assistant_status_text(
+                format!(
+                    "Stored {} feedback locally for {} finding(s); nothing was uploaded and review ordering did not change.",
+                    if vote == assistant::FeedbackVote::Up { "helpful" } else { "not-helpful" },
+                    entries.len(),
+                )
+                .into(),
+            );
+        }
+    });
+    app.on_assistant_help_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let icon = state.icon_cache.icon_for("help", "");
+            show_help_details(&app, 100, icon);
+        }
+    });
     app.on_assistant_enable_summaries({
         let weak = app.as_weak();
         move || {
@@ -8981,6 +9183,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .retain(|key| current_keys.contains(key));
                 state.assistant_result = Some(result);
                 refresh_assistant_panel(&app, &mut state);
+                refresh_assistant_local_data_status(&app, &db);
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -16075,6 +16278,39 @@ fn format_duration(duration: Duration) -> String {
 fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
     clear_catalog_panel_state(app);
     let (title, subtitle, rows) = match tab {
+        100 => (
+            "Assistant help",
+            "Deterministic local review, dismissal, feedback, and adjustment safety",
+            vec![
+                detail_section("What it does"),
+                detail_row(
+                    "Deterministic review",
+                    "The AI button opens a local review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and relevant state changes, at most once per minute. Findings are sorted by severity and age, related findings about the same subject can merge into one case, and embedded playbook cards supply the explanation, consequences, and steps word for word.",
+                ),
+                detail_row(
+                    "What it does not do",
+                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. In this build no model package, helper runtime, or AI rewrite exists; card text is shown without an AI-generated label. The optional future model is separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
+                ),
+                detail_section("Dismiss and feedback"),
+                detail_row(
+                    "Dismiss choices",
+                    "Dismiss once hides the current occurrence until a completed review no longer sees it; if the same finding later recurs it can appear again. For 30 days hides the stable finding key until that local expiry. Always for item hides that exact kind-plus-item key until restored. When several findings are merged into one visible case, the choice applies to each current key in that case. Restore dismissed findings in Settings → Assistant.",
+                ),
+                detail_row(
+                    "Thumbs and coverage",
+                    "Helpful and Not helpful votes are stored only in the local SQLite database, never uploaded, and do not change ordering or enforcement. Coverage rows count locally how many findings of each playbook kind have been observed and when the kind was last seen; they contain no app, host, device, or rule subject.",
+                ),
+                detail_section("Adjust safely"),
+                detail_row(
+                    "Existing editors",
+                    "Adjust buttons navigate to the existing editor with deterministic playbook/fact prefill only. The Assistant never saves or applies the change itself. Use the editor's normal preview, Save, Apply, or safe-apply confirmation; immediate-apply pages are labelled honestly rather than pretending to have a draft.",
+                ),
+                detail_row(
+                    "Deferred cards",
+                    "Some playbook cards are deliberately deferred because the current facts cannot prove their conditions honestly. They are listed in docs/assistant-fact-report.md instead of being guessed. Missing evidence is reported as unavailable rather than treated as safe.",
+                ),
+            ],
+        ),
         1 => (
             "Connections help",
             "Live and time-filtered network activity",
@@ -16293,6 +16529,10 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_row(
                     "Deterministic review",
                     "The top-bar AI button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
+                ),
+                detail_row(
+                    "Dismiss and feedback",
+                    "An expanded finding can be dismissed once, for 30 days, or always for that exact kind-plus-item key. Once covers only the current occurrence: it is consumed after a completed review no longer sees that finding, so a later recurrence can appear again. Merged cases store the choice for each current finding key. Thumbs-up/down feedback is stored locally only and never changes ordering or enforcement.",
                 ),
                 detail_row(
                     "AI summaries and local data",

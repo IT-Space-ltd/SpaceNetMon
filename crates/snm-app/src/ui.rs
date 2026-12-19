@@ -1902,6 +1902,9 @@ slint::slint! {
         callback assistant_show_more();
         callback assistant_row_toggled(int);
         callback assistant_adjust_requested(int, int);
+        callback assistant_dismiss_requested(int, int);
+        callback assistant_feedback_requested(int, int);
+        callback assistant_help_requested();
         callback assistant_enable_summaries();
         callback assistant_review_changed(bool);
         callback assistant_model_changed(bool);
@@ -5716,6 +5719,9 @@ slint::slint! {
             show_more_requested => { root.assistant_show_more(); }
             row_toggled(index) => { root.assistant_row_toggled(index); }
             adjust_requested(row, adjust) => { root.assistant_adjust_requested(row, adjust); }
+            dismiss_requested(row, scope) => { root.assistant_dismiss_requested(row, scope); }
+            feedback_requested(row, vote) => { root.assistant_feedback_requested(row, vote); }
+            help_requested => { root.assistant_help_requested(); }
             enable_summaries_requested => { root.assistant_enable_summaries(); }
         }
 

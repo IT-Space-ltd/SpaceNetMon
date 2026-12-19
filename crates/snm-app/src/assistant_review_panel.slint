@@ -26,6 +26,8 @@ export struct AssistantFindingRow {
     adjust3_label: string,
     adjust3_instruction: string,
     adjust3_enabled: bool,
+    feedback_vote: int,
+    feedback_mixed: bool,
     expanded: bool,
 }
 
@@ -135,6 +137,9 @@ export component AssistantReviewPanel inherits Rectangle {
     callback show_more_requested();
     callback row_toggled(int);
     callback adjust_requested(int, int);
+    callback dismiss_requested(int, int);
+    callback feedback_requested(int, int);
+    callback help_requested();
     callback enable_summaries_requested();
 
     border-radius: 10px;
@@ -172,6 +177,11 @@ export component AssistantReviewPanel inherits Rectangle {
                 compact: true;
                 enabled: root.rerun_enabled;
                 clicked => { root.rerun_requested(); }
+            }
+            AppButton {
+                text: "Help";
+                compact: true;
+                clicked => { root.help_requested(); }
             }
             AppButton {
                 text: "Close";
@@ -283,6 +293,66 @@ export component AssistantReviewPanel inherits Rectangle {
                                 AssistantBodyText { text: row.if_ignored; }
                                 AssistantSectionHeading { text: "What you can do"; }
                                 AssistantBodyText { text: row.steps_text; }
+
+                                AssistantSectionHeading { text: "Dismiss"; }
+                                HorizontalLayout {
+                                    height: 28px;
+                                    spacing: 6px;
+                                    AppButton {
+                                        text: "Dismiss once";
+                                        compact: true;
+                                        clicked => { root.dismiss_requested(index, 0); }
+                                    }
+                                    AppButton {
+                                        text: "For 30 days";
+                                        compact: true;
+                                        clicked => { root.dismiss_requested(index, 1); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    height: 28px;
+                                    spacing: 6px;
+                                    AppButton {
+                                        text: "Always for item";
+                                        compact: true;
+                                        clicked => { root.dismiss_requested(index, 2); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                AssistantBodyText {
+                                    text: "Dismissal is stored only on this device and applies to every finding merged into this case. Once means the current occurrence; it can return if the finding disappears and later recurs. Restore dismissed findings in Settings → Assistant.";
+                                    color: ItSpaceTheme.foreground.transparentize(0.45);
+                                    font-size: 10px;
+                                }
+
+                                AssistantSectionHeading { text: "Feedback"; }
+                                HorizontalLayout {
+                                    height: 28px;
+                                    spacing: 6px;
+                                    AppButton {
+                                        text: "👍 Helpful";
+                                        compact: true;
+                                        prominent: row.feedback_vote == 1;
+                                        clicked => { root.feedback_requested(index, 1); }
+                                    }
+                                    AppButton {
+                                        text: "👎 Not helpful";
+                                        compact: true;
+                                        prominent: row.feedback_vote == 2;
+                                        clicked => { root.feedback_requested(index, 2); }
+                                    }
+                                    if row.feedback_mixed: AssistantBodyText {
+                                        text: "Merged findings currently have different feedback; choosing one stores that vote for all of them.";
+                                        horizontal-stretch: 1;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                AssistantBodyText {
+                                    text: "Feedback is local-only. It is never uploaded and does not change rules, blocking, or future review ordering.";
+                                    color: ItSpaceTheme.foreground.transparentize(0.45);
+                                    font-size: 10px;
+                                }
 
                                 if row.adjust1_label != "" || row.adjust2_label != "" || row.adjust3_label != "": VerticalLayout {
                                     spacing: 5px;

@@ -21,7 +21,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use snm_core::{AdblockStatus, DaemonStatus, FirewallDaemonStatus, TlsInspectionStatus};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,6 +80,9 @@ pub struct AssistantAdjustView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssistantFindingView {
     pub stable_key: String,
+    pub finding_keys: Vec<String>,
+    pub feedback_vote: Option<store::FeedbackVote>,
+    pub feedback_mixed: bool,
     pub severity_rank: i32,
     pub severity_label: String,
     pub title: String,
@@ -102,7 +105,9 @@ pub struct AssistantReviewResult {
     pub started_unix_ms: i64,
     pub finished_unix_ms: i64,
     pub findings: Vec<AssistantFindingView>,
+    pub active_findings: usize,
     pub total_findings: usize,
+    pub dismissed_findings: usize,
     pub retained_findings: usize,
     pub total_cases: usize,
     pub unavailable_sources: Vec<String>,
@@ -210,6 +215,60 @@ fn now_unix_millis() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DismissalFilterResult {
+    visible_findings: Vec<Finding>,
+    suppressed_findings: usize,
+    consumed_once_keys: Vec<super::findings::StableKey>,
+}
+
+fn filter_findings_with_dismissals(
+    findings: Vec<Finding>,
+    dismissals: &[store::AssistantDismissal],
+    now_seconds: i64,
+) -> DismissalFilterResult {
+    let present_keys = findings
+        .iter()
+        .map(Finding::stable_key)
+        .collect::<BTreeSet<_>>();
+    let consumed_once_keys = dismissals
+        .iter()
+        .filter(|dismissal| {
+            dismissal.scope == store::DismissalScope::Once
+                && !present_keys.contains(&dismissal.finding_key)
+        })
+        .map(|dismissal| dismissal.finding_key.clone())
+        .collect::<Vec<_>>();
+    let suppressed_keys = dismissals
+        .iter()
+        .filter(|dismissal| {
+            present_keys.contains(&dismissal.finding_key)
+                && match dismissal.scope {
+                    store::DismissalScope::Once => true,
+                    store::DismissalScope::ThirtyDays => {
+                        dismissal.until.is_some_and(|until| now_seconds < until)
+                    }
+                    store::DismissalScope::AlwaysForItem => true,
+                }
+        })
+        .map(|dismissal| dismissal.finding_key.clone())
+        .collect::<BTreeSet<_>>();
+    let mut suppressed_findings = 0;
+    let visible_findings = findings
+        .into_iter()
+        .filter(|finding| {
+            let suppressed = suppressed_keys.contains(&finding.stable_key());
+            suppressed_findings += usize::from(suppressed);
+            !suppressed
+        })
+        .collect();
+    DismissalFilterResult {
+        visible_findings,
+        suppressed_findings,
+        consumed_once_keys,
+    }
+}
+
 pub fn start_review_worker(
     db: Arc<Db>,
 ) -> (
@@ -277,18 +336,49 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
     );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
-    let total_findings = findings.len();
-    let ordered = ordered_findings(findings);
-    let states = finding_states_for_persistence(&ordered, collected_at);
+    let active_findings = findings.len();
+    let states = finding_states_for_persistence(&findings, collected_at);
     let retained_findings = states.len();
     if let Err(error) = store::replace_finding_states(db, &states) {
         errors.push(format!(
             "could not persist assistant finding state: {error}"
         ));
     }
+    let mut coverage_observations = BTreeMap::new();
+    for finding in &findings {
+        *coverage_observations
+            .entry(finding.kind.clone())
+            .or_insert(0_u64) += 1;
+    }
+    if let Err(error) =
+        store::record_coverage_observations(db, &coverage_observations, started_unix_ms / 1000)
+    {
+        errors.push(format!("could not persist assistant coverage: {error}"));
+    }
+    let current_dismissals = match store::dismissals(db) {
+        Ok(current) => current,
+        Err(error) => {
+            errors.push(format!(
+                "could not reload assistant dismissals before filtering: {error}"
+            ));
+            dismissals.clone()
+        }
+    };
+    let dismissal_filter =
+        filter_findings_with_dismissals(findings, &current_dismissals, started_unix_ms / 1000);
+    for key in &dismissal_filter.consumed_once_keys {
+        if let Err(error) = store::delete_dismissal(db, key) {
+            errors.push(format!(
+                "could not consume a once dismissal for {key}: {error}"
+            ));
+        }
+    }
     if let Err(error) = store::maintain_local_data(db, started_unix_ms / 1000) {
         errors.push(format!("could not prune assistant local data: {error}"));
     }
+    let total_findings = dismissal_filter.visible_findings.len();
+    let dismissed_findings = dismissal_filter.suppressed_findings;
+    let ordered = ordered_findings(dismissal_filter.visible_findings);
 
     let cases = match review_cases(ordered) {
         Ok(cases) => cases,
@@ -300,11 +390,26 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         }
     };
     let total_cases = cases.len();
+    let feedback_by_key = match store::feedback_entries(db) {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|entry| (entry.finding_key, entry.vote))
+            .collect::<BTreeMap<_, _>>(),
+        Err(error) => {
+            errors.push(format!("could not load assistant feedback: {error}"));
+            BTreeMap::new()
+        }
+    };
     let mut findings_out = Vec::new();
     match embedded_playbooks() {
         Ok(playbooks) => {
             for case in presented_cases(&cases) {
-                findings_out.push(render_case_view(case, playbooks, &mut errors));
+                findings_out.push(render_case_view(
+                    case,
+                    playbooks,
+                    &feedback_by_key,
+                    &mut errors,
+                ));
             }
         }
         Err(error) => {
@@ -326,7 +431,9 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         started_unix_ms,
         finished_unix_ms: now_unix_millis(),
         findings: findings_out,
+        active_findings,
         total_findings,
+        dismissed_findings,
         retained_findings,
         total_cases,
         unavailable_sources,
@@ -354,6 +461,9 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
 fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
     AssistantFindingView {
         stable_key: finding.stable_key().to_string(),
+        finding_keys: vec![finding.stable_key().to_string()],
+        feedback_vote: None,
+        feedback_mixed: false,
         severity_rank: severity_rank(finding.severity),
         severity_label: severity_label(finding.severity).to_string(),
         title: finding.kind.as_str().to_string(),
@@ -410,11 +520,15 @@ fn deterministic_prefill_values(
 fn render_case_view(
     case: &super::review::FindingCase,
     playbooks: &PlaybookSet,
+    feedback_by_key: &BTreeMap<super::findings::StableKey, store::FeedbackVote>,
     errors: &mut Vec<String>,
 ) -> AssistantFindingView {
     let Some(primary) = case.findings.first() else {
         return AssistantFindingView {
             stable_key: String::new(),
+            finding_keys: Vec::new(),
+            feedback_vote: None,
+            feedback_mixed: false,
             severity_rank: 0,
             severity_label: "Low".to_string(),
             title: "Empty finding".to_string(),
@@ -479,8 +593,25 @@ fn render_case_view(
     if case.findings.len() > 1 {
         context = format!("{context} · {} related findings", case.findings.len());
     }
+    let finding_keys = case
+        .findings
+        .iter()
+        .map(|finding| finding.stable_key().to_string())
+        .collect::<Vec<_>>();
+    let votes = case
+        .findings
+        .iter()
+        .filter_map(|finding| feedback_by_key.get(&finding.stable_key()).copied())
+        .collect::<Vec<_>>();
+    let unanimous_vote = votes.first().copied().filter(|first_vote| {
+        votes.len() == case.findings.len() && votes.iter().all(|vote| vote == first_vote)
+    });
+    let feedback_mixed = !votes.is_empty() && unanimous_vote.is_none();
     AssistantFindingView {
         stable_key: primary.stable_key().to_string(),
+        finding_keys,
+        feedback_vote: unanimous_vote,
+        feedback_mixed,
         severity_rank: severity_rank(case.severity),
         severity_label: severity_label(case.severity).to_string(),
         title: first.title.clone(),
@@ -728,6 +859,277 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
 mod tests {
     use super::*;
 
+    fn finding_for_test(subject: &str) -> Finding {
+        Finding::new(
+            super::super::findings::FindingKind::new("PB-R01").expect("valid kind"),
+            Severity::Low,
+            super::super::findings::Subject::new(
+                super::super::findings::SubjectKind::Rule,
+                subject,
+            )
+            .expect("valid subject"),
+            super::super::facts::FactMap::new(),
+            UnixMillis(1_000),
+            super::super::playbooks::PlaybookReference::new("PB-R01")
+                .expect("valid playbook reference"),
+        )
+    }
+
+    fn broad_allow_rule() -> snm_core::FirewallRule {
+        let now_ms = now_unix_millis().max(0) as u64;
+        snm_core::FirewallRule {
+            id: "broad-allow".into(),
+            enabled: true,
+            action: snm_core::RuleAction::Allow,
+            direction: snm_core::RuleDirection::Outbound,
+            remote_host: None,
+            remote_port: None,
+            remote_ports: Vec::new(),
+            protocol: None,
+            user: None,
+            interface: None,
+            lifetime: snm_core::RuleLifetime::Permanent,
+            priority: snm_core::RulePriority::Normal,
+            group: String::new(),
+            note: "test rule".into(),
+            created_unix_ms: now_ms,
+            hit_count: 1,
+            lifetime_hit_baseline: 0,
+            last_hit_unix_ms: now_ms,
+            ..snm_core::FirewallRule::default()
+        }
+    }
+
+    fn quiet_firewall_status(rules: Vec<snm_core::FirewallRule>) -> snm_core::FirewallDaemonStatus {
+        snm_core::FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            backend: "test".into(),
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            rule_count: rules.len(),
+            rules,
+            ..snm_core::FirewallDaemonStatus::default()
+        }
+    }
+
+    fn manual_firewall_review_request(
+        status: snm_core::FirewallDaemonStatus,
+    ) -> AssistantReviewRequest {
+        AssistantReviewRequest {
+            trigger: AssistantReviewTrigger::Manual,
+            firewall_status: Some(status),
+            adblock_status: None,
+            daemon_status: None,
+            tls_status: None,
+            scorecard_items: None,
+            network_inventory: None,
+        }
+    }
+
+    #[test]
+    fn dismissal_scopes_filter_active_findings_and_once_is_consumed_only_after_absence() {
+        let present = finding_for_test("present-rule");
+        let other = finding_for_test("other-rule");
+        let present_key = present.stable_key();
+        let other_key = other.stable_key();
+        let absent_key = finding_for_test("absent-rule").stable_key();
+        let dismissals = vec![
+            store::AssistantDismissal {
+                finding_key: present_key.clone(),
+                scope: store::DismissalScope::Once,
+                until: None,
+            },
+            store::AssistantDismissal {
+                finding_key: absent_key.clone(),
+                scope: store::DismissalScope::Once,
+                until: None,
+            },
+        ];
+        let filtered = filter_findings_with_dismissals(
+            vec![present.clone(), other.clone()],
+            &dismissals,
+            10_000,
+        );
+        assert_eq!(filtered.visible_findings, vec![other.clone()]);
+        assert_eq!(filtered.suppressed_findings, 1);
+        assert_eq!(filtered.consumed_once_keys, vec![absent_key]);
+
+        let active_thirty_days = store::AssistantDismissal {
+            finding_key: present_key.clone(),
+            scope: store::DismissalScope::ThirtyDays,
+            until: Some(11_000),
+        };
+        let expired_thirty_days = store::AssistantDismissal {
+            finding_key: other_key.clone(),
+            scope: store::DismissalScope::ThirtyDays,
+            until: Some(10_000),
+        };
+        let filtered = filter_findings_with_dismissals(
+            vec![present.clone(), other.clone()],
+            &[active_thirty_days, expired_thirty_days],
+            10_000,
+        );
+        assert_eq!(filtered.visible_findings, vec![other.clone()]);
+        assert_eq!(filtered.suppressed_findings, 1);
+        assert!(filtered.consumed_once_keys.is_empty());
+
+        let always = store::AssistantDismissal {
+            finding_key: other_key,
+            scope: store::DismissalScope::AlwaysForItem,
+            until: None,
+        };
+        let filtered = filter_findings_with_dismissals(
+            vec![present.clone(), other],
+            std::slice::from_ref(&always),
+            10_000,
+        );
+        assert_eq!(filtered.visible_findings, vec![present]);
+        assert_eq!(filtered.suppressed_findings, 1);
+    }
+
+    #[test]
+    fn hidden_findings_keep_first_seen_state_and_count_toward_kind_coverage() {
+        let status = quiet_firewall_status(vec![broad_allow_rule()]);
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = super::super::findings::StableKey::from_canonical("PB-R04|rule|broad-allow")
+            .expect("valid stable key");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::AlwaysForItem,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+
+        let result = run_review(&db, &manual_firewall_review_request(status));
+        assert_eq!(result.active_findings, 1);
+        assert_eq!(result.total_findings, 0);
+        assert_eq!(result.dismissed_findings, 1);
+        assert!(result.findings.is_empty());
+        assert!(
+            store::finding_first_seen_map(&db)
+                .expect("finding states load")
+                .contains_key(&key),
+            "dismissal hides presentation without erasing first-seen state"
+        );
+        assert_eq!(
+            store::coverage_entries(&db).expect("coverage loads"),
+            vec![store::AssistantCoverage {
+                finding_kind: super::super::findings::FindingKind::new("PB-R04")
+                    .expect("valid kind"),
+                count: 1,
+                last_seen: result.started_unix_ms / 1000,
+            }]
+        );
+    }
+
+    #[test]
+    fn once_dismissal_survives_while_present_and_is_deleted_after_a_completed_absent_review() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let key = super::super::findings::StableKey::from_canonical("PB-R04|rule|broad-allow")
+            .expect("valid stable key");
+        store::save_dismissal(
+            &db,
+            &store::AssistantDismissal {
+                finding_key: key.clone(),
+                scope: store::DismissalScope::Once,
+                until: None,
+            },
+        )
+        .expect("dismissal saves");
+
+        let present_result = run_review(
+            &db,
+            &manual_firewall_review_request(quiet_firewall_status(vec![broad_allow_rule()])),
+        );
+        assert_eq!(present_result.active_findings, 1);
+        assert_eq!(present_result.dismissed_findings, 1);
+        assert_eq!(
+            store::dismissals(&db).expect("dismissals load").len(),
+            1,
+            "a present occurrence must not consume its once dismissal"
+        );
+
+        let absent_result = run_review(
+            &db,
+            &manual_firewall_review_request(quiet_firewall_status(Vec::new())),
+        );
+        assert_eq!(absent_result.active_findings, 0);
+        assert!(
+            store::dismissals(&db)
+                .expect("dismissals load after absence")
+                .is_empty(),
+            "the first completed review without that stable key consumes the once dismissal"
+        );
+    }
+
+    #[test]
+    fn merged_case_feedback_is_shown_only_when_all_keys_agree() {
+        let mut first = finding_for_test("same-rule");
+        let mut second = finding_for_test("same-rule");
+        second.kind = super::super::findings::FindingKind::new("PB-R02").expect("valid kind");
+        second.playbook_id = super::super::playbooks::PlaybookReference::new("PB-R02")
+            .expect("valid playbook reference");
+        first.facts.insert(
+            super::super::facts::FactKey::new("rule_name").expect("valid key"),
+            FactValue::Text("Example rule".into()),
+        );
+        first.facts.insert(
+            super::super::facts::FactKey::new("days").expect("valid key"),
+            FactValue::Integer(31),
+        );
+        let mut case = super::super::review::FindingCase::from_finding(first.clone());
+        case.add(second.clone()).expect("same subject merges");
+        assert_eq!(case.findings.len(), 2);
+        let first_key = first.stable_key();
+        let second_key = second.stable_key();
+        assert_ne!(first_key, second_key);
+
+        let no_feedback = BTreeMap::new();
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &no_feedback,
+            &mut errors,
+        );
+        assert_eq!(
+            view.finding_keys,
+            vec![first_key.to_string(), second_key.to_string()]
+        );
+        assert_eq!(view.feedback_vote, None);
+        assert!(!view.feedback_mixed);
+
+        let unanimous = BTreeMap::from([
+            (first_key.clone(), store::FeedbackVote::Up),
+            (second_key.clone(), store::FeedbackVote::Up),
+        ]);
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &unanimous,
+            &mut errors,
+        );
+        assert_eq!(view.feedback_vote, Some(store::FeedbackVote::Up));
+        assert!(!view.feedback_mixed);
+
+        let mixed = BTreeMap::from([
+            (first_key, store::FeedbackVote::Up),
+            (second_key, store::FeedbackVote::Down),
+        ]);
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &mixed,
+            &mut errors,
+        );
+        assert_eq!(view.feedback_vote, None);
+        assert!(view.feedback_mixed);
+    }
+
     #[test]
     fn badge_is_hidden_at_zero_and_capped_with_plus() {
         assert_eq!(assistant_badge_text(0), "");
@@ -837,6 +1239,7 @@ mod tests {
         let view = render_case_view(
             &case,
             embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
             &mut errors,
         );
         assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
@@ -886,6 +1289,22 @@ mod tests {
         assert!(panel_source.contains("Enable AI summaries"));
         assert!(panel_source.contains("accessible-label: root.text"));
         assert!(panel_source.contains("the Assistant never applies a change by itself"));
+        assert!(panel_source.contains("Dismiss once"));
+        assert!(panel_source.contains("For 30 days"));
+        assert!(panel_source.contains("Always for item"));
+        assert!(panel_source.contains("👍 Helpful"));
+        assert!(panel_source.contains("👎 Not helpful"));
+        assert!(panel_source.contains("Feedback is local-only"));
+        assert!(panel_source.contains("help_requested();"));
+        assert!(ui_source.contains("assistant_dismiss_requested(row, scope)"));
+        assert!(ui_source.contains("assistant_feedback_requested(row, vote)"));
+        assert!(ui_source.contains("assistant_help_requested();"));
+        assert!(main_source.contains("app.on_assistant_dismiss_requested({"));
+        assert!(main_source.contains("app.on_assistant_feedback_requested({"));
+        assert!(main_source.contains("app.on_assistant_help_requested({"));
+        assert!(main_source.contains("\"Assistant help\""));
+        assert!(main_source.contains("show_help_details(&app, 100, icon)"));
+        assert!(main_source.contains("let tab = if app.get_assistant_review_visible()"));
         assert!(main_source.contains("app.set_current_tab(9);"));
         assert!(
             main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
@@ -949,6 +1368,7 @@ mod tests {
         let view = render_case_view(
             &case,
             embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
             &mut errors,
         );
         assert_eq!(view.title, "PB-R01");

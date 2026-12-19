@@ -114,6 +114,15 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - When notifications are off, no scorecard scoring runs merely because the window is hidden; enabling notifications permits periodic hidden scoring so escalations can be detected
 - S13/S14/R04 remain inactive because current daemon IPC does not expose honest 24-hour per-item evidence: adblock DNS entries are bounded recent memory with best-effort Linux-only client attribution and resolver/application ambiguity, the worker has no exact per-endpoint protection-verdict input, and explicit-user-rule allow attribution is unavailable; the optional Overview card was omitted because it does not fit the current fixed Overview layout without redesign
 
+### Deterministic Assistant review
+
+- Top-bar AI button and Review panel with deterministic local findings from already-held firewall, adblock, TLS, Scorecard, and network-inventory facts; reviews run on start/manual/state-change triggers at most once per minute, use no daemon polling or network access, merge related findings by subject, and render embedded playbook explanations/consequences/steps verbatim
+- Adjust buttons navigate to existing editors with playbook/fact-derived prefill only. The Assistant never saves or applies a change itself; immediate-apply or missing specialized editors are navigation-only and labelled honestly
+- Dismiss controls support this once, 30 days, and always for the exact stable kind-plus-item key. Once is consumed after a completed review no longer observes that occurrence; persistent scopes can be restored from Settings → Assistant. Thumbs-up/down feedback and kind-only coverage observations are local-only and never alter ordering or enforcement
+- Settings category 7 Assistant provides Review on/off, honest disabled model/download placeholders, future-helper thread/idle preferences, local-data status, restore, retention, and confirmed assistant-only reset. Cache/feedback retention is 90/365 days with a 10 MiB logical-content bound
+- The current build has no model package, helper runtime, tokenizer, inference path, download, telemetry, chat, or cloud assistance. Card text is shown without an AI-generated label; optional future model rewriting is deferred and documented separately in `docs/assistant.md`
+- Some playbook cards remain deliberately deferred because current facts cannot prove their conditions honestly; `docs/assistant-fact-report.md` is the current missing-fact inventory
+
 ### Capture and flow integration now implemented
 
 - Optional packet-capture backend using dynamically loaded operating-system libpcap/Npcap

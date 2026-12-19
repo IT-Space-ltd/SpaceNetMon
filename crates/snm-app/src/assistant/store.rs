@@ -148,16 +148,23 @@ pub struct AssistantLocalDataSummary {
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
+    save_dismissals(db, std::slice::from_ref(dismissal))
+}
+
+pub fn save_dismissals(db: &Db, dismissals: &[AssistantDismissal]) -> rusqlite::Result<()> {
     db.with_connection(|conn| {
-        conn.execute(
-            "INSERT OR REPLACE INTO assistant_dismissals (finding_key,scope,until) VALUES (?1,?2,?3)",
-            params![
-                dismissal.finding_key.as_str(),
-                dismissal.scope.as_str(),
-                dismissal.until
-            ],
-        )
-        .map(|_| ())
+        let transaction = conn.transaction()?;
+        for dismissal in dismissals {
+            transaction.execute(
+                "INSERT OR REPLACE INTO assistant_dismissals (finding_key,scope,until) VALUES (?1,?2,?3)",
+                params![
+                    dismissal.finding_key.as_str(),
+                    dismissal.scope.as_str(),
+                    dismissal.until
+                ],
+            )?;
+        }
+        transaction.commit()
     })
 }
 
@@ -222,16 +229,26 @@ pub fn cache_entry(db: &Db, key: &CacheKey) -> rusqlite::Result<Option<Assistant
 }
 
 pub fn record_feedback(db: &Db, feedback: &AssistantFeedback) -> rusqlite::Result<()> {
+    record_feedback_entries(db, std::slice::from_ref(feedback))
+}
+
+pub fn record_feedback_entries(
+    db: &Db,
+    feedback_entries: &[AssistantFeedback],
+) -> rusqlite::Result<()> {
     db.with_connection(|conn| {
-        conn.execute(
-            "INSERT OR REPLACE INTO assistant_feedback (finding_key,vote,created) VALUES (?1,?2,?3)",
-            params![
-                feedback.finding_key.as_str(),
-                feedback.vote.as_str(),
-                feedback.created
-            ],
-        )
-        .map(|_| ())
+        let transaction = conn.transaction()?;
+        for feedback in feedback_entries {
+            transaction.execute(
+                "INSERT OR REPLACE INTO assistant_feedback (finding_key,vote,created) VALUES (?1,?2,?3)",
+                params![
+                    feedback.finding_key.as_str(),
+                    feedback.vote.as_str(),
+                    feedback.created
+                ],
+            )?;
+        }
+        transaction.commit()
     })
 }
 
@@ -309,6 +326,39 @@ pub fn save_coverage(db: &Db, coverage: &AssistantCoverage) -> rusqlite::Result<
             ],
         )
         .map(|_| ())
+    })
+}
+
+pub fn record_coverage_observations(
+    db: &Db,
+    observations: &std::collections::BTreeMap<FindingKind, u64>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    db.with_connection(|conn| {
+        let transaction = conn.transaction()?;
+        for (kind, observed_count) in observations {
+            if *observed_count == 0 {
+                continue;
+            }
+            let existing = transaction
+                .query_row(
+                    "SELECT count FROM assistant_coverage WHERE finding_kind=?1",
+                    params![kind.as_str()],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(0)
+                .max(0) as u64;
+            transaction.execute(
+                "INSERT OR REPLACE INTO assistant_coverage (finding_kind,count,last_seen) VALUES (?1,?2,?3)",
+                params![
+                    kind.as_str(),
+                    existing.saturating_add(*observed_count).min(i64::MAX as u64) as i64,
+                    now
+                ],
+            )?;
+        }
+        transaction.commit()
     })
 }
 
@@ -769,6 +819,68 @@ mod tests {
         );
         assert!(
             assistant_logical_size_bytes(&db).expect("assistant logical size is queryable") > 0
+        );
+    }
+
+    #[test]
+    fn batched_dismissals_feedback_and_cumulative_coverage_are_persisted_locally() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let first_key = stable_key("batched-one");
+        let second_key = stable_key("batched-two");
+        save_dismissals(
+            &db,
+            &[
+                AssistantDismissal {
+                    finding_key: first_key.clone(),
+                    scope: DismissalScope::Once,
+                    until: None,
+                },
+                AssistantDismissal {
+                    finding_key: second_key.clone(),
+                    scope: DismissalScope::AlwaysForItem,
+                    until: None,
+                },
+            ],
+        )
+        .expect("batched dismissals save");
+        assert_eq!(dismissals(&db).expect("dismissals load").len(), 2);
+
+        record_feedback_entries(
+            &db,
+            &[
+                AssistantFeedback {
+                    finding_key: first_key,
+                    vote: FeedbackVote::Up,
+                    created: 100,
+                },
+                AssistantFeedback {
+                    finding_key: second_key,
+                    vote: FeedbackVote::Down,
+                    created: 101,
+                },
+            ],
+        )
+        .expect("batched feedback saves");
+        let feedback = feedback_entries(&db).expect("feedback loads");
+        assert_eq!(feedback.len(), 2);
+        assert!(feedback.iter().any(|entry| entry.vote == FeedbackVote::Up));
+        assert!(
+            feedback
+                .iter()
+                .any(|entry| entry.vote == FeedbackVote::Down)
+        );
+
+        let kind = FindingKind::new("PB-R01").expect("valid kind");
+        let observations = std::collections::BTreeMap::from([(kind.clone(), 2_u64)]);
+        record_coverage_observations(&db, &observations, 200).expect("first coverage saves");
+        record_coverage_observations(&db, &observations, 300).expect("coverage accumulates");
+        assert_eq!(
+            coverage_entries(&db).expect("coverage loads"),
+            vec![AssistantCoverage {
+                finding_kind: kind,
+                count: 4,
+                last_seen: 300,
+            }]
         );
     }
 
