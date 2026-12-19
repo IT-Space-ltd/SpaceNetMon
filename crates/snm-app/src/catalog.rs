@@ -1353,14 +1353,14 @@ mod tests {
                 .any(|(_, id_type, _)| id_type == "bundle_id");
             let found = if is_path_row {
                 catalog.lookup_exe_path_for_platform(&row.exe_or_bundle_id, &row.platform)
-            } else if is_launchd_row {
-                catalog.lookup_service_identifier("launchd_label", &row.exe_or_bundle_id)
             } else if is_bundle_row {
                 catalog.lookup_process_with_bundle_id(
                     &row.app_name,
                     "",
                     Some(&row.exe_or_bundle_id),
                 )
+            } else if is_launchd_row {
+                catalog.lookup_service_identifier("launchd_label", &row.exe_or_bundle_id)
             } else {
                 catalog.lookup_process(&row.app_name, &row.exe_or_bundle_id)
             };
