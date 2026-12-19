@@ -1,0 +1,160 @@
+{
+  "final_cpu_percent_of_one_thread": 30.75659219422622,
+  "final_cpu_ticks": 330,
+  "final_rss_kb": 336140,
+  "final_seed_rows": 393142,
+  "first_paint_ms": 1879.133475,
+  "first_seed_row_ms": 167.447188,
+  "first_viewable_ms": 1879.133475,
+  "per_thread": {
+    "async-io": {
+      "cpu_ticks": 0,
+      "sched_events": 91,
+      "tids": 1
+    },
+    "blocking-1": {
+      "cpu_ticks": 0,
+      "sched_events": 21,
+      "tids": 1
+    },
+    "llvmpipe-0": {
+      "cpu_ticks": 8,
+      "sched_events": 703,
+      "tids": 1
+    },
+    "llvmpipe-1": {
+      "cpu_ticks": 7,
+      "sched_events": 762,
+      "tids": 1
+    },
+    "llvmpipe-10": {
+      "cpu_ticks": 5,
+      "sched_events": 660,
+      "tids": 1
+    },
+    "llvmpipe-11": {
+      "cpu_ticks": 6,
+      "sched_events": 667,
+      "tids": 1
+    },
+    "llvmpipe-2": {
+      "cpu_ticks": 8,
+      "sched_events": 752,
+      "tids": 1
+    },
+    "llvmpipe-3": {
+      "cpu_ticks": 8,
+      "sched_events": 731,
+      "tids": 1
+    },
+    "llvmpipe-4": {
+      "cpu_ticks": 8,
+      "sched_events": 747,
+      "tids": 1
+    },
+    "llvmpipe-5": {
+      "cpu_ticks": 8,
+      "sched_events": 731,
+      "tids": 1
+    },
+    "llvmpipe-6": {
+      "cpu_ticks": 7,
+      "sched_events": 737,
+      "tids": 1
+    },
+    "llvmpipe-7": {
+      "cpu_ticks": 7,
+      "sched_events": 716,
+      "tids": 1
+    },
+    "llvmpipe-8": {
+      "cpu_ticks": 6,
+      "sched_events": 724,
+      "tids": 1
+    },
+    "llvmpipe-9": {
+      "cpu_ticks": 6,
+      "sched_events": 691,
+      "tids": 1
+    },
+    "mDNS_daemon": {
+      "cpu_ticks": 0,
+      "sched_events": 94,
+      "tids": 1
+    },
+    "snm-adblock-ui": {
+      "cpu_ticks": 0,
+      "sched_events": 2,
+      "tids": 1
+    },
+    "snm-app-metadat": {
+      "cpu_ticks": 0,
+      "sched_events": 0,
+      "tids": 1
+    },
+    "snm-collector": {
+      "cpu_ticks": 14,
+      "sched_events": 7,
+      "tids": 3
+    },
+    "snm-dns-bypass": {
+      "cpu_ticks": 0,
+      "sched_events": 16,
+      "tids": 1
+    },
+    "snm-fw-status": {
+      "cpu_ticks": 2,
+      "sched_events": 5,
+      "tids": 1
+    },
+    "snm-lan-scan": {
+      "cpu_ticks": 0,
+      "sched_events": 0,
+      "tids": 1
+    },
+    "snm-threat-sync": {
+      "cpu_ticks": 0,
+      "sched_events": 12,
+      "tids": 1
+    },
+    "spacene:disk$0": {
+      "cpu_ticks": 0,
+      "sched_events": 1,
+      "tids": 1
+    },
+    "spacenetmon-cap": {
+      "cpu_ticks": 0,
+      "sched_events": 0,
+      "tids": 1
+    },
+    "spacenetmon-flo": {
+      "cpu_ticks": 0,
+      "sched_events": 0,
+      "tids": 1
+    },
+    "spacenetmon-mdn": {
+      "cpu_ticks": 0,
+      "sched_events": 79,
+      "tids": 1
+    },
+    "spacenetmon-not": {
+      "cpu_ticks": 0,
+      "sched_events": 7,
+      "tids": 1
+    },
+    "spacenetmon-pf0": {
+      "cpu_ticks": 188,
+      "sched_events": 898,
+      "tids": 30
+    },
+    "zbus::Connectio": {
+      "cpu_ticks": 0,
+      "sched_events": 11,
+      "tids": 1
+    }
+  },
+  "pid": 2750261,
+  "process_alive_at_end": true,
+  "seconds": 10.0,
+  "seed_finished_ms": 167.447188
+}

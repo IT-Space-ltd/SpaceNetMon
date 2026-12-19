@@ -1,0 +1,48 @@
+--- round 2 optz ---
+fixture: deterministic synthetic domains=1000000; no downloaded or restricted data
+baseline rss Some(2292) KiB hwm Some(2296) KiB
+fixture generation: 127.611691ms; bytes 19471200; rss Some(21380) KiB
+parse: 404.943492ms; domain_rules 1000000 network_rules 0 unsupported 0; rss Some(91696) KiB hwm Some(91696) KiB
+compile[mapped]: 1.539805588s; active 1000000 redundant 0; artifact Some(15327867) bytes; rss Some(132024) KiB hwm Some(192752) KiB
+cache reopen[mapped]: 8.223µs; rss Some(132024) KiB
+idle after dropping input/rules: rss Some(3388) KiB hwm Some(192752) KiB
+hit lookup: throughput 641875 lookups/s p50 1.299µs p90 1.491µs p99 1.81µs max 20.48µs
+miss lookup: throughput 1309924 lookups/s p50 687ns p90 702ns p99 754ns max 4.392µs
+post-lookup rss Some(20496) KiB hwm Some(192752) KiB
+reload/swap: replacement compile 1.68949655s; critical swap 741ns; concurrent lookups 2720105 in 4.000000126s (680026/s), worst 873 us; rss Some(18596) KiB hwm Some(209120) KiB
+--- round 2 opt3 ---
+fixture: deterministic synthetic domains=1000000; no downloaded or restricted data
+baseline rss Some(2208) KiB hwm Some(2212) KiB
+fixture generation: 102.19359ms; bytes 19471200; rss Some(21296) KiB
+parse: 202.431497ms; domain_rules 1000000 network_rules 0 unsupported 0; rss Some(91676) KiB hwm Some(91676) KiB
+compile[mapped]: 1.315015744s; active 1000000 redundant 0; artifact Some(15327867) bytes; rss Some(132056) KiB hwm Some(192736) KiB
+cache reopen[mapped]: 8.857µs; rss Some(132056) KiB
+idle after dropping input/rules: rss Some(3420) KiB hwm Some(192736) KiB
+hit lookup: throughput 1075119 lookups/s p50 715ns p90 881ns p99 1.142µs max 16.483µs
+miss lookup: throughput 2146329 lookups/s p50 405ns p90 442ns p99 467ns max 6.886µs
+post-lookup rss Some(20528) KiB hwm Some(192736) KiB
+reload/swap: replacement compile 1.437652481s; critical swap 322ns; concurrent lookups 4591842 in 4.000000524s (1147960/s), worst 766 us; rss Some(18624) KiB hwm Some(209152) KiB
+--- round 3 optz ---
+fixture: deterministic synthetic domains=1000000; no downloaded or restricted data
+baseline rss Some(2292) KiB hwm Some(2296) KiB
+fixture generation: 122.349928ms; bytes 19471200; rss Some(21380) KiB
+parse: 419.228907ms; domain_rules 1000000 network_rules 0 unsupported 0; rss Some(91696) KiB hwm Some(91696) KiB
+compile[mapped]: 1.550546264s; active 1000000 redundant 0; artifact Some(15327867) bytes; rss Some(132028) KiB hwm Some(192752) KiB
+cache reopen[mapped]: 9.194µs; rss Some(132028) KiB
+idle after dropping input/rules: rss Some(3392) KiB hwm Some(192752) KiB
+hit lookup: throughput 688538 lookups/s p50 1.205µs p90 1.386µs p99 1.714µs max 19.097µs
+miss lookup: throughput 1167316 lookups/s p50 761ns p90 845ns p99 863ns max 7.507µs
+post-lookup rss Some(20500) KiB hwm Some(192752) KiB
+reload/swap: replacement compile 1.671103499s; critical swap 518ns; concurrent lookups 2771187 in 4.000001418s (692797/s), worst 505 us; rss Some(18600) KiB hwm Some(209152) KiB
+--- round 3 opt3 ---
+fixture: deterministic synthetic domains=1000000; no downloaded or restricted data
+baseline rss Some(2204) KiB hwm Some(2208) KiB
+fixture generation: 102.201644ms; bytes 19471200; rss Some(21292) KiB
+parse: 204.109002ms; domain_rules 1000000 network_rules 0 unsupported 0; rss Some(91672) KiB hwm Some(91672) KiB
+compile[mapped]: 1.361938752s; active 1000000 redundant 0; artifact Some(15327867) bytes; rss Some(131984) KiB hwm Some(192604) KiB
+cache reopen[mapped]: 8.734µs; rss Some(131984) KiB
+idle after dropping input/rules: rss Some(3348) KiB hwm Some(192604) KiB
+hit lookup: throughput 1078416 lookups/s p50 714ns p90 878ns p99 1.144µs max 16.036µs
+miss lookup: throughput 2196478 lookups/s p50 401ns p90 417ns p99 447ns max 3.644µs
+post-lookup rss Some(20456) KiB hwm Some(192604) KiB
+reload/swap: replacement compile 1.352579444s; critical swap 241ns; concurrent lookups 4661647 in 4.000000358s (1165412/s), worst 874 us; rss Some(18552) KiB hwm Some(209040) KiB

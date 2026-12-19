@@ -1,0 +1,6 @@
+catalog_load_ms=78.063 status=ready
+catalog_load_ms=65.769 status=ready
+catalog_load_ms=67.944 status=ready
+geo_load_ms=6.047 country=true asn=true
+geo_load_ms=5.259 country=true asn=true
+geo_load_ms=2.114 country=true asn=true

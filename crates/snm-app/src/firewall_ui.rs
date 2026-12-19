@@ -7,6 +7,7 @@ use snm_app_ui::{
     FirewallForwardedDeviceRow, FirewallForwardingZoneCounterRow, FirewallForwardingZoneRow,
     FirewallListenRow, FirewallRuleGroupRow, FirewallRuleRow, FirewallServiceRow,
 };
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -1314,7 +1315,7 @@ fn catalog_service_expansion_text(entry: &crate::catalog::CatalogServiceEntry) -
     )
 }
 
-fn set_firewall_catalog_service_choices(
+pub fn set_firewall_catalog_service_choices(
     app: &AppWindow,
     entries: &[crate::catalog::CatalogServiceEntry],
 ) {
@@ -4423,26 +4424,27 @@ pub fn wire(
     app: &AppWindow,
     firewall_tx: crossbeam_channel::Sender<FirewallUiMessage>,
     db: Arc<crate::db::Db>,
-    catalog_services: Rc<Vec<crate::catalog::CatalogServiceEntry>>,
+    catalog_services: Rc<RefCell<Vec<crate::catalog::CatalogServiceEntry>>>,
 ) {
     set_firewall_interface_choices(app, "");
-    set_firewall_catalog_service_choices(app, &catalog_services);
+    let entries = catalog_services.borrow();
+    set_firewall_catalog_service_choices(app, entries.as_slice());
 
     app.on_firewall_catalog_service_selected({
         let weak = app.as_weak();
         let services = Rc::clone(&catalog_services);
         move |index| {
             let Some(app) = weak.upgrade() else { return };
-            let Some(entry) = index
+            let entry = index
                 .checked_sub(1)
-                .and_then(|entry_index| services.get(entry_index as usize))
-            else {
+                .and_then(|entry_index| services.borrow().get(entry_index as usize).cloned());
+            let Some(entry) = entry else {
                 app.set_firewall_catalog_service_expansion("".into());
                 return;
             };
             app.set_firewall_rule_destination(format!("catalog:{}", entry.name).into());
             app.set_firewall_catalog_service_expansion(
-                catalog_service_expansion_text(entry).into(),
+                catalog_service_expansion_text(&entry).into(),
             );
         }
     });
@@ -5681,10 +5683,14 @@ pub fn wire(
                 .iter()
                 .map(|rule| rule.id.clone())
                 .collect::<HashSet<_>>();
-            let catalog_entry = app
-                .get_firewall_rule_destination()
-                .strip_prefix("catalog:")
-                .and_then(|name| catalog_services.iter().find(|entry| entry.name == name));
+            let destination = app.get_firewall_rule_destination();
+            let catalog_entry = destination.strip_prefix("catalog:").and_then(|name| {
+                catalog_services
+                    .borrow()
+                    .iter()
+                    .find(|entry| entry.name == name)
+                    .cloned()
+            });
             let mut expansion_rules = Vec::new();
             let rule = if let Some(entry) = catalog_entry {
                 if entry.domains.len() > 128 {

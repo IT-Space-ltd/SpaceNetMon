@@ -168,6 +168,18 @@ if [ "$ID" = "PF06" ]; then
     run_step ./.devin/measure-pf06-gui-memory.sh target/release/spacenetmon .devin/pf06/after-femtovg default 0.6 || exit 1
 fi
 
+if [ "$ID" = "PF07" ]; then
+    run_step stat -c '%n %s bytes' target/release/spacenetmon target/release/spacenetmond || exit 1
+    run_step cargo test -p snm-app --release --lib scorecard_benchmark_scores_ten_thousand_items_under_budget -- --ignored --nocapture --test-threads=1 || exit 1
+    run_step cargo test -p snm-core --release --lib compiled_index_release_performance_300k_domains -- --ignored --nocapture --test-threads=1 || exit 1
+    run_step cargo run --release -p snm-core --example filter_benchmark -- 1000000 50000 mapped || exit 1
+    run_step stat -c '%n %s bytes' target/release/examples/filter_benchmark || exit 1
+    run_step ./.devin/check-cpu.sh || exit 1
+    run_step ./.devin/measure-pf07-startup.sh target/release/spacenetmon .devin/pf07/startup-after-fresh 10 fresh || exit 1
+    run_step ./.devin/measure-pf07-startup.sh target/release/spacenetmon .devin/pf07/startup-after-warm 10 warm || exit 1
+    run_step python3 ./.devin/compare-pf07-startup.py .devin/pf07-baseline .devin/pf07 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

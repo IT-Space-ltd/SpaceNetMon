@@ -1,0 +1,11 @@
+fixture: deterministic synthetic domains=1000000; no downloaded or restricted data
+baseline rss Some(2144) KiB hwm Some(2148) KiB
+fixture generation: 105.025858ms; bytes 19471200; rss Some(21232) KiB
+parse: 205.316941ms; domain_rules 1000000 network_rules 0 unsupported 0; rss Some(91676) KiB hwm Some(91676) KiB
+compile[mapped]: 1.339848744s; active 1000000 redundant 0; artifact Some(15327867) bytes; rss Some(131964) KiB hwm Some(192736) KiB
+cache reopen[mapped]: 7.739µs; rss Some(131964) KiB
+idle after dropping input/rules: rss Some(3328) KiB hwm Some(192736) KiB
+hit lookup: throughput 1044073 lookups/s p50 725ns p90 915ns p99 1.5µs max 18.536µs
+miss lookup: throughput 2173389 lookups/s p50 403ns p90 425ns p99 462ns max 3.027µs
+post-lookup rss Some(20436) KiB hwm Some(192736) KiB
+reload/swap: replacement compile 1.402130854s; critical swap 501.652µs; concurrent lookups 4656563 in 4.000000222s (1164141/s), worst 676 us; rss Some(18532) KiB hwm Some(209064) KiB

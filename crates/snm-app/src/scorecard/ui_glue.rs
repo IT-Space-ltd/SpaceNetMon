@@ -748,9 +748,23 @@ fn shared_blacklist_for_revision(
     db: &Db,
     shared: &SharedBlacklistMatcher,
 ) -> Arc<BlacklistMatcher> {
-    let revision = db.blacklist_revision();
-    {
-        let guard = shared
+    loop {
+        let revision = db.blacklist_revision();
+        {
+            let guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((shared_revision, matcher)) = guard.as_ref()
+                && *shared_revision == revision
+            {
+                return Arc::clone(matcher);
+            }
+        }
+        let compiled = Arc::new(compile_blacklist(db));
+        if db.blacklist_revision() != revision {
+            continue;
+        }
+        let mut guard = shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((shared_revision, matcher)) = guard.as_ref()
@@ -758,13 +772,14 @@ fn shared_blacklist_for_revision(
         {
             return Arc::clone(matcher);
         }
+        let replace = guard
+            .as_ref()
+            .is_none_or(|(shared_revision, _)| *shared_revision <= revision);
+        if replace {
+            *guard = Some((revision, Arc::clone(&compiled)));
+        }
+        return compiled;
     }
-    let compiled = Arc::new(compile_blacklist(db));
-    let mut guard = shared
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = Some((revision, Arc::clone(&compiled)));
-    compiled
 }
 
 struct WorkerResources {
@@ -1398,7 +1413,6 @@ mod tests {
             ),
             1
         );
-        db.touch_blacklist_revision();
         let first = shared_blacklist_for_revision(&db, &shared);
         let second = shared_blacklist_for_revision(&db, &shared);
         assert!(Arc::ptr_eq(&first, &second));
@@ -1417,7 +1431,6 @@ mod tests {
             ),
             1
         );
-        db.touch_blacklist_revision();
         let third = shared_blacklist_for_revision(&db, &shared);
         assert!(!Arc::ptr_eq(&first, &third));
         let fourth = shared_blacklist_for_revision(&db, &shared);

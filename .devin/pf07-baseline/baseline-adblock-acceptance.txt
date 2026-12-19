@@ -1,0 +1,9 @@
+
+running 1 test
+test filter::tests::compiled_index_release_performance_300k_domains ... parsed 300000 rules in 500.29836ms; compiled in 371.92366ms; active 300000, redundant 0; index rss delta Some(18264)
+retained index estimate: fst 4121550 bytes
+lookup p99: hit 1.663µs, miss 796ns
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.57s
+

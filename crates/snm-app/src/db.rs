@@ -433,6 +433,31 @@ impl Db {
         K: AsRef<str>,
         V: AsRef<str>,
     {
+        self.add_blacklist_entries_inner(entries, source, true)
+    }
+
+    pub fn add_blacklist_entries_deferred_revision<K, V>(
+        &self,
+        entries: &[(K, V)],
+        source: &str,
+    ) -> usize
+    where
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        self.add_blacklist_entries_inner(entries, source, false)
+    }
+
+    fn add_blacklist_entries_inner<K, V>(
+        &self,
+        entries: &[(K, V)],
+        source: &str,
+        bump_revision: bool,
+    ) -> usize
+    where
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
         const VALUES_ROWS_PER_STATEMENT: usize = 500;
 
         fn insert_sql(row_count: usize) -> String {
@@ -488,6 +513,9 @@ impl Db {
             }
         }
         drop(full_stmt);
+        if added > 0 && bump_revision {
+            Self::bump_blacklist_revision_tx(&tx);
+        }
         let _ = tx.commit();
         added
     }
@@ -1067,6 +1095,20 @@ mod tests {
         let rows = db.blacklists_after_id(0, 2000);
         assert_eq!(rows.len(), 1201);
         assert!(rows.windows(2).all(|pair| pair[0].id < pair[1].id));
+    }
+
+    #[test]
+    fn add_blacklist_entries_bumps_revision_in_same_transactional_write() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let before = db.blacklist_revision();
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[("domain".to_string(), "revision.example".to_string())],
+                "test"
+            ),
+            1
+        );
+        assert!(db.blacklist_revision() > before);
     }
 
     #[test]

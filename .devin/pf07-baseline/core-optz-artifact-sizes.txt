@@ -1,0 +1,4 @@
+target/release/examples/filter_benchmark 664640
+target/release/deps/libsnm_core-15d60a3948574b92.rlib 5129964
+target/release/deps/libsnm_core-2315966f7b38cbb7.rlib 4968884
+target/release/deps/libsnm_core-9f2261fe896460ba.rlib 4968460

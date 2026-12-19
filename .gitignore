@@ -21,6 +21,7 @@
 .devin/leaklogs/
 .devin/pf05/
 .devin/pf06/
+.devin/pf07/
 .devin/__pycache__/
 .devin/*.log
 .devin/task-inputs/

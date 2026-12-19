@@ -17,6 +17,7 @@
 - Rebuild offline catalog: `cargo run -p snm-app --bin catalog-builder`
 - Check/rebuild offline OUI registry pack: `cargo run -p snm-app --bin oui-builder -- --check` (omit `--check` only after re-reviewing redistribution terms and refreshing pinned inputs)
 - Release: `cargo build --release`
+- The measured release-profile exception is `[profile.release.package.snm-core] opt-level = 3`; keep its explicit `strip = true` alongside package-specific overrides. PF07 evidence showed that adding the override without repeating strip changed rustc from `-C strip=symbols` to `-C strip=debuginfo` even though the root release profile strips symbols.
 - `vendor/systemicons` is a deliberately stripped vendored fork of upstream 0.9.13 (no Linux/GTK module); keep it synced manually only if upstream ever changes. `vendor/netstat2` is upstream 0.11.2 plus only an empty unsupported-platform socket-table fallback needed for FreeBSD compilation; Linux/macOS/Windows integration code is unchanged. Advisory triage lives in `.cargo/audit.toml` and `deny.toml` `[advisories]` — add new ignores only with a precise justification.
 - The app writes local state to `~/.spacenetmon/spacenetmon.db`; override with `SPACENETMON_DATA_DIR` for isolated tests.
 

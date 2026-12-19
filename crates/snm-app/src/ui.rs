@@ -1523,6 +1523,7 @@ slint::slint! {
         in-out property <string> security_indicator_count: "0";
         in-out property <string> security_match_count: "0";
         in-out property <string> security_source_count: "0";
+        in-out property <bool> security_indicators_loading: false;
         in-out property <int> security_update_index: 2;
         in-out property <string> geo_country_status: "Not installed";
         in-out property <string> geo_asn_status: "Not installed";
@@ -3124,7 +3125,7 @@ slint::slint! {
                                 horizontal-stretch: 3;
                                 spacing: 8px;
 
-                                if root.security_match_rows.length == 0: Panel {
+                                if root.security_match_rows.length == 0 || root.security_indicators_loading: Panel {
                                     height: 88px;
                                     HorizontalLayout {
                                         padding-left: 13px;
@@ -3141,12 +3142,12 @@ slint::slint! {
                                                 border-radius: 15px;
                                                 background: ItSpaceTheme.teal.transparentize(0.84);
                                                 Text {
-                                                    text: "✓";
+                                                    text: root.security_indicators_loading ? "…" : "✓";
                                                     width: parent.width;
                                                     height: parent.height;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
-                                                    color: ItSpaceTheme.teal;
+                                                    color: root.security_indicators_loading ? ItSpaceTheme.warning-text : ItSpaceTheme.teal;
                                                     font-size: 16px;
                                                     font-weight: 700;
                                                 }
@@ -3156,9 +3157,9 @@ slint::slint! {
                                             horizontal-stretch: 1;
                                             spacing: 3px;
                                             Rectangle { height: 22px; }
-                                            Text { text: "All clear"; color: ItSpaceTheme.teal; font-size: 18px; font-weight: 700; }
+                                            Text { text: root.security_indicators_loading ? "Loading threat indicators" : "All clear"; color: root.security_indicators_loading ? ItSpaceTheme.warning-text : ItSpaceTheme.teal; font-size: 18px; font-weight: 700; }
                                             Text {
-                                                text: "No current connection matches the local indicator set or a known malware service.";
+                                                text: root.security_indicators_loading ? "Preparing/updating local feed matching in the background; visible matches are not final until loading finishes." : "No current connection matches the local indicator set or a known malware service.";
                                                 color: ItSpaceTheme.foreground.transparentize(0.2);
                                                 font-size: 14px;
                                                 overflow: elide;

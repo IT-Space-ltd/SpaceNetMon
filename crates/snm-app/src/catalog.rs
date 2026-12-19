@@ -61,6 +61,14 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn loading() -> Self {
+        Self {
+            conn: None,
+            ccbysa_conn: None,
+            status: "validating offline catalog in the background".into(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn empty_for_test() -> Self {
         Self {
@@ -1074,6 +1082,16 @@ pub fn import_catalog_file(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_catalog_is_explicitly_unavailable_until_validation_finishes() {
+        let catalog = Catalog::loading();
+        assert!(!catalog.is_available());
+        assert_eq!(
+            catalog.status,
+            "validating offline catalog in the background"
+        );
+    }
 
     #[test]
     fn builtin_firewall_rule_seeds_resolve_to_catalog_domains() {

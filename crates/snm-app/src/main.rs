@@ -11,7 +11,7 @@ use snm_app::{
 use crate::catalog::CatalogMatch;
 use chart::{History, push_history, render_chart};
 use collector::{collector_loop, fmt_rate};
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use db::Db;
 use firewall_ui::FirewallUiMessage;
 use geo::GeoResolver;
@@ -2000,7 +2000,8 @@ struct MapPointInfo {
 }
 
 /// Per-feed security rows: `(source, total, enabled, matches, last_used)`.
-type BlacklistFeedStats = Rc<Vec<(String, usize, usize, i64, i64)>>;
+type BlacklistFeedStatRows = Vec<(String, usize, usize, i64, i64)>;
+type BlacklistFeedStats = Rc<BlacklistFeedStatRows>;
 /// Cached blacklist snapshot handed to each render pass. The final entry is
 /// the single canonical threat-indicator index used both for hit accounting
 /// and source attribution.
@@ -2024,6 +2025,170 @@ const SETTINGS_DATA_STORAGE_CATEGORY: i32 = 4;
 const METADATA_UI_CACHE_ENTRIES: usize = 2048;
 const METADATA_COMPLETED_RETRY: Duration = Duration::from_secs(30);
 const METADATA_PENDING_RETRY: Duration = Duration::from_secs(5);
+const DEFERRED_CONNECTION_ALERT_ENTRIES: usize = 256;
+const DEFERRED_THREAT_HIT_ENTRIES: usize = 4096;
+
+struct BlacklistSnapshot {
+    revision: u64,
+    preview: Vec<BlacklistEntry>,
+    matcher: Arc<BlacklistMatcher>,
+    feed_stats: BlacklistFeedStatRows,
+    threat_indicator_sources: firewall_ui::ThreatIndicatorSourceMap,
+}
+
+fn compile_blacklist_snapshot(
+    db: &Db,
+    shared: &scorecard::SharedBlacklistMatcher,
+    seed_in_progress: &AtomicBool,
+) -> BlacklistSnapshot {
+    while seed_in_progress.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    loop {
+        let revision = db.blacklist_revision();
+        let mut matcher = BlacklistMatcher::default();
+        let mut preview = Vec::new();
+        let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
+        let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
+        let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
+        let shared_current = {
+            let guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.as_ref().and_then(|(shared_revision, matcher)| {
+                (*shared_revision == revision).then(|| Arc::clone(matcher))
+            })
+        };
+        let mut after_id = 0_i64;
+        loop {
+            let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
+            let Some(last) = entries.last() else {
+                break;
+            };
+            after_id = last.id;
+            let count = entries.len();
+            if preview.len() < 500 {
+                let needed = 500 - preview.len();
+                preview.extend(entries.iter().take(needed).cloned());
+            }
+            for entry in entries {
+                let stat = match feed_stats.get_mut(&entry.source) {
+                    Some(stat) => stat,
+                    None => feed_stats.entry(entry.source.clone()).or_default(),
+                };
+                stat.0 += 1;
+                if entry.enabled {
+                    stat.1 += 1;
+                    // Kernel-attributed hits report the canonical enforcement
+                    // value, so index enabled numeric rows by that form rather
+                    // than the stored text.
+                    if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value) {
+                        let indicator = threat_indicator_sources
+                            .entry((entry.kind.clone(), key))
+                            .or_default();
+                        indicator.row_ids.push(entry.id);
+                        let interned =
+                            if let Some(existing) = threat_source_interner.get(&entry.source) {
+                                Arc::clone(existing)
+                            } else {
+                                let interned: Arc<str> = Arc::from(entry.source.as_str());
+                                threat_source_interner
+                                    .insert(entry.source.clone(), Arc::clone(&interned));
+                                interned
+                            };
+                        if !indicator
+                            .sources
+                            .iter()
+                            .any(|source| &**source == entry.source.as_str())
+                        {
+                            indicator.sources.push(interned);
+                        }
+                    }
+                }
+                stat.2 += entry.usage_count;
+                stat.3 = stat.3.max(entry.last_used);
+                if shared_current.is_none() {
+                    matcher.add_entry(entry);
+                }
+            }
+            if count < db::BLACKLIST_SCAN_BATCH_ROWS {
+                break;
+            }
+        }
+        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
+            continue;
+        }
+        let (matcher, newly_compiled) = if let Some(matcher) = shared_current {
+            (matcher, false)
+        } else {
+            (Arc::new(matcher.finish()), true)
+        };
+        if db.blacklist_revision() != revision || seed_in_progress.load(Ordering::Relaxed) {
+            continue;
+        }
+        if newly_compiled {
+            let mut guard = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let replace = guard
+                .as_ref()
+                .is_none_or(|(shared_revision, _)| *shared_revision <= revision);
+            if replace {
+                *guard = Some((revision, Arc::clone(&matcher)));
+            }
+        }
+        return BlacklistSnapshot {
+            revision,
+            preview,
+            matcher,
+            feed_stats: feed_stats
+                .into_iter()
+                .map(|(source, (total, enabled, matches, last_used))| {
+                    (source, total, enabled, matches, last_used)
+                })
+                .collect(),
+            threat_indicator_sources,
+        };
+    }
+}
+
+fn start_catalog_load_worker() -> Receiver<crate::catalog::Catalog> {
+    let (result_tx, result_rx) = bounded::<crate::catalog::Catalog>(1);
+    spawn_named("snm-catalog", move || {
+        let _ = result_tx.send(crate::catalog::Catalog::load());
+    });
+    result_rx
+}
+
+fn refresh_firewall_catalog_services(
+    app: &AppWindow,
+    catalog: &crate::catalog::Catalog,
+    catalog_services: &RefCell<Vec<crate::catalog::CatalogServiceEntry>>,
+) {
+    let entries = catalog.service_entries_with_domains();
+    catalog_services.replace(entries);
+    let borrowed = catalog_services.borrow();
+    firewall_ui::set_firewall_catalog_service_choices(app, borrowed.as_slice());
+}
+
+fn start_blacklist_snapshot_worker(
+    db: Arc<Db>,
+    shared: scorecard::SharedBlacklistMatcher,
+    seed_in_progress: Arc<AtomicBool>,
+) -> (Sender<u64>, Receiver<BlacklistSnapshot>) {
+    let (request_tx, request_rx) = bounded::<u64>(8);
+    let (result_tx, result_rx) = bounded::<BlacklistSnapshot>(2);
+    spawn_named("snm-blacklist", move || {
+        while request_rx.recv().is_ok() {
+            while request_rx.try_recv().is_ok() {}
+            let snapshot = compile_blacklist_snapshot(&db, &shared, &seed_in_progress);
+            if result_tx.send(snapshot).is_err() {
+                break;
+            }
+        }
+    });
+    (request_tx, result_rx)
+}
 
 #[derive(Clone, Copy)]
 struct MetadataUiRequestState {
@@ -2057,8 +2222,15 @@ struct AppState {
     blacklists: Rc<Vec<BlacklistEntry>>,
     blacklist_matcher: Arc<BlacklistMatcher>,
     shared_blacklist_matcher: scorecard::SharedBlacklistMatcher,
+    blacklist_snapshot_tx: Sender<u64>,
+    blacklist_requested_revision: Option<u64>,
+    blacklist_loading: bool,
     blacklist_feed_stats: BlacklistFeedStats,
     threat_indicator_sources: Arc<firewall_ui::ThreatIndicatorSourceMap>,
+    deferred_connection_alerts: VecDeque<Connection>,
+    deferred_connection_alerts_dropped: usize,
+    pending_threat_indicator_hits: Vec<snm_core::ThreatIndicatorHit>,
+    pending_threat_indicator_hits_dropped: u64,
     group_order: Vec<String>,
     child_order: HashMap<String, Vec<String>>,
     app_order: Vec<String>,
@@ -2081,6 +2253,7 @@ struct AppState {
     icon_preferences: icons::IconPreferences,
     geo: Arc<GeoResolver>,
     catalog: crate::catalog::Catalog,
+    catalog_loading: bool,
     userdb: crate::userdb::UserDb,
     catalog_coverage: Arc<Mutex<CatalogCoverageUiState>>,
     selected_conn_key: Option<String>,
@@ -2133,6 +2306,8 @@ impl AppState {
         lan_discovery: network::discovery::SharedLanDiscoveryState,
         capture_state: crate::capture::SharedCaptureState,
         flow_state: crate::flow::SharedFlowCollectorState,
+        shared_blacklist_matcher: scorecard::SharedBlacklistMatcher,
+        blacklist_snapshot_tx: Sender<u64>,
     ) -> Self {
         Self {
             rows: HashMap::new(),
@@ -2152,9 +2327,16 @@ impl AppState {
             blacklist_revision: u64::MAX,
             blacklists: Rc::new(Vec::new()),
             blacklist_matcher: Arc::new(BlacklistMatcher::default()),
-            shared_blacklist_matcher: Arc::new(Mutex::new(None)),
+            shared_blacklist_matcher,
+            blacklist_snapshot_tx,
+            blacklist_requested_revision: None,
+            blacklist_loading: true,
             blacklist_feed_stats: Rc::new(Vec::new()),
             threat_indicator_sources: Arc::new(HashMap::new()),
+            deferred_connection_alerts: VecDeque::new(),
+            deferred_connection_alerts_dropped: 0,
+            pending_threat_indicator_hits: Vec::new(),
+            pending_threat_indicator_hits_dropped: 0,
             group_order: Vec::new(),
             child_order: HashMap::new(),
             app_order: Vec::new(),
@@ -2176,7 +2358,8 @@ impl AppState {
             icon_cache: IconCache::default(),
             icon_preferences: icons::IconPreferences::default(),
             geo: Arc::new(GeoResolver::load_default()),
-            catalog: crate::catalog::Catalog::load(),
+            catalog: crate::catalog::Catalog::loading(),
+            catalog_loading: true,
             userdb: crate::userdb::UserDb::open().expect("user database must open"),
             catalog_coverage: Arc::new(Mutex::new(CatalogCoverageUiState::default())),
             selected_conn_key: None,
@@ -2228,111 +2411,61 @@ impl AppState {
 
     fn blacklist_data(&mut self, db: &Db) -> BlacklistData {
         let revision = db.blacklist_revision();
-        if revision != self.blacklist_revision {
-            let mut matcher = BlacklistMatcher::default();
-            let mut preview = Vec::new();
-            let mut feed_stats = BTreeMap::<String, (usize, usize, i64, i64)>::new();
-            let mut threat_indicator_sources = firewall_ui::ThreatIndicatorSourceMap::new();
-            let mut threat_source_interner = HashMap::<String, Arc<str>>::new();
-            let shared_current = {
-                let guard = self
-                    .shared_blacklist_matcher
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                guard.as_ref().and_then(|(shared_revision, matcher)| {
-                    (*shared_revision == revision).then(|| Arc::clone(matcher))
-                })
-            };
-            let mut after_id = 0_i64;
-            loop {
-                let entries = db.blacklists_after_id(after_id, db::BLACKLIST_SCAN_BATCH_ROWS);
-                let Some(last) = entries.last() else {
-                    break;
-                };
-                after_id = last.id;
-                let count = entries.len();
-                if preview.len() < 500 {
-                    let needed = 500 - preview.len();
-                    preview.extend(entries.iter().take(needed).cloned());
-                }
-                for entry in entries {
-                    let stat = match feed_stats.get_mut(&entry.source) {
-                        Some(stat) => stat,
-                        None => feed_stats.entry(entry.source.clone()).or_default(),
-                    };
-                    stat.0 += 1;
-                    if entry.enabled {
-                        stat.1 += 1;
-                        // Kernel-attributed hits report the canonical
-                        // enforcement value, so index enabled numeric rows by
-                        // that form rather than the stored text.
-                        if let Some(key) = security::threat_indicator_key(&entry.kind, &entry.value)
-                        {
-                            let indicator = threat_indicator_sources
-                                .entry((entry.kind.clone(), key))
-                                .or_default();
-                            indicator.row_ids.push(entry.id);
-                            let interned =
-                                if let Some(existing) = threat_source_interner.get(&entry.source) {
-                                    Arc::clone(existing)
-                                } else {
-                                    let interned: Arc<str> = Arc::from(entry.source.as_str());
-                                    threat_source_interner
-                                        .insert(entry.source.clone(), Arc::clone(&interned));
-                                    interned
-                                };
-                            if !indicator
-                                .sources
-                                .iter()
-                                .any(|source| &**source == entry.source.as_str())
-                            {
-                                indicator.sources.push(interned);
-                            }
-                        }
-                    }
-                    stat.2 += entry.usage_count;
-                    stat.3 = stat.3.max(entry.last_used);
-                    if shared_current.is_none() {
-                        matcher.add_entry(entry);
-                    }
-                }
-                if count < db::BLACKLIST_SCAN_BATCH_ROWS {
-                    break;
-                }
-            }
-            self.blacklist_feed_stats = Rc::new(
-                feed_stats
-                    .into_iter()
-                    .map(|(source, (total, enabled, matches, last_used))| {
-                        (source, total, enabled, matches, last_used)
-                    })
-                    .collect(),
-            );
-            self.blacklists = Rc::new(preview);
-            self.blacklist_matcher = if let Some(matcher) = shared_current {
-                matcher
-            } else {
-                let compiled = Arc::new(matcher.finish());
-                let mut guard = self
-                    .shared_blacklist_matcher
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                *guard = Some((revision, Arc::clone(&compiled)));
-                compiled
-            };
-            self.threat_indicator_sources = Arc::new(threat_indicator_sources);
-            self.blacklist_revision = revision;
-            #[cfg(target_os = "linux")]
-            unsafe {
-                libc::malloc_trim(0);
-            }
+        if revision != self.blacklist_revision
+            && self.blacklist_requested_revision != Some(revision)
+            && self.blacklist_snapshot_tx.try_send(revision).is_ok()
+        {
+            self.blacklist_requested_revision = Some(revision);
         }
+        self.blacklist_loading =
+            revision != self.blacklist_revision || self.blacklist_requested_revision.is_some();
         (
             Rc::clone(&self.blacklists),
             Arc::clone(&self.blacklist_matcher),
             Rc::clone(&self.blacklist_feed_stats),
             Arc::clone(&self.threat_indicator_sources),
         )
+    }
+
+    fn install_catalog(&mut self, catalog: crate::catalog::Catalog) {
+        self.catalog = catalog;
+        self.catalog_loading = false;
+        self.domain_catalog_cache.clear();
+        self.process_catalog_cache.borrow_mut().clear();
+        self.port_catalog_cache.borrow_mut().clear();
+        self.force_render = true;
+    }
+
+    fn install_blacklist_snapshot(&mut self, db: &Db, snapshot: BlacklistSnapshot) {
+        self.blacklists = Rc::new(snapshot.preview);
+        self.blacklist_matcher = snapshot.matcher;
+        self.blacklist_feed_stats = Rc::new(snapshot.feed_stats);
+        self.threat_indicator_sources = Arc::new(snapshot.threat_indicator_sources);
+        self.blacklist_revision = snapshot.revision;
+        self.blacklist_requested_revision = None;
+        let _ = self.blacklist_data(db);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
+    fn defer_connection_alert(&mut self, conn: &Connection) {
+        if self.deferred_connection_alerts.len() < DEFERRED_CONNECTION_ALERT_ENTRIES {
+            self.deferred_connection_alerts.push_back(conn.clone());
+        } else {
+            self.deferred_connection_alerts_dropped += 1;
+        }
+    }
+
+    fn defer_threat_indicator_hits(&mut self, hits: &[snm_core::ThreatIndicatorHit]) {
+        for hit in hits {
+            if self.pending_threat_indicator_hits.len() < DEFERRED_THREAT_HIT_ENTRIES {
+                self.pending_threat_indicator_hits.push(hit.clone());
+            } else {
+                self.pending_threat_indicator_hits_dropped += 1;
+            }
+        }
     }
 }
 
@@ -2532,6 +2665,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
     let (scorecard_event_tx, scorecard_rx) = bounded::<scorecard::ScorecardRunResult>(2);
+    let catalog_source_rx = start_catalog_load_worker();
+    let (catalog_event_tx, catalog_rx) = bounded::<crate::catalog::Catalog>(1);
+    let blacklist_seed_in_progress = Arc::new(AtomicBool::new(false));
+    let shared_blacklist_matcher: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+    let (blacklist_snapshot_request_tx, blacklist_snapshot_source_rx) =
+        start_blacklist_snapshot_worker(
+            Arc::clone(&db),
+            Arc::clone(&shared_blacklist_matcher),
+            Arc::clone(&blacklist_seed_in_progress),
+        );
+    let (blacklist_snapshot_event_tx, blacklist_snapshot_rx) = bounded::<BlacklistSnapshot>(2);
     let (network_graph_layout_tx, network_graph_layout_source_rx) =
         network::graph::start_layout_worker();
     let (network_graph_layout_event_tx, network_graph_layout_rx) =
@@ -2590,6 +2734,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
+    start_ui_event_forwarder(catalog_source_rx, catalog_event_tx, app.as_weak());
+    start_ui_event_forwarder(
+        blacklist_snapshot_source_rx,
+        blacklist_snapshot_event_tx,
+        app.as_weak(),
+    );
     start_ui_event_forwarder(
         network_graph_layout_source_rx,
         network_graph_layout_event_tx,
@@ -2901,6 +3051,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Arc::clone(&lan_discovery_state),
         Arc::clone(&capture_state),
         Arc::clone(&flow_state),
+        shared_blacklist_matcher,
+        blacklist_snapshot_request_tx,
     )));
     {
         let mut state = state.borrow_mut();
@@ -2915,6 +3067,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
         );
     }
+    let catalog_services = Rc::new(RefCell::new(
+        Vec::<crate::catalog::CatalogServiceEntry>::new(),
+    ));
     let notifier = Rc::new(Notifier::default());
     let tray_panel = Rc::new(TrayPanel::new()?);
     tray_panel.set_dark_theme(dark);
@@ -4880,6 +5035,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     app.on_import_catalog_file({
         let state = Rc::clone(&state);
+        let catalog_services = Rc::clone(&catalog_services);
         let weak = app.as_weak();
         move || {
             let Some(app) = weak.upgrade() else { return };
@@ -4893,10 +5049,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = match crate::catalog::import_catalog_file(&path) {
                 Ok(destination) => {
                     let mut state = state.borrow_mut();
-                    state.catalog = crate::catalog::Catalog::load();
-                    state.domain_catalog_cache.clear();
-                    state.process_catalog_cache.borrow_mut().clear();
-                    state.port_catalog_cache.borrow_mut().clear();
+                    state.install_catalog(crate::catalog::Catalog::load());
+                    refresh_firewall_catalog_services(
+                        &app,
+                        &state.catalog,
+                        catalog_services.as_ref(),
+                    );
                     invalidate_catalog_coverage(&state.catalog_coverage);
                     format!(
                         "Imported verified offline catalog to {}",
@@ -6560,8 +6718,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let catalog_services = Rc::new(state.borrow().catalog.service_entries_with_domains());
-    firewall_ui::wire(&app, firewall_tx.clone(), Arc::clone(&db), catalog_services);
+    firewall_ui::wire(
+        &app,
+        firewall_tx.clone(),
+        Arc::clone(&db),
+        Rc::clone(&catalog_services),
+    );
 
     app.on_adblock_install_confirmed({
         let tx = adblock_tx.clone();
@@ -7411,18 +7573,33 @@ fn main() -> Result<(), Box<dyn Error>> {
     // writer works in small committed chunks so normal rendering can interleave.
     if db.get_setting("seeded_default_feeds_version", "0") != DEFAULT_FEED_SEED_VERSION {
         db.set_setting("last_blacklist_update", &now_unix().to_string());
+        blacklist_seed_in_progress.store(true, Ordering::Relaxed);
         let seed_db = Arc::clone(&db);
+        let seed_in_progress = Arc::clone(&blacklist_seed_in_progress);
         std::thread::spawn(move || {
-            let (seeded_feeds, indicator_count) = seed_bundled_default_feeds(&seed_db);
-            seed_db.set_setting("seeded_default_feeds", "1");
-            seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
-            seed_db.log_event(
-                "security",
-                &format!(
-                    "Seeded {indicator_count} bundled threat indicators from feeds: {}",
-                    seeded_feeds.join(", ")
-                ),
-            );
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                seed_bundled_default_feeds(&seed_db)
+            }));
+            seed_in_progress.store(false, Ordering::Relaxed);
+            match result {
+                Ok((seeded_feeds, indicator_count)) => {
+                    seed_db.set_setting("seeded_default_feeds", "1");
+                    seed_db.set_setting("seeded_default_feeds_version", DEFAULT_FEED_SEED_VERSION);
+                    seed_db.log_event(
+                        "security",
+                        &format!(
+                            "Seeded {indicator_count} bundled threat indicators from feeds: {}",
+                            seeded_feeds.join(", ")
+                        ),
+                    );
+                }
+                Err(_) => {
+                    seed_db.log_event(
+                        "security",
+                        "Bundled threat-feed seeding failed unexpectedly; existing indicators remain in use",
+                    );
+                }
+            }
         });
     }
 
@@ -7458,6 +7635,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let active_firewall_prompt = Rc::clone(&active_firewall_prompt);
         let decided_firewall_prompts = Rc::clone(&decided_firewall_prompts);
         let attention_reviewed_firewall_prompts = Rc::clone(&attention_reviewed_firewall_prompts);
+        let catalog_services = Rc::clone(&catalog_services);
         move || {
             let Some(app) = weak.upgrade() else { return };
             let main_window_visible = app.window().is_visible();
@@ -7487,6 +7665,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                 schedule_checked_at = Some(std::time::Instant::now());
                 maybe_schedule_blacklist_updates(&db, &security_tx);
                 maybe_schedule_adblock_updates(&db, &adblock_tx);
+            }
+            let mut catalog_update = None;
+            while let Ok(catalog) = catalog_rx.try_recv() {
+                catalog_update = Some(catalog);
+            }
+            if let Some(catalog) = catalog_update {
+                let mut state = state.borrow_mut();
+                if state.catalog_loading {
+                    state.install_catalog(catalog);
+                    refresh_firewall_catalog_services(
+                        &app,
+                        &state.catalog,
+                        catalog_services.as_ref(),
+                    );
+                    if main_window_visible {
+                        render(&app, &mut state, &db, &tray, &panel);
+                    }
+                }
+            }
+            let mut blacklist_snapshots = Vec::new();
+            while let Ok(snapshot) = blacklist_snapshot_rx.try_recv() {
+                blacklist_snapshots.push(snapshot);
+            }
+            if let Some(snapshot) = blacklist_snapshots.pop() {
+                let mut state = state.borrow_mut();
+                state.install_blacklist_snapshot(&db, snapshot);
+                flush_pending_blacklist_work(&mut state, &db, &notifier);
+                if main_window_visible {
+                    render(&app, &mut state, &db, &tray, &panel);
+                }
             }
             let mut identity_results = Vec::new();
             while let Ok(result) = identity_result_rx.try_recv() {
@@ -7748,22 +7956,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         // canonical row index and batch the usage updates so
                         // feed-size traffic cannot amplify database writes.
                         if !status.threat_indicator_hits.is_empty() {
-                            let indicator_rows = state.borrow_mut().blacklist_data(&db).3;
-                            let mut uses = Vec::new();
-                            for hit in &status.threat_indicator_hits {
-                                if let Some(indicator) =
-                                    indicator_rows.get(&(hit.kind.clone(), hit.value.clone()))
-                                {
-                                    for id in &indicator.row_ids {
-                                        uses.push((
-                                            *id,
-                                            hit.count,
-                                            (hit.last_unix_ms / 1000) as i64,
-                                        ));
-                                    }
-                                }
-                            }
-                            db.record_blacklist_indicator_uses(&uses);
+                            let mut state = state.borrow_mut();
+                            let _ = state.blacklist_data(&db);
+                            record_blacklist_indicator_hits(
+                                &mut state,
+                                &db,
+                                &status.threat_indicator_hits,
+                            );
                         }
                         let device_notifications_enabled =
                             network_device_notifications_enabled(&db);
@@ -10783,14 +10982,14 @@ fn seed_embedded_blacklist_feed(
         parser.parse_line_unduplicated(&line, &mut entries);
         if entries.len() >= INSERT_BATCH_ROWS {
             saw_indicators = true;
-            inserted += db.add_blacklist_entries(&entries, source);
+            inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
             entries.clear();
             std::thread::yield_now();
         }
     }
     if !entries.is_empty() {
         saw_indicators = true;
-        inserted += db.add_blacklist_entries(&entries, source);
+        inserted += db.add_blacklist_entries_deferred_revision(&entries, source);
     }
     Ok((saw_indicators, inserted))
 }
@@ -10841,9 +11040,6 @@ fn import_blacklist_text(db: &Db, text: &str, source: &str) -> String {
     }
     let parsed = entries.len();
     let added = db.add_blacklist_entries(&entries, source);
-    if added > 0 {
-        db.touch_blacklist_revision();
-    }
     format!("Imported {added} new indicators from {source} ({parsed} supported entries)")
 }
 
@@ -10932,6 +11128,162 @@ fn maybe_schedule_blacklist_updates(
     start_blacklist_updates(sources, security_tx);
 }
 
+fn record_ready_blacklist_indicator_hits(
+    state: &AppState,
+    db: &Db,
+    hits: &[snm_core::ThreatIndicatorHit],
+) {
+    if hits.is_empty() {
+        return;
+    }
+    let indicator_rows = Arc::clone(&state.threat_indicator_sources);
+    let mut uses = Vec::new();
+    for hit in hits {
+        if let Some(indicator) = indicator_rows.get(&(hit.kind.clone(), hit.value.clone())) {
+            for id in &indicator.row_ids {
+                uses.push((*id, hit.count, (hit.last_unix_ms / 1000) as i64));
+            }
+        }
+    }
+    db.record_blacklist_indicator_uses(&uses);
+}
+
+fn record_blacklist_indicator_hits(
+    state: &mut AppState,
+    db: &Db,
+    hits: &[snm_core::ThreatIndicatorHit],
+) {
+    if hits.is_empty() {
+        return;
+    }
+    if state.blacklist_loading {
+        state.defer_threat_indicator_hits(hits);
+        return;
+    }
+    record_ready_blacklist_indicator_hits(state, db, hits);
+}
+
+fn flush_pending_blacklist_work(state: &mut AppState, db: &Db, notifier: &Notifier) {
+    if state.blacklist_loading {
+        return;
+    }
+    let hits = std::mem::take(&mut state.pending_threat_indicator_hits);
+    record_ready_blacklist_indicator_hits(state, db, &hits);
+    if state.pending_threat_indicator_hits_dropped > 0 {
+        db.log_event(
+            "security",
+            &format!(
+                "Dropped {} kernel threat-hit attribution updates while the indicator index was loading because the bounded queue was full",
+                state.pending_threat_indicator_hits_dropped
+            ),
+        );
+        state.pending_threat_indicator_hits_dropped = 0;
+    }
+
+    let favorites = db.favorites();
+    let matcher = Arc::clone(&state.blacklist_matcher);
+    while let Some(conn) = state.deferred_connection_alerts.pop_front() {
+        process_connection_alert(state, &conn, &favorites, &matcher, db, notifier);
+    }
+    if state.deferred_connection_alerts_dropped > 0 {
+        db.log_event(
+            "security",
+            &format!(
+                "Dropped {} deferred connection classifications while the indicator index was loading because the bounded queue was full",
+                state.deferred_connection_alerts_dropped
+            ),
+        );
+        state.deferred_connection_alerts_dropped = 0;
+    }
+}
+
+fn process_connection_alert(
+    state: &mut AppState,
+    conn: &Connection,
+    favorites: &[Favorite],
+    blacklist_matcher: &BlacklistMatcher,
+    db: &Db,
+    notifier: &Notifier,
+) {
+    if !conn.remote_ip.is_empty() {
+        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
+        state.connection_log.push_front((
+            now_unix(),
+            format!(
+                "{} started {} {}:{} ({}/{})",
+                app_label, conn.proto, conn.remote_host, conn.remote_port, conn.service, conn.state
+            ),
+        ));
+        while state.connection_log.len() > 200 {
+            state.connection_log.pop_back();
+        }
+    }
+    let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
+    let mut hits = Vec::new();
+    let mut favorite_hit = false;
+    let mut malware_hit = false;
+    let mut blacklist_hit = false;
+    if favorites
+        .iter()
+        .any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
+    {
+        favorite_hit = true;
+        hits.push(format!("favorite host {}", conn.remote_host));
+    }
+    if favorites
+        .iter()
+        .any(|f| f.kind == "app" && f.value == conn.app)
+    {
+        favorite_hit = true;
+        hits.push(format!("favorite app {}", conn.app));
+    }
+    if matches!(conn.service_category.as_str(), "trojan" | "worm") {
+        malware_hit = true;
+        hits.push(format!(
+            "known {} port {} ({})",
+            conn.service_category, conn.remote_port, conn.service
+        ));
+    }
+    if let Some(indicator) = blacklist_matcher.match_entry(conn) {
+        blacklist_hit = true;
+        db.record_blacklist_use(indicator.id);
+        hits.push(format!(
+            "blacklist match: {} {} ({})",
+            indicator.kind, indicator.value, indicator.source
+        ));
+    }
+    if !hits.is_empty() {
+        let text = format!(
+            "{} -> {}:{} — {}",
+            app_label,
+            conn.remote_host,
+            conn.remote_port,
+            hits.join("; ")
+        );
+        db.log_event("alert", &text);
+        let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
+            || (malware_hit && notification_pref_enabled(db, "notify_malware"))
+            || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
+        let hidden_text = if malware_hit {
+            "A malware-related network destination was detected"
+        } else if blacklist_hit {
+            "A threat-list network destination was detected"
+        } else {
+            "A favorite network destination was detected"
+        };
+        if notify {
+            let _ = notify_private(
+                db,
+                notifier,
+                &conn.key,
+                "Space Net Monitor alert",
+                &text,
+                hidden_text,
+            );
+        }
+    }
+}
+
 fn detect_events(
     state: &mut AppState,
     rows: &HashMap<String, Connection>,
@@ -10958,87 +11310,10 @@ fn detect_events(
     let (_blacklists, blacklist_matcher, ..) = state.blacklist_data(db);
     for key in new_keys.into_iter().take(20) {
         let Some(conn) = rows.get(&key) else { continue };
-        if !conn.remote_ip.is_empty() {
-            let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-            state.connection_log.push_front((
-                now_unix(),
-                format!(
-                    "{} started {} {}:{} ({}/{})",
-                    app_label,
-                    conn.proto,
-                    conn.remote_host,
-                    conn.remote_port,
-                    conn.service,
-                    conn.state
-                ),
-            ));
-            while state.connection_log.len() > 200 {
-                state.connection_log.pop_back();
-            }
-        }
-        let app_label = catalog_process_display_label(state, conn.pid, &conn.app, &conn.exe);
-        let mut hits = Vec::new();
-        let mut favorite_hit = false;
-        let mut malware_hit = false;
-        let mut blacklist_hit = false;
-        if favorites
-            .iter()
-            .any(|f| f.kind == "host" && (f.value == conn.remote_host || f.value == conn.remote_ip))
-        {
-            favorite_hit = true;
-            hits.push(format!("favorite host {}", conn.remote_host));
-        }
-        if favorites
-            .iter()
-            .any(|f| f.kind == "app" && f.value == conn.app)
-        {
-            favorite_hit = true;
-            hits.push(format!("favorite app {}", conn.app));
-        }
-        if matches!(conn.service_category.as_str(), "trojan" | "worm") {
-            malware_hit = true;
-            hits.push(format!(
-                "known {} port {} ({})",
-                conn.service_category, conn.remote_port, conn.service
-            ));
-        }
-        if let Some(indicator) = blacklist_matcher.match_entry(conn) {
-            blacklist_hit = true;
-            db.record_blacklist_use(indicator.id);
-            hits.push(format!(
-                "blacklist match: {} {} ({})",
-                indicator.kind, indicator.value, indicator.source
-            ));
-        }
-        if !hits.is_empty() {
-            let text = format!(
-                "{} -> {}:{} — {}",
-                app_label,
-                conn.remote_host,
-                conn.remote_port,
-                hits.join("; ")
-            );
-            db.log_event("alert", &text);
-            let notify = (favorite_hit && notification_pref_enabled(db, "notify_favorites"))
-                || (malware_hit && notification_pref_enabled(db, "notify_malware"))
-                || (blacklist_hit && notification_pref_enabled(db, "notify_blacklist"));
-            let hidden_text = if malware_hit {
-                "A malware-related network destination was detected"
-            } else if blacklist_hit {
-                "A threat-list network destination was detected"
-            } else {
-                "A favorite network destination was detected"
-            };
-            if notify {
-                let _ = notify_private(
-                    db,
-                    notifier,
-                    &key,
-                    "Space Net Monitor alert",
-                    &text,
-                    hidden_text,
-                );
-            }
+        if state.blacklist_loading {
+            state.defer_connection_alert(conn);
+        } else {
+            process_connection_alert(state, conn, &favorites, &blacklist_matcher, db, notifier);
         }
     }
     state.known_keys = rows.keys().cloned().collect();
@@ -13983,17 +14258,20 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
         security_match_rows,
         AppWindow::set_security_match_rows,
     );
-    app.set_security_indicator_count(blacklists.len().to_string().into());
-    app.set_security_match_count(live_matches.to_string().into());
-    app.set_security_source_count(
-        blacklists
+    app.set_security_indicators_loading(state.blacklist_loading);
+    if state.blacklist_loading {
+        app.set_security_indicator_count("loading".into());
+        app.set_security_match_count("loading".into());
+        app.set_security_source_count("loading".into());
+    } else {
+        let indicator_total = blacklist_feed_stats
             .iter()
-            .map(|entry| entry.source.as_str())
-            .collect::<HashSet<_>>()
-            .len()
-            .to_string()
-            .into(),
-    );
+            .map(|(_source, total, _enabled, _matches, _last_used)| *total)
+            .sum::<usize>();
+        app.set_security_indicator_count(indicator_total.to_string().into());
+        app.set_security_match_count(live_matches.to_string().into());
+        app.set_security_source_count(blacklist_feed_stats.len().to_string().into());
+    }
     app.set_geo_country_status(if state.geo.country_available() {
         "Ready".into()
     } else {
@@ -14244,12 +14522,15 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .into(),
         );
     }
-    let status = format!(
+    let mut status = format!(
         "{} connections · {} apps · {} destinations",
         total_connections,
         count_app_names(&source_conns, &query),
         destinations.len()
     );
+    if state.catalog_loading {
+        status.push_str(" · offline catalog validating");
+    }
     app.set_status_text(status.as_str().into());
     panel.set_status_text(status.as_str().into());
     panel.set_bandwidth_text(app.get_bandwidth_text());
@@ -18522,5 +18803,76 @@ mod tests {
         assert!(matches!(rule.action, snm_core::RuleAction::Block));
         assert_eq!(rule.program.as_deref(), Some("/usr/bin/example"));
         assert!(rule.program_script.is_none());
+    }
+    #[test]
+    fn blacklist_snapshot_compile_produces_matcher_stats_and_hit_index() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[
+                    ("domain".to_string(), "example.com".to_string()),
+                    ("ip".to_string(), "192.0.2.10".to_string()),
+                ],
+                "fixture"
+            ),
+            2
+        );
+        let shared: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+        let seed_in_progress = AtomicBool::new(false);
+        let snapshot = compile_blacklist_snapshot(&db, &shared, &seed_in_progress);
+        assert_eq!(snapshot.revision, db.blacklist_revision());
+        let conn = Connection {
+            remote_host: "example.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot.matcher.match_entry(&conn).map(|hit| hit.value),
+            Some("example.com".to_string())
+        );
+        assert_eq!(snapshot.preview.len(), 2);
+        assert_eq!(
+            snapshot.feed_stats,
+            vec![("fixture".to_string(), 2, 2, 0, 0)]
+        );
+        let indicator = snapshot
+            .threat_indicator_sources
+            .get(&("ip".to_string(), "192.0.2.10".to_string()))
+            .expect("canonical ip hit row is indexed");
+        assert_eq!(indicator.row_ids.len(), 1);
+        assert_eq!(indicator.sources.len(), 1);
+    }
+
+    #[test]
+    fn blacklist_snapshot_worker_waits_for_seed_completion_before_compiling() {
+        let db = Arc::new(Db::open_in_memory().expect("in-memory database opens"));
+        let shared: scorecard::SharedBlacklistMatcher = Arc::new(Mutex::new(None));
+        let seed_in_progress = Arc::new(AtomicBool::new(true));
+        let (request_tx, result_rx) =
+            start_blacklist_snapshot_worker(Arc::clone(&db), shared, Arc::clone(&seed_in_progress));
+        request_tx.try_send(0).expect("snapshot request queues");
+        assert!(matches!(
+            result_rx.recv_timeout(Duration::from_millis(75)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ));
+        assert_eq!(
+            db.add_blacklist_entries(
+                &[("domain".to_string(), "deferred.example".to_string())],
+                "fixture"
+            ),
+            1
+        );
+        seed_in_progress.store(false, Ordering::Relaxed);
+        let snapshot = result_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("snapshot arrives after seed completion");
+        let conn = Connection {
+            remote_host: "deferred.example".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot.matcher.match_entry(&conn).map(|hit| hit.value),
+            Some("deferred.example".to_string())
+        );
+        drop(request_tx);
     }
 }

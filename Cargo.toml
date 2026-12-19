@@ -28,6 +28,10 @@ debug = 0
 debug = 0
 incremental = false
 
+[profile.release.package.snm-core]
+opt-level = 3
+strip = true
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
