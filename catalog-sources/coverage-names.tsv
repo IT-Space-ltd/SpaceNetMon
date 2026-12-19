@@ -1059,3 +1059,74 @@ windows	grafana-agent	grafana-agent-service-windows-amd64.exe	Grafana Agent
 linux	grafana-agent	grafana-agent-flow	Grafana Agent
 macos	grafana-agent	grafana-agent-darwin-arm64	Grafana Agent
 macos	grafana-alloy	sh.brew.alloy	Grafana Alloy
+windows	masscan	masscan.exe	masscan
+windows	rustscan	rustscan.exe	RustScan
+windows	nuclei	nuclei.exe	Nuclei
+windows	gobuster	gobuster.exe	Gobuster
+windows	ffuf	ffuf.exe	ffuf
+windows	feroxbuster	feroxbuster.exe	feroxbuster
+windows	amass	amass.exe	OWASP Amass
+windows	advanced-ip-scanner	advanced_ip_scanner.exe	Advanced IP Scanner
+windows	angry-ip-scanner	ipscan.exe	Angry IP Scanner
+windows	owasp-zap	ZAP.exe	OWASP ZAP
+windows	mitmproxy	mitmproxy.exe	mitmproxy
+windows	mitmproxy	mitmweb.exe	mitmproxy
+windows	charles-proxy	Charles.exe	Charles Proxy
+windows	fiddler-everywhere	Fiddler Everywhere.exe	Fiddler Everywhere
+windows	proxyman	Proxyman.exe	Proxyman
+windows	john-the-ripper	john-avx2-omp.exe	John the Ripper
+windows	hashcat	hashcat.exe	hashcat
+windows	bettercap	bettercap.exe	bettercap
+windows	termshark	termshark.exe	termshark
+windows	trippy	trip.exe	Trippy
+windows	gping	gping.exe	gping
+windows	openssl	openssl.exe	OpenSSL
+windows	psexec	PsExec.exe	PsExec
+windows	npcap	NpcapHelper.exe	Npcap
+windows	cloudflared	cloudflared.exe	cloudflared
+windows	wireshark	capinfos.exe	Wireshark
+windows	npcap	C:\Users\coverage-user\NpcapHelper.exe	<no protected-path match>
+macos	burp-suite	com.install4j.6592-1155-2163-3973.70	Burp Suite
+macos	mitmproxy	org.mitmproxy	mitmproxy
+macos	charles-proxy	com.xk72.Charles	Charles Proxy
+macos	fiddler-everywhere	com.progress-telerik.fiddler	Fiddler Everywhere
+macos	proxyman	com.proxyman.NSProxy	Proxyman
+macos	cloudflared	com.cloudflare.cloudflared	cloudflared
+macos	nuclei	nuclei	Nuclei
+macos	rustscan	rustscan	RustScan
+macos	trippy	trip	Trippy
+macos	gping	gping	gping
+macos	wireshark	androiddump	Wireshark
+macos	john-the-ripper	john-arm64	John the Ripper
+linux	masscan	masscan	masscan
+linux	zmap	zmap	ZMap
+linux	hping3	hping3	hping3
+linux	arp-scan	arp-scan	arp-scan
+linux	nbtscan	nbtscan	NBTscan
+linux	fping	fping	fping
+linux	gobuster	gobuster	Gobuster
+linux	john-the-ripper	john	John the Ripper
+linux	hashcat	hashcat	hashcat
+linux	aircrack-ng	aircrack-ng	Aircrack-ng
+linux	kismet	kismet	Kismet
+linux	bettercap	bettercap	bettercap
+linux	ettercap	ettercap	Ettercap
+linux	netcat	nc.openbsd	Netcat
+linux	socat	socat1	socat
+linux	dig	dig	dig
+linux	host	host	host
+linux	whois	whois	whois
+linux	openssl	openssl	OpenSSL
+linux	smbclient	smbclient	smbclient
+linux	iperf2	iperf	iPerf2
+linux	nuttcp	nuttcp	nuttcp
+linux	ngrep	ngrep	ngrep
+linux	tcpflow	tcpflow	tcpflow
+linux	termshark	termshark	termshark
+linux	trippy	trip	Trippy
+linux	gping	gping	gping
+linux	nethogs	nethogs	nethogs
+linux	iftop	iftop	iftop
+linux	bmon	bmon	bmon
+linux	cloudflared	cloudflared	cloudflared
+linux	wireshark	capinfos	Wireshark
