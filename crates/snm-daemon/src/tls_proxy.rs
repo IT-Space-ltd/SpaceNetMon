@@ -17,9 +17,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct TlsProxyStats {
@@ -130,6 +130,424 @@ impl TlsProxyStats {
     }
 }
 
+/// Shutdown state shared by the TLS listener supervisor and accept loops.
+/// The condition variable is only for timed supervisor waits; accept loops use
+/// the operating-system readiness wake objects below. The boolean inside the
+/// mutex is what makes trigger/wait ordering lossless: it is always written
+/// under the same lock before waiters are notified.
+#[derive(Clone)]
+struct ShutdownSignal {
+    inner: Arc<ShutdownSignalInner>,
+}
+
+struct ShutdownSignalInner {
+    shutdown: AtomicBool,
+    signaled: Mutex<bool>,
+    condvar: Condvar,
+}
+
+impl ShutdownSignal {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(ShutdownSignalInner {
+                shutdown: AtomicBool::new(false),
+                signaled: Mutex::new(false),
+                condvar: Condvar::new(),
+            }),
+        }
+    }
+
+    fn is_set(&self) -> bool {
+        self.inner.shutdown.load(Ordering::SeqCst)
+    }
+
+    fn lock_signaled(&self) -> std::sync::MutexGuard<'_, bool> {
+        self.inner
+            .signaled
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn trigger(&self) {
+        self.inner.shutdown.store(true, Ordering::SeqCst);
+        {
+            let mut signaled = self.lock_signaled();
+            *signaled = true;
+        }
+        self.inner.condvar.notify_all();
+    }
+
+    /// Wait for shutdown up to `duration`. A false result means the timeout
+    /// expired without shutdown; callers use it for their legitimate periodic
+    /// interface/maintenance work rather than as an accept-polling substitute.
+    fn wait_timeout(&self, duration: Duration) -> bool {
+        if self.is_set() {
+            return true;
+        }
+        let deadline = Instant::now() + duration;
+        let mut signaled = self.lock_signaled();
+        loop {
+            if *signaled || self.is_set() {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return self.is_set();
+            }
+            let remaining = deadline.duration_since(now);
+            let (guard, timeout) = self
+                .inner
+                .condvar
+                .wait_timeout(signaled, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            signaled = guard;
+            if timeout.timed_out() {
+                return self.is_set();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcceptWaitOutcome {
+    Ready,
+    Shutdown,
+}
+
+#[cfg(unix)]
+struct AcceptWake {
+    read_fd: std::os::fd::RawFd,
+    write_fd: std::os::fd::RawFd,
+}
+
+#[cfg(unix)]
+impl AcceptWake {
+    fn new() -> Result<Self, String> {
+        let mut fds = [-1; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(format!(
+                "cannot create TLS accept shutdown pipe: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        for fd in fds {
+            if let Err(error) = configure_accept_pipe_fd(fd) {
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                return Err(format!(
+                    "cannot configure TLS accept shutdown pipe: {error}"
+                ));
+            }
+        }
+        Ok(Self {
+            read_fd: fds[0],
+            write_fd: fds[1],
+        })
+    }
+
+    fn trigger(&self) {
+        let byte = [1u8; 1];
+        // WouldBlock means a shutdown byte is already queued, which is enough.
+        // Retry an interrupted one-byte write so a coincidental signal cannot
+        // leave an idle accept thread blocked in poll after shutdown was set.
+        loop {
+            let written = unsafe {
+                libc::write(
+                    self.write_fd,
+                    byte.as_ptr() as *const std::ffi::c_void,
+                    byte.len(),
+                )
+            };
+            if written >= 0 {
+                break;
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+    }
+
+    fn drain(&self) {
+        let mut bytes = [0u8; 64];
+        loop {
+            let read = unsafe {
+                libc::read(
+                    self.read_fd,
+                    bytes.as_mut_ptr() as *mut std::ffi::c_void,
+                    bytes.len(),
+                )
+            };
+            if read <= 0 {
+                break;
+            }
+            if read < bytes.len() as isize {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for AcceptWake {
+    fn drop(&mut self) {
+        unsafe {
+            libc::close(self.read_fd);
+            libc::close(self.write_fd);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn configure_accept_pipe_fd(fd: std::os::fd::RawFd) -> Result<(), std::io::Error> {
+    unsafe {
+        let descriptor_flags = libc::fcntl(fd, libc::F_GETFD);
+        if descriptor_flags < 0
+            || libc::fcntl(fd, libc::F_SETFD, descriptor_flags | libc::FD_CLOEXEC) < 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let status_flags = libc::fcntl(fd, libc::F_GETFL);
+        if status_flags < 0 || libc::fcntl(fd, libc::F_SETFL, status_flags | libc::O_NONBLOCK) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+struct AcceptWaiter {
+    wake: Arc<AcceptWake>,
+}
+
+#[cfg(unix)]
+impl AcceptWaiter {
+    fn new(wake: Arc<AcceptWake>) -> Result<Self, String> {
+        Ok(Self { wake })
+    }
+
+    fn wait(
+        &self,
+        listener: &TcpListener,
+        shutdown: &ShutdownSignal,
+    ) -> std::io::Result<AcceptWaitOutcome> {
+        use std::os::fd::AsRawFd;
+        loop {
+            if shutdown.is_set() {
+                return Ok(AcceptWaitOutcome::Shutdown);
+            }
+            let mut fds = [
+                libc::pollfd {
+                    fd: listener.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.wake.read_fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+            ];
+            let result = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+            if result < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if result == 0 {
+                continue;
+            }
+            let wake_events = fds[1].revents;
+            if wake_events & libc::POLLNVAL != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "TLS accept shutdown pipe became invalid",
+                ));
+            }
+            if wake_events & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
+                self.wake.drain();
+                return Ok(AcceptWaitOutcome::Shutdown);
+            }
+            let listener_events = fds[0].revents;
+            if listener_events & (libc::POLLIN | libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)
+                != 0
+            {
+                return Ok(AcceptWaitOutcome::Ready);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct AcceptWake {
+    event: windows_sys::Win32::Networking::WinSock::WSAEVENT,
+}
+
+#[cfg(windows)]
+impl AcceptWake {
+    fn new() -> Result<Self, String> {
+        let event = unsafe { windows_sys::Win32::Networking::WinSock::WSACreateEvent() };
+        if event == windows_sys::Win32::Networking::WinSock::WSA_INVALID_EVENT {
+            return Err(format!(
+                "cannot create TLS accept shutdown event: {}",
+                windows_wsa_error()
+            ));
+        }
+        Ok(Self { event })
+    }
+
+    fn trigger(&self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::WSASetEvent(self.event);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AcceptWake {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::WSACloseEvent(self.event);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_wsa_error() -> std::io::Error {
+    std::io::Error::from_raw_os_error(unsafe {
+        windows_sys::Win32::Networking::WinSock::WSAGetLastError()
+    })
+}
+
+#[cfg(windows)]
+struct AcceptWaiter {
+    wake: Arc<AcceptWake>,
+    accept_event: windows_sys::Win32::Networking::WinSock::WSAEVENT,
+}
+
+#[cfg(windows)]
+impl AcceptWaiter {
+    fn new(wake: Arc<AcceptWake>) -> Result<Self, String> {
+        let accept_event = unsafe { windows_sys::Win32::Networking::WinSock::WSACreateEvent() };
+        if accept_event == windows_sys::Win32::Networking::WinSock::WSA_INVALID_EVENT {
+            return Err(format!(
+                "cannot create TLS listener readiness event: {}",
+                windows_wsa_error()
+            ));
+        }
+        Ok(Self { wake, accept_event })
+    }
+
+    fn wait(
+        &self,
+        listener: &TcpListener,
+        shutdown: &ShutdownSignal,
+    ) -> std::io::Result<AcceptWaitOutcome> {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
+        use windows_sys::Win32::Networking::WinSock::{
+            FD_ACCEPT, SOCKET, WSA_INFINITE, WSAEnumNetworkEvents, WSAEventSelect,
+            WSANETWORKEVENTS, WSAWaitForMultipleEvents,
+        };
+        let socket = listener.as_raw_socket() as SOCKET;
+        if unsafe { WSAEventSelect(socket, self.accept_event, FD_ACCEPT as i32) } != 0 {
+            return Err(windows_wsa_error());
+        }
+        let events = [self.accept_event as HANDLE, self.wake.event as HANDLE];
+        loop {
+            if shutdown.is_set() {
+                return Ok(AcceptWaitOutcome::Shutdown);
+            }
+            let wait_result = unsafe {
+                WSAWaitForMultipleEvents(events.len() as u32, events.as_ptr(), 0, WSA_INFINITE, 0)
+            };
+            if wait_result == WAIT_FAILED {
+                return Err(windows_wsa_error());
+            }
+            if wait_result == WAIT_OBJECT_0 {
+                let mut network_events: WSANETWORKEVENTS = unsafe { std::mem::zeroed() };
+                if unsafe { WSAEnumNetworkEvents(socket, self.accept_event, &mut network_events) }
+                    != 0
+                {
+                    return Err(windows_wsa_error());
+                }
+                if network_events.lNetworkEvents as u32 & FD_ACCEPT != 0 {
+                    return Ok(AcceptWaitOutcome::Ready);
+                }
+                continue;
+            }
+            if wait_result == WAIT_OBJECT_0 + 1 {
+                return Ok(AcceptWaitOutcome::Shutdown);
+            }
+            return Err(std::io::Error::other(format!(
+                "unexpected TLS listener wait result {wait_result}"
+            )));
+        }
+    }
+}
+
+#[cfg(windows)]
+impl AcceptWaiter {
+    fn disarm(&self, listener: &TcpListener) {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{SOCKET, WSAEventSelect};
+        unsafe {
+            WSAEventSelect(listener.as_raw_socket() as SOCKET, 0, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for AcceptWaiter {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Networking::WinSock::WSACloseEvent(self.accept_event);
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+struct AcceptWake;
+
+#[cfg(not(any(unix, windows)))]
+impl AcceptWake {
+    fn new() -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    fn trigger(&self) {}
+}
+
+#[cfg(not(any(unix, windows)))]
+struct AcceptWaiter;
+
+#[cfg(not(any(unix, windows)))]
+impl AcceptWaiter {
+    fn new(_wake: Arc<AcceptWake>) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    /// Unsupported platforms keep the previous bounded fallback rather than
+    /// pretending that a portable Rust readiness event exists. Unix platforms
+    /// (including Linux/macOS) and Windows use the evented implementations above.
+    fn wait(
+        &self,
+        _listener: &TcpListener,
+        shutdown: &ShutdownSignal,
+    ) -> std::io::Result<AcceptWaitOutcome> {
+        thread::sleep(Duration::from_millis(50));
+        Ok(if shutdown.is_set() {
+            AcceptWaitOutcome::Shutdown
+        } else {
+            AcceptWaitOutcome::Ready
+        })
+    }
+}
+
 pub struct TlsProxyControl {
     pub endpoint: String,
     pub ipv6_endpoint: Option<String>,
@@ -137,16 +555,16 @@ pub struct TlsProxyControl {
     pub forwarded_proxy_port: Option<u16>,
     pub forwarded_bind_error: Option<String>,
     pub lan_proxy: Option<TlsLanProxyControl>,
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
+    accept_wakes: Vec<Arc<AcceptWake>>,
     threads: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 impl TlsProxyControl {
     pub fn stop(&self) {
-        self.shutdown.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(&self.endpoint);
-        if let Some(endpoint) = &self.ipv6_endpoint {
-            let _ = TcpStream::connect(endpoint.as_str());
+        self.shutdown.trigger();
+        for wake in &self.accept_wakes {
+            wake.trigger();
         }
         if let Ok(mut threads) = self.threads.lock() {
             for thread in threads.drain(..) {
@@ -168,7 +586,7 @@ pub struct TlsLanProxyRuntimeStatus {
 }
 
 pub struct TlsLanProxyControl {
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
     state: Arc<Mutex<TlsLanProxyRuntimeStatus>>,
     supervisor: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -182,7 +600,7 @@ impl TlsLanProxyControl {
     }
 
     pub fn stop(&self) {
-        self.shutdown.store(true, Ordering::SeqCst);
+        self.shutdown.trigger();
         if let Ok(mut supervisor) = self.supervisor.lock()
             && let Some(thread) = supervisor.take()
         {
@@ -193,7 +611,7 @@ impl TlsLanProxyControl {
 
 impl Drop for TlsLanProxyControl {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::SeqCst);
+        self.shutdown.trigger();
     }
 }
 
@@ -395,16 +813,25 @@ fn inventory_entry<'a>(
 }
 
 struct LanListenerHandle {
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
+    wake: Arc<AcceptWake>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl LanListenerHandle {
     fn stop(&mut self) {
-        self.shutdown.store(true, Ordering::SeqCst);
+        self.shutdown.trigger();
+        self.wake.trigger();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for LanListenerHandle {
+    fn drop(&mut self) {
+        self.shutdown.trigger();
+        self.wake.trigger();
     }
 }
 
@@ -460,6 +887,29 @@ fn bind_lan_proxy_listener(
     Ok((listener, local_addr))
 }
 
+/// Wait after a nonblocking accept reported WouldBlock. The wait itself is
+/// indefinite and event-driven; a short sleep is retained only when the
+/// operating-system readiness wait fails, because retrying accept continuously
+/// in that exceptional state could spin.
+fn wait_for_next_accept(
+    waiter: &AcceptWaiter,
+    listener: &TcpListener,
+    shutdown: &ShutdownSignal,
+) -> bool {
+    match waiter.wait(listener, shutdown) {
+        Ok(AcceptWaitOutcome::Ready) => true,
+        Ok(AcceptWaitOutcome::Shutdown) => false,
+        Err(_) => {
+            if shutdown.is_set() {
+                false
+            } else {
+                thread::sleep(Duration::from_millis(100));
+                true
+            }
+        }
+    }
+}
+
 fn lan_proxy_accept_loop(
     listener: TcpListener,
     config: TlsInspectionConfig,
@@ -467,11 +917,16 @@ fn lan_proxy_accept_loop(
     stats: Arc<TlsProxyStats>,
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
+    waiter: AcceptWaiter,
 ) {
-    while !shutdown.load(Ordering::SeqCst) {
+    while !shutdown.is_set() {
         match listener.accept() {
             Ok((stream, peer)) => {
+                if shutdown.is_set() {
+                    drop(stream);
+                    break;
+                }
                 let allowed = acl.iter().any(|network| network.contains(&peer.ip()));
                 if !allowed {
                     stats
@@ -497,11 +952,16 @@ fn lan_proxy_accept_loop(
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(50));
+                if !wait_for_next_accept(&waiter, &listener, &shutdown) {
+                    break;
+                }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
     }
+    #[cfg(windows)]
+    waiter.disarm(&listener);
 }
 
 fn update_lan_proxy_state(
@@ -559,7 +1019,7 @@ fn lan_proxy_supervisor(
     stats: Arc<TlsProxyStats>,
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
     state: Arc<Mutex<TlsLanProxyRuntimeStatus>>,
 ) {
     let acl = match config
@@ -591,7 +1051,7 @@ fn lan_proxy_supervisor(
             detail: "not yet bound".into(),
         })
         .collect::<Vec<_>>();
-    while !shutdown.load(Ordering::SeqCst) {
+    while !shutdown.is_set() {
         let inventory = assigned_interface_addresses();
         let inventory_error = inventory.as_ref().err().cloned();
         if let Ok(inventory) = inventory.as_ref() {
@@ -616,29 +1076,56 @@ fn lan_proxy_supervisor(
                 }
                 match bind_lan_proxy_listener(&runtime.binding, config.lan_proxy.port, inventory) {
                     Ok((listener, local_addr)) => {
-                        let listener_shutdown = Arc::new(AtomicBool::new(false));
+                        let listener_shutdown = ShutdownSignal::new();
+                        let wake_waiter = AcceptWake::new().and_then(|wake| {
+                            let wake = Arc::new(wake);
+                            AcceptWaiter::new(Arc::clone(&wake)).map(|waiter| (wake, waiter))
+                        });
+                        let (wake, waiter) = match wake_waiter {
+                            Ok(parts) => parts,
+                            Err(error) => {
+                                runtime.endpoint = None;
+                                runtime.detail = error;
+                                continue;
+                            }
+                        };
                         let thread_config = config.clone();
                         let thread_acl = Arc::clone(&acl);
                         let thread_stats = Arc::clone(&stats);
                         let thread_leaf_issuer = leaf_issuer.clone();
                         let thread_filter_runtime = filter_runtime.clone();
-                        let thread_shutdown = Arc::clone(&listener_shutdown);
-                        let thread = thread::spawn(move || {
-                            lan_proxy_accept_loop(
-                                listener,
-                                thread_config,
-                                thread_acl,
-                                thread_stats,
-                                thread_leaf_issuer,
-                                thread_filter_runtime,
-                                thread_shutdown,
-                            )
-                        });
+                        let thread_shutdown = listener_shutdown.clone();
+                        let thread =
+                            thread::Builder::new()
+                                .name("snm-tls-lan".into())
+                                .spawn(move || {
+                                    lan_proxy_accept_loop(
+                                        listener,
+                                        thread_config,
+                                        thread_acl,
+                                        thread_stats,
+                                        thread_leaf_issuer,
+                                        thread_filter_runtime,
+                                        thread_shutdown,
+                                        waiter,
+                                    )
+                                });
+                        let thread = match thread {
+                            Ok(thread) => thread,
+                            Err(error) => {
+                                runtime.endpoint = None;
+                                runtime.detail = format!(
+                                    "cannot start LAN explicit proxy accept thread: {error}"
+                                );
+                                continue;
+                            }
+                        };
                         runtime.endpoint =
                             Some(format!("{} {}", runtime.binding.interface, local_addr));
                         runtime.detail = "active".into();
                         runtime.listener = Some(LanListenerHandle {
                             shutdown: listener_shutdown,
+                            wake,
                             thread: Some(thread),
                         });
                     }
@@ -656,12 +1143,10 @@ fn lan_proxy_supervisor(
             }
         }
         update_lan_proxy_state(&state, &bindings, inventory_error.as_deref());
-        for _ in 0..10 {
-            if shutdown.load(Ordering::SeqCst) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+        // Interface/address reassignment is legitimate periodic work and keeps
+        // the previous approximately one-second rebind cadence. Unlike the old
+        // ten-part sleep, shutdown interrupts this single wait immediately.
+        let _ = shutdown.wait_timeout(Duration::from_secs(1));
     }
     for runtime in &mut bindings {
         stop_lan_binding(runtime);
@@ -679,25 +1164,28 @@ fn start_lan_proxy(
     if !config.lan_proxy.enabled {
         return None;
     }
-    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown = ShutdownSignal::new();
     let state = Arc::new(Mutex::new(TlsLanProxyRuntimeStatus {
         total_bindings: config.lan_proxy.bindings.len(),
         detail: "LAN explicit proxy is starting".into(),
         ..Default::default()
     }));
     let thread_config = config;
-    let thread_shutdown = Arc::clone(&shutdown);
+    let thread_shutdown = shutdown.clone();
     let thread_state = Arc::clone(&state);
-    let supervisor = thread::spawn(move || {
-        lan_proxy_supervisor(
-            thread_config,
-            stats,
-            leaf_issuer,
-            filter_runtime,
-            thread_shutdown,
-            thread_state,
-        )
-    });
+    let supervisor = thread::Builder::new()
+        .name("snm-tls-lansv".into())
+        .spawn(move || {
+            lan_proxy_supervisor(
+                thread_config,
+                stats,
+                leaf_issuer,
+                filter_runtime,
+                thread_shutdown,
+                thread_state,
+            )
+        })
+        .expect("spawn LAN explicit proxy supervisor");
     Some(TlsLanProxyControl {
         shutdown,
         state,
@@ -859,7 +1347,7 @@ pub fn start_listener(
             );
         }
     }
-    let shutdown = Arc::new(AtomicBool::new(false));
+    let shutdown = ShutdownSignal::new();
     let mut threads = Vec::new();
     let mut listeners = vec![(listener, false)];
     if let Some(listener) = ipv6_listener {
@@ -870,23 +1358,48 @@ pub fn start_listener(
             .into_iter()
             .map(|(listener, _)| (listener, true)),
     );
-    for (listener, transparent_only) in listeners {
+    let mut wake_parts = Vec::with_capacity(listeners.len());
+    for _ in &listeners {
+        let wake = Arc::new(
+            AcceptWake::new()
+                .map_err(|error| format!("cannot initialize TLS accept shutdown wake: {error}"))?,
+        );
+        let waiter = AcceptWaiter::new(Arc::clone(&wake))
+            .map_err(|error| format!("cannot initialize TLS listener readiness wait: {error}"))?;
+        wake_parts.push((wake, waiter));
+    }
+    let mut accept_wakes = Vec::with_capacity(listeners.len());
+    for ((listener, transparent_only), (wake, waiter)) in
+        listeners.into_iter().zip(wake_parts.into_iter())
+    {
         let config = config.clone();
         let stats = Arc::clone(&stats);
         let leaf_issuer = leaf_issuer.clone();
         let filter_runtime = filter_runtime.clone();
-        let thread_shutdown = Arc::clone(&shutdown);
-        threads.push(thread::spawn(move || {
-            proxy_loop(
-                listener,
-                config,
-                stats,
-                leaf_issuer,
-                filter_runtime,
-                thread_shutdown,
-                transparent_only,
-            )
-        }));
+        let thread_shutdown = shutdown.clone();
+        accept_wakes.push(wake);
+        let thread_name = if transparent_only {
+            "snm-tls-fwd"
+        } else {
+            "snm-tls-acc"
+        };
+        threads.push(
+            thread::Builder::new()
+                .name(thread_name.into())
+                .spawn(move || {
+                    proxy_loop(
+                        listener,
+                        config,
+                        stats,
+                        leaf_issuer,
+                        filter_runtime,
+                        thread_shutdown,
+                        transparent_only,
+                        waiter,
+                    )
+                })
+                .expect("spawn TLS accept loop"),
+        );
     }
     let lan_proxy = start_lan_proxy(config, Arc::clone(&stats), leaf_issuer, filter_runtime);
     Ok(TlsProxyControl {
@@ -897,6 +1410,7 @@ pub fn start_listener(
         forwarded_bind_error,
         lan_proxy,
         shutdown,
+        accept_wakes,
         threads: Mutex::new(threads),
     })
 }
@@ -907,12 +1421,17 @@ fn proxy_loop(
     stats: Arc<TlsProxyStats>,
     leaf_issuer: Option<TlsLeafIssuer>,
     filter_runtime: FilterRuntime,
-    shutdown: Arc<AtomicBool>,
+    shutdown: ShutdownSignal,
     transparent_only: bool,
+    waiter: AcceptWaiter,
 ) {
-    while !shutdown.load(Ordering::SeqCst) {
+    while !shutdown.is_set() {
         match listener.accept() {
             Ok((stream, _)) => {
+                if shutdown.is_set() {
+                    drop(stream);
+                    break;
+                }
                 let config = config.clone();
                 let stats = Arc::clone(&stats);
                 let leaf_issuer = leaf_issuer.clone();
@@ -930,11 +1449,16 @@ fn proxy_loop(
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(50));
+                if !wait_for_next_accept(&waiter, &listener, &shutdown) {
+                    break;
+                }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
     }
+    #[cfg(windows)]
+    waiter.disarm(&listener);
 }
 
 /// Which optional identity fields application-scoped TLS entries require.
@@ -5163,16 +5687,18 @@ mod tests {
         control.stop();
     }
 
-    fn spawn_test_lan_accept_loop(
+    fn spawn_test_lan_accept_loop_on_listener(
+        listener: TcpListener,
         config: TlsInspectionConfig,
         acl: Vec<ipnet::IpNet>,
         stats: Arc<TlsProxyStats>,
-    ) -> (SocketAddr, Arc<AtomicBool>, thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    ) -> (SocketAddr, LanListenerHandle) {
         listener.set_nonblocking(true).unwrap();
         let endpoint = listener.local_addr().unwrap();
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let thread_shutdown = Arc::clone(&shutdown);
+        let shutdown = ShutdownSignal::new();
+        let wake = Arc::new(AcceptWake::new().unwrap());
+        let waiter = AcceptWaiter::new(Arc::clone(&wake)).unwrap();
+        let thread_shutdown = shutdown.clone();
         let thread = thread::spawn(move || {
             lan_proxy_accept_loop(
                 listener,
@@ -5182,14 +5708,73 @@ mod tests {
                 None,
                 FilterRuntime::default(),
                 thread_shutdown,
+                waiter,
             )
         });
-        (endpoint, shutdown, thread)
+        (
+            endpoint,
+            LanListenerHandle {
+                shutdown,
+                wake,
+                thread: Some(thread),
+            },
+        )
     }
 
-    fn stop_test_lan_accept_loop(shutdown: Arc<AtomicBool>, thread: thread::JoinHandle<()>) {
-        shutdown.store(true, Ordering::SeqCst);
-        thread.join().unwrap();
+    fn spawn_test_lan_accept_loop(
+        config: TlsInspectionConfig,
+        acl: Vec<ipnet::IpNet>,
+        stats: Arc<TlsProxyStats>,
+    ) -> (SocketAddr, LanListenerHandle) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        spawn_test_lan_accept_loop_on_listener(listener, config, acl, stats)
+    }
+
+    fn stop_test_lan_accept_loop(mut listener: LanListenerHandle) {
+        listener.stop();
+    }
+
+    #[test]
+    fn proxy_stop_without_client_traffic_is_prompt() {
+        let control = start_listener(
+            TlsInspectionConfig {
+                proxy_port: 0,
+                ..TlsInspectionConfig::default()
+            },
+            Arc::new(TlsProxyStats::default()),
+            None,
+            FilterRuntime::default(),
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(150));
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            control.stop();
+            let _ = stopped_tx.send(());
+        });
+        stopped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("TLS proxy accept loops must stop without client traffic");
+    }
+
+    #[test]
+    fn lan_proxy_stop_without_client_traffic_is_prompt() {
+        let (_endpoint, listener) = spawn_test_lan_accept_loop(
+            TlsInspectionConfig::default(),
+            vec![ipnet::IpNet::V4(
+                ipnet::Ipv4Net::new(std::net::Ipv4Addr::LOCALHOST, 32).unwrap(),
+            )],
+            Arc::new(TlsProxyStats::default()),
+        );
+        thread::sleep(Duration::from_millis(150));
+        let (stopped_tx, stopped_rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            stop_test_lan_accept_loop(listener);
+            let _ = stopped_tx.send(());
+        });
+        stopped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("LAN proxy accept loop must stop without client traffic");
     }
 
     #[test]
@@ -5198,7 +5783,7 @@ mod tests {
         let acl = vec![ipnet::IpNet::V4(
             ipnet::Ipv4Net::new(std::net::Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
         )];
-        let (endpoint, shutdown, thread) =
+        let (endpoint, listener_control) =
             spawn_test_lan_accept_loop(TlsInspectionConfig::default(), acl, Arc::clone(&stats));
         let mut client = TcpStream::connect(endpoint).unwrap();
         client
@@ -5209,7 +5794,7 @@ mod tests {
             .unwrap();
         let mut response = Vec::new();
         let _ = client.read_to_end(&mut response);
-        stop_test_lan_accept_loop(shutdown, thread);
+        stop_test_lan_accept_loop(listener_control);
         assert!(
             response.is_empty(),
             "unauthorized peer received a proxy oracle response"
@@ -5241,7 +5826,7 @@ mod tests {
         let acl = vec![ipnet::IpNet::V4(
             ipnet::Ipv4Net::new(std::net::Ipv4Addr::LOCALHOST, 32).unwrap(),
         )];
-        let (endpoint, shutdown, thread) =
+        let (endpoint, listener_control) =
             spawn_test_lan_accept_loop(config, acl, Arc::clone(&stats));
         let mut client = TcpStream::connect(endpoint).unwrap();
         write!(
@@ -5265,7 +5850,7 @@ mod tests {
         client.read_exact(&mut echoed).unwrap();
         assert_eq!(&echoed, b"ping");
         drop(client);
-        stop_test_lan_accept_loop(shutdown, thread);
+        stop_test_lan_accept_loop(listener_control);
         assert_eq!(stats.lan_proxy_rejected_total.load(Ordering::Relaxed), 0);
         let flow = stats
             .recent_flow_entries()
@@ -5296,25 +5881,15 @@ mod tests {
                 return;
             }
         };
-        listener.set_nonblocking(true).unwrap();
-        let endpoint = listener.local_addr().unwrap();
         let stats = Arc::new(TlsProxyStats::default());
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let thread_shutdown = Arc::clone(&shutdown);
-        let thread_stats = Arc::clone(&stats);
-        let thread = thread::spawn(move || {
-            lan_proxy_accept_loop(
-                listener,
-                TlsInspectionConfig::default(),
-                Arc::new(vec![ipnet::IpNet::V6(
-                    ipnet::Ipv6Net::new(std::net::Ipv6Addr::LOCALHOST, 128).unwrap(),
-                )]),
-                thread_stats,
-                None,
-                FilterRuntime::default(),
-                thread_shutdown,
-            )
-        });
+        let (endpoint, listener_control) = spawn_test_lan_accept_loop_on_listener(
+            listener,
+            TlsInspectionConfig::default(),
+            vec![ipnet::IpNet::V6(
+                ipnet::Ipv6Net::new(std::net::Ipv6Addr::LOCALHOST, 128).unwrap(),
+            )],
+            Arc::clone(&stats),
+        );
         let mut client = TcpStream::connect(endpoint).unwrap();
         write!(
             client,
@@ -5337,7 +5912,7 @@ mod tests {
         client.read_exact(&mut echoed).unwrap();
         assert_eq!(&echoed, b"ping");
         drop(client);
-        stop_test_lan_accept_loop(shutdown, thread);
+        stop_test_lan_accept_loop(listener_control);
         assert_eq!(stats.lan_proxy_rejected_total.load(Ordering::Relaxed), 0);
         assert!(
             stats

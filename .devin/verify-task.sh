@@ -118,6 +118,39 @@ if [ "$ID" = "PF03" ]; then
     run_step ./.devin/measure-pf03-daemon-idle.sh target/release/spacenetmond 10 || exit 1
 fi
 
+if [ "$ID" = "PF04" ]; then
+    run_step cargo check -p snm-daemon --features tls-inspection || exit 1
+    run_step cargo check -p snm-daemon --no-default-features || exit 1
+    run_step cargo test -p snm-daemon --no-default-features feature_off -- --nocapture --test-threads=1 || exit 1
+    MINGW_CC=${SNM_MINGW_CC:-}
+    if [ -z "$MINGW_CC" ]; then
+        if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            MINGW_CC=$(command -v x86_64-w64-mingw32-gcc)
+        else
+            MINGW_CC=/tmp/snm-mingw-root/usr/bin/x86_64-w64-mingw32-gcc-posix
+        fi
+    fi
+    if [ ! -x "$MINGW_CC" ]; then
+        echo "PF04 requires a usable x86_64-w64-mingw32 gcc for the daemon Windows cross-check" >&2
+        exit 1
+    fi
+    MINGW_AR=${SNM_MINGW_AR:-}
+    if [ -z "$MINGW_AR" ]; then
+        mingw_dir=$(dirname -- "$MINGW_CC")
+        if [ -x "$mingw_dir/x86_64-w64-mingw32-ar" ]; then
+            MINGW_AR="$mingw_dir/x86_64-w64-mingw32-ar"
+        else
+            MINGW_AR=$(command -v x86_64-w64-mingw32-ar 2>/dev/null || true)
+        fi
+    fi
+    windows_env=(env "CC_x86_64_pc_windows_gnu=$MINGW_CC")
+    if [ -n "$MINGW_AR" ] && [ -x "$MINGW_AR" ]; then
+        windows_env+=("AR_x86_64_pc_windows_gnu=$MINGW_AR")
+    fi
+    run_step "${windows_env[@]}" cargo check -p snm-daemon --target x86_64-pc-windows-gnu || exit 1
+    run_step ./.devin/measure-pf04-tls-idle.sh target/release/spacenetmond 10 || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1
