@@ -92,9 +92,14 @@ Rules for the agent working this file:
 | PF02 | Capture loop correctness event waiting and high-rate test | done | 3 | Done: capture worker and privileged helper now drain immediately available packets to a documented 1024-packet/device fairness bound, process in 64-packet lock-bounded batches, and wait only when idle using poll on libpcap selectable fds/required timeouts on Unix, WaitForMultipleObjects on Npcap events on Windows, or an explicit 100ms fallback; active wait mode is visible, setnonblock failure is explicit, pcap receive/drop/interface-drop counters are surfaced when reported, and helper relay write failure aborts. Added drain unit tests, Linux capture_netns high-rate DNS/SNI test plus runner/verify wiring, standalone before/after loop measurement harness, HANDOVER/REQUIREMENTS/help updates. External verification PASS 2026-12-19T06:59:10+01:00: fmt PASS, workspace check PASS 0.79s, workspace tests aggregate 761 passed/0 failed/8 ignored/95 filtered, release build PASS 5m13s, capture netns PASS, cgroup peak 3910MiB. Finalize loop-transport measurement in fresh Linux unshare netns (i5-12500T, Linux 7.0.0-44, libpcap 1.10.4) reconstructed the exact pre-change read shape: before idle 0.135 percent CPU/49.998 sched/s, loaded drain 3102.7/s versus 7808.8/s sent, final 12302/24000 packets and 1697676/3312000 bytes with 23395 kernel drops; after idle 0.016 percent/4.000 sched/s, loaded drain 7752.7/s versus 7796.5/s sent, final exact 24000/24000 packets and 3312000/3312000 bytes with zero drops. Full app netns: idle 0.024 percent/4.000 sched/s, loaded 5.191 percent/21.000 sched/s and 7728.0 visible packets/s, final exact 2976000 bytes, 24000 UDP packets, 24000 DNS answers, SNI correlation, zero kernel/interface drops. Baseline is an exact-shape reconstruction measured during finalize rather than a pre-edit artifact. Caveats: Linux netns runtime evidence only; macOS poll path not runtime-validated; Windows event branch neither runtime-validated nor cross-target-compiled here; FreeBSD not runtime-validated; high-rate test covers normal capture rather than privileged-helper relay; counters are current-handle libpcap values and can reset on reopen; control changes still use a 250ms ceiling so idle is about 4 sched/s not zero. |
 | PF03 | Daemon maintenance and shutdown wake-up elimination | done | 2 | Done: daemon maintenance now waits on the named snm-maintenance condition variable with generation-based DNS/TLS answer notifications, a 1s idle fallback, bounded 100ms fast maintenance ticks for 2s after changes, and unchanged 30s system-DNS/LAN-DNS/DNS-bypass reconciliation. The dedicated 100ms shutdown-waker thread is removed; shutdown uses a shared atomic flag plus stateful condvar wake, an empty local-IPC accept interruption, and a bounded shutdown-only 10x10ms listener wake retry. Unix SIGTERM/SIGINT uses signal-hook iterator on snm-signals and Windows service stop uses the same Shutdown trigger. Added focused scheduling/wait/shutdown unit tests, daemon_exits_gracefully_on_ipc_shutdown, PF03 netns runner, strict schedstat measurement harness, verify-task wiring, HANDOVER/REQUIREMENTS documentation. Pre-change baseline measured before edits: 19.997 sched/s over 10s, two unnamed daemon threads at 9.998/s each, 0 CPU jiffies. Implementation-phase cargo fmt --check, cargo check -p snm-daemon --tests, and Windows GNU snm-daemon cross-check PASS. External verification PASS 2026-12-19T07:45:54+01:00: fmt PASS, workspace check PASS 1.47s, workspace tests aggregate 767 passed/0 failed/8 ignored/95 filtered across 23 targets, Windows GNU snm-fw cross-check PASS 0.26s, release build PASS 52.42s, focused netns harness PASS 2/2 for Once kernel-hit and UntilAppExits expiry, post-change measurement PASS; cgroup peak 2494MiB. Post-change steady idle was exactly 1.000 sched/s (10 events/10s), all attributed to snm-maintenance, with 0 CPU-tick delta/0.000 percent low-resolution jiffies CPU; normal IPC shutdown exited within the harness 5s bound. Caveats: Linux schedstat/netns runtime evidence only, CPU accounting is jiffies-resolution rather than proof of literally zero work, Windows daemon service stop is compile-check/design evidence only, no Windows/macOS runtime validation, and the 1s fallback still performs required firewall/correlation maintenance rather than claiming a completely quiescent daemon. |
 | PF04 | TLS proxy accept loops without idle polling | done | 2 | Done: TLS explicit/transparent/forwarded and LAN accept loops now wait on operating-system readiness instead of idle polling. Unix uses indefinite poll on each nonblocking listener plus a nonblocking close-on-exec shutdown pipe, with interrupted one-byte shutdown writes retried; Windows uses FD_ACCEPT/WSAEventSelect and WSAWaitForMultipleEvents on listener plus shutdown events, disarmed before close; unsupported platforms retain the explicit bounded 50ms fallback. Shutdown now triggers a lossless shared state and every listener wake before joins, with no proxy self-connect or accidental-client dependency; racing accepted streams close, LAN bindings stop independently, and the LAN supervisor keeps only its legitimate roughly 1s interface revalidation through one interruptible condvar wait. Added main/LAN no-client prompt-shutdown tests, updated direct loop tests, added measure-pf04-tls-idle.sh plus PF04 verification wiring and HANDOVER/REQUIREMENTS documentation. Pre-change Linux user/network-namespace measurement with loopback transparent IPv4/IPv6, forwarded IPv4/IPv6, and exact-address LAN listeners active: 1112 scheduler events/10s = 111.182/s aggregate, five accept threads about 20/s each, LAN supervisor about 10/s, snm-maintenance 1/s, CPU tick delta 0 / 0.000 percent low-resolution jiffies CPU. External verification PASS 2026-12-19T08:28:16+01:00: fmt PASS, workspace check PASS 41.29s, workspace tests aggregate 771 passed/0 failed/8 ignored/95 filtered across 23 targets, Windows GNU snm-fw cross-check PASS 0.49s, release build PASS 7m29s, TLS feature-on daemon check PASS 1.00s, feature-off check PASS 0.11s, feature-off focused unit and IPC tests PASS, Windows GNU daemon cross-check PASS 0.87s, TLS-enabled namespace measurement PASS, cgroup peak 3771MiB. Post-change same-host no-client measurement: 20 scheduler events/10s = 1.999/s aggregate, 10 events at 1.000/s in snm-maintenance plus 10 events at 1.000/s in snm-tls-lansv and zero steady-window accept-loop events, CPU tick delta 0 / 0.000 percent; normal IPC shutdown without client traffic exited within the harness 5s bound. Finalize-only Unix EINTR hardening passed cargo fmt --check, run-capped cargo check -p snm-daemon --tests in 1.13s, and focused no-client tests 2/2, but was not part of the externally measured release binary. Caveats: Linux schedstat/netns runtime evidence only and jiffies CPU is low resolution; macOS shares the Unix source path but was not compiled or run; Windows is cross-typechecked only with no runtime validation or runtime improvement claim; unsupported-platform polling remains outside the evented claim. |
-| PF05 | Wake-up regression gate and remaining idle pollers | pending | 0 |  |
+| PF05 | Wake-up regression gate and remaining idle pollers | in_progress | 1 |  |
 | PF06 | GUI memory profile lazy tab data and renderer inventory | pending | 0 |  |
 | PF07 | Measured release profile and startup deferral experiment | pending | 0 |  |
+| CB01j | Curated catalog batch antivirus endpoint security vendors | pending | 0 |  |
+| CB01k | Curated catalog batch defender monitoring logging tools | pending | 0 |  |
+| CB01l | Curated catalog batch network security testing tools | pending | 0 |  |
+| TI-R | Threat feed licence research report only | pending | 0 |  |
+| CB07 | Catalog security batch closeout documentation size quality gates | pending | 0 |  |
 | RL102 | Final 1.0.2 validation release notes tag release and merge | pending | 0 |  |
 
 ## Task details
@@ -1858,3 +1863,89 @@ Required scope:
 - Record the exact release URL, workflow run ids, asset hashes, validation results, and remaining manual platform-validation requirements in Notes/commit/HANDOVER.
 
 Verification: final heavyweight external validation plus live GitHub workflow/release evidence. This row is complete only when the release is published, assets are verified, main is updated, and the exact release evidence is recorded.
+
+Additional scope clarification: CB01j, CB01k, CB01l, TI-R, and CB07 were inserted before RL102 after the original performance queue. RL102 must not run while any of those rows remain pending/incomplete. Final validation and release notes must accurately include the security/monitoring/network-tool catalog additions, the firewall service-unavailable UX improvement, and the existence/limits of `docs/threat-feed-research.md`; TI-R remains report-only unless the owner separately decides to adopt a feed.
+
+### CB01j
+
+Implement the antivirus/endpoint-security vendor batch from `.devin/task-inputs/catalog/02-SECURITY-NETWORK-CATALOG-REQUIREMENTS.md`, applying SEC-01 through SEC-21 together with the still-applicable existing catalog requirements in `.devin/task-inputs/catalog/01-CATALOG-REQUIREMENTS.md`.
+
+Required scope:
+
+- Extend the existing vendor/product entries listed in SEC-17 instead of duplicating them.
+- Add the verified enterprise, consumer/small-business, Linux/server, and management-console agent products from SEC-18 at product level, normally about 40 new entries plus about 20 existing-entry extensions and at most about 60 entry changes.
+- Verify every executable, service, bundle, and platform identifier from real installed copies or vendor official documentation as required by SEC-10. Record sources, skipped platforms/products, collisions, generic-name risks, and existing-entry identifier additions in this task detail report.
+- Use neutral factual wording exactly within SEC-03/SEC-04 and SEC-19/SEC-20. Security agents must not use protected-path identifiers merely because they are system vendors; SEC-11 applies.
+- Add the required positive and negative coverage rows, rebuild `catalog.sqlite` once, update `catalog_version`, and keep batch growth under 150 KiB.
+- Preserve SEC-09: these entries are display/catalog information only and must not become scorecard, firewall-prompt, rule, default, or enforcement inputs.
+
+Implementation/verification boundary: the implementation agent must follow the normal phase rules and must not compile `snm-app`/`snm-app-ui`. If the batch would otherwise produce a catalog-only diff whose external verification skips Rust tests, extend `.devin/verify-task.sh` in this row so external verification explicitly runs the catalog builder lint/build validation, production coverage lookup test, focused catalog/identify tests, workspace check, and `.devin/check-static.sh` required by SEC-16. Do not weaken the existing workflow or run those heavyweight checks inside the implementation agent.
+
+Finalize acceptance: no duplicate product entries; all verified identifiers added; builder/coverage/static/external verification passed; exact catalog size/version/checksum and source/skipped-product/collision/generic-name report recorded honestly, including platforms that could not be verified.
+
+### CB01k
+
+Implement the defender-side monitoring/logging batch from `.devin/task-inputs/catalog/02-SECURITY-NETWORK-CATALOG-REQUIREMENTS.md`, applying SEC-01 through SEC-16 and SEC-22 through SEC-27 together with the still-applicable existing catalog requirements.
+
+Required scope:
+
+- Cover verified host/endpoint monitoring, network detection, log/metrics shipping, intrusion-prevention/hardening, and vulnerability-scanner server/agent products from SEC-23, normally about 50 new entries plus extensions where products already exist.
+- Use existing `logging` or `system-management` categories as appropriate; do not create categories or icons.
+- Use factual collector/alert wording from SEC-24, with no quality or necessity verdicts.
+- Verify native executable/service/bundle names per SEC-10 and SEC-12. Add Linux `systemd_unit` identifiers where verified, after confirming whether the production lookup supports the relevant user/system unit form (SEC-26).
+- Apply SEC-25 strictly to generic process names such as `agent` and `telegraf`: use a verified service or other specific identifier where available, otherwise skip and report the product rather than creating misleading name-only matches.
+- Add required positive/negative coverage rows, rebuild once, update `catalog_version`, and keep growth under 150 KiB.
+- Preserve SEC-09 display-only behavior.
+
+Implementation/verification boundary: same as CB01j. The implementation agent must not compile `snm-app`/`snm-app-ui`; external verification must explicitly include builder lint/build validation, production coverage lookup, focused catalog/identify tests, workspace check, and `.devin/check-static.sh` even if the row is otherwise catalog-only.
+
+Finalize acceptance: report exact sources, OS versions/evidence types, skipped generic-name products, skipped unverified platforms, collisions, existing-entry extensions, catalog size/version/checksum, verification results, and platform caveats.
+
+### CB01l
+
+Implement the network/security-testing tools batch from `.devin/task-inputs/catalog/02-SECURITY-NETWORK-CATALOG-REQUIREMENTS.md`, applying SEC-01 through SEC-16 and SEC-28 through SEC-34 together with the still-applicable existing catalog requirements.
+
+Required scope:
+
+- Cover verified native scanners/discovery tools, web-testing proxies, password/wireless testing tools, network utilities, Windows admin tools, and vendor-supported `cloudflared` from SEC-29, normally about 60 entries plus extensions where products already exist.
+- Apply the required neutral dual-use sentence to scanner, web-testing, password, and wireless entries (SEC-30), exact PsExec wording (SEC-31), and plain wording for ordinary utilities.
+- Exclude credential-stealing, tunnelling/command-and-control, reverse-proxy exposure tools, and script-only tools exactly as SEC-06/SEC-08/SEC-32 require. Record skipped script/generic/Java-only tools individually.
+- Extend rather than duplicate existing Nmap, Wireshark, tcpdump, mtr, iperf3, Tor, ngrok, curl, wget, ssh, nslookup, and ncat entries where applicable (SEC-02/SEC-33).
+- Verify process names per platform from real installations or official vendor documentation. Pay special attention to launchers/Java process names and very generic names under SEC-07.
+- Use `network-tools` category, no new categories/icons, required positive/negative coverage rows, one catalog rebuild, updated `catalog_version`, and under-150-KiB growth.
+- Preserve SEC-09 display-only behavior.
+
+Implementation/verification boundary: same as CB01j. The implementation agent must not compile `snm-app`/`snm-app-ui`; external verification must explicitly include builder lint/build validation, production coverage lookup, focused catalog/identify tests, workspace check, and `.devin/check-static.sh` even if the row is otherwise catalog-only.
+
+Finalize acceptance: report exact sources, skipped scripts/generic process names/unverified platforms, collisions and resolution, existing-entry extensions, catalog size/version/checksum, verification results, and platform caveats.
+
+### TI-R
+
+Implement the report-only threat-feed licence research row from `.devin/task-inputs/catalog/02-SECURITY-NETWORK-CATALOG-REQUIREMENTS.md`, applying SEC-35 through SEC-45 exactly.
+
+Required scope:
+
+- Create `docs/threat-feed-research.md` with the required summary table and per-candidate sections for at most 25 candidates.
+- Re-check currently restricted abuse.ch/URLhaus/ThreatFox/Feodo, OpenPhish, and Phishunt terms as well as the listed candidate classes. Record retrieval dates and exact upstream links for every licence/terms claim.
+- Classify every candidate A/B/C according to SEC-39. If upstream licence terms cannot be established, classify C; never rely on blogs, aggregators, forums, or memory.
+- Record redistribution, automated-download, commercial-use, attribution, aggregate-upstream, format/parser fit, size/update frequency, memory/platform-set impact, expiry/false-positive/overlap, and retrieval failures exactly as SEC-38 through SEC-41 require.
+- End with the required owner open questions from SEC-43.
+
+Strict boundary: this row is report-only. Do not add feeds, change application/source/catalog code, alter `RESTRICTED_FEED_MARKERS` or `PERMISSIVE_FEED_LICENSES`, download feeds into runtime state, or present legal advice. The report records terms and recommendations; the owner decides.
+
+Verification: inspect that only documentation/task metadata changed, every licence claim has link/date, every candidate has a class, and SEC-45 is satisfied. Ordinary external verification may run its normal formatting/workspace checks, but heavyweight catalog/quality gates are not applicable to this documentation-only row.
+
+### CB07
+
+Close out CB01j through CB01l after all three catalog batches are complete. This row is intentionally small because CB06 already established catalog documentation and final-gate infrastructure.
+
+Required scope:
+
+- Update `docs/catalog-final-report.md` with exact entry/identifier/coverage/size/version/checksum deltas and batch reports for CB01j, CB01k, and CB01l.
+- Update `docs/catalog-contributing.md` with the durable rules derived from SEC-02 through SEC-08: extend existing products, neutral dual-use wording, forbidden verdict words, script/generic-name exclusion policy, protected-path limits, excluded credential-theft/C2/tunnelling classes, and verification-source expectations.
+- Confirm no catalog-derived information became a scorecard/firewall/rule/default decision input.
+- Confirm each batch stayed below the 150 KiB growth budget and record total growth since the pre-CB01j artifact.
+- Run or wire the appropriate final catalog quality gate once, reusing/generalizing `.devin/final-quality-gate.sh` rather than duplicating ad hoc commands. Include static/leak/CPU/security/resource evidence appropriate to the existing CB06-mode gate, while making clear that later RL102 remains the release-final gate.
+- Do not start TI-R implementation here; TI-R is an independent report row even if it happens before or after this closeout in the sequential queue.
+
+Finalize acceptance: exact gate results, artifact measurements/checksums, documentation diffs, remaining caveats, and confirmation that RL102 is still the only row allowed to tag/release v1.0.2.
