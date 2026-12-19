@@ -14117,20 +14117,24 @@ fn render(app: &AppWindow, state: &mut AppState, db: &Db, tray: &tray::AppTray, 
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         app.set_capture_status_text(capture.status.clone().into());
-        app.set_capture_stats_text(
-            format!(
-                "{} packets · {} attributed · {} passive DNS answers · {}",
-                capture.packets,
-                capture.matched_packets,
-                capture.dns_answers,
-                if capture.library_version.is_empty() {
-                    "capture library not loaded".to_string()
-                } else {
-                    capture.library_version.clone()
-                }
-            )
-            .into(),
+        let mut capture_stats = format!(
+            "{} packets · {} attributed · {} passive DNS answers · {}",
+            capture.packets,
+            capture.matched_packets,
+            capture.dns_answers,
+            if capture.library_version.is_empty() {
+                "capture library not loaded".to_string()
+            } else {
+                capture.library_version.clone()
+            }
         );
+        if capture.kernel_stats_available {
+            capture_stats.push_str(&format!(
+                " · pcap {} received / {} dropped / {} interface-dropped",
+                capture.kernel_received, capture.kernel_dropped, capture.kernel_interface_dropped
+            ));
+        }
+        app.set_capture_stats_text(capture_stats.into());
     }
     {
         let discovery = state.lan_discovery.status();
@@ -14482,7 +14486,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Packet capture",
-                    "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal.",
+                    "Capture is optional. When enabled, the application asks the operating system for the required capture permission instead of requiring you to restart it manually from a terminal. Packet waiting uses operating-system capture events where libpcap/Npcap supports them and otherwise an explicit bounded-timeout fallback. Receive/drop counters are libpcap-reported values; interface-drop counters can be zero on platforms that do not expose them.",
                 ),
                 detail_row(
                     "LAN device discovery",

@@ -132,6 +132,7 @@ Modeled on the useful parts of Little Snitch Network Monitor and Little Snitch f
 - Linux uses available libpcap shared objects; macOS uses the system libpcap; Windows uses Npcap's `wpcap.dll` when installed.
 - Capture remains optional and permission-dependent. Basic monitoring continues unprivileged.
 - Capture privilege is per-launch operating-system elevation: the same binary is respawned as a packet-only helper through pkexec (Linux), UAC `Start-Process -Verb RunAs` (Windows), or `osascript ... with administrator privileges` (macOS), and relays framed packets to the monitor over loopback. There is no persistent privilege packaging (no setcap, privileged helper service, or installer integration) yet.
+- The capture loops drain all immediately available packets up to a documented fairness bound of 1024 packets per device per iteration (processed in 64-packet batches to bound lock hold) and wait only when idle: `poll` on the libpcap selectable descriptor on Unix (honoring `pcap_get_required_select_timeout`), `WaitForMultipleObjects` on Npcap capture events on Windows, and an explicit bounded 100 ms sleep only when neither mechanism exists. The active wait mode is shown in the capture status, and libpcap receive/drop/interface-drop counters are surfaced in Settings when the platform reports them; interface-drop can be zero on platforms that do not expose it.
 - Remaining capture hardening: platform installation/privilege packaging and stronger attribution for ambiguous unconnected UDP sockets.
 
 ## Phase 4 supporting features

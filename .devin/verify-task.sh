@@ -109,6 +109,10 @@ if [ "$ID" = "FD03" ]; then
     run_step ./.devin/test-forwarded-device-netns.sh || exit 1
 fi
 
+if [ "$ID" = "PF02" ]; then
+    run_step ./.devin/test-capture-netns.sh || exit 1
+fi
+
 case "$ID" in
     SL*)
         run_step ./.devin/check-static.sh || exit 1

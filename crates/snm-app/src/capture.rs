@@ -20,6 +20,15 @@ const DLT_IPV4: c_int = 228;
 const DLT_IPV6: c_int = 229;
 const PCAP_IF_LOOPBACK: u32 = 0x0000_0001;
 
+// A device yields after at most 1024 immediately available packets so a
+// saturated interface cannot starve shutdown checks or other selected devices.
+// Packet processing is flushed in 64-packet chunks to keep the shared capture
+// state lock hold bounded; this is a fairness bound, not a rate target.
+const CAPTURE_DRAIN_PACKETS_PER_DEVICE: usize = 1024;
+const CAPTURE_PROCESS_BATCH_PACKETS: usize = 64;
+const CAPTURE_CONTROL_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
+const CAPTURE_FALLBACK_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
+
 type PcapT = c_void;
 type OpenLive = unsafe extern "C" fn(*const c_char, c_int, c_int, c_int, *mut c_char) -> *mut PcapT;
 type Close = unsafe extern "C" fn(*mut PcapT);
@@ -30,6 +39,13 @@ type GetErr = unsafe extern "C" fn(*mut PcapT) -> *const c_char;
 type FindAllDevs = unsafe extern "C" fn(*mut *mut PcapIf, *mut c_char) -> c_int;
 type FreeAllDevs = unsafe extern "C" fn(*mut PcapIf);
 type LibVersion = unsafe extern "C" fn() -> *const c_char;
+type PcapStatsFn = unsafe extern "C" fn(*mut PcapT, *mut PcapStat) -> c_int;
+#[cfg(not(target_os = "windows"))]
+type GetSelectableFd = unsafe extern "C" fn(*mut PcapT) -> c_int;
+#[cfg(not(target_os = "windows"))]
+type GetRequiredSelectTimeout = unsafe extern "C" fn(*mut PcapT) -> *const libc::timeval;
+#[cfg(target_os = "windows")]
+type GetEvent = unsafe extern "C" fn(*mut PcapT) -> windows_sys::Win32::Foundation::HANDLE;
 
 #[repr(C)]
 struct PcapIf {
@@ -58,6 +74,27 @@ struct PcapPacketHeader {
     len: c_uint,
 }
 
+#[cfg(not(target_os = "windows"))]
+#[repr(C)]
+#[derive(Default)]
+struct PcapStat {
+    ps_recv: c_uint,
+    ps_drop: c_uint,
+    ps_ifdrop: c_uint,
+}
+
+#[cfg(target_os = "windows")]
+#[repr(C)]
+#[derive(Default)]
+struct PcapStat {
+    ps_recv: c_uint,
+    ps_drop: c_uint,
+    ps_ifdrop: c_uint,
+    ps_capt: c_uint,
+    ps_sent: c_uint,
+    ps_netdrop: c_uint,
+}
+
 struct PcapLibrary {
     _lib: Library,
     open_live: OpenLive,
@@ -69,6 +106,13 @@ struct PcapLibrary {
     findalldevs: FindAllDevs,
     freealldevs: FreeAllDevs,
     libversion: LibVersion,
+    stats: Option<PcapStatsFn>,
+    #[cfg(not(target_os = "windows"))]
+    get_selectable_fd: Option<GetSelectableFd>,
+    #[cfg(not(target_os = "windows"))]
+    get_required_select_timeout: Option<GetRequiredSelectTimeout>,
+    #[cfg(target_os = "windows")]
+    getevent: Option<GetEvent>,
 }
 
 impl PcapLibrary {
@@ -106,6 +150,9 @@ impl PcapLibrary {
                 .map(|symbol| *symbol)
                 .map_err(|error| format!("missing {}: {error}", String::from_utf8_lossy(name)))
         }
+        unsafe fn optional_symbol<T: Copy>(lib: &Library, name: &[u8]) -> Option<T> {
+            unsafe { lib.get::<T>(name) }.ok().map(|symbol| *symbol)
+        }
         Ok(Self {
             open_live: unsafe { symbol(&lib, b"pcap_open_live\0") }?,
             close: unsafe { symbol(&lib, b"pcap_close\0") }?,
@@ -116,6 +163,15 @@ impl PcapLibrary {
             findalldevs: unsafe { symbol(&lib, b"pcap_findalldevs\0") }?,
             freealldevs: unsafe { symbol(&lib, b"pcap_freealldevs\0") }?,
             libversion: unsafe { symbol(&lib, b"pcap_lib_version\0") }?,
+            stats: unsafe { optional_symbol(&lib, b"pcap_stats\0") },
+            #[cfg(not(target_os = "windows"))]
+            get_selectable_fd: unsafe { optional_symbol(&lib, b"pcap_get_selectable_fd\0") },
+            #[cfg(not(target_os = "windows"))]
+            get_required_select_timeout: unsafe {
+                optional_symbol(&lib, b"pcap_get_required_select_timeout\0")
+            },
+            #[cfg(target_os = "windows")]
+            getevent: unsafe { optional_symbol(&lib, b"pcap_getevent\0") },
             _lib: lib,
         })
     }
@@ -130,6 +186,13 @@ impl PcapLibrary {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PcapStatSnapshot {
+    received: u64,
+    dropped: u64,
+    interface_dropped: u64,
 }
 
 struct PcapHandle<'a> {
@@ -149,8 +212,18 @@ impl<'a> PcapHandle<'a> {
             return Err(format!("{device}: {}", errbuf_text(&errbuf)));
         }
         let mut nonblock_err = [0 as c_char; 256];
-        unsafe {
-            let _ = (lib.setnonblock)(ptr, 1, nonblock_err.as_mut_ptr());
+        let nonblock_result = unsafe { (lib.setnonblock)(ptr, 1, nonblock_err.as_mut_ptr()) };
+        if nonblock_result != 0 {
+            let detail = errbuf_text(&nonblock_err);
+            unsafe { (lib.close)(ptr) };
+            return Err(format!(
+                "{device}: could not enable non-blocking capture mode: {}",
+                if detail.is_empty() {
+                    "pcap_setnonblock failed"
+                } else {
+                    detail.as_str()
+                }
+            ));
         }
         let datalink = unsafe { (lib.datalink)(ptr) };
         Ok(Self {
@@ -158,6 +231,52 @@ impl<'a> PcapHandle<'a> {
             ptr,
             datalink,
             device: device.to_string(),
+        })
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn selectable_fd(&self) -> c_int {
+        self.lib
+            .get_selectable_fd
+            .map(|get_selectable_fd| unsafe { get_selectable_fd(self.ptr) })
+            .unwrap_or(-1)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn required_select_timeout(&self) -> Option<Duration> {
+        let get_required = self.lib.get_required_select_timeout?;
+        let ptr = unsafe { get_required(self.ptr) };
+        if ptr.is_null() {
+            return None;
+        }
+        let value = unsafe { &*ptr };
+        if value.tv_sec < 0 || value.tv_usec < 0 {
+            return None;
+        }
+        Some(Duration::new(
+            value.tv_sec as u64,
+            (value.tv_usec.clamp(0, 999_999) as u32) * 1000,
+        ))
+    }
+
+    #[cfg(target_os = "windows")]
+    fn event_handle(&self) -> Option<windows_sys::Win32::Foundation::HANDLE> {
+        self.lib
+            .getevent
+            .map(|getevent| unsafe { getevent(self.ptr) })
+            .filter(|handle| !handle.is_null())
+    }
+
+    fn stats(&self) -> Option<PcapStatSnapshot> {
+        let stats_fn = self.lib.stats?;
+        let mut raw = PcapStat::default();
+        if unsafe { stats_fn(self.ptr, &mut raw) } != 0 {
+            return None;
+        }
+        Some(PcapStatSnapshot {
+            received: raw.ps_recv as u64,
+            dropped: raw.ps_drop as u64,
+            interface_dropped: raw.ps_ifdrop as u64,
         })
     }
 
@@ -434,6 +553,11 @@ pub struct CaptureState {
     pub packets: u64,
     pub matched_packets: u64,
     pub dns_answers: u64,
+    pub wait_mode: String,
+    pub kernel_stats_available: bool,
+    pub kernel_received: u64,
+    pub kernel_dropped: u64,
+    pub kernel_interface_dropped: u64,
     sockets_exact: HashMap<FlowKey, SocketIdentity>,
     sockets_local: HashMap<(u8, u16), Vec<SocketIdentity>>,
     pub conn_bytes: LruCache<String, ByteCounts>,
@@ -457,6 +581,11 @@ impl Default for CaptureState {
             packets: 0,
             matched_packets: 0,
             dns_answers: 0,
+            wait_mode: String::new(),
+            kernel_stats_available: false,
+            kernel_received: 0,
+            kernel_dropped: 0,
+            kernel_interface_dropped: 0,
             sockets_exact: HashMap::new(),
             sockets_local: HashMap::new(),
             conn_bytes: LruCache::new(CAPTURE_CONN_STATE_ENTRIES),
@@ -547,6 +676,152 @@ pub fn update_socket_map(state: &SharedCaptureState, rows: &HashMap<String, Conn
     // bounded tail so scorecard/zoom evidence does not disappear the instant a
     // socket closes.
     guard.conn_metadata.retain(|key, _| rows.contains_key(key));
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct DrainOutcome {
+    packets: usize,
+    hit_fairness_bound: bool,
+}
+
+fn drain_available<T, E>(
+    fairness_bound: usize,
+    mut next: impl FnMut() -> Result<Option<T>, E>,
+    mut consume: impl FnMut(T) -> Result<(), E>,
+) -> Result<DrainOutcome, E> {
+    let mut packets = 0usize;
+    while packets < fairness_bound {
+        let Some(packet) = next()? else {
+            return Ok(DrainOutcome {
+                packets,
+                hit_fairness_bound: false,
+            });
+        };
+        packets += 1;
+        consume(packet)?;
+    }
+    Ok(DrainOutcome {
+        packets,
+        hit_fairness_bound: true,
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn capture_wait_timeout(handles: &[PcapHandle<'_>], preferred: Duration) -> Duration {
+    let mut timeout = preferred;
+    for handle in handles {
+        if let Some(required) = handle.required_select_timeout() {
+            let required = if required.is_zero() {
+                Duration::from_millis(1)
+            } else {
+                required
+            };
+            timeout = timeout.min(required);
+        }
+    }
+    timeout.max(Duration::from_millis(1))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wait_capture_handles(handles: &[PcapHandle<'_>], preferred: Duration) {
+    let timeout = capture_wait_timeout(handles, preferred);
+    let mut fds = Vec::with_capacity(handles.len());
+    for handle in handles {
+        let fd = handle.selectable_fd();
+        if fd >= 0 {
+            fds.push(libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+    }
+    if fds.is_empty() {
+        std::thread::sleep(timeout.min(CAPTURE_FALLBACK_WAIT_TIMEOUT));
+        return;
+    }
+    let millis = timeout.as_millis().clamp(1, c_int::MAX as u128) as c_int;
+    let _ = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
+}
+
+#[cfg(target_os = "windows")]
+fn wait_capture_handles(handles: &[PcapHandle<'_>], preferred: Duration) {
+    let events = handles
+        .iter()
+        .filter_map(PcapHandle::event_handle)
+        .take(64)
+        .collect::<Vec<_>>();
+    if events.is_empty() {
+        std::thread::sleep(preferred.min(CAPTURE_FALLBACK_WAIT_TIMEOUT));
+        return;
+    }
+    let millis = preferred.as_millis().clamp(1, u32::MAX as u128) as u32;
+    let _ = unsafe {
+        windows_sys::Win32::System::Threading::WaitForMultipleObjects(
+            events.len() as u32,
+            events.as_ptr(),
+            0,
+            millis,
+        )
+    };
+}
+
+#[cfg(not(target_os = "windows"))]
+fn capture_wait_mode(handles: &[PcapHandle<'_>]) -> &'static str {
+    let selectable = handles
+        .iter()
+        .filter(|handle| handle.selectable_fd() >= 0)
+        .count();
+    if selectable == handles.len() {
+        "poll on capture descriptors"
+    } else if selectable > 0 {
+        "partial descriptor poll with bounded timeout"
+    } else if handles
+        .iter()
+        .any(|handle| handle.required_select_timeout().is_some())
+    {
+        "libpcap required-timeout fallback"
+    } else {
+        "100 ms non-event fallback"
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn capture_wait_mode(handles: &[PcapHandle<'_>]) -> &'static str {
+    let events = handles
+        .iter()
+        .filter(|handle| handle.event_handle().is_some())
+        .count();
+    if events == handles.len() {
+        "Windows capture event wait"
+    } else if events > 0 {
+        "partial capture event wait with bounded timeout"
+    } else {
+        "100 ms non-event fallback"
+    }
+}
+
+fn publish_kernel_stats(state: &SharedCaptureState, handles: &[PcapHandle<'_>]) {
+    if handles.is_empty() {
+        return;
+    }
+    let mut received = 0u64;
+    let mut dropped = 0u64;
+    let mut interface_dropped = 0u64;
+    for handle in handles {
+        let Some(stats) = handle.stats() else {
+            lock_state(state).kernel_stats_available = false;
+            return;
+        };
+        received = received.saturating_add(stats.received);
+        dropped = dropped.saturating_add(stats.dropped);
+        interface_dropped = interface_dropped.saturating_add(stats.interface_dropped);
+    }
+    let mut guard = lock_state(state);
+    guard.kernel_stats_available = true;
+    guard.kernel_received = received;
+    guard.kernel_dropped = dropped;
+    guard.kernel_interface_dropped = interface_dropped;
 }
 
 pub fn start_capture_worker(control: Arc<crate::ControlState>, state: SharedCaptureState) {
@@ -655,7 +930,12 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
         {
             let mut guard = lock_state(&state);
             guard.devices = handles.iter().map(|handle| handle.device.clone()).collect();
-            guard.status = format!("Capture active on {}", guard.devices.join(", "));
+            guard.wait_mode = capture_wait_mode(&handles).to_string();
+            guard.status = format!(
+                "Capture active on {} ({})",
+                guard.devices.join(", "),
+                guard.wait_mode
+            );
         }
 
         while control
@@ -669,21 +949,32 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
                 == selection
         {
             let mut reopen = false;
+            let mut hit_fairness_bound = false;
             for handle in &handles {
-                let mut batch = Vec::with_capacity(64);
-                for _ in 0..64 {
-                    match handle.next_packet() {
-                        Ok(Some(packet)) => batch.push((packet, handle.datalink)),
-                        Ok(None) => break,
-                        Err(error) => {
-                            set_status(&state, format!("Capture restarting — {error}"));
-                            reopen = true;
-                            break;
+                let mut batch = Vec::with_capacity(CAPTURE_PROCESS_BATCH_PACKETS);
+                let drained = drain_available(
+                    CAPTURE_DRAIN_PACKETS_PER_DEVICE,
+                    || handle.next_packet(),
+                    |packet| {
+                        batch.push((packet, handle.datalink));
+                        if batch.len() >= CAPTURE_PROCESS_BATCH_PACKETS {
+                            process_packets(&state, &batch);
+                            batch.clear();
                         }
-                    }
-                }
+                        Ok(())
+                    },
+                );
                 if !batch.is_empty() {
                     process_packets(&state, &batch);
+                }
+                match drained {
+                    Ok(outcome) => {
+                        hit_fairness_bound |= outcome.hit_fairness_bound;
+                    }
+                    Err(error) => {
+                        set_status(&state, format!("Capture restarting — {error}"));
+                        reopen = true;
+                    }
                 }
                 if reopen {
                     break;
@@ -692,7 +983,10 @@ fn capture_loop(control: Arc<crate::ControlState>, state: SharedCaptureState) {
             if reopen {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            publish_kernel_stats(&state, &handles);
+            if !hit_fairness_bound {
+                wait_capture_handles(&handles, CAPTURE_CONTROL_WAIT_TIMEOUT);
+            }
         }
         drop(handles);
     }
@@ -789,27 +1083,37 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
         .checked_sub(Duration::from_secs(2))
         .unwrap_or_else(Instant::now);
     loop {
+        let mut hit_fairness_bound = false;
         for handle in &handles {
-            for _ in 0..64 {
-                match handle.next_packet() {
-                    Ok(Some(packet)) => {
-                        // The privileged helper relays packets over loopback. Exclude that
-                        // relay connection itself so capturing "all interfaces" cannot
-                        // recursively amplify its own traffic.
-                        let is_relay_packet =
-                            parse_packet(&packet, handle.datalink).is_some_and(|parsed| {
-                                parsed.proto == 6 && (parsed.sport == port || parsed.dport == port)
-                            });
-                        if !is_relay_packet
-                            && write_helper_frame(&mut stream, handle.datalink as u32, &packet)
-                                .is_err()
-                        {
-                            return Ok(());
-                        }
+            let mut relay_failed = false;
+            let drained = drain_available(
+                CAPTURE_DRAIN_PACKETS_PER_DEVICE,
+                || handle.next_packet(),
+                |packet| {
+                    // The privileged helper relays packets over loopback. Exclude that
+                    // relay connection itself so capturing "all interfaces" cannot
+                    // recursively amplify its own traffic.
+                    let is_relay_packet =
+                        parse_packet(&packet, handle.datalink).is_some_and(|parsed| {
+                            parsed.proto == 6 && (parsed.sport == port || parsed.dport == port)
+                        });
+                    if !is_relay_packet
+                        && write_helper_frame(&mut stream, handle.datalink as u32, &packet).is_err()
+                    {
+                        relay_failed = true;
+                        return Err("privileged helper relay closed".to_string());
                     }
-                    Ok(None) => break,
-                    Err(_) => return Err("capture device read failed in privileged helper".into()),
+                    Ok(())
+                },
+            );
+            if relay_failed {
+                return Ok(());
+            }
+            match drained {
+                Ok(outcome) => {
+                    hit_fairness_bound |= outcome.hit_fairness_bound;
                 }
+                Err(_) => return Err("capture device read failed in privileged helper".into()),
             }
         }
         if last_heartbeat.elapsed() >= Duration::from_secs(1) {
@@ -818,7 +1122,9 @@ pub fn run_capture_helper(port: u16, encoded_devices: &str) -> Result<(), String
             }
             last_heartbeat = Instant::now();
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if !hit_fairness_bound {
+            wait_capture_handles(&handles, CAPTURE_CONTROL_WAIT_TIMEOUT);
+        }
     }
 }
 
@@ -2025,6 +2331,43 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drain_available_stops_at_fairness_bound_without_dropping_input() {
+        let mut input = VecDeque::from([1, 2, 3, 4]);
+        let mut consumed = Vec::new();
+        let first = drain_available::<i32, String>(
+            3,
+            || Ok(input.pop_front()),
+            |value| {
+                consumed.push(value);
+                Ok(())
+            },
+        )
+        .expect("first drain");
+        assert_eq!(first.packets, 3);
+        assert!(first.hit_fairness_bound);
+        assert_eq!(consumed, vec![1, 2, 3]);
+        assert_eq!(input.pop_front(), Some(4));
+    }
+
+    #[test]
+    fn drain_available_reports_idle_after_last_packet() {
+        let mut input = VecDeque::from([1]);
+        let mut consumed = Vec::new();
+        let outcome = drain_available::<i32, String>(
+            CAPTURE_DRAIN_PACKETS_PER_DEVICE,
+            || Ok(input.pop_front()),
+            |value| {
+                consumed.push(value);
+                Ok(())
+            },
+        )
+        .expect("drain");
+        assert_eq!(outcome.packets, 1);
+        assert!(!outcome.hit_fairness_bound);
+        assert_eq!(consumed, vec![1]);
+    }
 
     #[test]
     fn parses_ethernet_ipv4_tcp_packet() {
