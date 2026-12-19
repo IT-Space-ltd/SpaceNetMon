@@ -14,6 +14,7 @@
 - Fixed macOS desktop-notification initialization so the first notification no longer triggers the system “Where is use_default?” application lookup dialog. Installed `.app` bundles use the Space Net Monitor bundle identifier; non-bundle development or command-line runs use Finder directly as the notification fallback.
 - Improved offline catalog matching for application bundle identifiers, helper processes, versioned executable names, executable aliases, package aliases, and platform-specific name casing, while keeping user overrides ahead of catalog matches.
 - Strengthened catalog validation and regression coverage so incorrect identifiers, malformed executable names, text-rule violations, and broken lookup names are caught before release.
+- Improved the Firewall overview service-unavailable message. It now explains what is unavailable, reassures the user that normal network access is not affected, and offers the next action in a larger higher-contrast notice instead of showing a raw `cannot connect to spacenetmond` IPC error.
 
 ## 1.0.1 — 2026-12-17
 

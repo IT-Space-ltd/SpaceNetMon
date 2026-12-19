@@ -433,6 +433,16 @@ pub fn dns_bypass_status_text(status: &snm_core::FirewallDaemonStatus) -> String
     }
 }
 
+pub fn firewall_error_message_for_display(error: &str) -> String {
+    if error
+        .trim_start()
+        .starts_with("cannot connect to spacenetmond:")
+    {
+        return "The optional protection service is unavailable.\nSpace Net Monitor cannot show or change firewall, DNS filtering, or TLS-inspection protection right now. Your normal network access is not affected. If protection was already active, existing rules may still be active.\nChoose Install service, or start the service and then choose Refresh.".into();
+    }
+    error.to_string()
+}
+
 pub fn threat_firewall_status_text(status: &snm_core::FirewallDaemonStatus) -> String {
     if !status.threat_firewall_enabled {
         return "Threat enforcement: off; IP/CIDR/IP:port/domain indicators are detection-only"
@@ -7131,5 +7141,24 @@ mod tests {
             false, stable_mac, false
         ));
         assert!(!forwarded_device_creation_prefers_mac(true, "", false));
+    }
+
+    #[test]
+    fn firewall_connection_error_is_explained_without_raw_ipc_text() {
+        let text = firewall_error_message_for_display(
+            "cannot connect to spacenetmond: No such file or directory (os error 2)",
+        );
+        assert!(text.contains("optional protection service is unavailable"));
+        assert!(text.contains("normal network access is not affected"));
+        assert!(text.contains("Install service"));
+        assert!(!text.contains("cannot connect to spacenetmond"));
+        assert!(!text.contains("os error"));
+    }
+
+    #[test]
+    fn firewall_non_connection_errors_remain_specific() {
+        let text =
+            firewall_error_message_for_display("rule validation failed: port range is invalid");
+        assert_eq!(text, "rule validation failed: port range is invalid");
     }
 }

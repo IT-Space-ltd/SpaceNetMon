@@ -8308,22 +8308,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     FirewallUiMessage::Status(Err(e)) => {
                         if !firewall_daemon_outage_notified {
                             firewall_daemon_outage_notified = true;
-                            let message = format!("Firewall daemon unavailable: {e}");
-                            db.log_event("firewall", &message);
+                            let technical_message = format!("Firewall daemon unavailable: {e}");
+                            db.log_event("firewall", &technical_message);
                             if notification_pref_enabled(&db, "notify_protection") {
+                                let message = firewall_ui::firewall_error_message_for_display(&e);
                                 notify_private(
                                     &db,
                                     &notifier,
                                     "firewall-daemon-unavailable",
-                                    "Space Net Monitor protection is not running",
+                                    "Space Net Monitor protection service",
                                     &message,
-                                    "Firewall protection is not running",
+                                    "Firewall protection is unavailable",
                                 );
                             }
                         }
-                        app.set_firewall_status_text("Daemon unavailable".into());
+                        app.set_firewall_status_text("Protection service unavailable".into());
                         app.set_firewall_backend_text("unknown".into());
-                        app.set_firewall_error_text(e.into());
+                        app.set_firewall_error_text(
+                            firewall_ui::firewall_error_message_for_display(&e).into(),
+                        );
                         app.set_firewall_active(false);
                         app.set_firewall_enabled(false);
                         app.set_firewall_pending_confirmation(false);
