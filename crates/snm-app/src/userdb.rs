@@ -702,7 +702,7 @@ impl UserDb {
     }
 }
 
-const MAX_NETWORK_DEVICES: usize = 512;
+const MAX_NETWORK_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
 const MAX_NETWORK_DEVICE_ADDRESSES: usize = 64;
 const MAX_NETWORK_DEVICE_SERVICES: usize = 32;
 const MAX_NETWORK_DEVICE_OPEN_PORTS: usize = 32;

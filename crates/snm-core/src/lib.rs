@@ -1365,6 +1365,10 @@ impl ForwardingZone {
 
 pub const MAX_FORWARDED_DEVICE_RULES: usize = 256;
 pub const MAX_FORWARDED_DEVICE_IPS: usize = 16;
+pub const MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES: usize = 100;
+pub const MAX_DNS_QUERY_LOG_ENTRIES: usize = 500;
+pub const MAX_NETWORK_INVENTORY_DEVICES: usize = 512;
+pub const MAX_TLS_INSPECTION_SCOPE_ENTRIES: usize = 256;
 
 fn default_forwarded_device_group() -> String {
     "Devices".into()
@@ -3485,8 +3489,10 @@ impl Default for TlsInspectionConfig {
 
 impl TlsInspectionConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.scope.len() > 256 {
-            return Err("at most 256 TLS inspection scope entries are supported".into());
+        if self.scope.len() > MAX_TLS_INSPECTION_SCOPE_ENTRIES {
+            return Err(format!(
+                "at most {MAX_TLS_INSPECTION_SCOPE_ENTRIES} TLS inspection scope entries are supported"
+            ));
         }
         let mut ids = std::collections::BTreeSet::new();
         for entry in &self.scope {

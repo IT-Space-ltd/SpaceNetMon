@@ -1,5 +1,7 @@
 # Assistant fact availability report (AI02)
 
+> Later scope note (AI15): this AI02 report covers only the original 44-card starting set. It is retained as the authoritative inventory for those 24 original deferred cards. The separately owner-approved batch-2 matrix and merged candidate live in `.devin/task-inputs/assistant/batch2-review/`; the batch-2 cards are implemented from existing typed collectors and are not additional deferrals from this report.
+
 ## Scope and evidence rules
 
 This report checks every variable and `fires_when` fact for the 44 starting playbook cards against data already exposed to `snm-app`. It follows the owner guidance that a deferred card is better than a guessed card. "Supported" here means the positive evidence needed by the card exists in the current data model and can be collected deterministically; it does not mean the finding rule has been implemented yet.

@@ -8,7 +8,7 @@ use std::net::IpAddr;
 pub const THIS_COMPUTER_ID: &str = "this-computer";
 pub const MAX_DEVICE_ADDRESSES: usize = 64;
 pub const MAX_MDNS_SERVICES: usize = 32;
-pub const MAX_INVENTORY_DEVICES: usize = 512;
+pub const MAX_INVENTORY_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
 
 #[derive(
     Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash,

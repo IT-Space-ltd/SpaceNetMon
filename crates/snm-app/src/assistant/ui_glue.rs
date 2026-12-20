@@ -1005,10 +1005,14 @@ mod tests {
         .expect("dismissal saves");
 
         let result = run_review(&db, &manual_firewall_review_request(status));
-        assert_eq!(result.active_findings, 1);
-        assert_eq!(result.total_findings, 0);
+        assert_eq!(result.active_findings, 2);
+        assert_eq!(result.total_findings, 1);
         assert_eq!(result.dismissed_findings, 1);
-        assert!(result.findings.is_empty());
+        assert_eq!(result.findings.len(), 1);
+        assert_eq!(
+            result.findings[0].finding_keys,
+            vec!["PB-R37|rule|broad-allow".to_string()]
+        );
         assert!(
             store::finding_first_seen_map(&db)
                 .expect("finding states load")
@@ -1017,12 +1021,20 @@ mod tests {
         );
         assert_eq!(
             store::coverage_entries(&db).expect("coverage loads"),
-            vec![store::AssistantCoverage {
-                finding_kind: super::super::findings::FindingKind::new("PB-R04")
-                    .expect("valid kind"),
-                count: 1,
-                last_seen: result.started_unix_ms / 1000,
-            }]
+            vec![
+                store::AssistantCoverage {
+                    finding_kind: super::super::findings::FindingKind::new("PB-R04")
+                        .expect("valid kind"),
+                    count: 1,
+                    last_seen: result.started_unix_ms / 1000,
+                },
+                store::AssistantCoverage {
+                    finding_kind: super::super::findings::FindingKind::new("PB-R37")
+                        .expect("valid kind"),
+                    count: 1,
+                    last_seen: result.started_unix_ms / 1000,
+                },
+            ]
         );
     }
 
@@ -1045,7 +1057,8 @@ mod tests {
             &db,
             &manual_firewall_review_request(quiet_firewall_status(vec![broad_allow_rule()])),
         );
-        assert_eq!(present_result.active_findings, 1);
+        assert_eq!(present_result.active_findings, 2);
+        assert_eq!(present_result.total_findings, 1);
         assert_eq!(present_result.dismissed_findings, 1);
         assert_eq!(
             store::dismissals(&db).expect("dismissals load").len(),

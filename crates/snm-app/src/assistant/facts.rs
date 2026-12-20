@@ -142,11 +142,11 @@ pub const MAX_COLLECTED_DNS_BYPASS_EXCEPTIONS: usize = 64;
 pub const MAX_COLLECTED_THREAT_INDICATOR_HITS: usize = 1024;
 pub const MAX_COLLECTED_FORWARDED_OBSERVATIONS: usize = 256;
 pub const MAX_COLLECTED_ADBLOCK_LISTS: usize = 256;
-pub const MAX_COLLECTED_ADBLOCK_QUERIES: usize = 500;
+pub const MAX_COLLECTED_ADBLOCK_QUERIES: usize = snm_core::MAX_DNS_QUERY_LOG_ENTRIES;
 pub const MAX_COLLECTED_PERSONAL_LIST_LINES: usize = 1024;
 pub const MAX_COLLECTED_SCORECARD_ITEMS: usize = 1000;
-pub const MAX_COLLECTED_NETWORK_DEVICES: usize = 512;
-pub const MAX_COLLECTED_TLS_SCOPE_ENTRIES: usize = 256;
+pub const MAX_COLLECTED_NETWORK_DEVICES: usize = snm_core::MAX_NETWORK_INVENTORY_DEVICES;
+pub const MAX_COLLECTED_TLS_SCOPE_ENTRIES: usize = snm_core::MAX_TLS_INSPECTION_SCOPE_ENTRIES;
 pub const MAX_COLLECTED_TLS_FLOWS: usize = 256;
 
 /// The daemon has an audit table, but the current versioned IPC enum has no
@@ -498,6 +498,14 @@ fn collect_firewall_status_facts(
         (
             "forwarding_top_talker_set_full",
             boolean(status.forwarding_traffic.top_talker_set_full),
+        ),
+        (
+            "forwarding_tracked_device_count",
+            integer_usize(status.forwarding_traffic.tracked_devices),
+        ),
+        (
+            "forwarding_top_talker_set_limit_per_family",
+            integer_usize(status.forwarding_traffic.top_talker_set_limit_per_family),
         ),
         (
             "threat_firewall_enabled",
@@ -1255,6 +1263,14 @@ fn collect_adblock_facts(status: &AdblockStatus, observed_at: UnixMillis, facts:
             .then_with(|| left.client_process_name.cmp(&right.client_process_name))
             .then_with(|| left.client_exe.cmp(&right.client_exe))
     });
+    push_singleton(
+        facts,
+        "adblock",
+        "recent_query_row_count",
+        integer_usize(query_total),
+        FactSource::AdblockRecentQueries,
+        observed_at,
+    );
     query_entries.truncate(MAX_COLLECTED_ADBLOCK_QUERIES);
     push_singleton(
         facts,

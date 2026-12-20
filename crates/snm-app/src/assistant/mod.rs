@@ -19,12 +19,12 @@ pub use facts::{
 };
 pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
 pub use playbooks::{
-    ConsequenceLabels, KNOWN_ADJUST_TARGETS, MAX_CARD_TEXT_WORDS, PLAYBOOK_SCHEMA_VERSION,
-    PlaybookAdjust, PlaybookCard, PlaybookGroup, PlaybookLoadError, PlaybookReference,
-    PlaybookRenderError, PlaybookSet, PlaybookValidationIssue, RenderedPlaybookCard,
-    STARTING_PLAYBOOK_COUNT, STARTING_PLAYBOOK_IDS, embedded_playbooks, is_known_adjust_target,
-    load_playbook_cards_json, playbook_reference_for_finding, render_playbook_card,
-    stable_rendered_output,
+    ConsequenceLabels, EMBEDDED_PLAYBOOK_COUNT, EMBEDDED_PLAYBOOK_IDS, KNOWN_ADJUST_TARGETS,
+    MAX_CARD_TEXT_WORDS, PLAYBOOK_SCHEMA_VERSION, PlaybookAdjust, PlaybookCard, PlaybookGroup,
+    PlaybookLoadError, PlaybookReference, PlaybookRenderError, PlaybookSet,
+    PlaybookValidationIssue, RenderedPlaybookCard, STARTING_PLAYBOOK_COUNT, STARTING_PLAYBOOK_IDS,
+    embedded_playbooks, is_known_adjust_target, load_playbook_cards_json,
+    playbook_reference_for_finding, render_playbook_card, stable_rendered_output,
 };
 pub use review::{
     FindingCase, MAX_PRESENTED_FINDINGS, MAX_RETAINED_FINDINGS, compare_cases, compare_findings,

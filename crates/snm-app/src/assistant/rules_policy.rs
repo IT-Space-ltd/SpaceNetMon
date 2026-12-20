@@ -4,8 +4,12 @@ use super::playbooks::{PlaybookReference, playbook_reference_for_finding};
 use super::review::ordered_findings;
 use super::store::{AssistantDismissal, DismissalScope};
 use super::thresholds::{
-    BROAD_PORT_RANGE_THRESHOLD_PORTS, RULE_WITHOUT_NOTE_MIN_AGE_MS, RULES_WITHOUT_GROUP_THRESHOLD,
-    UNUSED_RULE_MIN_AGE_MS, UNUSED_RULE_WITHOUT_HIT_MS,
+    BROAD_PORT_RANGE_THRESHOLD_PORTS, BROAD_REJECT_RULE_THRESHOLD_PORTS, BUSY_RULE_GROUP_THRESHOLD,
+    DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS, FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS,
+    INBOUND_ALLOW_MANY_PORTS_THRESHOLD, LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES,
+    OLD_ONCE_RULE_MIN_AGE_MS, RULE_WITHOUT_NOTE_MIN_AGE_MS, RULES_WITHOUT_GROUP_THRESHOLD,
+    UNUSED_FORWARDED_RULE_MIN_AGE_MS, UNUSED_RULE_MIN_AGE_MS, UNUSED_RULE_WITHOUT_HIT_MS,
+    VERY_LONG_TEMPORARY_RULE_SECONDS,
 };
 use ipnet::IpNet;
 use snm_core::PortRange;
@@ -131,6 +135,10 @@ pub fn evaluate_rules_policy(
         network_device_inventory_complete,
         &mut findings,
     );
+    evaluate_firewall_system_state_batch2(snapshot, &mut findings);
+    evaluate_host_rule_hygiene_batch2(&rules, snapshot.collected_at, &mut findings);
+    evaluate_rule_group_hygiene_batch2(snapshot, &rules, rule_inventory_complete, &mut findings);
+    evaluate_forwarded_rule_hygiene_batch2(snapshot, &mut findings);
 
     let mut unique = BTreeMap::new();
     for mut finding in findings {
@@ -334,12 +342,14 @@ struct CollectedRule {
     user: Option<String>,
     interface: Option<String>,
     lifetime: String,
+    lifetime_seconds: i64,
     priority: String,
     precedence_index: i64,
     group: String,
     note: String,
     created_unix_ms: i64,
     hit_count: i64,
+    lifetime_hit_baseline: i64,
     last_hit_unix_ms: i64,
 }
 
@@ -421,6 +431,7 @@ fn collected_rules(snapshot: &FactSnapshot) -> Vec<CollectedRule> {
                 lifetime: text_field(&fields, "lifetime")
                     .unwrap_or_default()
                     .to_string(),
+                lifetime_seconds: integer_field(&fields, "lifetime_seconds").unwrap_or(0),
                 priority: text_field(&fields, "priority")
                     .unwrap_or("normal")
                     .to_string(),
@@ -429,6 +440,7 @@ fn collected_rules(snapshot: &FactSnapshot) -> Vec<CollectedRule> {
                 note: text_field(&fields, "note").unwrap_or_default().to_string(),
                 created_unix_ms: integer_field(&fields, "created").unwrap_or(0),
                 hit_count: integer_field(&fields, "hit_count").unwrap_or(0),
+                lifetime_hit_baseline: integer_field(&fields, "lifetime_hit_baseline").unwrap_or(0),
                 last_hit_unix_ms: integer_field(&fields, "last_hit").unwrap_or(0),
                 id,
             })
@@ -1100,6 +1112,7 @@ struct CollectedNetworkDevice {
     id: String,
     display: String,
     mac: String,
+    vendor: String,
     addresses: Vec<String>,
 }
 
@@ -1115,6 +1128,9 @@ fn collected_network_devices(snapshot: &FactSnapshot) -> Vec<CollectedNetworkDev
                 mac: text_field(&fields, "mac")
                     .unwrap_or_default()
                     .to_ascii_lowercase(),
+                vendor: text_field(&fields, "vendor")
+                    .unwrap_or_default()
+                    .to_string(),
                 addresses,
                 id,
             })
@@ -1124,28 +1140,62 @@ fn collected_network_devices(snapshot: &FactSnapshot) -> Vec<CollectedNetworkDev
 
 #[derive(Clone, Debug)]
 struct CollectedForwardedRule {
+    id: String,
+    display: String,
     enabled: bool,
+    device_ref: String,
     device_mac: Option<String>,
     device_ips: Vec<String>,
     match_by: String,
+    direction: String,
+    action: String,
+    destination: String,
+    protocol: String,
+    remote_ports: Vec<String>,
     expiry: String,
+    created_unix_ms: i64,
+    note: String,
+    hit_count: i64,
 }
 
 fn collected_forwarded_rules(snapshot: &FactSnapshot) -> Vec<CollectedForwardedRule> {
-    scoped_rows(snapshot, "forwarded_device_rule")
+    let mut rules = scoped_rows(snapshot, "forwarded_device_rule")
         .into_values()
         .filter_map(|fields| {
-            text_field(&fields, "id")?;
+            let id = text_field(&fields, "id")?;
             Some(CollectedForwardedRule {
+                id: id.to_string(),
+                display: text_field(&fields, "display").unwrap_or(id).to_string(),
                 enabled: bool_field(&fields, "enabled").unwrap_or(false),
+                device_ref: text_field(&fields, "device_ref")
+                    .unwrap_or_default()
+                    .to_string(),
                 device_mac: optional_text(text_field(&fields, "device_mac").unwrap_or_default())
                     .map(|value| value.to_ascii_lowercase()),
                 device_ips: text_list_field(&fields, "device_ips"),
                 match_by: text_field(&fields, "match_by").unwrap_or("ip").to_string(),
+                direction: text_field(&fields, "direction")
+                    .unwrap_or_default()
+                    .to_string(),
+                action: text_field(&fields, "action")
+                    .unwrap_or_default()
+                    .to_string(),
+                destination: text_field(&fields, "destination")
+                    .unwrap_or_default()
+                    .to_string(),
+                protocol: text_field(&fields, "protocol")
+                    .unwrap_or_default()
+                    .to_string(),
+                remote_ports: text_list_field(&fields, "remote_ports"),
                 expiry: text_field(&fields, "expiry").unwrap_or("never").to_string(),
+                created_unix_ms: integer_field(&fields, "created").unwrap_or(0),
+                note: text_field(&fields, "note").unwrap_or_default().to_string(),
+                hit_count: integer_field(&fields, "hit_count").unwrap_or(0),
             })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    rules.sort_by(|left, right| left.id.cmp(&right.id));
+    rules
 }
 
 fn forwarded_rule_active(rule: &CollectedForwardedRule, now: UnixMillis) -> bool {
@@ -1267,14 +1317,737 @@ fn evaluate_forwarded_devices_without_rules(
     }
 }
 
+#[derive(Clone, Debug)]
+struct CollectedRuleGroup {
+    name: String,
+    enabled: bool,
+    built_in: bool,
+    protected: bool,
+    note: String,
+}
+
+fn collected_rule_group_details(snapshot: &FactSnapshot) -> Vec<CollectedRuleGroup> {
+    let mut groups = scoped_rows(snapshot, "rule_group")
+        .into_values()
+        .filter_map(|fields| {
+            let name = text_field(&fields, "name")?.to_string();
+            (!name.is_empty()).then_some(CollectedRuleGroup {
+                enabled: bool_field(&fields, "enabled").unwrap_or(true),
+                built_in: bool_field(&fields, "built_in").unwrap_or(false),
+                protected: bool_field(&fields, "protected").unwrap_or(false),
+                note: text_field(&fields, "note").unwrap_or_default().to_string(),
+                name,
+            })
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by(|left, right| left.name.cmp(&right.name));
+    groups
+}
+
+fn singleton_text_list(snapshot: &FactSnapshot, collection: &str, field: &str) -> Vec<String> {
+    match singleton_value(snapshot, collection, field) {
+        Some(FactValue::TextList(values)) => values.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn system_facts(pairs: &[(&str, FactValue)]) -> FactMap {
+    let mut facts = FactMap::new();
+    for (name, value) in pairs {
+        put_fact(&mut facts, name, value.clone());
+    }
+    facts
+}
+
+fn push_system_finding(
+    kind: &str,
+    severity: Severity,
+    subject_id: impl Into<String>,
+    facts: FactMap,
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(finding) = make_finding(kind, severity, SubjectKind::System, subject_id, facts, now)
+    {
+        findings.push(finding);
+    }
+}
+
+fn evaluate_firewall_system_state_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let now = snapshot.collected_at;
+    let enabled = singleton_bool(snapshot, "firewall", "enabled");
+    let active = singleton_bool(snapshot, "firewall", "active");
+    if enabled == Some(true) && active == Some(false) {
+        push_system_finding(
+            "PB-R17",
+            Severity::High,
+            "firewall.backend-active",
+            system_facts(&[(
+                "backend",
+                FactValue::Text(
+                    singleton_text(snapshot, "firewall", "backend")
+                        .unwrap_or("unknown")
+                        .to_string(),
+                ),
+            )]),
+            now,
+            findings,
+        );
+    }
+
+    let warnings = singleton_text_list(snapshot, "firewall", "warnings");
+    if !warnings.is_empty() {
+        push_system_finding(
+            "PB-R18",
+            Severity::Medium,
+            "firewall.status-warnings",
+            system_facts(&[("warnings", FactValue::TextList(warnings))]),
+            now,
+            findings,
+        );
+    }
+
+    if let Some(error) =
+        singleton_text(snapshot, "firewall", "last_error").filter(|error| !error.trim().is_empty())
+    {
+        push_system_finding(
+            "PB-R19",
+            Severity::High,
+            "firewall.last-error",
+            system_facts(&[("error", FactValue::Text(error.to_string()))]),
+            now,
+            findings,
+        );
+    }
+
+    if singleton_bool(snapshot, "firewall", "prompt_fail_open") == Some(true) {
+        push_system_finding(
+            "PB-R20",
+            Severity::High,
+            "firewall.failure-mode",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+
+    let threat_enabled = singleton_bool(snapshot, "firewall", "threat_firewall_enabled");
+    let threat_active = singleton_bool(snapshot, "firewall", "threat_firewall_active");
+    if threat_enabled == Some(true) && threat_active == Some(false) {
+        push_system_finding(
+            "PB-R21",
+            Severity::High,
+            "firewall.threat-inactive",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if threat_enabled == Some(true)
+        && threat_active == Some(true)
+        && singleton_integer(snapshot, "firewall", "threat_firewall_indicators") == Some(0)
+    {
+        push_system_finding(
+            "PB-R22",
+            Severity::Medium,
+            "firewall.threat-empty",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+
+    if singleton_bool(snapshot, "firewall", "dns_bypass_enabled") == Some(true)
+        && singleton_bool(snapshot, "firewall", "dns_bypass_active") == Some(false)
+    {
+        push_system_finding(
+            "PB-R23",
+            Severity::Medium,
+            "firewall.dns-bypass-inactive",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if singleton_bool(snapshot, "dns_bypass", "config_enabled") == Some(true)
+        && singleton_bool(snapshot, "dns_bypass", "config_block_public_doh") == Some(false)
+    {
+        push_system_finding(
+            "PB-R24",
+            Severity::Low,
+            "firewall.dns-bypass-public-doh",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+
+    let forwarding_enabled = singleton_bool(snapshot, "firewall", "forwarding_enabled");
+    if forwarding_enabled == Some(true)
+        && singleton_text(snapshot, "firewall", "forwarding_policy") == Some("accept")
+    {
+        push_system_finding(
+            "PB-R25",
+            Severity::Medium,
+            "firewall.forwarding-default-accept",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if forwarding_enabled == Some(true)
+        && singleton_bool(snapshot, "firewall", "forwarding_traffic_available") == Some(false)
+    {
+        push_system_finding(
+            "PB-R26",
+            Severity::Low,
+            "firewall.forwarding-evidence-unavailable",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if singleton_bool(snapshot, "firewall", "forwarding_top_talker_set_full") == Some(true) {
+        let retained_count =
+            singleton_integer(snapshot, "firewall", "forwarding_tracked_device_count")
+                .or_else(|| {
+                    singleton_integer(
+                        snapshot,
+                        "firewall",
+                        "forwarding_top_talker_set_limit_per_family",
+                    )
+                })
+                .unwrap_or_default();
+        push_system_finding(
+            "PB-R27",
+            Severity::Medium,
+            "firewall.forwarding-evidence-full",
+            system_facts(&[(
+                "retained_forwarded_source_count",
+                FactValue::Integer(retained_count),
+            )]),
+            now,
+            findings,
+        );
+    }
+
+    if let Some(rule_count) = singleton_integer(snapshot, "firewall", "rule_count")
+        && rule_count >= LARGE_FIREWALL_RULE_LIST_THRESHOLD_RULES
+    {
+        push_system_finding(
+            "PB-R28",
+            Severity::Low,
+            "firewall.rule-count",
+            system_facts(&[("firewall_rule_count", FactValue::Integer(rule_count))]),
+            now,
+            findings,
+        );
+    }
+}
+
+fn rule_age_ms(rule_created_unix_ms: i64, now: UnixMillis) -> Option<i64> {
+    (rule_created_unix_ms > 0).then(|| now.0.saturating_sub(rule_created_unix_ms))
+}
+
+fn rule_ports_text(rule: &CollectedRule) -> String {
+    if rule.ports.is_empty() {
+        return "all ports".into();
+    }
+    canonical_ranges(&rule.ports)
+        .iter()
+        .map(|(start, end)| {
+            if start == end {
+                start.to_string()
+            } else {
+                format!("{start}-{end}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn effective_covered_port_count(rule: &CollectedRule) -> i64 {
+    if rule.ports.is_empty() {
+        65_535
+    } else {
+        rule.covered_port_count
+    }
+}
+
+fn push_rule_finding(
+    kind: &str,
+    severity: Severity,
+    rule: &CollectedRule,
+    facts: FactMap,
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(finding) = make_finding(
+        kind,
+        severity,
+        SubjectKind::Rule,
+        rule.id.clone(),
+        facts,
+        now,
+    ) {
+        findings.push(finding);
+    }
+}
+
+fn evaluate_host_rule_hygiene_batch2(
+    rules: &[CollectedRule],
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    for rule in rules {
+        let age_ms = rule_age_ms(rule.created_unix_ms, now);
+        if !rule.enabled
+            && rule.hit_count > 0
+            && age_ms.is_some_and(|age| age >= DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS)
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "days",
+                FactValue::Integer(age_ms.unwrap_or_default() / DAY_MS),
+            );
+            put_fact(&mut facts, "hits", FactValue::Integer(rule.hit_count));
+            push_rule_finding("PB-R29", Severity::Low, rule, facts, now, findings);
+        }
+
+        let inbound_or_both = matches!(rule.direction.as_str(), "inbound" | "both");
+        let outbound_or_both = matches!(rule.direction.as_str(), "outbound" | "both");
+        if rule.enabled
+            && inbound_or_both
+            && rule.action == "allow"
+            && rule.is_permanent()
+            && rule.note.trim().is_empty()
+            && age_ms.is_some_and(|age| age >= RULE_WITHOUT_NOTE_MIN_AGE_MS)
+        {
+            push_rule_finding(
+                "PB-R30",
+                Severity::Low,
+                rule,
+                rule_fact_map(rule),
+                now,
+                findings,
+            );
+        }
+
+        if rule.enabled
+            && rule.action == "allow"
+            && rule.program.is_some()
+            && rule.program_sha256.is_none()
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "app",
+                FactValue::Text(rule.program.clone().unwrap_or_default()),
+            );
+            push_rule_finding("PB-R31", Severity::Medium, rule, facts, now, findings);
+        }
+        if rule.enabled
+            && rule.action == "allow"
+            && rule.program_script.is_some()
+            && rule.program_script_sha256.is_none()
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "app",
+                FactValue::Text(rule.program_script.clone().unwrap_or_default()),
+            );
+            push_rule_finding("PB-R32", Severity::Medium, rule, facts, now, findings);
+        }
+
+        if rule.enabled
+            && rule.action == "prompt"
+            && rule.remote_host.is_none()
+            && rule.ports.is_empty()
+        {
+            push_rule_finding(
+                "PB-R33",
+                Severity::Medium,
+                rule,
+                rule_fact_map(rule),
+                now,
+                findings,
+            );
+        }
+        if rule.enabled
+            && rule.action == "reject"
+            && effective_covered_port_count(rule) >= BROAD_REJECT_RULE_THRESHOLD_PORTS
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "port_range",
+                FactValue::Text(rule_ports_text(rule)),
+            );
+            push_rule_finding("PB-R34", Severity::Medium, rule, facts, now, findings);
+        }
+        if rule.enabled
+            && inbound_or_both
+            && rule.action == "allow"
+            && effective_covered_port_count(rule) >= INBOUND_ALLOW_MANY_PORTS_THRESHOLD
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "inbound_open_port_count",
+                FactValue::Integer(effective_covered_port_count(rule)),
+            );
+            push_rule_finding("PB-R35", Severity::Medium, rule, facts, now, findings);
+        }
+        if rule.enabled && inbound_or_both && rule.action == "allow" && rule.protocol.is_none() {
+            let mut facts = rule_fact_map(rule);
+            let port = if rule.ports.is_empty() {
+                "any".to_string()
+            } else {
+                rule_ports_text(rule)
+            };
+            put_fact(&mut facts, "port", FactValue::Text(port));
+            push_rule_finding("PB-R36", Severity::Medium, rule, facts, now, findings);
+        }
+        if rule.enabled && outbound_or_both && rule.action == "allow" && rule.user.is_none() {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "app",
+                FactValue::Text(
+                    rule.program
+                        .clone()
+                        .unwrap_or_else(|| "any application".to_string()),
+                ),
+            );
+            push_rule_finding("PB-R37", Severity::Low, rule, facts, now, findings);
+        }
+
+        if rule.lifetime.starts_with("timed:")
+            && rule.lifetime_seconds > VERY_LONG_TEMPORARY_RULE_SECONDS
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "days",
+                FactValue::Integer(rule.lifetime_seconds / (24 * 60 * 60)),
+            );
+            push_rule_finding("PB-R38", Severity::Low, rule, facts, now, findings);
+        }
+        if rule.enabled
+            && inbound_or_both
+            && rule.action == "allow"
+            && rule.lifetime == "until_reboot"
+        {
+            let mut facts = rule_fact_map(rule);
+            let port = if rule.ports.is_empty() {
+                "any".to_string()
+            } else {
+                rule_ports_text(rule)
+            };
+            put_fact(&mut facts, "port", FactValue::Text(port));
+            push_rule_finding("PB-R39", Severity::Medium, rule, facts, now, findings);
+        }
+        if rule.lifetime == "once"
+            && age_ms.is_some_and(|age| age >= OLD_ONCE_RULE_MIN_AGE_MS)
+            && rule.hit_count == rule.lifetime_hit_baseline
+        {
+            let mut facts = rule_fact_map(rule);
+            put_fact(
+                &mut facts,
+                "days",
+                FactValue::Integer(age_ms.unwrap_or_default() / DAY_MS),
+            );
+            push_rule_finding("PB-R40", Severity::Low, rule, facts, now, findings);
+        }
+    }
+}
+
+fn evaluate_rule_group_hygiene_batch2(
+    snapshot: &FactSnapshot,
+    rules: &[CollectedRule],
+    rule_inventory_complete: bool,
+    findings: &mut Vec<Finding>,
+) {
+    let now = snapshot.collected_at;
+    let groups = collected_rule_group_details(snapshot);
+    for rule in rules
+        .iter()
+        .filter(|rule| rule.enabled && !rule.group.trim().is_empty())
+    {
+        let Some(group) = groups.iter().find(|group| group.name == rule.group) else {
+            continue;
+        };
+        if group.enabled {
+            continue;
+        }
+        let mut facts = rule_fact_map(rule);
+        put_fact(&mut facts, "group", FactValue::Text(group.name.clone()));
+        push_rule_finding("PB-R41", Severity::Medium, rule, facts, now, findings);
+    }
+
+    for group in groups
+        .iter()
+        .filter(|group| !group.built_in && !group.protected)
+    {
+        let member_count = rules
+            .iter()
+            .filter(|rule| rule.group == group.name)
+            .count()
+            .min(i64::MAX as usize) as i64;
+        if member_count == 0 {
+            if !rule_inventory_complete {
+                continue;
+            }
+            push_system_finding(
+                "PB-R42",
+                Severity::Low,
+                format!("firewall.rule-group:{}", group.name),
+                system_facts(&[("group", FactValue::Text(group.name.clone()))]),
+                now,
+                findings,
+            );
+        } else if member_count >= BUSY_RULE_GROUP_THRESHOLD && group.note.trim().is_empty() {
+            push_system_finding(
+                "PB-R43",
+                Severity::Low,
+                format!("firewall.rule-group:{}", group.name),
+                system_facts(&[
+                    ("group", FactValue::Text(group.name.clone())),
+                    ("group_rule_count", FactValue::Integer(member_count)),
+                ]),
+                now,
+                findings,
+            );
+        }
+    }
+}
+
+fn forwarded_rule_device_name(rule: &CollectedForwardedRule) -> String {
+    if !rule.display.trim().is_empty() {
+        rule.display.clone()
+    } else if !rule.device_ref.trim().is_empty() {
+        rule.device_ref.clone()
+    } else {
+        rule.device_ips
+            .first()
+            .cloned()
+            .unwrap_or_else(|| rule.id.clone())
+    }
+}
+
+fn forwarded_rule_address(rule: &CollectedForwardedRule) -> String {
+    rule.device_ips
+        .first()
+        .cloned()
+        .filter(|address| !address.trim().is_empty())
+        .unwrap_or_else(|| rule.device_ref.clone())
+}
+
+fn forwarded_rule_facts(rule: &CollectedForwardedRule) -> FactMap {
+    let mut facts = FactMap::new();
+    put_fact(
+        &mut facts,
+        "device_name",
+        FactValue::Text(forwarded_rule_device_name(rule)),
+    );
+    put_fact(
+        &mut facts,
+        "address",
+        FactValue::Text(forwarded_rule_address(rule)),
+    );
+    put_fact(&mut facts, "rule_id", FactValue::Text(rule.id.clone()));
+    if let Some(mac) = &rule.device_mac {
+        put_fact(&mut facts, "mac", FactValue::Text(mac.clone()));
+    }
+    facts
+}
+
+fn push_forwarded_rule_finding(
+    kind: &str,
+    severity: Severity,
+    rule: &CollectedForwardedRule,
+    facts: FactMap,
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(finding) = make_finding(
+        kind,
+        severity,
+        SubjectKind::Rule,
+        format!("forwarded-device-rule:{}", rule.id),
+        facts,
+        now,
+    ) {
+        findings.push(finding);
+    }
+}
+
+fn normalized_mac_text(value: &str) -> String {
+    crate::network::normalize_mac(value)
+}
+
+fn correlate_device_by_address<'a>(
+    rule: &CollectedForwardedRule,
+    devices: &'a [CollectedNetworkDevice],
+) -> Option<&'a CollectedNetworkDevice> {
+    devices.iter().find(|device| {
+        rule.device_ips
+            .iter()
+            .any(|address| ip_list_contains(&device.addresses, address))
+    })
+}
+
+fn evaluate_forwarded_rule_hygiene_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let now = snapshot.collected_at;
+    let rules = collected_forwarded_rules(snapshot);
+    let devices = collected_network_devices(snapshot);
+    let backend = singleton_text(snapshot, "firewall", "backend").unwrap_or_default();
+    let mac_pin_supported = backend == "linux-nftables";
+
+    for rule in &rules {
+        if rule.enabled
+            && rule.action == "allow"
+            && rule.destination.trim().is_empty()
+            && rule.remote_ports.is_empty()
+        {
+            push_forwarded_rule_finding(
+                "PB-R44",
+                Severity::High,
+                rule,
+                forwarded_rule_facts(rule),
+                now,
+                findings,
+            );
+        }
+        if rule.enabled
+            && rule.action == "allow"
+            && rule.direction == "both"
+            && rule.remote_ports.is_empty()
+        {
+            push_forwarded_rule_finding(
+                "PB-R45",
+                Severity::Medium,
+                rule,
+                forwarded_rule_facts(rule),
+                now,
+                findings,
+            );
+        }
+
+        let age_ms = rule_age_ms(rule.created_unix_ms, now);
+        if rule.enabled
+            && rule.expiry == "never"
+            && rule.note.trim().is_empty()
+            && age_ms.is_some_and(|age| age >= FORWARDED_RULE_WITHOUT_NOTE_MIN_AGE_MS)
+        {
+            push_forwarded_rule_finding(
+                "PB-R46",
+                Severity::Low,
+                rule,
+                forwarded_rule_facts(rule),
+                now,
+                findings,
+            );
+        }
+        if rule.enabled
+            && rule.hit_count == 0
+            && age_ms.is_some_and(|age| age >= UNUSED_FORWARDED_RULE_MIN_AGE_MS)
+        {
+            let mut facts = forwarded_rule_facts(rule);
+            put_fact(
+                &mut facts,
+                "days",
+                FactValue::Integer(age_ms.unwrap_or_default() / DAY_MS),
+            );
+            push_forwarded_rule_finding("PB-R47", Severity::Low, rule, facts, now, findings);
+        }
+
+        if rule.match_by == "ip" && rule.device_mac.is_none() && mac_pin_supported {
+            if let Some(device) = correlate_device_by_address(rule, &devices) {
+                let mac = normalized_mac_text(&device.mac);
+                if !mac.is_empty() {
+                    let mut facts = forwarded_rule_facts(rule);
+                    put_fact(&mut facts, "mac", FactValue::Text(mac));
+                    push_forwarded_rule_finding(
+                        "PB-R48",
+                        Severity::Medium,
+                        rule,
+                        facts,
+                        now,
+                        findings,
+                    );
+                }
+            }
+        }
+        if let Some(rule_mac) = rule.device_mac.as_deref() {
+            let rule_mac = normalized_mac_text(rule_mac);
+            if !rule_mac.is_empty()
+                && devices.iter().any(|device| {
+                    normalized_mac_text(&device.mac) == rule_mac
+                        && device.vendor.trim().eq_ignore_ascii_case("private address")
+                })
+            {
+                push_forwarded_rule_finding(
+                    "PB-R49",
+                    Severity::Medium,
+                    rule,
+                    forwarded_rule_facts(rule),
+                    now,
+                    findings,
+                );
+            }
+        }
+    }
+
+    let mut seen: BTreeMap<
+        (String, String, String, String, String, String),
+        &CollectedForwardedRule,
+    > = BTreeMap::new();
+    for rule in rules.iter().filter(|rule| rule.enabled) {
+        let shape = (
+            rule.device_ref.clone(),
+            rule.action.clone(),
+            rule.direction.clone(),
+            rule.destination.clone(),
+            rule.protocol.clone(),
+            rule.remote_ports.join(","),
+        );
+        if let Some(first) = seen.get(&shape) {
+            let mut facts = forwarded_rule_facts(rule);
+            put_fact(
+                &mut facts,
+                "other_rule_id",
+                FactValue::Text(first.id.clone()),
+            );
+            if let Some(finding) = make_finding(
+                "PB-R50",
+                Severity::Low,
+                SubjectKind::Rule,
+                format!("forwarded-device-rule-duplicate:{}:{}", first.id, rule.id),
+                facts,
+                now,
+            ) {
+                findings.push(finding);
+            }
+        } else {
+            seen.insert(shape, rule);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::assistant::facts::{FactCollectorInput, collect_facts};
     use crate::assistant::store::AssistantDismissal;
+    use crate::network::{NetworkDevice, NetworkInventory};
     use snm_core::{
-        FirewallDaemonStatus, FirewallRule, FirewallRuleGroup, ForwardedDeviceRule,
-        ForwardedDeviceRuleExpiry, RuleAction, RuleDirection, RuleLifetime, RulePriority,
+        FirewallDaemonStatus, FirewallRule, FirewallRuleGroup, ForwardedDeviceMatchBy,
+        ForwardedDeviceRule, ForwardedDeviceRuleAction, ForwardedDeviceRuleDirection,
+        ForwardedDeviceRuleExpiry, ForwardingPolicy, RuleAction, RuleDirection, RuleLifetime,
+        RulePriority,
     };
 
     const NOW: i64 = 100 * DAY_MS;
@@ -1314,6 +2087,7 @@ mod tests {
             active: true,
             input_policy: "drop".into(),
             mode: "silent_deny".into(),
+            prompt_fail_open: false,
             rule_count: rules.len(),
             rules,
             rule_groups: vec![group("User rules")],
@@ -1925,6 +2699,598 @@ mod tests {
                 .expect("finding remains")
                 .first_seen,
             prior_seen
+        );
+    }
+
+    fn batch2_system_status() -> FirewallDaemonStatus {
+        let mut status = status_with_rules(Vec::new());
+        status.backend = "linux-nftables".into();
+        status.rule_groups.clear();
+        status
+    }
+
+    #[test]
+    fn batch2_firewall_system_state_positive_and_negative_cases() {
+        let clean = batch2_system_status();
+        let clean_evaluation = evaluate_status(&clean);
+        for kind in [
+            "PB-R17", "PB-R18", "PB-R19", "PB-R20", "PB-R21", "PB-R22", "PB-R23", "PB-R24",
+            "PB-R25", "PB-R26", "PB-R27", "PB-R28",
+        ] {
+            assert!(
+                finding(&clean_evaluation, kind).is_none(),
+                "clean firewall baseline unexpectedly fired {kind}"
+            );
+        }
+
+        let mut inactive = batch2_system_status();
+        inactive.active = false;
+        let inactive_evaluation = evaluate_status(&inactive);
+        let backend =
+            finding(&inactive_evaluation, "PB-R17").expect("enabled inactive firewall fires");
+        assert_eq!(fact_text(backend, "backend"), Some("linux-nftables".into()));
+
+        let mut warning = batch2_system_status();
+        warning.warnings = vec!["backend table missing".into()];
+        let warning_evaluation = evaluate_status(&warning);
+        assert!(finding(&warning_evaluation, "PB-R18").is_some());
+
+        let mut error = batch2_system_status();
+        error.last_error = "apply failed".into();
+        let error_evaluation = evaluate_status(&error);
+        let error_finding = finding(&error_evaluation, "PB-R19").expect("last error fires");
+        assert_eq!(
+            fact_text(error_finding, "error"),
+            Some("apply failed".into())
+        );
+
+        let mut fail_open = batch2_system_status();
+        fail_open.prompt_fail_open = true;
+        assert!(finding(&evaluate_status(&fail_open), "PB-R20").is_some());
+
+        let mut threat_inactive = batch2_system_status();
+        threat_inactive.threat_firewall_enabled = true;
+        threat_inactive.threat_firewall_active = false;
+        assert!(finding(&evaluate_status(&threat_inactive), "PB-R21").is_some());
+
+        let mut threat_empty = batch2_system_status();
+        threat_empty.threat_firewall_enabled = true;
+        threat_empty.threat_firewall_active = true;
+        threat_empty.threat_firewall_indicators = 0;
+        assert!(finding(&evaluate_status(&threat_empty), "PB-R22").is_some());
+        threat_empty.threat_firewall_indicators = 1;
+        assert!(finding(&evaluate_status(&threat_empty), "PB-R22").is_none());
+
+        let mut bypass_inactive = batch2_system_status();
+        bypass_inactive.dns_bypass_enabled = true;
+        bypass_inactive.dns_bypass_active = false;
+        assert!(finding(&evaluate_status(&bypass_inactive), "PB-R23").is_some());
+        bypass_inactive.dns_bypass_active = true;
+        assert!(finding(&evaluate_status(&bypass_inactive), "PB-R23").is_none());
+
+        let mut public_doh = batch2_system_status();
+        public_doh.dns_bypass.enabled = true;
+        public_doh.dns_bypass.block_public_doh = false;
+        assert!(finding(&evaluate_status(&public_doh), "PB-R24").is_some());
+        public_doh.dns_bypass.block_public_doh = true;
+        assert!(finding(&evaluate_status(&public_doh), "PB-R24").is_none());
+
+        let mut forwarding_accept = batch2_system_status();
+        forwarding_accept.forwarding.enabled = true;
+        forwarding_accept.forwarding.policy = ForwardingPolicy::Accept;
+        assert!(finding(&evaluate_status(&forwarding_accept), "PB-R25").is_some());
+        forwarding_accept.forwarding.policy = ForwardingPolicy::Drop;
+        assert!(finding(&evaluate_status(&forwarding_accept), "PB-R25").is_none());
+
+        let mut forwarding_unavailable = batch2_system_status();
+        forwarding_unavailable.forwarding.enabled = true;
+        forwarding_unavailable.forwarding_traffic.available = false;
+        assert!(finding(&evaluate_status(&forwarding_unavailable), "PB-R26").is_some());
+        forwarding_unavailable.forwarding_traffic.available = true;
+        assert!(finding(&evaluate_status(&forwarding_unavailable), "PB-R26").is_none());
+
+        let mut forwarding_full = batch2_system_status();
+        forwarding_full.forwarding_traffic.top_talker_set_full = true;
+        forwarding_full.forwarding_traffic.tracked_devices = 1024;
+        let full_evaluation = evaluate_status(&forwarding_full);
+        let full = finding(&full_evaluation, "PB-R27").expect("full forwarded evidence fires");
+        assert_eq!(
+            fact_text(full, "retained_forwarded_source_count"),
+            Some("1024".into())
+        );
+
+        let mut large = batch2_system_status();
+        large.rule_count = 200;
+        let large_evaluation = evaluate_status(&large);
+        let large_finding = finding(&large_evaluation, "PB-R28").expect("200 rules fire");
+        assert_eq!(
+            fact_text(large_finding, "firewall_rule_count"),
+            Some("200".into())
+        );
+        large.rule_count = 199;
+        assert!(finding(&evaluate_status(&large), "PB-R28").is_none());
+    }
+
+    fn assert_rule_card_positive_negative(
+        kind: &str,
+        positive: FirewallRule,
+        negative: FirewallRule,
+    ) {
+        let positive_evaluation = evaluate_status(&status_with_rules(vec![positive]));
+        let positive_finding = finding(&positive_evaluation, kind)
+            .unwrap_or_else(|| panic!("positive fixture must fire {kind}"));
+        assert!(
+            fact_text(positive_finding, "rule_id").is_some(),
+            "{kind} must carry the rule editor key"
+        );
+        let negative_evaluation = evaluate_status(&status_with_rules(vec![negative]));
+        assert!(
+            finding(&negative_evaluation, kind).is_none(),
+            "negative fixture must not fire {kind}"
+        );
+    }
+
+    #[test]
+    fn batch2_rule_lifetime_and_traffic_hygiene_cases() {
+        let mut disabled_with_hits = rule("disabled-with-hits");
+        disabled_with_hits.enabled = false;
+        disabled_with_hits.hit_count = 4;
+        disabled_with_hits.created_unix_ms = NOW_U64 - DISABLED_RULE_WITH_TRAFFIC_MIN_AGE_MS as u64;
+        let mut enabled_with_hits = disabled_with_hits.clone();
+        enabled_with_hits.id = "enabled-with-hits".into();
+        enabled_with_hits.enabled = true;
+        assert_rule_card_positive_negative("PB-R29", disabled_with_hits, enabled_with_hits);
+
+        let mut long_temporary = rule("long-temporary");
+        long_temporary.lifetime = RuleLifetime::Timed {
+            seconds: VERY_LONG_TEMPORARY_RULE_SECONDS as u64 + 1,
+        };
+        let mut boundary_temporary = long_temporary.clone();
+        boundary_temporary.id = "boundary-temporary".into();
+        boundary_temporary.lifetime = RuleLifetime::Timed {
+            seconds: VERY_LONG_TEMPORARY_RULE_SECONDS as u64,
+        };
+        assert_rule_card_positive_negative("PB-R38", long_temporary, boundary_temporary);
+
+        let mut until_reboot = rule("until-reboot-inbound");
+        until_reboot.direction = RuleDirection::Inbound;
+        until_reboot.lifetime = RuleLifetime::UntilReboot;
+        let mut permanent_inbound = until_reboot.clone();
+        permanent_inbound.id = "permanent-inbound".into();
+        permanent_inbound.lifetime = RuleLifetime::Permanent;
+        assert_rule_card_positive_negative("PB-R39", until_reboot, permanent_inbound);
+
+        let mut old_once = rule("old-once");
+        old_once.lifetime = RuleLifetime::Once;
+        old_once.created_unix_ms = NOW_U64 - OLD_ONCE_RULE_MIN_AGE_MS as u64;
+        old_once.hit_count = 0;
+        old_once.lifetime_hit_baseline = 0;
+        let mut consumed_once = old_once.clone();
+        consumed_once.id = "consumed-once".into();
+        consumed_once.hit_count = 1;
+        assert_rule_card_positive_negative("PB-R40", old_once, consumed_once);
+    }
+
+    #[test]
+    fn batch2_rule_scope_application_and_note_hygiene_cases() {
+        let mut inbound_no_note = rule("inbound-no-note");
+        inbound_no_note.direction = RuleDirection::Inbound;
+        inbound_no_note.note.clear();
+        inbound_no_note.created_unix_ms = NOW_U64 - RULE_WITHOUT_NOTE_MIN_AGE_MS as u64;
+        let mut inbound_with_note = inbound_no_note.clone();
+        inbound_with_note.id = "inbound-with-note".into();
+        inbound_with_note.note = "documented".into();
+        assert_rule_card_positive_negative("PB-R30", inbound_no_note, inbound_with_note);
+
+        let mut unpinned_program = rule("unpinned-program");
+        unpinned_program.program = Some("/usr/bin/example".into());
+        unpinned_program.program_sha256 = None;
+        let mut pinned_program = unpinned_program.clone();
+        pinned_program.id = "pinned-program".into();
+        pinned_program.program_sha256 = Some("a".repeat(64));
+        assert_rule_card_positive_negative("PB-R31", unpinned_program, pinned_program);
+
+        let mut unpinned_script = rule("unpinned-script");
+        unpinned_script.program = Some("/usr/bin/python3".into());
+        unpinned_script.program_sha256 = Some("b".repeat(64));
+        unpinned_script.program_script = Some("/home/user/script.py".into());
+        unpinned_script.program_script_sha256 = None;
+        let mut pinned_script = unpinned_script.clone();
+        pinned_script.id = "pinned-script".into();
+        pinned_script.program_script_sha256 = Some("c".repeat(64));
+        assert_rule_card_positive_negative("PB-R32", unpinned_script, pinned_script);
+
+        let mut broad_prompt = rule("broad-prompt");
+        broad_prompt.action = RuleAction::Prompt;
+        broad_prompt.remote_host = None;
+        broad_prompt.remote_ports.clear();
+        broad_prompt.remote_port = None;
+        let mut narrow_prompt = broad_prompt.clone();
+        narrow_prompt.id = "narrow-prompt".into();
+        narrow_prompt.remote_host = Some("example.com".into());
+        assert_rule_card_positive_negative("PB-R33", broad_prompt, narrow_prompt);
+
+        let mut broad_reject = rule("broad-reject");
+        broad_reject.action = RuleAction::Reject;
+        broad_reject.remote_ports = vec![PortRange {
+            start: 1,
+            end: 1000,
+        }];
+        let mut narrower_reject = broad_reject.clone();
+        narrower_reject.id = "narrower-reject".into();
+        narrower_reject.remote_ports = vec![PortRange { start: 1, end: 999 }];
+        assert_rule_card_positive_negative("PB-R34", broad_reject, narrower_reject);
+        let mut unrestricted_reject = rule("unrestricted-reject");
+        unrestricted_reject.action = RuleAction::Reject;
+        unrestricted_reject.remote_host = None;
+        unrestricted_reject.remote_ports.clear();
+        unrestricted_reject.remote_port = None;
+        let unrestricted_evaluation =
+            evaluate_status(&status_with_rules(vec![unrestricted_reject]));
+        let unrestricted_finding = finding(&unrestricted_evaluation, "PB-R34")
+            .expect("an unrestricted reject covers every port");
+        assert_eq!(
+            fact_text(unrestricted_finding, "port_range"),
+            Some("all ports".into())
+        );
+
+        let mut many_inbound_ports = rule("many-inbound-ports");
+        many_inbound_ports.direction = RuleDirection::Inbound;
+        many_inbound_ports.remote_ports = vec![PortRange { start: 1, end: 100 }];
+        let mut fewer_inbound_ports = many_inbound_ports.clone();
+        fewer_inbound_ports.id = "fewer-inbound-ports".into();
+        fewer_inbound_ports.remote_ports = vec![PortRange { start: 1, end: 99 }];
+        assert_rule_card_positive_negative("PB-R35", many_inbound_ports, fewer_inbound_ports);
+        let mut unrestricted_inbound = rule("unrestricted-inbound-allow");
+        unrestricted_inbound.direction = RuleDirection::Inbound;
+        unrestricted_inbound.remote_host = None;
+        unrestricted_inbound.remote_ports.clear();
+        unrestricted_inbound.remote_port = None;
+        let unrestricted_inbound_evaluation =
+            evaluate_status(&status_with_rules(vec![unrestricted_inbound]));
+        let unrestricted_inbound_finding = finding(&unrestricted_inbound_evaluation, "PB-R35")
+            .expect("an unrestricted inbound allow covers every port");
+        assert_eq!(
+            fact_text(unrestricted_inbound_finding, "inbound_open_port_count"),
+            Some("65535".into())
+        );
+
+        let mut every_protocol = rule("every-protocol-inbound");
+        every_protocol.direction = RuleDirection::Inbound;
+        every_protocol.protocol = None;
+        let mut tcp_only = every_protocol.clone();
+        tcp_only.id = "tcp-only-inbound".into();
+        tcp_only.protocol = Some("tcp".into());
+        assert_rule_card_positive_negative("PB-R36", every_protocol, tcp_only);
+
+        let mut every_user = rule("every-user-outbound");
+        every_user.direction = RuleDirection::Outbound;
+        every_user.user = None;
+        let mut one_user = every_user.clone();
+        one_user.id = "one-user-outbound".into();
+        one_user.user = Some("alice".into());
+        assert_rule_card_positive_negative("PB-R37", every_user, one_user);
+    }
+
+    #[test]
+    fn batch2_rule_group_hygiene_positive_negative_and_complete_inventory_gate() {
+        let member = rule("member-in-disabled-group");
+        let mut disabled_group_status = status_with_rules(vec![member.clone()]);
+        disabled_group_status.rule_groups[0].enabled = false;
+        let disabled_evaluation = evaluate_status(&disabled_group_status);
+        let in_disabled =
+            finding(&disabled_evaluation, "PB-R41").expect("enabled rule in disabled group fires");
+        assert_eq!(fact_text(in_disabled, "group"), Some("User rules".into()));
+        assert!(
+            finding(&evaluate_status(&status_with_rules(vec![member])), "PB-R41").is_none(),
+            "the enabled-group negative case does not fire"
+        );
+
+        let empty_status = status_with_rules(Vec::new());
+        let empty_evaluation = evaluate_status(&empty_status);
+        let empty_group = finding(&empty_evaluation, "PB-R42").expect("empty custom group fires");
+        assert_eq!(fact_text(empty_group, "group"), Some("User rules".into()));
+
+        let mut built_in_empty = status_with_rules(Vec::new());
+        built_in_empty.rule_groups[0].built_in = true;
+        assert!(
+            finding(&evaluate_status(&built_in_empty), "PB-R42").is_none(),
+            "built-in empty groups are explicitly excluded"
+        );
+
+        let rules = (0..5)
+            .map(|index| {
+                let mut item = rule(&format!("busy-{index}"));
+                item.remote_host = Some(format!("busy{index}.example"));
+                item
+            })
+            .collect::<Vec<_>>();
+        let busy_evaluation = evaluate_status(&status_with_rules(rules));
+        let busy = finding(&busy_evaluation, "PB-R43").expect("five undocumented members fire");
+        assert_eq!(fact_text(busy, "group_rule_count"), Some("5".into()));
+
+        let mut documented_status = status_with_rules(
+            (0..5)
+                .map(|index| {
+                    let mut item = rule(&format!("documented-busy-{index}"));
+                    item.remote_host = Some(format!("documented{index}.example"));
+                    item
+                })
+                .collect(),
+        );
+        documented_status.rule_groups[0].note = "documented group".into();
+        assert!(
+            finding(&evaluate_status(&documented_status), "PB-R43").is_none(),
+            "a group note suppresses the busy-group card"
+        );
+
+        let truncated_status = status_with_rules(
+            (0..5)
+                .map(|index| {
+                    let mut item = rule(&format!("truncated-busy-{index}"));
+                    item.remote_host = Some(format!("truncated-busy{index}.example"));
+                    item
+                })
+                .collect(),
+        );
+        let mut snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(&truncated_status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        let truncated_key =
+            FactKey::new("firewall.status.rule_rows_truncated").expect("valid truncation fact key");
+        for fact in &mut snapshot.facts {
+            if fact.key == truncated_key {
+                fact.value = FactValue::Integer(1);
+            }
+        }
+        let truncated = evaluate_rules_policy(&snapshot, RulesPolicyContext::default());
+        assert!(
+            finding(&truncated, "PB-R43").is_some(),
+            "five collected members are a valid lower bound even when the remaining rule rows are truncated"
+        );
+    }
+
+    fn forwarded_rule(id: &str) -> ForwardedDeviceRule {
+        ForwardedDeviceRule {
+            id: id.into(),
+            device_ref: "device-ref".into(),
+            label: "Test device".into(),
+            device_mac: None,
+            device_ips: vec!["192.168.1.20".into()],
+            match_by: ForwardedDeviceMatchBy::Ip,
+            direction: ForwardedDeviceRuleDirection::From,
+            action: ForwardedDeviceRuleAction::Allow,
+            destination: Some("192.0.2.0/24".into()),
+            protocol: Some("tcp".into()),
+            remote_ports: vec![PortRange::single(443)],
+            expiry: ForwardedDeviceRuleExpiry::Never,
+            enabled: true,
+            created_unix_ms: NOW_U64 - 40 * 24 * 60 * 60 * 1000,
+            note: "documented".into(),
+            hit_count: 1,
+            ..ForwardedDeviceRule::default()
+        }
+    }
+
+    fn forwarded_evaluation(rules: Vec<ForwardedDeviceRule>) -> RulesPolicyEvaluation {
+        evaluate_status(&forwarded_status(rules))
+    }
+
+    fn assert_forwarded_rule_card(
+        kind: &str,
+        positive: ForwardedDeviceRule,
+        negative: ForwardedDeviceRule,
+    ) {
+        let positive_evaluation = forwarded_evaluation(vec![positive]);
+        let positive_finding = finding(&positive_evaluation, kind)
+            .unwrap_or_else(|| panic!("positive forwarded fixture must fire {kind}"));
+        assert!(
+            fact_text(positive_finding, "address").is_some_and(|value| !value.is_empty()),
+            "{kind} must carry the required forwarded-rule address prefill"
+        );
+        assert!(
+            finding(&forwarded_evaluation(vec![negative]), kind).is_none(),
+            "negative forwarded fixture must not fire {kind}"
+        );
+    }
+
+    #[test]
+    fn batch2_forwarded_rule_scope_note_and_use_hygiene_cases() {
+        let mut unlimited = forwarded_rule("unlimited-forwarded");
+        unlimited.destination = None;
+        unlimited.remote_ports.clear();
+        let limited = forwarded_rule("limited-forwarded");
+        assert_forwarded_rule_card("PB-R44", unlimited, limited);
+
+        let mut both_directions = forwarded_rule("both-directions-forwarded");
+        both_directions.direction = ForwardedDeviceRuleDirection::Both;
+        both_directions.remote_ports.clear();
+        let one_direction = forwarded_rule("one-direction-forwarded");
+        assert_forwarded_rule_card("PB-R45", both_directions, one_direction);
+
+        let mut without_note = forwarded_rule("forwarded-without-note");
+        without_note.note.clear();
+        let with_note = forwarded_rule("forwarded-with-note");
+        assert_forwarded_rule_card("PB-R46", without_note, with_note);
+
+        let mut unused = forwarded_rule("unused-forwarded");
+        unused.hit_count = 0;
+        unused.created_unix_ms = NOW_U64 - UNUSED_FORWARDED_RULE_MIN_AGE_MS as u64;
+        let used = forwarded_rule("used-forwarded");
+        assert_forwarded_rule_card("PB-R47", unused, used);
+    }
+
+    fn inventory_device(ip: &str, mac: &str, vendor: &str) -> NetworkDevice {
+        NetworkDevice {
+            id: format!("mac:{mac}"),
+            ipv4_addresses: vec![ip.into()],
+            mac: mac.into(),
+            vendor: vendor.into(),
+            hostname: "device.lan".into(),
+            first_seen: NOW / 1000 - 10_000,
+            last_seen: NOW / 1000,
+            online: true,
+            ..NetworkDevice::default()
+        }
+    }
+
+    fn inventory(devices: Vec<NetworkDevice>) -> NetworkInventory {
+        let observed_ids = devices.iter().map(|device| device.id.clone()).collect();
+        NetworkInventory {
+            devices,
+            observed_ids,
+            ..NetworkInventory::default()
+        }
+    }
+
+    fn evaluate_status_with_inventory(
+        status: &FirewallDaemonStatus,
+        network_inventory: &NetworkInventory,
+    ) -> RulesPolicyEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(status),
+                network_inventory: Some(network_inventory),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_rules_policy(&snapshot, RulesPolicyContext::default())
+    }
+
+    #[test]
+    fn batch2_forwarded_identity_positive_negative_and_platform_honesty() {
+        let device = inventory_device("192.168.1.20", "02:00:00:00:10:01", "Example Vendor");
+        let network_inventory = inventory(vec![device]);
+        let mut status = forwarded_status(vec![forwarded_rule("ip-only-forwarded")]);
+        status.backend = "linux-nftables".into();
+        let evaluation = evaluate_status_with_inventory(&status, &network_inventory);
+        let ip_only = finding(&evaluation, "PB-R48")
+            .expect("IP-only Linux rule correlated with a MAC inventory row fires");
+        assert_eq!(fact_text(ip_only, "mac"), Some("02:00:00:00:10:01".into()));
+
+        let mut disabled_ip_rule = forwarded_rule("disabled-ip-only-forwarded");
+        disabled_ip_rule.enabled = false;
+        let mut disabled_ip_status = forwarded_status(vec![disabled_ip_rule]);
+        disabled_ip_status.backend = "linux-nftables".into();
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&disabled_ip_status, &network_inventory),
+                "PB-R48"
+            )
+            .is_some(),
+            "the approved card does not limit IP-identity hygiene to enabled rules"
+        );
+
+        let empty_inventory = inventory(Vec::new());
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&status, &empty_inventory),
+                "PB-R48"
+            )
+            .is_none(),
+            "without inventory correlation there is no MAC upgrade evidence"
+        );
+
+        let mut unsupported = forwarded_status(vec![forwarded_rule("ip-only-forwarded")]);
+        unsupported.backend = "windows-wfp".into();
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&unsupported, &network_inventory),
+                "PB-R48"
+            )
+            .is_none(),
+            "platforms without MAC enforcement honestly do not offer the MAC upgrade"
+        );
+
+        let mut pinned_rule = forwarded_rule("pinned-forwarded");
+        pinned_rule.match_by = ForwardedDeviceMatchBy::Mac;
+        pinned_rule.device_mac = Some("02:00:00:00:10:01".into());
+        let mut pinned_status = forwarded_status(vec![pinned_rule]);
+        pinned_status.backend = "linux-nftables".into();
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&pinned_status, &network_inventory),
+                "PB-R48"
+            )
+            .is_none(),
+            "an existing MAC pin is the negative case"
+        );
+
+        let private_mac = "02:00:00:00:10:02";
+        let private_device = inventory_device("192.168.1.21", private_mac, "Private address");
+        let private_inventory = inventory(vec![private_device]);
+        let mut private_rule = forwarded_rule("private-mac-forwarded");
+        private_rule.device_ips = vec!["192.168.1.21".into()];
+        private_rule.match_by = ForwardedDeviceMatchBy::Mac;
+        private_rule.device_mac = Some(private_mac.into());
+        let mut private_status = forwarded_status(vec![private_rule]);
+        private_status.backend = "linux-nftables".into();
+        let private_evaluation =
+            evaluate_status_with_inventory(&private_status, &private_inventory);
+        let private =
+            finding(&private_evaluation, "PB-R49").expect("private/randomized MAC evidence fires");
+        assert_eq!(fact_text(private, "mac"), Some(private_mac.into()));
+
+        let mut disabled_private_rule = forwarded_rule("disabled-private-mac-forwarded");
+        disabled_private_rule.enabled = false;
+        disabled_private_rule.device_ips = vec!["192.168.1.21".into()];
+        disabled_private_rule.match_by = ForwardedDeviceMatchBy::Mac;
+        disabled_private_rule.device_mac = Some(private_mac.into());
+        let mut disabled_private_status = forwarded_status(vec![disabled_private_rule]);
+        disabled_private_status.backend = "linux-nftables".into();
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&disabled_private_status, &private_inventory),
+                "PB-R49"
+            )
+            .is_some(),
+            "the approved card does not limit randomized-MAC hygiene to enabled rules"
+        );
+
+        let stable_device = inventory_device("192.168.1.21", private_mac, "Example Vendor");
+        let stable_inventory = inventory(vec![stable_device]);
+        assert!(
+            finding(
+                &evaluate_status_with_inventory(&private_status, &stable_inventory),
+                "PB-R49"
+            )
+            .is_none(),
+            "meaningful non-private vendor evidence does not fire"
+        );
+    }
+
+    #[test]
+    fn batch2_duplicate_forwarded_rules_exact_positive_and_shape_negative() {
+        let first = forwarded_rule("duplicate-forwarded-first");
+        let mut second = forwarded_rule("duplicate-forwarded-second");
+        second.created_unix_ms = first.created_unix_ms + 1;
+        let evaluation = forwarded_evaluation(vec![first, second]);
+        let duplicate = finding(&evaluation, "PB-R50").expect("exact duplicate pair fires");
+        assert_eq!(
+            fact_text(duplicate, "other_rule_id"),
+            Some("duplicate-forwarded-first".into())
+        );
+        assert!(fact_text(duplicate, "address").is_some());
+
+        let first = forwarded_rule("unique-forwarded-first");
+        let mut different = forwarded_rule("unique-forwarded-second");
+        different.remote_ports = vec![PortRange::single(444)];
+        assert!(
+            finding(&forwarded_evaluation(vec![first, different]), "PB-R50").is_none(),
+            "a different port shape is not an exact duplicate"
+        );
+
+        let first = forwarded_rule("disabled-duplicate-first");
+        let mut disabled = forwarded_rule("disabled-duplicate-second");
+        disabled.enabled = false;
+        assert!(
+            finding(&forwarded_evaluation(vec![first, disabled]), "PB-R50").is_none(),
+            "a disabled duplicate does not fire"
         );
     }
 

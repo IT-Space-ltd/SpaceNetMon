@@ -19,6 +19,28 @@ pub const STARTING_PLAYBOOK_IDS: &[&str] = &[
     "PB-N01", "PB-N02", "PB-N03", "PB-N04", "PB-N05", "PB-L01", "PB-L02", "PB-L03",
 ];
 
+pub const EMBEDDED_PLAYBOOK_COUNT: usize = 150;
+
+pub const EMBEDDED_PLAYBOOK_IDS: &[&str] = &[
+    "PB-R01", "PB-R02", "PB-R03", "PB-R04", "PB-R05", "PB-R06", "PB-R07", "PB-R08", "PB-R09",
+    "PB-R10", "PB-R11", "PB-R12", "PB-R13", "PB-R14", "PB-R15", "PB-R16", "PB-T01", "PB-T02",
+    "PB-T03", "PB-T04", "PB-T05", "PB-T06", "PB-T07", "PB-T08", "PB-T09", "PB-T10", "PB-T11",
+    "PB-T12", "PB-D01", "PB-D02", "PB-D03", "PB-D04", "PB-D05", "PB-D06", "PB-D07", "PB-D08",
+    "PB-N01", "PB-N02", "PB-N03", "PB-N04", "PB-N05", "PB-L01", "PB-L02", "PB-L03", "PB-R17",
+    "PB-R18", "PB-R19", "PB-R20", "PB-R21", "PB-R22", "PB-R23", "PB-R24", "PB-R25", "PB-R26",
+    "PB-R27", "PB-R28", "PB-R29", "PB-R30", "PB-R31", "PB-R32", "PB-R33", "PB-R34", "PB-R35",
+    "PB-R36", "PB-R37", "PB-R38", "PB-R39", "PB-R40", "PB-R41", "PB-R42", "PB-R43", "PB-R44",
+    "PB-R45", "PB-R46", "PB-R47", "PB-R48", "PB-R49", "PB-R50", "PB-T13", "PB-T14", "PB-T15",
+    "PB-T16", "PB-T17", "PB-T18", "PB-T19", "PB-T20", "PB-T21", "PB-T22", "PB-T23", "PB-T24",
+    "PB-T25", "PB-T26", "PB-T27", "PB-T28", "PB-T29", "PB-T30", "PB-T31", "PB-T32", "PB-D09",
+    "PB-D10", "PB-D11", "PB-D12", "PB-D13", "PB-D14", "PB-D15", "PB-D16", "PB-D17", "PB-D18",
+    "PB-D19", "PB-D20", "PB-D21", "PB-D22", "PB-D23", "PB-D24", "PB-D25", "PB-D26", "PB-D27",
+    "PB-D28", "PB-D29", "PB-D30", "PB-N06", "PB-N07", "PB-N08", "PB-N09", "PB-N10", "PB-N11",
+    "PB-N12", "PB-N13", "PB-N14", "PB-N15", "PB-N16", "PB-N17", "PB-N18", "PB-N19", "PB-N20",
+    "PB-N21", "PB-N22", "PB-N23", "PB-N24", "PB-N25", "PB-L04", "PB-L05", "PB-L06", "PB-L07",
+    "PB-L08", "PB-L09", "PB-L10", "PB-L11", "PB-L12", "PB-L13",
+];
+
 pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
     "adblock_allow_list",
     "adblock_custom_block_list",
@@ -368,13 +390,13 @@ pub fn playbook_reference_for_finding(kind: &FindingKind) -> Option<PlaybookRefe
 fn load_embedded_playbooks() -> Result<PlaybookSet, PlaybookLoadError> {
     let set = load_playbook_cards_json(EMBEDDED_CARDS_JSON)?;
     let actual: BTreeSet<&str> = set.iter().map(|card| card.id.as_str()).collect();
-    let expected: BTreeSet<&str> = STARTING_PLAYBOOK_IDS.iter().copied().collect();
-    if actual != expected || set.len() != STARTING_PLAYBOOK_COUNT {
+    let expected: BTreeSet<&str> = EMBEDDED_PLAYBOOK_IDS.iter().copied().collect();
+    if actual != expected || set.len() != EMBEDDED_PLAYBOOK_COUNT {
         let missing: Vec<_> = expected.difference(&actual).copied().collect();
         let extra: Vec<_> = actual.difference(&expected).copied().collect();
         return Err(PlaybookLoadError {
             issues: vec![PlaybookValidationIssue::document(format!(
-                "embedded starting inventory mismatch: missing {missing:?}, extra {extra:?}, count {}",
+                "embedded playbook inventory mismatch: missing {missing:?}, extra {extra:?}, count {}",
                 set.len()
             ))],
         });
@@ -1157,6 +1179,45 @@ mod tests {
             "vendor" => FactValue::Text("Sample Vendor".into()),
             "mac" => FactValue::Text("02:00:00:00:00:01".into()),
             "category" => FactValue::Text("banking".into()),
+            "backend" => FactValue::Text("nftables".into()),
+            "warnings" => FactValue::Text("sample warning".into()),
+            "error" => FactValue::Text("sample error".into()),
+            "firewall_rule_count" | "blocked_count_24h" => FactValue::Integer(200),
+            "retained_forwarded_source_count" => FactValue::Integer(128),
+            "hits"
+            | "hit_count"
+            | "encrypted_dns_failure_count"
+            | "upstream_error_count"
+            | "omitted_list_row_count" => FactValue::Integer(3),
+            "inbound_open_port_count" => FactValue::Integer(100),
+            "group" => FactValue::Text("sample-group".into()),
+            "group_rule_count" | "mdns_service_count" => FactValue::Integer(5),
+            "device_kind" => FactValue::Text("unknown".into()),
+            "confidence" => FactValue::Integer(30),
+            "address" => FactValue::Text("192.0.2.20".into()),
+            "addresses" => FactValue::TextList(vec!["192.0.2.20".into(), "192.0.2.21".into()]),
+            "hostname" => FactValue::Text("sample-hostname".into()),
+            "network_device_count" => FactValue::Integer(512),
+            "retained_query_row_count" => FactValue::Integer(500),
+            "ipv4_address_count" | "unavailable_check_count" | "gateway_count" => {
+                FactValue::Integer(2)
+            }
+            "omitted_scorecard_row_count"
+            | "omitted_personal_entry_count"
+            | "omitted_threat_hit_row_count"
+            | "omitted_tls_flow_row_count" => FactValue::Integer(12),
+            "retained_blocked_row_count" => FactValue::Integer(100),
+            "threat_kind" => FactValue::Text("ip".into()),
+            "value" => FactValue::Text("192.0.2.10".into()),
+            "blocked_count_hour" => FactValue::Integer(20),
+            "blocked_percent" => FactValue::Integer(40),
+            "retained_query_count" | "distinct_blocked_domain_count" => FactValue::Integer(50),
+            "mode" => FactValue::Text("BlockedOnly".into()),
+            "until" => FactValue::Text("2026-12-17 12:30".into()),
+            "processes" => FactValue::TextList(vec!["sample-app".into(), "other-app".into()]),
+            "inspect_domain" => FactValue::Text("inspect.example.test".into()),
+            "tls_scope_count" => FactValue::Integer(256),
+            "window_minutes" => FactValue::Integer(60),
             _ => FactValue::Text(format!("sample-{variable}")),
         }
     }
@@ -1205,13 +1266,13 @@ mod tests {
     }
 
     #[test]
-    fn embedded_starting_playbooks_load_exactly_once() {
+    fn embedded_playbooks_load_exactly_once() {
         let set = embedded_playbooks().expect("embedded playbooks lint clean");
-        assert_eq!(set.len(), STARTING_PLAYBOOK_COUNT);
-        assert_eq!(set.len(), 44);
+        assert_eq!(set.len(), EMBEDDED_PLAYBOOK_COUNT);
+        assert_eq!(set.len(), 150);
         let ids: Vec<&str> = set.iter().map(|card| card.id.as_str()).collect();
-        assert_eq!(ids.as_slice(), STARTING_PLAYBOOK_IDS);
-        for id in STARTING_PLAYBOOK_IDS {
+        assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
+        for id in EMBEDDED_PLAYBOOK_IDS {
             assert!(set.get(id).is_some(), "missing embedded card {id}");
         }
         assert!(set.iter().all(|card| card.consequence_labels().is_some()));
@@ -1403,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn all_starting_cards_render_stable_golden_output() {
+    fn all_embedded_cards_render_stable_golden_output() {
         let set = embedded_playbooks().expect("embedded playbooks");
         let mut actual = String::new();
         for card in set.iter() {

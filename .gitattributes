@@ -1,2 +1,3 @@
 # TSV rows can end with a significant empty final field; the terminal tab is data.
 catalog-sources/*.tsv whitespace=-blank-at-eol
+crates/snm-app/src/assistant/playbooks/golden-renders.txt whitespace=-blank-at-eol

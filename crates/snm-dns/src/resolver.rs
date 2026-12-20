@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const DEFAULT_BLOCKED_TTL: u32 = 30;
 pub const MAX_UDP_PACKET: usize = 4096;
 pub const MAX_TCP_MESSAGE: usize = 16 * 1024;
-pub const MAX_QUERY_LOG: usize = 500;
+pub const MAX_QUERY_LOG: usize = snm_core::MAX_DNS_QUERY_LOG_ENTRIES;
 const MAX_IN_FLIGHT: usize = 64;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]

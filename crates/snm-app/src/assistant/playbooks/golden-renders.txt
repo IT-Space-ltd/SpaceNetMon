@@ -878,3 +878,2123 @@ adjust 1 target: tls_inspection_exclusions
 adjust 1 prefill_keys: domain
 adjust 1 actions: add_exclusion
 adjust 1 instruction: Open Settings, TLS inspection exclusions with example.test prefilled.
+=== PB-R17 ===
+title: Firewall enabled but inactive
+severity_hint: high
+fires_when: The firewall enable switch is on while the firewall backend reports inactive enforcement.
+not_when: The status snapshot is unavailable, or the firewall switch is off.
+meaning: The firewall is switched on, but the nftables backend reports that enforcement is inactive.
+why: Rules and default policies cannot protect you while the backend is inactive, even though the switch suggests protection is on.
+if_allowed_label: If you keep it as it is
+if_allowed: The computer keeps running without the firewall decisions you configured.
+if_blocked_label: If you change or remove it
+if_blocked: Repairing or restarting the protection service restores the enforcement path you configured.
+if_ignored_label: If you ignore this
+if_ignored: The gap remains hidden behind an enabled-looking switch.
+step 1: Open Firewall settings and read the exact backend status.
+step 2: Restart or repair the protection service using the existing controls.
+step 3: Check a blocked test rule only after the status becomes active.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_status
+adjust 1 instruction: Open Firewall control settings and review the inactive backend status.
+=== PB-R18 ===
+title: Firewall status warning
+severity_hint: medium
+fires_when: The firewall status contains one or more warning strings.
+not_when: The warning was already reviewed and describes an intentionally unsupported or optional platform feature.
+meaning: The firewall reports this warning: sample warning.
+why: Warnings often mean part of the ruleset, platform backend, or evidence path is degraded. The exact text decides how important it is.
+if_allowed_label: If you keep it as it is
+if_allowed: The warning remains and the affected capability may continue to be incomplete.
+if_blocked_label: If you change or remove it
+if_blocked: Following the warning-specific settings or recovery path can restore the affected capability.
+if_ignored_label: If you ignore this
+if_ignored: The warning can keep masking a real enforcement or visibility problem.
+step 1: Read the complete warning in Firewall settings.
+step 2: Check whether it names an unsupported platform capability or a recoverable error.
+step 3: Repair the cause or consciously accept the limitation.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_warning
+adjust 1 instruction: Open Firewall control settings and focus the reported warning.
+=== PB-R19 ===
+title: Firewall reports an error
+severity_hint: high
+fires_when: The firewall status last-error field is non-empty.
+not_when: The error text is a transient already-cleared startup message that the backend explicitly replaced with an active status.
+meaning: The firewall reports this error: sample error.
+why: A firewall error can mean rules were not installed, rolled back, or only partly enforced. It should not be treated as a cosmetic message.
+if_allowed_label: If you keep it as it is
+if_allowed: The last failing operation remains unresolved until you inspect it.
+if_blocked_label: If you change or remove it
+if_blocked: Using the service recovery or disable-all/reconfigure path can return the backend to a known state.
+if_ignored_label: If you ignore this
+if_ignored: You may believe rules are active while the backend is still reporting a failure.
+step 1: Read the full error and the time it appeared.
+step 2: Check whether enforcement is active after a safe apply or service restart.
+step 3: Use recovery instructions if the error persists.
+adjust 1 target: firewall_service_status_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_error
+adjust 1 instruction: Open protection-service status settings and review the firewall error.
+=== PB-R20 ===
+title: Daemon-down firewall failure allows traffic
+severity_hint: high
+fires_when: The prompt/firewall failure mode is configured as fail-open.
+not_when: The user deliberately chose fail-open because availability is more important on this machine.
+meaning: If the protection daemon or prompt path fails, new connections are allowed rather than blocked.
+why: Fail-open keeps apps working during a daemon failure, but it also means a failure silently removes the protection boundary.
+if_allowed_label: If you keep it as it is
+if_allowed: A daemon failure leaves traffic unblocked until the service is repaired.
+if_blocked_label: If you change or remove it
+if_blocked: Choosing fail-closed makes a daemon failure interrupt new connections instead of allowing them.
+if_ignored_label: If you ignore this
+if_ignored: A future daemon outage can look like normal network access even though prompts and rules are not deciding.
+step 1: Decide whether availability or enforcement matters more for this computer.
+step 2: If enforcement matters more, turn off daemon-down fail-open.
+step 3: Test recovery after changing the setting.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_failure_mode
+adjust 1 instruction: Open Firewall control settings and review the daemon-down failure mode.
+=== PB-R21 ===
+title: Threat blocking enabled but inactive
+severity_hint: high
+fires_when: Threat-indicator firewall enforcement is enabled while the daemon reports that it is inactive.
+not_when: Threat enforcement was just enabled and the same snapshot is a bounded startup transition.
+meaning: Threat blocking is switched on, but the daemon reports that the blocking path is inactive.
+why: Enabled-but-inactive protection gives a false sense that listed addresses are being dropped.
+if_allowed_label: If you keep it as it is
+if_allowed: Traffic to listed numeric indicators is not dropped by this feature while the inactive state persists.
+if_blocked_label: If you change or remove it
+if_blocked: Repairing the firewall or threat synchronization path makes the configured indicator enforcement real.
+if_ignored_label: If you ignore this
+if_ignored: The inactive state can remain unnoticed because the setting still appears enabled.
+step 1: Open Firewall settings and compare the enabled and active states.
+step 2: Review warnings or errors beside the threat status.
+step 3: Restart or repair protection if the state does not become active.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_threat_status
+adjust 1 instruction: Open Firewall control settings and review threat blocking activation.
+=== PB-R22 ===
+title: Threat blocking has no indicators
+severity_hint: medium
+fires_when: Threat-indicator firewall enforcement is enabled and active with zero synchronized indicators.
+not_when: The selected feeds are intentionally disabled, empty, or still awaiting their first successful download.
+meaning: Threat blocking is on, but no numeric threat indicators are currently synchronized.
+why: An empty indicator set cannot block anything. This can be caused by disabled feeds, unsupported entry types, or update problems.
+if_allowed_label: If you keep it as it is
+if_allowed: The feature stays enabled in name but has no entries to enforce.
+if_blocked_label: If you change or remove it
+if_blocked: Enabling a suitable feed or fixing its update gives the feature real entries to enforce.
+if_ignored_label: If you ignore this
+if_ignored: The empty protection state remains easy to overlook.
+step 1: Open Security or threat-feed settings and check enabled lists.
+step 2: Confirm that at least one list contains numeric IP, network, or IP-and-port entries.
+step 3: Update the list and review synchronization again.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_threat_sources
+adjust 1 instruction: Open Firewall control settings and review threat indicator synchronization.
+=== PB-R23 ===
+title: DNS bypass protection is not active
+severity_hint: medium
+fires_when: DNS-bypass protection is enabled but the daemon does not report it active.
+not_when: System DNS is intentionally not using the local resolver, so the stored setting is safely unenforced.
+meaning: DNS-bypass protection is enabled, but it is not currently active.
+why: The feature is deliberately strict about resolver ownership. An inactive state usually means system DNS cannot be verified, not that bypasses are being stopped.
+if_allowed_label: If you keep it as it is
+if_allowed: Direct external DNS lookups continue to follow the operating system resolver path.
+if_blocked_label: If you change or remove it
+if_blocked: Verifying the local resolver and system-DNS ownership lets the feature enforce its configured rejects.
+if_ignored_label: If you ignore this
+if_ignored: The setting can look protective even though no bypass rejection is active.
+step 1: Open DNS bypass settings and read the activation detail.
+step 2: Check whether the daemon resolver is running and system DNS points to it.
+step 3: Only then decide whether the extra protection is appropriate.
+adjust 1 target: dns_bypass_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_activation
+adjust 1 instruction: Open DNS bypass settings and review why protection is inactive.
+=== PB-R24 ===
+title: Public encrypted-DNS fallback is allowed
+severity_hint: low
+fires_when: DNS-bypass protection is enabled while its public well-known DoH blocking option is off.
+not_when: The user deliberately allows one or more public encrypted-DNS providers.
+meaning: DNS-bypass protection is enabled, but the bounded public encrypted-DNS blocking option is off.
+why: Devices and apps can still use the bundled well-known public DoH endpoints. This list is deliberately not comprehensive.
+if_allowed_label: If you keep it as it is
+if_allowed: Those known public encrypted-DNS paths remain available.
+if_blocked_label: If you change or remove it
+if_blocked: Turning the option on refuses the bounded bundled endpoints while leaving other encrypted-DNS paths outside the claim.
+if_ignored_label: If you ignore this
+if_ignored: A user may overestimate how much DNS bypass protection covers.
+step 1: Decide whether public encrypted DNS is acceptable on this machine.
+step 2: Read the honest coverage limitation before enabling the option.
+step 3: Enable it only if blocking those known endpoints matches your intent.
+adjust 1 target: dns_bypass_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_doh_option
+adjust 1 instruction: Open DNS bypass settings and review the public encrypted-DNS option.
+=== PB-R25 ===
+title: Forwarded traffic is accepted by default
+severity_hint: medium
+fires_when: Forwarding is enabled and the forwarding policy accepts otherwise unmatched routed traffic.
+not_when: This computer is intentionally configured as an open router for its local network.
+meaning: Otherwise unmatched forwarded traffic is accepted by default.
+why: Other devices may use this computer as a path to the network even when no specific device rule allows them.
+if_allowed_label: If you keep it as it is
+if_allowed: Unmatched routed traffic continues to pass.
+if_blocked_label: If you change or remove it
+if_blocked: Changing the default forwarding policy or adding exact device rules narrows which devices can use this host.
+if_ignored_label: If you ignore this
+if_ignored: Unknown or newly connected devices can keep using the forwarding path without a deliberate decision.
+step 1: Check whether this computer should route for other devices.
+step 2: Review existing forwarded-device rules.
+step 3: Use a restrictive default if open routing is not intentional.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_forwarding_policy
+adjust 1 instruction: Open Firewall control settings and review the forwarding default policy.
+=== PB-R26 ===
+title: Forwarded traffic evidence unavailable
+severity_hint: low
+fires_when: Forwarding is enabled while forwarded traffic accounting/observation evidence is unavailable.
+not_when: The platform honestly does not implement forwarded traffic accounting.
+meaning: Forwarding is enabled, but traffic accounting evidence for forwarded devices is unavailable.
+why: Without this evidence, the Assistant and Network graph cannot reliably show which devices use the forwarding path.
+if_allowed_label: If you keep it as it is
+if_allowed: Forwarding still follows firewall rules, but device activity visibility is reduced.
+if_blocked_label: If you change or remove it
+if_blocked: On Linux, repairing the backend evidence path can restore visibility; elsewhere the limitation may be architectural.
+if_ignored_label: If you ignore this
+if_ignored: New or busy forwarded devices can remain invisible in review surfaces.
+step 1: Check the forwarding status detail for the platform reason.
+step 2: Treat missing traffic evidence as unknown rather than as no activity.
+step 3: Use device rules and inventory rather than assuming the path is unused.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_forwarding_evidence
+adjust 1 instruction: Open Firewall control settings and review forwarded-traffic evidence availability.
+=== PB-R27 ===
+title: Forwarded-device evidence is full
+severity_hint: medium
+fires_when: The bounded forwarded-device top-talker kernel set reports full.
+not_when: The network genuinely has more active forwarded sources than the documented bounded evidence set can retain.
+meaning: Forwarded-device evidence is full, so some active devices may be missing after the first 128 retained sources.
+why: The firewall can still enforce forwarding policy, but first-seen and top-talker visibility becomes incomplete beyond the bound.
+if_allowed_label: If you keep it as it is
+if_allowed: Additional devices keep using the network without appearing in this evidence surface.
+if_blocked_label: If you change or remove it
+if_blocked: Reducing untracked forwarding or accepting the documented bound makes the remaining evidence easier to interpret.
+if_ignored_label: If you ignore this
+if_ignored: A new device may not be noticed because the evidence set is already saturated.
+step 1: Compare forwarded-device evidence with Network inventory.
+step 2: Restrict forwarding if unknown sources should not use this host.
+step 3: Treat absence from the full set as unknown, not absence of traffic.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_forwarding_capacity
+adjust 1 instruction: Open Firewall control settings and review forwarded-device evidence capacity.
+=== PB-R28 ===
+title: Very large firewall rule list
+severity_hint: low
+fires_when: The firewall rule count reaches the centralized large-rule-list review threshold.
+not_when: The user intentionally maintains a large documented rule set.
+meaning: The firewall currently has 200 rules.
+why: Large rule sets are harder to audit. Mistakes, duplicates, and stale exceptions become easier to miss even when every rule is intentional.
+if_allowed_label: If you keep it as it is
+if_allowed: The list keeps working as it does today, but review cost remains high.
+if_blocked_label: If you change or remove it
+if_blocked: Grouping, documenting, narrowing, or removing stale rules can make future decisions safer.
+if_ignored_label: If you ignore this
+if_ignored: The next review becomes harder and important rules can be overlooked.
+step 1: Sort rules by group, hit count, and age.
+step 2: Remove or disable rules that are clearly obsolete.
+step 3: Add notes to rules that must stay.
+adjust 1 target: firewall_rule_group_assignment
+adjust 1 prefill_keys: 
+adjust 1 actions: review_rule_list
+adjust 1 instruction: Open firewall rule group assignment and review the large rule list.
+=== PB-R29 ===
+title: Disabled rule with past traffic
+severity_hint: low
+fires_when: A disabled rule is older than the centralized stale-disabled-rule threshold and has lifetime hits.
+not_when: The rule is intentionally kept as documentation or for occasional temporary re-enablement.
+meaning: The disabled rule sample-rule was created about 45 days ago and has 3 recorded lifetime hits.
+why: A disabled historical rule can be useful documentation, but old entries also clutter decisions and can be re-enabled later without review.
+if_allowed_label: If you keep it as it is
+if_allowed: The rule stays disabled and traffic follows other rules or the default policy.
+if_blocked_label: If you change or remove it
+if_blocked: Deleting or documenting it makes the rule list clearer while leaving current traffic behavior unchanged.
+if_ignored_label: If you ignore this
+if_ignored: The stale entry remains available for an accidental future enable.
+step 1: Check which app or destination the rule served.
+step 2: Keep and document it if it records a deliberate exception.
+step 3: Delete it if the app or need is gone.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open the disabled rule and review its prior-hit history.
+=== PB-R30 ===
+title: Inbound allow without a note
+severity_hint: low
+fires_when: An enabled permanent inbound allow rule older than the rule-note threshold has an empty note.
+not_when: The rule is self-explanatory built-in protection or the user deliberately keeps documentation elsewhere.
+meaning: The inbound allow rule sample-rule has no note explaining why the service is exposed.
+why: Inbound exceptions are sensitive. A missing reason makes later review difficult, especially after the original need is forgotten.
+if_allowed_label: If you keep it as it is
+if_allowed: The service remains reachable exactly as the rule allows.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a note, narrowing the rule, or removing it makes the exposure deliberate and auditable.
+if_ignored_label: If you ignore this
+if_ignored: Future reviews may keep the exposure simply because nobody remembers why it exists.
+step 1: Check which service the rule exposes.
+step 2: Write a short note with the reason and expected network.
+step 3: Remove or narrow the rule if the reason no longer applies.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: focus_note,disable
+adjust 1 instruction: Open the inbound rule and focus its note field.
+=== PB-R31 ===
+title: Program allow lacks executable pin
+severity_hint: medium
+fires_when: An enabled allow rule names an executable but has no executable SHA-256 pin.
+not_when: The platform cannot enforce hash pins, or the user intentionally accepts path-only identity.
+meaning: The rule sample-rule allows sample-app by path without pinning the executable content.
+why: If the file at that path is replaced, the rule can apply to different code. A hash pin makes the exception exact where the platform supports it.
+if_allowed_label: If you keep it as it is
+if_allowed: The current path-based exception continues to cover whatever executable occupies that path.
+if_blocked_label: If you change or remove it
+if_blocked: Adding the exact hash narrows the rule to the reviewed executable content.
+if_ignored_label: If you ignore this
+if_ignored: A later replacement or malicious reuse of the path can inherit the allowance.
+step 1: Confirm that the executable path is still the intended application.
+step 2: Add a SHA-256 pin if the platform supports it.
+step 3: Remove the rule if broad path identity is not acceptable.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_path,disable
+adjust 1 instruction: Open the program-scoped allow rule and review executable pinning.
+=== PB-R32 ===
+title: Script allow lacks script pin
+severity_hint: medium
+fires_when: An enabled allow rule names an interpreted script but has no script SHA-256 pin.
+not_when: The platform cannot enforce script pins, or the script is expected to change and the user accepts that breadth.
+meaning: The rule sample-rule allows the script sample-app without pinning its content.
+why: Scripts are often edited. Without a content pin, a changed script keeps the old network permission even if it now does something different.
+if_allowed_label: If you keep it as it is
+if_allowed: Any future content at the same script path keeps the permission.
+if_blocked_label: If you change or remove it
+if_blocked: Adding the exact script hash makes the permission stop matching after the script changes.
+if_ignored_label: If you ignore this
+if_ignored: A routine edit can silently inherit network access that was approved for different behavior.
+step 1: Open the script and confirm what it currently does.
+step 2: Pin the reviewed script content where supported.
+step 3: Re-review the rule after intentional script changes.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_path,disable
+adjust 1 instruction: Open the script-scoped allow rule and review script pinning.
+=== PB-R33 ===
+title: Very broad prompt rule
+severity_hint: medium
+fires_when: An enabled prompt rule has no destination restriction and no port restriction.
+not_when: The user intentionally wants a catch-all prompt as a policy boundary.
+meaning: The prompt rule sample-rule can ask about almost every matching connection because it names neither a destination nor ports.
+why: A very broad prompt can create frequent interruptions. Fatigue makes it easier to approve something important without reading it.
+if_allowed_label: If you keep it as it is
+if_allowed: Every matching new connection can continue to produce a prompt.
+if_blocked_label: If you change or remove it
+if_blocked: Narrowing the rule reduces prompt noise and makes each decision more meaningful.
+if_ignored_label: If you ignore this
+if_ignored: The user may start approving prompts habitually, weakening the protection the rule was meant to provide.
+step 1: Check whether a narrower destination, app, protocol, or port was intended.
+step 2: Split unrelated uses into separate rules.
+step 3: Remove the broad prompt if the default policy already provides the desired behavior.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_scope,disable
+adjust 1 instruction: Open the prompt rule and narrow its destination or port scope.
+=== PB-R34 ===
+title: Very broad reject rule
+severity_hint: medium
+fires_when: An enabled reject rule covers at least the centralized broad-port threshold.
+not_when: The user intentionally uses a broad fail-fast rejection boundary.
+meaning: The reject rule sample-rule covers the broad port range 1000-2000.
+why: Reject actively refuses traffic rather than silently dropping it. Across many ports this can break unrelated applications in immediate and confusing ways.
+if_allowed_label: If you keep it as it is
+if_allowed: Matching applications keep receiving immediate failures across the broad range.
+if_blocked_label: If you change or remove it
+if_blocked: Narrowing ports or changing the action can reduce collateral damage.
+if_ignored_label: If you ignore this
+if_ignored: Unrelated network features may fail while the broad rejection remains hard to diagnose.
+step 1: Check which application or destination truly needs reject semantics.
+step 2: Limit the port range to the intended service.
+step 3: Use block instead if silent policy behavior was intended.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: focus_ports,disable
+adjust 1 instruction: Open the reject rule and focus its port scope.
+=== PB-R35 ===
+title: Inbound allow opens many ports
+severity_hint: medium
+fires_when: An enabled inbound allow rule covers at least the centralized inbound-many-ports threshold.
+not_when: The rule belongs to a documented service that genuinely needs a large port range.
+meaning: The inbound allow rule sample-rule opens 100 ports.
+why: Each open inbound port is a place other devices can probe. Large ranges make it difficult to know which service is actually exposed.
+if_allowed_label: If you keep it as it is
+if_allowed: Every covered port remains reachable within the rule scope.
+if_blocked_label: If you change or remove it
+if_blocked: Narrowing the range or splitting it into named service rules reduces the exposed surface.
+if_ignored_label: If you ignore this
+if_ignored: The computer keeps accepting unexpected inbound connection attempts on ports nobody reviews.
+step 1: Identify the service that needs the range.
+step 2: Compare the range with the service documentation.
+step 3: Narrow it or remove unused parts.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: focus_ports,disable
+adjust 1 instruction: Open the inbound allow rule and focus its port range.
+=== PB-R36 ===
+title: Inbound allow uses every protocol
+severity_hint: medium
+fires_when: An enabled inbound allow rule has no protocol restriction.
+not_when: The service legitimately requires both TCP and UDP on the same port.
+meaning: The inbound allow rule sample-rule opens port 5900 for every supported transport protocol.
+why: Many services need only TCP or only UDP. Opening both can expose a service or misuse that the user did not intend.
+if_allowed_label: If you keep it as it is
+if_allowed: Both protocol families remain reachable within the rule scope.
+if_blocked_label: If you change or remove it
+if_blocked: Choosing the exact protocol keeps only the required transport open.
+if_ignored_label: If you ignore this
+if_ignored: The unused protocol remains exposed without a clear reason.
+step 1: Check whether the service uses TCP, UDP, or both.
+step 2: Restrict the rule to the documented protocol.
+step 3: Test the service after narrowing it.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_scope,disable
+adjust 1 instruction: Open the inbound rule and narrow its protocol scope.
+=== PB-R37 ===
+title: Outbound allow applies to every user
+severity_hint: low
+fires_when: An enabled outbound allow rule has no user-scope restriction.
+not_when: This is a single-user machine or the rule is intentionally shared by every local account.
+meaning: The outbound allow rule sample-rule applies to every user account that can run sample-app.
+why: On shared computers, a rule created for one person can also cover another account using the same program path.
+if_allowed_label: If you keep it as it is
+if_allowed: Every local user matching the other rule scope keeps the allowance.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a user scope limits the exception to the account that needs it where the backend supports user matching.
+if_ignored_label: If you ignore this
+if_ignored: Another account can inherit network access that was reviewed only for one user.
+step 1: Decide whether all local accounts should receive this allowance.
+step 2: Add the intended user scope if not.
+step 3: Review other rules that depend on the same application path.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: edit_scope,disable
+adjust 1 instruction: Open the outbound allow rule and review user scope.
+=== PB-R38 ===
+title: Very long temporary rule
+severity_hint: low
+fires_when: A timed rule has a lifetime longer than the centralized long-temporary-rule threshold.
+not_when: The user intentionally created a long-lived temporary exception.
+meaning: The temporary rule sample-rule lasts about 45 days.
+why: A very long temporary rule behaves almost like a permanent rule but may be reviewed less carefully because it looks temporary.
+if_allowed_label: If you keep it as it is
+if_allowed: It remains active for its configured lifetime and then expires.
+if_blocked_label: If you change or remove it
+if_blocked: Converting it to a documented permanent rule or shortening it makes the intended lifetime explicit.
+if_ignored_label: If you ignore this
+if_ignored: The exception can be forgotten even though it remains active for a long time.
+step 1: Check why the long lifetime was chosen.
+step 2: Use a permanent documented rule if the need is ongoing.
+step 3: Use a shorter lifetime if the need is genuinely temporary.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open the timed rule and review its lifetime.
+=== PB-R39 ===
+title: Inbound allow lasts until reboot
+severity_hint: medium
+fires_when: An enabled inbound allow rule uses the until-reboot lifetime.
+not_when: The service is intentionally exposed only for this boot session.
+meaning: The inbound rule sample-rule keeps port 5900 open until this computer reboots.
+why: Until-reboot can last for weeks or months on systems that sleep instead of restarting. The exposure may remain much longer than expected.
+if_allowed_label: If you keep it as it is
+if_allowed: The port stays open for the rest of this boot session.
+if_blocked_label: If you change or remove it
+if_blocked: Using a timed expiry or narrower permanent rule makes the exposure window clearer.
+if_ignored_label: If you ignore this
+if_ignored: A supposedly temporary service can remain reachable because the computer rarely reboots.
+step 1: Check how long this computer usually stays booted.
+step 2: Choose a bounded time if the service should end sooner.
+step 3: Document the rule if the whole boot session is intentional.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open the until-reboot inbound rule and review its lifetime.
+=== PB-R40 ===
+title: Old once rule still waiting
+severity_hint: low
+fires_when: A once-only rule is older than the centralized stale-once threshold and has no post-baseline hit.
+not_when: The rule is intentionally waiting for a rare future connection attempt.
+meaning: The once-only rule sample-rule has waited about 45 days without being consumed.
+why: A stale once rule usually means the expected connection never happened. It adds clutter and may no longer represent a current decision.
+if_allowed_label: If you keep it as it is
+if_allowed: It remains ready to consume one future matching connection.
+if_blocked_label: If you change or remove it
+if_blocked: Removing it makes a future connection use the normal policy or prompt path instead.
+if_ignored_label: If you ignore this
+if_ignored: An old one-shot exception can unexpectedly apply much later.
+step 1: Remember which connection the rule was meant for.
+step 2: Keep it only if that rare connection is still expected.
+step 3: Delete it if the need has passed.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open the old once-only rule and review whether it is still expected.
+=== PB-R41 ===
+title: Enabled rule inside a disabled group
+severity_hint: medium
+fires_when: An enabled rule belongs to a rule group that is currently disabled.
+not_when: The group disablement is deliberate and the rule is intentionally inactive.
+meaning: The rule sample-rule looks enabled, but its group sample-group is disabled.
+why: This mismatch is easy to misread. The rule cannot decide traffic while its group is off, even though the rule row appears enabled.
+if_allowed_label: If you keep it as it is
+if_allowed: Traffic continues as if the rule were not active.
+if_blocked_label: If you change or remove it
+if_blocked: Enabling the group or disabling/moving the rule makes the visible state match the intended behavior.
+if_ignored_label: If you ignore this
+if_ignored: A user may rely on protection or an allowance that is not actually in effect.
+step 1: Check whether the group was disabled intentionally.
+step 2: Enable the group if these rules should run.
+step 3: Move or disable the rule if it should stay inactive.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: rule_id
+adjust 1 actions: review_group,disable
+adjust 1 instruction: Open the rule and review its group assignment.
+=== PB-R42 ===
+title: Empty custom rule group
+severity_hint: low
+fires_when: A non-built-in rule group contains no collected rules.
+not_when: The group is intentionally kept as a template for future rules.
+meaning: The rule group sample-group is empty.
+why: Empty groups add noise to group controls and can make the firewall configuration look more complex than it is.
+if_allowed_label: If you keep it as it is
+if_allowed: The empty group remains available but affects no traffic.
+if_blocked_label: If you change or remove it
+if_blocked: Deleting or repurposing it simplifies rule organization.
+if_ignored_label: If you ignore this
+if_ignored: Future reviews may waste time on a group that has no effect.
+step 1: Check whether the group was a temporary container.
+step 2: Move rules into it only if they belong together.
+step 3: Delete it if it is no longer useful.
+adjust 1 target: firewall_rule_group_assignment
+adjust 1 prefill_keys: 
+adjust 1 actions: review_group
+adjust 1 instruction: Open rule group assignment and review the empty group.
+=== PB-R43 ===
+title: Busy rule group has no note
+severity_hint: low
+fires_when: A custom rule group contains at least the centralized busy-group threshold and has an empty note.
+not_when: The group name alone is intentionally sufficient documentation.
+meaning: The rule group sample-group contains 5 rules but has no note explaining its purpose.
+why: A note helps future review distinguish deliberate groups such as work, games, or temporary exceptions from accidental collections.
+if_allowed_label: If you keep it as it is
+if_allowed: The group continues to control its rules without extra context.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a concise note makes later enable/disable decisions safer.
+if_ignored_label: If you ignore this
+if_ignored: Someone may change the whole group without understanding what it protects or permits.
+step 1: Review which rules are in the group.
+step 2: Write a short purpose note.
+step 3: Split the group if it mixes unrelated uses.
+adjust 1 target: firewall_rule_group_assignment
+adjust 1 prefill_keys: 
+adjust 1 actions: focus_note
+adjust 1 instruction: Open rule group assignment and focus the missing group note.
+=== PB-R44 ===
+title: Forwarded-device allow has no traffic limit
+severity_hint: high
+fires_when: An enabled forwarded-device allow rule has no destination restriction and no remote-port restriction.
+not_when: The device is intentionally trusted with open routed access.
+meaning: The forwarded-device rule for sample-device allows routed traffic to any destination and port.
+why: A compromised or misconfigured device can use this computer as an unrestricted network path.
+if_allowed_label: If you keep it as it is
+if_allowed: The device keeps unrestricted routed access within the forwarding policy.
+if_blocked_label: If you change or remove it
+if_blocked: Adding destination, protocol, or port limits narrows the device to the access it needs.
+if_ignored_label: If you ignore this
+if_ignored: Unknown or unwanted routed traffic can blend in with the device’s legitimate use.
+step 1: Check what network access the device actually needs.
+step 2: Add exact destinations or services where possible.
+step 3: Use a more restrictive action if open routing is unnecessary.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: edit_scope,disable
+adjust 1 instruction: Open the forwarded-device rule and narrow its traffic scope.
+=== PB-R45 ===
+title: Forwarded-device allow covers both directions
+severity_hint: medium
+fires_when: An enabled forwarded-device allow rule covers both directions and has no remote-port restriction.
+not_when: The device intentionally requires unrestricted two-way routed communication.
+meaning: The forwarded-device rule for sample-device allows both directions with no port limit.
+why: Two-way access is broader than most device needs. It can expose services on the device as well as outbound access through this host.
+if_allowed_label: If you keep it as it is
+if_allowed: Both initiated directions remain allowed for every port.
+if_blocked_label: If you change or remove it
+if_blocked: Limiting direction or ports reduces what the device and network can reach.
+if_ignored_label: If you ignore this
+if_ignored: Unexpected inbound or outbound routed traffic can continue without a clearer rule boundary.
+step 1: Decide which direction the device really needs.
+step 2: List required services and ports.
+step 3: Replace the broad rule with narrower exact rules.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: edit_scope,disable
+adjust 1 instruction: Open the forwarded-device rule and narrow direction or ports.
+=== PB-R46 ===
+title: Forwarded-device rule lacks a note
+severity_hint: low
+fires_when: An enabled permanent forwarded-device rule older than the rule-note threshold has an empty note.
+not_when: The device and purpose are obvious to the user or documented elsewhere.
+meaning: The forwarded-device rule for sample-device has no note explaining why this device needs the access.
+why: Network devices are often replaced or reusing addresses. A note makes clear whether the rule is for a person, device role, or temporary need.
+if_allowed_label: If you keep it as it is
+if_allowed: The rule continues to apply to matching device identity.
+if_blocked_label: If you change or remove it
+if_blocked: Adding a note or deleting a stale rule makes future device review safer.
+if_ignored_label: If you ignore this
+if_ignored: The rule can survive after the original device or purpose is forgotten.
+step 1: Check the device identity and role.
+step 2: Write a note that includes the reason and expected duration.
+step 3: Remove the rule if the device no longer needs it.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: focus_note,disable
+adjust 1 instruction: Open the forwarded-device rule and focus its note field.
+=== PB-R47 ===
+title: Unused forwarded-device rule
+severity_hint: low
+fires_when: An enabled forwarded-device rule is older than the unused-rule threshold and has no hits.
+not_when: The device is offline for long periods or the rule protects a rare but intended path.
+meaning: The forwarded-device rule for sample-device has not matched routed traffic for 45 days.
+why: Unused device rules may belong to devices that are gone or addresses that now belong to something else.
+if_allowed_label: If you keep it as it is
+if_allowed: The rule stays ready for matching traffic and the device keeps its exception if it returns.
+if_blocked_label: If you change or remove it
+if_blocked: Disabling or deleting it means future traffic follows the forwarding policy or a new deliberate rule.
+if_ignored_label: If you ignore this
+if_ignored: The old exception may later apply to a different use of the same network identity.
+step 1: Check whether the device is still present and expected.
+step 2: Compare the rule identity with current Network inventory.
+step 3: Disable or remove it if the need is gone.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: disable,delete
+adjust 1 instruction: Open the forwarded-device rule and review its unused history.
+=== PB-R48 ===
+title: Forwarded device rule uses only an address
+severity_hint: medium
+fires_when: A forwarded-device rule uses IP identity even though correlated inventory has a MAC address for the device.
+not_when: The device has a static address or the user intentionally does not want link-layer pinning.
+meaning: The rule for sample-device uses only the network address 192.0.2.20, even though inventory also knows the device MAC 02:00:00:00:00:01.
+why: Network addresses can be reassigned or spoofed. A MAC pin can tighten on-link identity, although it still is not proof of a physical device.
+if_allowed_label: If you keep it as it is
+if_allowed: Any device that obtains the matching address can use the rule.
+if_blocked_label: If you change or remove it
+if_blocked: Adding the available link-layer pin narrows the rule on Linux where that form is supported.
+if_ignored_label: If you ignore this
+if_ignored: Another device may inherit the permission after an address change.
+step 1: Check whether the address is reserved for this device.
+step 2: Prefer a MAC pin only when it is stable and appropriate.
+step 3: Review the platform limitation text before relying on either identifier.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address,mac
+adjust 1 actions: edit_identity,disable
+adjust 1 instruction: Open the forwarded-device rule and review IP-versus-MAC identity.
+=== PB-R49 ===
+title: Forwarded rule uses a private randomized MAC
+severity_hint: medium
+fires_when: A forwarded-device rule is pinned to a MAC address identified as locally administered/private or randomized.
+not_when: The user intentionally accepts that the device may rotate addresses and treats the rule as short-lived.
+meaning: The rule for sample-device is pinned to the private or randomized MAC 02:00:00:00:00:01.
+why: Randomized addresses are designed to change. A rule tied to one can stop applying to the intended device or later match a different local use of the same address space.
+if_allowed_label: If you keep it as it is
+if_allowed: The rule applies only while the current randomized address remains in use.
+if_blocked_label: If you change or remove it
+if_blocked: Using a stable reservation, exact network address, or shorter expiry makes the intended lifetime clearer.
+if_ignored_label: If you ignore this
+if_ignored: The device may lose expected access, or the old randomized identity may become meaningless.
+step 1: Check whether the device rotates private addresses.
+step 2: Use a stable network reservation or manual review instead of long-term MAC trust.
+step 3: Remove stale randomized-MAC rules.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,mac,address
+adjust 1 actions: edit_identity,disable
+adjust 1 instruction: Open the forwarded-device rule and review randomized-MAC identity.
+=== PB-R50 ===
+title: Duplicate forwarded-device rule
+severity_hint: low
+fires_when: Two enabled forwarded-device rules have the same device identity, action, direction, destination, protocol, and ports.
+not_when: The rules intentionally differ in expiry, group, interface, or zone in a way that is meaningful to the user.
+meaning: Two forwarded-device rules for sample-device have the same traffic decision shape.
+why: Copies can drift apart when one is edited. It becomes unclear which rule explains the device’s access.
+if_allowed_label: If you keep it as it is
+if_allowed: Both stay active, but the traffic decision remains the same as today.
+if_blocked_label: If you change or remove it
+if_blocked: Keeping one documented rule and deleting the duplicate makes future edits less confusing.
+if_ignored_label: If you ignore this
+if_ignored: A later edit to only one copy can produce unexpected behavior.
+step 1: Compare expiry, notes, groups, interfaces, and zones.
+step 2: Keep the clearer or more specific rule.
+step 3: Delete the redundant copy after checking the difference.
+adjust 1 target: forwarded_device_rule_editor
+adjust 1 prefill_keys: device_name,address
+adjust 1 actions: compare,delete
+adjust 1 instruction: Open one duplicate forwarded-device rule and compare it with the other.
+=== PB-T13 ===
+title: Listed by a blocklist
+severity_hint: high
+fires_when: The destination or address is listed by an enabled threat source. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item matches an enabled threat source.
+why: Threat evidence is not proof of intent, but it is stronger than an ordinary unfamiliar destination. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check the destination and source evidence before trusting the connection.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T14 ===
+title: Port linked to malware
+severity_hint: high
+fires_when: The connection uses a port commonly associated with malware in the local service database. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item uses a port linked to malware activity.
+why: The port association is a warning rather than proof, but it deserves attention because legitimate use is uncommon. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check whether the application and service are expected on this port.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T15 ===
+title: Application not identified
+severity_hint: medium
+fires_when: The local catalog cannot confidently identify the application. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item involves an application the local catalog cannot confidently identify.
+why: Unknown identity does not mean malware. It does mean the normal catalog evidence cannot help explain the connection. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Inspect the executable, publisher metadata, and destination before deciding.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T16 ===
+title: New destination for application
+severity_hint: medium
+fires_when: The local scorecard baseline considers this destination new for the application. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: The destination in sample-item is new in the application's local baseline.
+why: New destinations can be ordinary updates or content delivery changes, but they are also how unexpected connections first appear. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check whether the app recently updated or whether the destination belongs to a service you use.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T17 ===
+title: New network owner for application
+severity_hint: medium
+fires_when: The local baseline considers the destination network owner new for this application. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: The network owner in sample-item is new in the application's local baseline.
+why: A new hosting provider can be legitimate infrastructure change, but it is worth checking when combined with other evidence. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Review the network owner and whether the application vendor plausibly uses it.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T18 ===
+title: New country for application
+severity_hint: low
+fires_when: The local baseline considers the destination country new for this application. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: The country in sample-item is new in the application's local baseline.
+why: Country evidence is approximate and often reflects content delivery networks. It is a prompt to review, not a location accusation. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check whether a content delivery network or service region explains the country.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T19 ===
+title: Unusual port for application
+severity_hint: medium
+fires_when: The local baseline considers this port unusual for the application. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item uses a port that is unusual for the application in its local baseline.
+why: Applications usually reuse a small set of services. A new port can be legitimate, but it can also indicate a different feature or unwanted traffic. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check the service name and whether the application documentation expects this port.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T20 ===
+title: Large upload
+severity_hint: high
+fires_when: The scorecard has exact capture evidence for an unusually large upload. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item has an unusually large measured upload volume.
+why: Large uploads can be backups or sync, but they are also the direction in which private data leaves the computer. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check what the application was doing and whether you expected it to send files or sync data.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T21 ===
+title: Regular beaconing
+severity_hint: medium
+fires_when: The local baseline detects regular repeated connection timing. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item shows unusually regular connection timing.
+why: Regular timing can be ordinary syncing or telemetry. It deserves review because it can also be command-and-control-like behavior. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check whether the interval matches a documented sync or update feature.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T22 ===
+title: Unencrypted admin or file protocol
+severity_hint: high
+fires_when: The connection uses a protocol the local service metadata classifies as unencrypted administration or file transfer. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item uses an unencrypted administration or file protocol to a non-local address.
+why: Passwords, files, or commands on these protocols may be visible to the network. Local use can still be intentional. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Use the encrypted replacement when available, or restrict the service to a trusted local network.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T23 ===
+title: Listening on every interface
+severity_hint: medium
+fires_when: The application appears to listen on all interfaces rather than loopback or a selected network. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item involves an application that also listens on all interfaces.
+why: Listening everywhere lets other devices attempt connections. It may be correct for a server, but it should be deliberate. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check whether the app needs network access from other devices or only local connections.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T24 ===
+title: Runs from temporary or download folder
+severity_hint: high
+fires_when: The application executable is in a temporary or download location. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item involves an application running from a temporary or download folder.
+why: Legitimate installers sometimes do this briefly. Persistent network use from such locations deserves closer inspection. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Check how the executable arrived, whether installation completed, and whether you still need it.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T25 ===
+title: You marked this suspicious
+severity_hint: medium
+fires_when: The user previously marked this scorecard item suspicious. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: You previously marked sample-item as suspicious.
+why: This is a reminder of your own decision, not a new detection. If nothing was changed, the same concern can keep appearing. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Decide whether to create a rule, remove the app exception, or mark it looks fine after re-review.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T26 ===
+title: Unusual compared with local baseline
+severity_hint: medium
+fires_when: The optional local learning baseline scores the item as unusual. The corresponding scorecard factor is active.
+not_when: You already marked the item looks fine, or the factor is inactive because its evidence is unavailable.
+meaning: sample-item is unusual compared with this computer's local baseline.
+why: The baseline is local and advisory. Unusual means different from your own history, not inherently malicious. The attention score is 35.
+if_allowed_label: If you allow it
+if_allowed: The connection continues under the rules and decisions that already exist.
+if_blocked_label: If you block it
+if_blocked: A new block or restriction can stop future matching traffic after you confirm it in the firewall editor.
+if_ignored_label: If you ignore this
+if_ignored: The item remains visible in Scorecard, but this specific concern may be forgotten.
+step 1: Compare the destination, port, time, and application behavior with what you expected.
+step 2: Open the Scorecard details and compare all active factors together.
+step 3: Create or change a rule only if the combined evidence supports that decision.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_scorecard
+adjust 1 instruction: Open Scorecard details for sample-item and review the active factor evidence.
+=== PB-T27 ===
+title: Scorecard checks are incomplete
+severity_hint: low
+fires_when: A scorecard item has one or more factors explicitly marked not checked because evidence is unavailable.
+not_when: The user only needs a rough advisory score and accepts missing evidence.
+meaning: The scorecard result for sample-item has 2 checks marked as unavailable.
+why: An advisory score with missing inputs is weaker evidence. The unavailable checks are not treated as safe or dangerous.
+if_allowed_label: If you allow it
+if_allowed: The score continues to omit those checks.
+if_blocked_label: If you block it
+if_blocked: Enabling the relevant optional evidence or accepting the limitation makes the result easier to interpret.
+if_ignored_label: If you ignore this
+if_ignored: A low-looking score can be misread as complete even though some checks never ran.
+step 1: Open the Scorecard details and read the not-checked list.
+step 2: Do not treat missing evidence as a safe result.
+step 3: Enable the relevant local evidence only if you want those checks.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_missing_checks
+adjust 1 instruction: Open the Scorecard item and review checks that were unavailable.
+=== PB-T28 ===
+title: Scorecard inventory is truncated
+severity_hint: low
+fires_when: The bounded scorecard fact collection omits one or more scored items.
+not_when: The number of scorecard rows genuinely exceeds the documented collection bound.
+meaning: The Assistant can see only part of the scorecard because 12 rows are outside the bounded snapshot.
+why: Findings about scorecard items may be incomplete. This is a visibility limit, not evidence that the omitted rows are safe.
+if_allowed_label: If you allow it
+if_allowed: The omitted rows remain in Scorecard but are absent from this review.
+if_blocked_label: If you block it
+if_blocked: Reducing retained scorecard rows or accepting the bound makes the review limitation explicit.
+if_ignored_label: If you ignore this
+if_ignored: An important item can be missing from Assistant review solely because of the cap.
+step 1: Open Scorecard directly for the complete list.
+step 2: Review high-attention rows there as well.
+step 3: Treat Assistant absence as unknown when the cap is hit.
+adjust 1 target: scorecard_details
+adjust 1 prefill_keys: item_key
+adjust 1 actions: review_complete_list
+adjust 1 instruction: Open one visible Scorecard detail as an entry point, then compare the complete list.
+=== PB-T29 ===
+title: Blocked-connection history is full
+severity_hint: low
+fires_when: The retained blocked-connection history reaches its centralized capacity.
+not_when: The user intentionally treats bounded blocked history as a short troubleshooting buffer.
+meaning: Blocked-connection history is full at 100 rows, so older attempts may have been dropped.
+why: A full bounded history keeps memory use predictable, but missing rows are not proof that blocked attempts did not happen.
+if_allowed_label: If you allow it
+if_allowed: Recent review remains limited to the retained rows.
+if_blocked_label: If you block it
+if_blocked: Reducing repeated noise or reviewing closer to the event time makes the bounded evidence easier to use.
+if_ignored_label: If you ignore this
+if_ignored: Older blocked-attempt evidence can be overwritten without the user noticing the limit.
+step 1: Treat missing rows as unknown while the history is full.
+step 2: Review repeated blockers closer to the event time.
+step 3: Use exact visible rows rather than assuming the history is complete.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_history_capacity
+adjust 1 instruction: Open Firewall controls and review bounded blocked-history evidence.
+=== PB-T30 ===
+title: Blocked connection lacks process identity
+severity_hint: low
+fires_when: An outbound blocked-connection row has no process identifier or executable identity on a platform where attribution is implemented.
+not_when: The traffic is inbound or forwarded, the platform honestly lacks attribution, or process identity is present.
+meaning: A blocked outgoing connection to destination.example.test has no process identity.
+why: Without process identity, the Assistant cannot honestly say which app caused or received the traffic.
+if_allowed_label: If you allow it
+if_allowed: The block decision still stands, but app-specific advice is unavailable.
+if_blocked_label: If you block it
+if_blocked: No app-specific block should be created from this row alone; use the exact destination or service evidence instead.
+if_ignored_label: If you ignore this
+if_ignored: The user may guess the wrong application if the missing identity is overlooked.
+step 1: Check the direction and decision explanation.
+step 2: Use destination/port evidence rather than guessing an app.
+step 3: Create an app rule only when separate reliable process evidence exists.
+adjust 1 target: firewall_rule_editor
+adjust 1 prefill_keys: destination,direction
+adjust 1 actions: review_evidence
+adjust 1 instruction: Open the rule editor only with exact destination evidence; do not infer an application.
+=== PB-T31 ===
+title: Threat-hit evidence is truncated
+severity_hint: low
+fires_when: The bounded threat-indicator-hit fact collection omits one or more rows.
+not_when: The number of distinct hit indicators genuinely exceeds the documented collection bound.
+meaning: The Assistant can see only part of threat-hit evidence because 12 indicator rows are outside the bounded snapshot.
+why: Threat review may miss some indicators even though enforcement and the daemon-level counters still exist.
+if_allowed_label: If you allow it
+if_allowed: The omitted hit rows remain outside this review.
+if_blocked_label: If you block it
+if_blocked: Reviewing Security threat usage directly provides the fuller local evidence surface.
+if_ignored_label: If you ignore this
+if_ignored: A hit indicator can be absent from Assistant findings because of collection bounds rather than lack of traffic.
+step 1: Open Security threat usage for the fuller list.
+step 2: Treat missing Assistant evidence as incomplete while truncation is active.
+step 3: Review feed size if the bound is hit often.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_threat_hits
+adjust 1 instruction: Open Firewall controls and review threat-hit evidence bounds.
+=== PB-T32 ===
+title: Threat indicator hit observed
+severity_hint: high
+fires_when: A numeric threat indicator records at least one hit delta since the previous daemon status.
+not_when: The user intentionally allows or expects traffic that merely overlaps a broad covering indicator.
+meaning: The ip threat indicator 192.0.2.10 recorded 3 new counted hit events.
+why: This means traffic reached the enforced indicator path. Counter semantics are platform-dependent, and the hit does not identify a process or prove malicious intent by itself.
+if_allowed_label: If you allow it
+if_allowed: The existing threat drop continues for matching traffic.
+if_blocked_label: If you block it
+if_blocked: No extra block is needed when the indicator is already enforced; investigate source context before adding broader rules.
+if_ignored_label: If you ignore this
+if_ignored: Repeated hits can go unnoticed even though the local enforcement path is working.
+step 1: Check the exact indicator kind and value in Security threat usage.
+step 2: Use blocked-connection history or Scorecard context to look for related evidence.
+step 3: Do not infer which app caused the hit unless separate process evidence exists.
+adjust 1 target: firewall_control_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_threat_hit
+adjust 1 instruction: Open threat enforcement status and review the observed indicator hit.
+=== PB-D09 ===
+title: Filtering resolver is not running
+severity_hint: high
+fires_when: Adblock filtering is enabled while the local filtering resolver reports not running.
+not_when: The user intentionally paused or disabled the resolver after the snapshot was taken.
+meaning: Adblock filtering is enabled, but the local filtering resolver is not running.
+why: DNS filtering cannot protect or log lookups while its resolver is stopped, even though the setting appears enabled.
+if_allowed_label: If you leave it as it is
+if_allowed: Lookups follow whatever resolver path the system currently uses.
+if_blocked_label: If you change it
+if_blocked: Restarting or repairing the resolver restores the configured filtering path.
+if_ignored_label: If you ignore this
+if_ignored: The user may believe DNS filtering is active when it is not.
+step 1: Open Resolver settings and read the service status.
+step 2: Restart or repair the protection service if needed.
+step 3: Confirm a test lookup after the resolver reports running.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_resolver_status
+adjust 1 instruction: Open Resolver settings and review why filtering is not running.
+=== PB-D10 ===
+title: DNS filtering reports an error
+severity_hint: medium
+fires_when: The DNS filtering status last-error field is non-empty.
+not_when: The error was already reviewed and the resolver has since recovered.
+meaning: DNS filtering reports this error: sample error.
+why: Resolver errors can affect every lookup, filtering update, or encrypted upstream connection depending on the exact message.
+if_allowed_label: If you leave it as it is
+if_allowed: The last error remains unresolved in status.
+if_blocked_label: If you change it
+if_blocked: Following the error-specific resolver or service repair path can restore normal filtering.
+if_ignored_label: If you ignore this
+if_ignored: Name resolution or filtering may degrade while appearing broadly enabled.
+step 1: Read the complete error text.
+step 2: Check whether encrypted DNS, list loading, or binding is involved.
+step 3: Repair the named component rather than ignoring the message.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_error
+adjust 1 instruction: Open Resolver settings and review the filtering error.
+=== PB-D11 ===
+title: Encrypted DNS is enabled but inactive
+severity_hint: medium
+fires_when: Encrypted DNS is enabled while its runtime status reports inactive.
+not_when: A captive portal, explicit plaintext fallback, or user-approved exception is active.
+meaning: Encrypted DNS is enabled, but it is not currently active.
+why: Lookups may use plaintext fallback or another path depending on the exact runtime detail. The inactive state should be understood rather than assumed protective.
+if_allowed_label: If you leave it as it is
+if_allowed: DNS traffic continues under the active fallback or exception state.
+if_blocked_label: If you change it
+if_blocked: Repairing the encrypted upstream or changing the fallback setting makes the actual behavior explicit.
+if_ignored_label: If you ignore this
+if_ignored: The user may believe DNS is encrypted when it is not.
+step 1: Open encrypted DNS settings and read the inactive detail.
+step 2: Check captive-portal and plaintext-fallback state.
+step 3: Test the configured upstream after correcting the cause.
+adjust 1 target: encrypted_dns_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_activation
+adjust 1 instruction: Open encrypted DNS settings and review the inactive state.
+=== PB-D12 ===
+title: Encrypted DNS reports an error
+severity_hint: medium
+fires_when: The encrypted-DNS runtime last-error field is non-empty.
+not_when: The error belongs to one already-replaced upstream and a later encrypted upstream is active.
+meaning: Encrypted DNS reports this error: sample error.
+why: Upstream certificate, network, or server failures can make encrypted DNS unavailable or trigger the configured fallback behavior.
+if_allowed_label: If you leave it as it is
+if_allowed: The failing resolver remains suspect until retested or replaced.
+if_blocked_label: If you change it
+if_blocked: Choosing a healthy upstream or fixing its configuration restores encrypted resolution.
+if_ignored_label: If you ignore this
+if_ignored: Fallback behavior may hide a persistent upstream problem.
+step 1: Read the exact error and server name.
+step 2: Test or replace the failing upstream.
+step 3: Review whether plaintext fallback is acceptable while it fails.
+adjust 1 target: encrypted_dns_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_error
+adjust 1 instruction: Open encrypted DNS settings and focus the failing resolver.
+=== PB-D13 ===
+title: Encrypted DNS failures recorded
+severity_hint: low
+fires_when: The cumulative encrypted-DNS failure counter is greater than zero.
+not_when: The failures are old cumulative evidence and encrypted DNS is currently active.
+meaning: Encrypted DNS has recorded 3 upstream failures since the daemon started counting them.
+why: The counter is cumulative rather than a current-outage proof. Repeated growth still helps spot unreliable upstreams.
+if_allowed_label: If you leave it as it is
+if_allowed: The historical count remains visible in status.
+if_blocked_label: If you change it
+if_blocked: Changing upstreams or fixing network access can stop the count from growing.
+if_ignored_label: If you ignore this
+if_ignored: A pattern of upstream failure can be mistaken for a one-time transient.
+step 1: Compare the count across reviews rather than treating it as a current outage.
+step 2: Check the last error if it exists.
+step 3: Use a more reliable upstream if failures keep growing.
+adjust 1 target: encrypted_dns_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_failures
+adjust 1 instruction: Open encrypted DNS settings and review cumulative upstream failures.
+=== PB-D14 ===
+title: DNS upstream errors recorded
+severity_hint: low
+fires_when: The cumulative plaintext/filtering upstream error counter is greater than zero.
+not_when: The errors are old cumulative evidence and current resolution is healthy.
+meaning: The filtering resolver has recorded 3 upstream errors since the daemon started counting them.
+why: Cumulative errors do not prove a current outage, but growth can reveal an unreliable network or resolver path.
+if_allowed_label: If you leave it as it is
+if_allowed: The historical count remains visible.
+if_blocked_label: If you change it
+if_blocked: Changing upstreams or fixing connectivity can stop further growth.
+if_ignored_label: If you ignore this
+if_ignored: Repeated resolution problems can be hidden behind cached or eventually successful answers.
+step 1: Compare the count across reviews.
+step 2: Check whether the failures coincide with network outages.
+step 3: Consider a different upstream if the count continues to grow.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_upstream_errors
+adjust 1 instruction: Open Resolver settings and review cumulative upstream errors.
+=== PB-D15 ===
+title: No DNS upstream is configured
+severity_hint: high
+fires_when: The filtering resolver has an empty upstream list while encrypted DNS is not active.
+not_when: Encrypted DNS is active, or the user intentionally uses a local or captive-portal-only configuration that requires no ordinary plaintext upstream.
+meaning: The filtering resolver has no configured plaintext upstream resolver while encrypted DNS is inactive.
+why: Without an upstream, ordinary names cannot be resolved recursively through the filtering service.
+if_allowed_label: If you leave it as it is
+if_allowed: DNS resolution can fail or depend on special fallback behavior.
+if_blocked_label: If you change it
+if_blocked: Adding a trusted plaintext or encrypted upstream restores a clear resolution path.
+if_ignored_label: If you ignore this
+if_ignored: Applications may show intermittent or complete name-resolution failure.
+step 1: Open Resolver settings.
+step 2: Add an upstream resolver you trust.
+step 3: Test both a normal and filtered lookup afterward.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_upstreams
+adjust 1 instruction: Open Resolver settings and add or review upstream resolvers.
+=== PB-D16 ===
+title: DNS query logging is reduced
+severity_hint: low
+fires_when: The resolver query-log mode is not the full local logging mode.
+not_when: The user deliberately chose reduced logging for privacy or storage reasons.
+meaning: DNS query logging is in BlockedOnly mode rather than full mode.
+why: Reduced logging improves privacy but limits the evidence available for review, troubleshooting, and Assistant findings.
+if_allowed_label: If you leave it as it is
+if_allowed: Less DNS evidence is retained locally by design.
+if_blocked_label: If you change it
+if_blocked: Choosing full logging increases local visibility if that trade-off is desired.
+if_ignored_label: If you ignore this
+if_ignored: A missing query can be misinterpreted as proof that the lookup never happened.
+step 1: Decide whether privacy or investigation detail matters more here.
+step 2: Remember that reduced logging creates absence-of-evidence gaps.
+step 3: Change the mode only if full local logs are acceptable.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_query_logging
+adjust 1 instruction: Open Resolver settings and review the query logging mode.
+=== PB-D17 ===
+title: DNS query log is full
+severity_hint: low
+fires_when: The retained resolver query log reaches its centralized capacity.
+not_when: The user intentionally treats the bounded recent log as a short troubleshooting buffer.
+meaning: The retained DNS query log is full at 500 rows, so older lookups may have been dropped.
+why: A full bounded log is expected on busy machines, but missing rows are not proof that lookups did not happen.
+if_allowed_label: If you leave it as it is
+if_allowed: Recent investigation detail remains limited to the retained window.
+if_blocked_label: If you change it
+if_blocked: Reducing query noise or accepting the documented bound makes the evidence easier to interpret.
+if_ignored_label: If you ignore this
+if_ignored: Older DNS evidence can be overwritten without the user noticing the limit.
+step 1: Check whether query logging is enabled.
+step 2: Treat counts as bounded evidence while the log is full.
+step 3: Investigate important incidents close to the time they happen.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_log_capacity
+adjust 1 instruction: Open Resolver settings and review bounded query-log evidence.
+=== PB-D18 ===
+title: DNS filtering is paused
+severity_hint: medium
+fires_when: The resolver reports a future filtering-pause expiry.
+not_when: The user intentionally started the timed pause.
+meaning: DNS filtering is paused until 2026-12-17 12:30.
+why: While paused, lookups should resolve without the configured block rules. The pause can make connectivity look normal while filtering is inactive.
+if_allowed_label: If you leave it as it is
+if_allowed: Filtering stays inactive until the pause ends or is resumed manually.
+if_blocked_label: If you change it
+if_blocked: Resuming filtering restores the configured block rules immediately.
+if_ignored_label: If you ignore this
+if_ignored: The user may forget that filtering is temporarily off.
+step 1: Check whether you started the pause.
+step 2: Resume filtering if the pause is no longer needed.
+step 3: Investigate broken lookups only after filtering is active again.
+adjust 1 target: resolver_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: resume_filtering
+adjust 1 instruction: Open Resolver settings and review the filtering pause.
+=== PB-D19 ===
+title: No DNS filtering list is enabled
+severity_hint: medium
+fires_when: Adblock filtering is enabled while no collected list is enabled.
+not_when: The user intentionally relies only on personal allow/block rules.
+meaning: Adblock filtering is enabled, but no community or custom filtering list is enabled.
+why: Without a list, filtering depends only on personal entries and may be much narrower than the user expects.
+if_allowed_label: If you leave it as it is
+if_allowed: Most unwanted domains pass through unless a personal rule matches them.
+if_blocked_label: If you change it
+if_blocked: Enabling a reviewed list or adding exact personal rules restores the intended coverage.
+if_ignored_label: If you ignore this
+if_ignored: The filtering switch can give a false sense of coverage.
+step 1: Open list settings and check whether any list is enabled.
+step 2: Review source license and coverage before enabling one.
+step 3: Use personal rules only if intentionally narrow filtering is desired.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: enable_list
+adjust 1 instruction: Open Adblock list settings and review enabled filtering lists.
+=== PB-D20 ===
+title: Enabled DNS list has no rules
+severity_hint: medium
+fires_when: An enabled filtering list has zero domain and network rules.
+not_when: The list intentionally contains only unsupported cosmetic rules or is waiting for a first successful update.
+meaning: The enabled list sample-list currently contains no usable filtering rules.
+why: The list contributes nothing to filtering. This can indicate a failed import, incompatible content, or an empty upstream file.
+if_allowed_label: If you leave it as it is
+if_allowed: Filtering continues without any coverage from this list.
+if_blocked_label: If you change it
+if_blocked: Updating, replacing, or disabling the empty list makes its actual contribution clear.
+if_ignored_label: If you ignore this
+if_ignored: The enabled checkbox can look like protection even though the list is empty.
+step 1: Check when the list last updated.
+step 2: Review unsupported-line counts and source status.
+step 3: Replace or disable it if it cannot provide usable rules.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: list_id,list_name
+adjust 1 actions: update_or_disable
+adjust 1 instruction: Open the empty enabled list in Adblock settings.
+=== PB-D21 ===
+title: DNS list evidence is truncated
+severity_hint: low
+fires_when: The bounded adblock-list fact collection omits one or more lists.
+not_when: The user genuinely configured more lists than the documented collection bound.
+meaning: The Assistant can see only part of DNS list configuration because 3 lists are outside the bounded snapshot.
+why: List freshness, empty-list, and unsupported-line findings may be incomplete.
+if_allowed_label: If you leave it as it is
+if_allowed: The omitted lists remain outside this review.
+if_blocked_label: If you change it
+if_blocked: Reviewing list settings directly gives the complete local configuration.
+if_ignored_label: If you ignore this
+if_ignored: A stale or broken list can be missed by the Assistant.
+step 1: Open list settings directly for the complete inventory.
+step 2: Remove unused lists if the bound is frequently hit.
+step 3: Treat Assistant absence as incomplete evidence.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_complete_lists
+adjust 1 instruction: Open Adblock list settings and review bounded list evidence.
+=== PB-D22 ===
+title: Personal DNS list evidence is truncated
+severity_hint: low
+fires_when: The bounded personal allow or block list collection omits one or more lines.
+not_when: The personal list genuinely exceeds the documented collection bound.
+meaning: The Assistant can see only part of the personal sample-list because 12 lines are outside the bounded snapshot.
+why: Broad-pattern and conflict findings may miss entries beyond the bound.
+if_allowed_label: If you leave it as it is
+if_allowed: The omitted personal entries still affect filtering but not this review.
+if_blocked_label: If you change it
+if_blocked: Shortening or organizing the list makes deterministic review more complete.
+if_ignored_label: If you ignore this
+if_ignored: An important broad exception can remain invisible to the Assistant.
+step 1: Open the personal list editor directly.
+step 2: Remove obsolete entries and group related rules where possible.
+step 3: Treat the review as incomplete while truncation is active.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: list_name
+adjust 1 actions: review_list_bounds
+adjust 1 instruction: Open the adblock list settings and review bounded personal-list entries.
+=== PB-D23 ===
+title: Domain is heavily blocked in retained DNS log
+severity_hint: medium
+fires_when: One domain has at least the centralized heavy-blocking count within retained rows from the last 24 hours.
+not_when: The user intentionally blocks a noisy tracker or uses an application that retries aggressively.
+meaning: The retained DNS log contains at least 200 blocked lookups for example.test in the last 24 hours.
+why: This is a lower bound from bounded evidence, not a complete lifetime count. Heavy retrying can waste power and obscure other DNS activity.
+if_allowed_label: If you leave it as it is
+if_allowed: The application or device may keep retrying the blocked name.
+if_blocked_label: If you change it
+if_blocked: Allowing the domain may reduce retry noise if the service is intentional; keeping the block preserves the filtering decision.
+if_ignored_label: If you ignore this
+if_ignored: The retry pattern can continue unnoticed and crowd out other evidence.
+step 1: Check which application or device is making the lookups when attribution exists.
+step 2: Decide whether the blocked service is needed.
+step 3: Allow it deliberately or keep the block and accept the retry noise.
+adjust 1 target: adblock_allow_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: review_or_allow
+adjust 1 instruction: Open the personal allow list with this domain only if you decide the retries are intentional.
+=== PB-D24 ===
+title: Domain has conflicting DNS outcomes
+severity_hint: medium
+fires_when: The retained query log contains both blocked and allowed outcomes for the same domain.
+not_when: The user intentionally changed rules during the retained window and the newest outcome is correct.
+meaning: The retained DNS log contains both blocked and allowed outcomes for example.test.
+why: Conflicting outcomes can mean overlapping list and personal rules, a recent configuration change, or inconsistent wildcard matching.
+if_allowed_label: If you leave it as it is
+if_allowed: Behavior can depend on which rule currently wins.
+if_blocked_label: If you change it
+if_blocked: Making one exact personal decision and removing conflicting overlap makes behavior predictable.
+if_ignored_label: If you ignore this
+if_ignored: The user may not know whether the domain is really allowed or blocked.
+step 1: Compare the newest result with the older retained rows.
+step 2: Check personal allow/block entries and list matches.
+step 3: Keep one deliberate outcome and remove contradictory entries.
+adjust 1 target: adblock_allow_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: review_conflict
+adjust 1 instruction: Open the personal allow list and review the conflicting domain evidence.
+=== PB-D25 ===
+title: Blocked DNS query lacks app attribution
+severity_hint: low
+fires_when: A retained blocked-query aggregate has no process name evidence.
+not_when: The platform or query path does not expose the asking process, especially for forwarded or system resolver traffic.
+meaning: Blocked lookups for example.test have no application attribution.
+why: Without attribution, the Assistant cannot honestly say which app is retrying or whether the query came from another device.
+if_allowed_label: If you leave it as it is
+if_allowed: The block remains effective, but app-specific advice is unavailable.
+if_blocked_label: If you change it
+if_blocked: No app-specific rule should be inferred; use resolver/client evidence or platform attribution when present.
+if_ignored_label: If you ignore this
+if_ignored: The user may blame or trust the wrong application.
+step 1: Check client address and resolver context where shown.
+step 2: Do not infer an app from the domain alone.
+step 3: Use a domain-level decision if the block itself is intentional.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_attribution
+adjust 1 instruction: Open DNS query evidence and review the missing attribution honestly.
+=== PB-D26 ===
+title: Blocked DNS query has ambiguous apps
+severity_hint: low
+fires_when: A retained blocked-query aggregate names more than one possible client process.
+not_when: Several applications genuinely share the same system resolver path.
+meaning: Blocked lookups for example.test are attributed to multiple possible processes: sample-app, other-app.
+why: Shared resolver attribution is not proof that every named process asked. App-specific action would be uncertain.
+if_allowed_label: If you leave it as it is
+if_allowed: The block remains effective, but the responsible app stays ambiguous.
+if_blocked_label: If you change it
+if_blocked: A domain-level decision is more honest than guessing one process.
+if_ignored_label: If you ignore this
+if_ignored: The user may create an app rule for a program that never made the lookup.
+step 1: Treat the process list as candidates, not proof.
+step 2: Look for stronger per-connection evidence before app rules.
+step 3: Use a domain or list decision when that is the actual intent.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_attribution
+adjust 1 instruction: Open DNS query evidence and review ambiguous process attribution.
+=== PB-D27 ===
+title: Domain retries a block within one hour
+severity_hint: low
+fires_when: One domain has at least the centralized repeated-block count within retained rows from the last hour.
+not_when: The block is intentional and the retrying app is known.
+meaning: The retained DNS log contains at least 20 blocked lookups for example.test in the last 60 minutes.
+why: This is a bounded lower-bound observation. Rapid retries can indicate a persistent feature that keeps depending on a blocked service.
+if_allowed_label: If you leave it as it is
+if_allowed: The retrying continues while the block remains.
+if_blocked_label: If you change it
+if_blocked: Allowing the domain can stop retries if the service is wanted; keeping the block preserves filtering.
+if_ignored_label: If you ignore this
+if_ignored: Retry noise can hide other DNS patterns and consume small amounts of power or bandwidth.
+step 1: Check whether the blocked service is required.
+step 2: Use app attribution only when it is unambiguous.
+step 3: Choose a deliberate allow or keep the block.
+adjust 1 target: adblock_allow_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: review_or_allow
+adjust 1 instruction: Open the personal allow list with this domain only if the retrying service is intentional.
+=== PB-D28 ===
+title: Many distinct domains are blocked
+severity_hint: low
+fires_when: The retained query evidence contains at least the centralized distinct-blocked-domain threshold.
+not_when: The user intentionally uses aggressive filtering on a high-activity machine.
+meaning: At least 50 distinct blocked domains appear in retained DNS evidence.
+why: Heavy blocking can be normal for privacy filtering, but it can also mean many apps are losing required services or retrying often.
+if_allowed_label: If you leave it as it is
+if_allowed: Filtering continues with the same broad impact.
+if_blocked_label: If you change it
+if_blocked: Reviewing the most important blocked domains can reduce breakage while preserving intentional filtering.
+if_ignored_label: If you ignore this
+if_ignored: Important failures can be hard to separate from ordinary tracker blocking.
+step 1: Sort or review blocked domains by count where available.
+step 2: Investigate high-count or essential-service domains first.
+step 3: Adjust lists or exact personal rules rather than disabling all filtering blindly.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_blocked_domains
+adjust 1 instruction: Open Adblock list settings and review heavy blocking evidence.
+=== PB-D29 ===
+title: Large share of retained DNS queries is blocked
+severity_hint: low
+fires_when: At least the centralized high-block-share percentage of a sufficiently large retained query sample is blocked.
+not_when: The user intentionally chose very aggressive filtering.
+meaning: About 40 percent of 50 retained DNS queries are blocked.
+why: A high block share can be intentional privacy protection, but it also increases the chance that ordinary app features are failing.
+if_allowed_label: If you leave it as it is
+if_allowed: The current filtering balance continues.
+if_blocked_label: If you change it
+if_blocked: Reviewing lists and exact exceptions can reduce breakage while keeping unwanted content blocked.
+if_ignored_label: If you ignore this
+if_ignored: The user may only notice scattered app failures without seeing the broader filtering impact.
+step 1: Check whether failures correlate with blocked domains.
+step 2: Review aggressive or overlapping lists.
+step 3: Use exact exceptions rather than broad allows.
+adjust 1 target: adblock_list_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_filtering_balance
+adjust 1 instruction: Open Adblock list settings and review the high blocking share.
+=== PB-D30 ===
+title: Very broad personal block entry
+severity_hint: medium
+fires_when: A personal block entry is a wildcard or suffix broad enough to cover many unrelated names.
+not_when: The user intentionally blocks an entire domain family or top-level pattern.
+meaning: The personal block entry *.example.test can cover many unrelated names.
+why: Broad blocks can break large parts of the web and make later troubleshooting difficult, even when they were created for one unwanted service.
+if_allowed_label: If you leave it as it is
+if_allowed: Every matching name remains blocked.
+if_blocked_label: If you change it
+if_blocked: Replacing it with exact domains or a narrower suffix reduces collateral blocking.
+if_ignored_label: If you ignore this
+if_ignored: Unrelated sites or app features can fail with no obvious connection to the entry.
+step 1: Check which exact service was meant to be blocked.
+step 2: Replace the broad entry with narrower exact entries.
+step 3: Test the sites or apps that were unintentionally affected.
+adjust 1 target: adblock_custom_block_list
+adjust 1 prefill_keys: domain
+adjust 1 actions: edit_entry
+adjust 1 instruction: Open the personal block list and focus the broad entry.
+=== PB-N06 ===
+title: Gateway vendor is unknown
+severity_hint: low
+fires_when: The inferred gateway has no meaningful vendor label.
+not_when: The gateway uses a private/randomized address or the vendor database genuinely has no assignment.
+meaning: The gateway sample-device has no meaningful vendor evidence for MAC 02:00:00:00:00:01.
+why: Vendor absence is common and not a threat by itself, but it reduces confidence in automatic device identification.
+if_allowed_label: If you trust it
+if_allowed: The gateway continues to function normally.
+if_blocked_label: If you restrict it
+if_blocked: User labeling can make the device easier to recognize without pretending the vendor is known.
+if_ignored_label: If you ignore this
+if_ignored: Future inventory changes can be harder to interpret because the gateway identity is weak.
+step 1: Check whether the MAC belongs to your router or network equipment.
+step 2: Add a user label if you recognize it.
+step 3: Treat automatic type evidence as uncertain.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,mac,device_id
+adjust 1 actions: edit_label
+adjust 1 instruction: Open gateway details and review or label the device identity.
+=== PB-N07 ===
+title: Gateway type is uncertain
+severity_hint: low
+fires_when: The inferred gateway is not confidently classified as a router.
+not_when: The network uses a switch, access point, modem, or host-based router whose evidence is genuinely ambiguous.
+meaning: The gateway sample-device is classified as unknown with 30 percent confidence.
+why: Gateway classification affects how the Network graph explains local topology. Weak evidence should not be treated as physical identity proof.
+if_allowed_label: If you trust it
+if_allowed: The graph keeps showing an uncertain logical gateway relationship.
+if_blocked_label: If you restrict it
+if_blocked: User correction or labeling makes future reviews clearer without claiming certainty.
+if_ignored_label: If you ignore this
+if_ignored: A user may misunderstand which device actually routes local traffic.
+step 1: Compare the address with your router settings.
+step 2: Correct the device kind or label if you know it.
+step 3: Remember graph lines are logical visibility relationships.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,device_id
+adjust 1 actions: edit_kind
+adjust 1 instruction: Open gateway details and review automatic type evidence.
+=== PB-N08 ===
+title: Multiple gateways are visible
+severity_hint: medium
+fires_when: More than one inventoried device is marked as a gateway.
+not_when: The computer intentionally uses multiple networks or routers at once.
+meaning: The inventory currently marks 2 devices as gateways.
+why: Multiple gateways can be normal on multihomed systems, but it makes routing and device-rule review more complex.
+if_allowed_label: If you trust it
+if_allowed: Traffic may use different local paths depending on interface and route state.
+if_blocked_label: If you restrict it
+if_blocked: Reviewing interface evidence can clarify which gateway serves which network.
+if_ignored_label: If you ignore this
+if_ignored: A mistaken gateway classification can hide which device is really forwarding traffic.
+step 1: Check each gateway interface and address.
+step 2: Confirm whether multiple networks are intentional.
+step 3: Correct labels or investigate unexpected gateway evidence.
+adjust 1 target: network_graph_highlight_devices
+adjust 1 prefill_keys: device_id
+adjust 1 actions: review_gateways
+adjust 1 instruction: Open the Network graph and review devices marked as gateways.
+=== PB-N09 ===
+title: No gateway is visible
+severity_hint: low
+fires_when: The network inventory contains devices but none is marked as a gateway.
+not_when: The computer is offline, uses an unusual VPN/route configuration, or gateway evidence is temporarily unavailable.
+meaning: Network inventory has device evidence but no visible gateway.
+why: Gateway evidence helps explain local topology and forwarded-device relationships. Its absence limits those interpretations.
+if_allowed_label: If you trust it
+if_allowed: The graph shows logical relationships without a recognized gateway anchor.
+if_blocked_label: If you restrict it
+if_blocked: Refreshing network evidence or checking route state can restore the missing context.
+if_ignored_label: If you ignore this
+if_ignored: Device relationships can be misread because the network path is incomplete.
+step 1: Check whether the computer is connected to a local network.
+step 2: Review interface and route state outside the Assistant.
+step 3: Treat topology details as incomplete until gateway evidence returns.
+adjust 1 target: network_graph_highlight_devices
+adjust 1 prefill_keys: device_id
+adjust 1 actions: review_topology
+adjust 1 instruction: Open the Network graph and review missing gateway evidence.
+=== PB-N10 ===
+title: Online device lacks MAC evidence
+severity_hint: low
+fires_when: An online non-gateway device has an IP address but no MAC address in inventory.
+not_when: The device is behind a router, uses a VPN/interface type, or neighbour evidence is unavailable.
+meaning: The online device sample-device at 192.0.2.20 has no MAC evidence.
+why: Without link-layer evidence, inventory identity depends more heavily on a reusable network address.
+if_allowed_label: If you trust it
+if_allowed: The device remains visible, but identity confidence is weaker.
+if_blocked_label: If you restrict it
+if_blocked: No automatic restriction is appropriate; user labels and repeated evidence should be interpreted cautiously.
+if_ignored_label: If you ignore this
+if_ignored: A different device could later reuse the address and be mistaken for this one.
+step 1: Check whether the device is on the same link.
+step 2: Use vendor, hostname, and mDNS evidence together.
+step 3: Avoid treating the address alone as physical-device proof.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,address,device_id
+adjust 1 actions: review_identity
+adjust 1 instruction: Open device details and review missing link-layer evidence.
+=== PB-N11 ===
+title: Device has no name evidence
+severity_hint: low
+fires_when: An online device has neither hostname nor mDNS name evidence.
+not_when: The device intentionally does not advertise a name or network discovery protocols are blocked.
+meaning: The device at 192.0.2.20 has no hostname or network-service name evidence.
+why: Unnamed devices are harder to recognize. This is common for embedded devices and is not suspicious by itself.
+if_allowed_label: If you trust it
+if_allowed: The device remains identified mainly by address or other weak evidence.
+if_blocked_label: If you restrict it
+if_blocked: A user label can make future inventory review clearer when you recognize the device.
+if_ignored_label: If you ignore this
+if_ignored: The device can blend into later address reuse or inventory changes.
+step 1: Check the device type, vendor, services, and address together.
+step 2: Label it if you recognize it.
+step 3: Do not assume it is unknown or hostile only because it is unnamed.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,address,device_id
+adjust 1 actions: edit_label
+adjust 1 instruction: Open device details and add a label only if you recognize the device.
+=== PB-N12 ===
+title: Unknown device is unlabeled
+severity_hint: medium
+fires_when: An online device has unknown automatic kind and no user label.
+not_when: The device is new, silent, or intentionally minimal in the evidence it exposes.
+meaning: The device at 192.0.2.20 has unknown type evidence and no user label.
+why: Unknown devices are often legitimate, but they deserve manual recognition because automatic evidence cannot explain them.
+if_allowed_label: If you trust it
+if_allowed: The device remains visible with weak identity context.
+if_blocked_label: If you restrict it
+if_blocked: Label or restrict it only after checking real evidence; restriction can stop network access you still need.
+if_ignored_label: If you ignore this
+if_ignored: The device can remain unrecognized indefinitely and complicate future first-join review.
+step 1: Compare vendor, open services, address, and first-seen evidence.
+step 2: Physically identify the device if possible.
+step 3: Label it, accept it, or use a deliberate restriction.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,address,device_id
+adjust 1 actions: edit_label,create_device_rule
+adjust 1 instruction: Open device details and review identity before labeling or restricting.
+=== PB-N13 ===
+title: Device type confidence is low
+severity_hint: low
+fires_when: An online device has automatic kind confidence below the centralized low-confidence threshold.
+not_when: The device exposes little evidence or the user already corrected the kind manually.
+meaning: The device sample-device is guessed as unknown with only 30 percent confidence.
+why: Low-confidence type guesses are hints rather than identity proof. They should not drive trust decisions by themselves.
+if_allowed_label: If you trust it
+if_allowed: The uncertain guess remains visible as automatic evidence.
+if_blocked_label: If you restrict it
+if_blocked: Correcting the kind or adding a label improves future human review without strengthening the underlying evidence.
+if_ignored_label: If you ignore this
+if_ignored: The user may overtrust a guess that is explicitly weak.
+step 1: Read the reason attached to the automatic guess.
+step 2: Check vendor, names, and services before accepting it.
+step 3: Correct or label the device only when you have better evidence.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,device_id
+adjust 1 actions: edit_kind
+adjust 1 instruction: Open device details and review low-confidence type evidence.
+=== PB-N14 ===
+title: Two devices share a hostname
+severity_hint: medium
+fires_when: Two distinct online inventory devices advertise the same normalized hostname.
+not_when: The devices are intentionally cloned, clustered, or use a generic manufacturer hostname.
+meaning: The devices sample-device and other-device both use the hostname sample-hostname.
+why: Shared names can be harmless defaults, but they make identification and rule review harder. They can also appear in spoofing or misconfiguration scenarios.
+if_allowed_label: If you trust it
+if_allowed: Both devices remain visible but name-based recognition is ambiguous.
+if_blocked_label: If you restrict it
+if_blocked: Labeling or renaming devices makes identity clearer; restriction should depend on stronger evidence.
+if_ignored_label: If you ignore this
+if_ignored: The user may act on the wrong device because the names match.
+step 1: Compare MAC, vendor, addresses, and services.
+step 2: Label each device with its physical role.
+step 3: Investigate only if the duplicate is unexpected.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_name,device_id,other_device_id
+adjust 1 actions: compare_devices
+adjust 1 instruction: Open device details and compare the duplicate hostname evidence.
+=== PB-N15 ===
+title: SSH service was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 22 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 22 open on the device sample-device at 192.0.2.20.
+why: SSH can be appropriate administration, but password or key mistakes have direct control impact. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether remote login is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N16 ===
+title: Unencrypted web interface was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 80 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 80 open on the device sample-device at 192.0.2.20.
+why: Plain web interfaces can expose login pages or device data to the local network. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether plain web management is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N17 ===
+title: Encrypted web interface was seen open
+severity_hint: low
+fires_when: Stored active-discovery evidence contains a positive TCP port 443 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 443 open on the device sample-device at 192.0.2.20.
+why: A web interface increases the device attack surface even when encrypted. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether encrypted web management is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N18 ===
+title: Windows file sharing was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 445 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 445 open on the device sample-device at 192.0.2.20.
+why: File sharing can expose documents or legacy authentication paths and should be limited to trusted networks. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether SMB file sharing is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N19 ===
+title: Apple file sharing was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 548 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 548 open on the device sample-device at 192.0.2.20.
+why: File sharing can expose data and is often unnecessary on untrusted networks. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether AFP file sharing is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N20 ===
+title: Printer service was seen open
+severity_hint: low
+fires_when: Stored active-discovery evidence contains a positive TCP port 631 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 631 open on the device sample-device at 192.0.2.20.
+why: Printing services can reveal documents or device controls and are often only needed locally. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether network printing is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N21 ===
+title: Raw printer port was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 9100 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 9100 open on the device sample-device at 192.0.2.20.
+why: Raw printing usually has little authentication and can accept print jobs or waste supplies from the network. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether raw printing is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N22 ===
+title: Camera streaming port was seen open
+severity_hint: medium
+fires_when: Stored active-discovery evidence contains a positive TCP port 554 observation for a network device.
+not_when: The user has verified that the service is expected or is no longer present.
+meaning: At least one active-discovery check found TCP port 554 open on the device sample-device at 192.0.2.20.
+why: Streaming services can expose video or device controls and deserve explicit review. Positive evidence is exact, but it does not prove that the service is still open or identify the software.
+if_allowed_label: If you trust it
+if_allowed: Other devices that can reach this network may continue to use or probe the service.
+if_blocked_label: If you restrict it
+if_blocked: Restricting the device or disabling the service reduces local exposure but may break a feature you use.
+if_ignored_label: If you ignore this
+if_ignored: The exposed service can remain unnoticed even when the device is otherwise trusted.
+step 1: Check whether camera streaming is still present and needed on this device.
+step 2: Confirm the device identity before trusting it.
+step 3: Disable the service or restrict the device if the exposure is unnecessary.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address,mac
+adjust 1 actions: review_service,create_device_rule
+adjust 1 instruction: Open device details and review the exposed service before restricting it.
+=== PB-N23 ===
+title: Device advertises many network services
+severity_hint: low
+fires_when: One device advertises at least the centralized many-mDNS-services threshold.
+not_when: The device is a hub, server, or multifunction device intentionally offering many services.
+meaning: The device sample-device advertises 5 network services.
+why: A large service list increases the information and control surface visible to the local network. It may be normal for hubs and servers.
+if_allowed_label: If you trust it
+if_allowed: All advertised services remain discoverable locally.
+if_blocked_label: If you restrict it
+if_blocked: Disabling unneeded services on the device or restricting it reduces local exposure.
+if_ignored_label: If you ignore this
+if_ignored: The device’s real role can be harder to understand because it advertises many capabilities.
+step 1: Review the service names rather than the count alone.
+step 2: Check whether the device is a hub or multipurpose server.
+step 3: Disable unused services on the device where possible.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name,address
+adjust 1 actions: review_services
+adjust 1 instruction: Open device details and review the advertised service list.
+=== PB-N24 ===
+title: Network inventory is at capacity
+severity_hint: low
+fires_when: Network inventory reaches its centralized device capacity.
+not_when: The network genuinely uses every retained slot and the user accepts that additional devices may not be shown.
+meaning: Network inventory is at its documented capacity of 512 devices, so additional devices may be missing.
+why: The capacity keeps memory use bounded, but inventory absence is not proof that another device is absent while the limit is full.
+if_allowed_label: If you trust it
+if_allowed: New devices may remain invisible in inventory and graph evidence.
+if_blocked_label: If you restrict it
+if_blocked: Pruning stale offline devices can free room for current devices.
+if_ignored_label: If you ignore this
+if_ignored: A newly joined device can be missed simply because the inventory is full.
+step 1: Check whether stale offline devices can be pruned.
+step 2: Treat missing inventory entries as unknown while the limit is full.
+step 3: Review the Network graph directly after pruning or refreshing evidence.
+adjust 1 target: network_graph_highlight_devices
+adjust 1 prefill_keys: device_id
+adjust 1 actions: review_inventory_capacity
+adjust 1 instruction: Open the Network graph and review inventory capacity evidence.
+=== PB-N25 ===
+title: Device uses multiple local IPv4 addresses
+severity_hint: low
+fires_when: One inventory device is associated with more than one IPv4 address.
+not_when: The device is multihomed, runs virtualization, or intentionally uses multiple addresses.
+meaning: The device sample-device is associated with 2 IPv4 addresses: 192.0.2.20, 192.0.2.21.
+why: Multiple addresses can be normal, but address-based rules and identity review become less intuitive.
+if_allowed_label: If you trust it
+if_allowed: Traffic from any associated address may appear to belong to the same inventory device.
+if_blocked_label: If you restrict it
+if_blocked: Reviewing interface and address evidence can separate intentional multihoming from inventory confusion.
+if_ignored_label: If you ignore this
+if_ignored: A user may create a rule for one address while traffic uses another.
+step 1: Check whether the device legitimately uses several interfaces or addresses.
+step 2: Prefer identity forms appropriate to the rule platform.
+step 3: Investigate unexpected address changes rather than assuming hostility.
+adjust 1 target: network_device_details
+adjust 1 prefill_keys: device_id,device_name
+adjust 1 actions: review_addresses
+adjust 1 instruction: Open device details and review multiple-address evidence.
+=== PB-L04 ===
+title: TLS inspection is unavailable
+severity_hint: high
+fires_when: TLS inspection is enabled while the daemon reports the implementation unavailable.
+not_when: The current platform or build honestly does not include the TLS implementation.
+meaning: TLS inspection is enabled, but its implementation is unavailable.
+why: The setting cannot inspect or block TLS traffic in this state. It should be treated as unavailable rather than partially protective.
+if_allowed_label: If you keep it on
+if_allowed: TLS traffic continues outside the inspection feature.
+if_blocked_label: If you change it
+if_blocked: Using a supported platform/build or disabling the feature makes the real capability explicit.
+if_ignored_label: If you ignore this
+if_ignored: The user may believe HTTPS content is being inspected when no implementation exists.
+step 1: Open TLS inspection settings and read the implementation detail.
+step 2: Check platform support and build feature status.
+step 3: Disable the feature if it cannot run here.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_availability
+adjust 1 instruction: Open TLS inspection settings and review implementation availability.
+=== PB-L05 ===
+title: TLS proxy is not running
+severity_hint: high
+fires_when: TLS inspection is enabled while the local proxy reports not running.
+not_when: The status is a bounded startup transition or the user is intentionally using only transparent/forwarded paths that report separately.
+meaning: TLS inspection is enabled, but the local TLS proxy is not running.
+why: Explicit proxy inspection and related flows cannot use the configured inspection pipeline while the proxy is stopped.
+if_allowed_label: If you keep it on
+if_allowed: TLS traffic continues according to the uninspected or fail-closed behavior reported by the daemon.
+if_blocked_label: If you change it
+if_blocked: Repairing the proxy path restores the configured inspection surface.
+if_ignored_label: If you ignore this
+if_ignored: The enabled setting can hide a complete loss of proxy-based inspection.
+step 1: Read the TLS status detail and last error.
+step 2: Restart or repair the protection service if needed.
+step 3: Verify a controlled test flow only after the proxy reports running.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_proxy_status
+adjust 1 instruction: Open TLS inspection settings and review proxy status.
+=== PB-L06 ===
+title: TLS local certificate is missing
+severity_hint: high
+fires_when: TLS inspection is enabled while the local certificate authority is absent.
+not_when: The user intentionally removed the local CA and accepts that inspection cannot operate.
+meaning: TLS inspection is enabled, but its local certificate authority is missing.
+why: The proxy cannot generate trusted site certificates without the local CA, so inspected connections cannot be established correctly.
+if_allowed_label: If you keep it on
+if_allowed: Inspection cannot work as configured.
+if_blocked_label: If you change it
+if_blocked: Recreating the local CA and reviewing trust implications restores the technical inspection path.
+if_ignored_label: If you ignore this
+if_ignored: TLS failures may be misdiagnosed as website or network problems.
+step 1: Open TLS inspection settings.
+step 2: Recreate the local certificate only if you still want inspection.
+step 3: Review trust-store installation separately; existence is not trust.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: recreate_ca
+adjust 1 instruction: Open TLS inspection settings and review local certificate authority state.
+=== PB-L07 ===
+title: TLS local certificate is expired
+severity_hint: high
+fires_when: The local TLS certificate authority expiration counter is negative.
+not_when: The CA is intentionally unused because inspection is being disabled.
+meaning: The local TLS certificate authority expired 45 days ago.
+why: An expired CA cannot provide valid inspected-site certificates. Inspection can fail even though the feature remains enabled.
+if_allowed_label: If you keep it on
+if_allowed: Inspected connections may fail or fall back according to daemon fail-open/fail-closed behavior.
+if_blocked_label: If you change it
+if_blocked: Recreating or renewing the local CA restores a valid inspection chain if inspection is still wanted.
+if_ignored_label: If you ignore this
+if_ignored: Sites can show errors or connections can fail without an obvious cause.
+step 1: Check whether TLS inspection is still needed.
+step 2: Renew or recreate the local CA only if it is.
+step 3: Disable inspection if the certificate is intentionally abandoned.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: renew_ca
+adjust 1 instruction: Open TLS inspection settings and review the expired local certificate.
+=== PB-L08 ===
+title: TLS local certificate expires soon
+severity_hint: medium
+fires_when: The local TLS certificate authority expires within the centralized renewal-warning window.
+not_when: A renewal reminder is already planned before expiry.
+meaning: The local TLS certificate authority expires in 45 days.
+why: Renewing early avoids a future inspection outage. Certificate renewal also changes trust material and should be deliberate.
+if_allowed_label: If you keep it on
+if_allowed: Inspection continues now but approaches expiry.
+if_blocked_label: If you change it
+if_blocked: Renewing or recreating the CA before expiry avoids a later breakage window.
+if_ignored_label: If you ignore this
+if_ignored: The expiry can arrive unexpectedly and cause widespread inspection failures.
+step 1: Check the exact expiry date in TLS settings.
+step 2: Plan renewal while inspection is still working.
+step 3: Re-review trust-store installation after renewal.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: renew_ca
+adjust 1 instruction: Open TLS inspection settings and review certificate expiry.
+=== PB-L09 ===
+title: TLS inspection reports an error
+severity_hint: medium
+fires_when: The TLS inspection status last-error field is non-empty.
+not_when: The error was already reviewed and inspection has since recovered.
+meaning: TLS inspection reports this error: sample error.
+why: The exact error decides whether binding, certificates, upstream validation, or transparent redirection is degraded.
+if_allowed_label: If you keep it on
+if_allowed: The last error remains visible until the failing operation is corrected or replaced.
+if_blocked_label: If you change it
+if_blocked: Following the error-specific settings or recovery path can restore inspection.
+if_ignored_label: If you ignore this
+if_ignored: Inspection may fail in ways users mistake for remote certificate problems.
+step 1: Read the complete error text.
+step 2: Check proxy, certificate, and transparent status together.
+step 3: Repair the named component rather than bypassing sites blindly.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_error
+adjust 1 instruction: Open TLS inspection settings and review the reported error.
+=== PB-L10 ===
+title: TLS inspect scope covers every port
+severity_hint: medium
+fires_when: An enabled domain inspect scope has no explicit port list, so it applies to every TCP port accepted by the inspection pipeline.
+not_when: The user intentionally inspects the domain on nonstandard as well as HTTPS ports.
+meaning: The inspection scope for example.test applies to every port rather than only selected HTTPS ports.
+why: TLS inspection on unusual ports can break protocols that are not HTTPS or create more intercepted traffic than intended.
+if_allowed_label: If you keep it on
+if_allowed: Every in-scope port continues through the inspection decision path.
+if_blocked_label: If you change it
+if_blocked: Adding exact ports narrows inspection to the services you intended.
+if_ignored_label: If you ignore this
+if_ignored: Unexpected application protocols can fail because they are treated as TLS candidates.
+step 1: Check whether the domain is used only for HTTPS.
+step 2: Add exact ports such as the service requires.
+step 3: Use pass-through or narrower scope for non-TLS protocols.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: edit_scope_ports
+adjust 1 instruction: Open TLS inspection settings and narrow the scope port list.
+=== PB-L11 ===
+title: Pass-through overlaps inspected domain
+severity_hint: medium
+fires_when: An enabled pass-through domain scope overlaps an enabled inspect domain scope.
+not_when: The overlap is deliberate because pass-through order or block precedence is being used intentionally.
+meaning: The pass-through scope for example.test overlaps the inspection scope for inspect.example.test.
+why: The last matching entry decides ordinary overlap, while block entries win first. Overlaps are easy to misread and can disable inspection unexpectedly.
+if_allowed_label: If you keep it on
+if_allowed: Actual behavior depends on deterministic rule order that may not be obvious from the list.
+if_blocked_label: If you change it
+if_blocked: Narrowing or reordering the entries makes the intended inspection boundary explicit.
+if_ignored_label: If you ignore this
+if_ignored: A sensitive domain may pass through uninspected because of an overlooked broader exception.
+step 1: Compare the two scopes and their order.
+step 2: Narrow the pass-through entry to the exact subdomain needed.
+step 3: Test only after confirming which entry should win.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_scope_overlap
+adjust 1 instruction: Open TLS inspection settings and review overlapping domain scopes.
+=== PB-L12 ===
+title: TLS scope list is at capacity
+severity_hint: low
+fires_when: The TLS inspection scope list reaches its centralized entry capacity.
+not_when: Every entry is intentional and the user does not need additional scopes.
+meaning: The TLS inspection scope list is at its documented capacity of 256 entries, so new entries cannot be added until space is freed.
+why: The bound keeps configuration review and matching predictable. At capacity, even a valid new exception or inspection rule cannot be represented.
+if_allowed_label: If you keep it on
+if_allowed: The current entries continue to apply, but additional scope entries cannot be represented.
+if_blocked_label: If you change it
+if_blocked: Removing obsolete entries frees space for a deliberate new scope.
+if_ignored_label: If you ignore this
+if_ignored: A needed exception may appear impossible to configure because the list is full.
+step 1: Review the scope list for obsolete entries.
+step 2: Remove only entries you no longer need.
+step 3: Add the new scope only after confirming space is available and the intended inspect, pass-through, or block action.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_scope_capacity
+adjust 1 instruction: Open TLS inspection settings and review scope capacity.
+=== PB-L13 ===
+title: TLS flow evidence is truncated
+severity_hint: low
+fires_when: The bounded recent-TLS-flow fact collection omits one or more rows.
+not_when: Recent inspection volume genuinely exceeds the documented flow collection bound.
+meaning: The Assistant can see only part of recent TLS flow evidence because 12 rows are outside the bounded snapshot.
+why: Certificate, pass-through, and inspection-state analysis can be incomplete. This is a visibility limit, not proof that omitted flows were healthy.
+if_allowed_label: If you keep it on
+if_allowed: The omitted flow rows remain outside this review.
+if_blocked_label: If you change it
+if_blocked: Direct TLS status/history inspection provides the fuller bounded product evidence.
+if_ignored_label: If you ignore this
+if_ignored: A relevant TLS failure can be absent from Assistant findings.
+step 1: Open TLS inspection status directly.
+step 2: Treat absence from Assistant review as unknown while truncation is active.
+step 3: Investigate exact flow errors when they are visible.
+adjust 1 target: tls_inspection_settings
+adjust 1 prefill_keys: 
+adjust 1 actions: review_flow_bounds
+adjust 1 instruction: Open TLS inspection settings and review bounded flow evidence.

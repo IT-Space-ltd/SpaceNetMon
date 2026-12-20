@@ -4,9 +4,13 @@ use super::playbooks::playbook_reference_for_finding;
 use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
 use super::thresholds::{
-    ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
-    MANY_OPEN_SERVICE_PORTS_THRESHOLD, NEW_DEVICE_INVENTORY_WINDOW_MS,
-    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS,
+    ALLOW_LIST_SHORT_PATTERN_MAX_CHARS, BLOCKED_QUERY_SHARE_MIN_PERCENT,
+    BLOCKED_QUERY_SHARE_MIN_ROWS, CUSTOM_LIST_BAD_LINES_THRESHOLD,
+    DISTINCT_BLOCKED_DOMAINS_THRESHOLD, GATEWAY_KIND_MIN_CONFIDENCE,
+    HEAVILY_BLOCKED_DOMAIN_THRESHOLD, HEAVILY_BLOCKED_DOMAIN_WINDOW_MS, LOW_DEVICE_KIND_CONFIDENCE,
+    MANY_MDNS_SERVICES_THRESHOLD, MANY_OPEN_SERVICE_PORTS_THRESHOLD,
+    NEW_DEVICE_INVENTORY_WINDOW_MS, REPEATED_BLOCKS_THRESHOLD, REPEATED_BLOCKS_WINDOW_MS,
+    SHARED_ADDRESS_RECENT_WINDOW_MS, STALE_LIST_OLDER_THAN_MS, TLS_CA_RENEWAL_WARNING_DAYS,
 };
 use snm_core::filter::{DomainPatternKind, FilterRuleOrigin, parse_filter_list};
 use std::collections::{BTreeMap, BTreeSet};
@@ -197,6 +201,7 @@ pub fn evaluate_threats_dns_network_tls(
     evaluate_unmanaged_forwarded_devices(snapshot, &mut findings);
     evaluate_shared_addresses(snapshot, &mut findings);
     evaluate_unknown_vendor_devices(snapshot, &mut findings);
+    evaluate_batch2(snapshot, &mut findings);
 
     let mut unique = BTreeMap::new();
     for mut finding in findings {
@@ -258,6 +263,17 @@ fn singleton_value<'a>(
         .iter()
         .find(|fact| fact.key == key)
         .map(|fact| &fact.value)
+}
+
+fn singleton_text<'a>(
+    snapshot: &'a FactSnapshot,
+    collection: &str,
+    field: &str,
+) -> Option<&'a str> {
+    match singleton_value(snapshot, collection, field) {
+        Some(FactValue::Text(value)) => Some(value.as_str()),
+        _ => None,
+    }
 }
 
 fn singleton_bool(snapshot: &FactSnapshot, collection: &str, field: &str) -> Option<bool> {
@@ -356,6 +372,8 @@ struct CollectedScorecardItem {
     main_factor_id: String,
     main_reason: String,
     active_factor_count: i64,
+    active_factor_ids: Vec<String>,
+    inactive_factor_ids: Vec<String>,
     decision: i64,
 }
 
@@ -387,6 +405,8 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                     .unwrap_or_default()
                     .to_string(),
                 active_factor_count: text_list_field(&fields, "active_factor_ids").len() as i64,
+                active_factor_ids: text_list_field(&fields, "active_factor_ids"),
+                inactive_factor_ids: text_list_field(&fields, "inactive_factor_ids"),
                 decision: integer_field(&fields, "decision").unwrap_or(-1),
             })
         })
@@ -541,25 +561,7 @@ struct CollectedAllowEntry {
 }
 
 fn collected_allow_entries(snapshot: &FactSnapshot) -> Vec<CollectedAllowEntry> {
-    let mut entries = scoped_rows(snapshot, "adblock_allow_entry")
-        .into_values()
-        .filter_map(|fields| {
-            let raw = text_field(&fields, "raw")?.to_string();
-            Some(CollectedAllowEntry {
-                line_number: integer_field(&fields, "line_number").unwrap_or(0),
-                normalized: text_field(&fields, "normalized")
-                    .unwrap_or_default()
-                    .to_string(),
-                raw,
-            })
-        })
-        .collect::<Vec<_>>();
-    entries.sort_by(|left, right| {
-        left.line_number
-            .cmp(&right.line_number)
-            .then_with(|| left.normalized.cmp(&right.normalized))
-    });
-    entries
+    collected_entries(snapshot, "adblock_allow_entry")
 }
 
 fn broad_suffix_assessment(raw: &str) -> Option<(String, &'static str)> {
@@ -677,9 +679,14 @@ struct CollectedNetworkDevice {
     ipv4_addresses: Vec<String>,
     ipv6_addresses: Vec<String>,
     vendor: String,
+    hostname: String,
+    mdns_name: String,
+    mdns_services: Vec<String>,
     kind: String,
     user_kind: String,
     user_label: String,
+    confidence: i64,
+    gateway: bool,
     open_ports: Vec<i64>,
     open_port_count: i64,
     first_seen_unix_ms: i64,
@@ -722,6 +729,13 @@ fn collected_network_devices(snapshot: &FactSnapshot) -> Vec<CollectedNetworkDev
                 vendor: text_field(&fields, "vendor")
                     .unwrap_or_default()
                     .to_string(),
+                hostname: text_field(&fields, "hostname")
+                    .unwrap_or_default()
+                    .to_string(),
+                mdns_name: text_field(&fields, "mdns_name")
+                    .unwrap_or_default()
+                    .to_string(),
+                mdns_services: text_list_field(&fields, "mdns_services"),
                 kind: text_field(&fields, "kind").unwrap_or_default().to_string(),
                 user_kind: text_field(&fields, "user_kind")
                     .unwrap_or_default()
@@ -729,6 +743,8 @@ fn collected_network_devices(snapshot: &FactSnapshot) -> Vec<CollectedNetworkDev
                 user_label: text_field(&fields, "user_label")
                     .unwrap_or_default()
                     .to_string(),
+                confidence: integer_field(&fields, "confidence").unwrap_or(0),
+                gateway: bool_field(&fields, "gateway").unwrap_or(false),
                 open_ports: integer_list_field(&fields, "open_ports"),
                 open_port_count: integer_field(&fields, "open_port_count").unwrap_or(0),
                 first_seen_unix_ms: integer_field(&fields, "first_seen").unwrap_or(0),
@@ -1162,6 +1178,1202 @@ fn evaluate_unknown_vendor_devices(snapshot: &FactSnapshot, findings: &mut Vec<F
     }
 }
 
+fn singleton_text_list(snapshot: &FactSnapshot, collection: &str, field: &str) -> Vec<String> {
+    match singleton_value(snapshot, collection, field) {
+        Some(FactValue::TextList(values)) => values.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn fact_pairs(pairs: &[(&str, FactValue)]) -> FactMap {
+    let mut facts = FactMap::new();
+    for (name, value) in pairs {
+        put_fact(&mut facts, name, value.clone());
+    }
+    facts
+}
+
+fn push_batch2_finding(
+    kind: &str,
+    severity: Severity,
+    subject_kind: SubjectKind,
+    subject_id: impl Into<String>,
+    facts: FactMap,
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(finding) = make_finding(kind, severity, subject_kind, subject_id, facts, now) {
+        findings.push(finding);
+    }
+}
+
+fn scoped_row_count(snapshot: &FactSnapshot, collection: &str) -> usize {
+    scoped_rows(snapshot, collection).len()
+}
+
+fn evaluate_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    evaluate_scorecard_factor_findings_batch2(snapshot, findings);
+    evaluate_threat_visibility_findings_batch2(snapshot, findings);
+    evaluate_dns_state_findings_batch2(snapshot, findings);
+    evaluate_dns_list_findings_batch2(snapshot, findings);
+    evaluate_dns_query_findings_batch2(snapshot, findings);
+    evaluate_network_inventory_findings_batch2(snapshot, findings);
+    evaluate_tls_findings_batch2(snapshot, findings);
+}
+
+const SCORECARD_FACTOR_CARDS: [(&str, &str, Severity); 14] = [
+    ("S01", "PB-T13", Severity::High),
+    ("S02", "PB-T14", Severity::High),
+    ("S03", "PB-T15", Severity::Medium),
+    ("S04", "PB-T16", Severity::Medium),
+    ("S05", "PB-T17", Severity::Medium),
+    ("S06", "PB-T18", Severity::Low),
+    ("S07", "PB-T19", Severity::Medium),
+    ("S08", "PB-T20", Severity::High),
+    ("S09", "PB-T21", Severity::Medium),
+    ("S10", "PB-T22", Severity::High),
+    ("S11", "PB-T23", Severity::Medium),
+    ("S12", "PB-T24", Severity::High),
+    ("R03", "PB-T25", Severity::Medium),
+    ("U01", "PB-T26", Severity::Medium),
+];
+
+fn scorecard_item_fact_map(item: &CollectedScorecardItem) -> FactMap {
+    fact_pairs(&[
+        ("item", FactValue::Text(item.display.clone())),
+        ("item_key", FactValue::Text(item.item_key.clone())),
+        ("score", FactValue::Integer(item.attention_score)),
+    ])
+}
+
+fn evaluate_scorecard_factor_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let factor_titles = scorecard_factor_titles(snapshot);
+    let items = collected_scorecard_items(snapshot);
+    for item in &items {
+        if item.decision != 0 {
+            for (factor_id, kind, severity) in SCORECARD_FACTOR_CARDS {
+                if !item.active_factor_ids.iter().any(|id| id == factor_id) {
+                    continue;
+                }
+                let mut facts = scorecard_item_fact_map(item);
+                put_fact(
+                    &mut facts,
+                    "factor",
+                    FactValue::Text(
+                        factor_titles
+                            .get(factor_id)
+                            .cloned()
+                            .unwrap_or_else(|| factor_id.to_string()),
+                    ),
+                );
+                put_fact(
+                    &mut facts,
+                    "factor_id",
+                    FactValue::Text(factor_id.to_string()),
+                );
+                push_batch2_finding(
+                    kind,
+                    severity,
+                    SubjectKind::App,
+                    item.item_key.clone(),
+                    facts,
+                    snapshot.collected_at,
+                    findings,
+                );
+            }
+        }
+        if !item.inactive_factor_ids.is_empty() {
+            let mut facts = scorecard_item_fact_map(item);
+            put_fact(
+                &mut facts,
+                "unavailable_check_count",
+                FactValue::Integer(item.inactive_factor_ids.len().min(i64::MAX as usize) as i64),
+            );
+            push_batch2_finding(
+                "PB-T27",
+                Severity::Low,
+                SubjectKind::App,
+                item.item_key.clone(),
+                facts,
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    if let Some(omitted) = singleton_integer(snapshot, "scorecard", "item_rows_truncated")
+        .filter(|omitted| *omitted > 0)
+    {
+        let mut facts = fact_pairs(&[("omitted_scorecard_row_count", FactValue::Integer(omitted))]);
+        if let Some(item) = items.first() {
+            put_fact(
+                &mut facts,
+                "item_key",
+                FactValue::Text(item.item_key.clone()),
+            );
+        }
+        push_batch2_finding(
+            "PB-T28",
+            Severity::Low,
+            SubjectKind::System,
+            "scorecard.inventory-truncated",
+            facts,
+            snapshot.collected_at,
+            findings,
+        );
+    }
+}
+
+fn evaluate_threat_visibility_findings_batch2(
+    snapshot: &FactSnapshot,
+    findings: &mut Vec<Finding>,
+) {
+    let blocked_count = scoped_row_count(snapshot, "blocked_connection");
+    if blocked_count == snm_core::MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES {
+        push_batch2_finding(
+            "PB-T29",
+            Severity::Low,
+            SubjectKind::System,
+            "firewall.blocked-history-capacity",
+            fact_pairs(&[(
+                "retained_blocked_row_count",
+                FactValue::Integer(blocked_count.min(i64::MAX as usize) as i64),
+            )]),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+
+    let backend = singleton_text(snapshot, "firewall", "backend").unwrap_or_default();
+    if backend == "linux-nftables" {
+        for fields in scoped_rows(snapshot, "blocked_connection").into_values() {
+            let direction = text_field(&fields, "direction").unwrap_or_default();
+            if direction != "outbound" {
+                continue;
+            }
+            let has_pid = bool_field(&fields, "has_pid").unwrap_or(false);
+            let process_display = text_field(&fields, "process_display").unwrap_or_default();
+            if has_pid && !process_display.trim().is_empty() {
+                continue;
+            }
+            let destination = text_field(&fields, "destination").unwrap_or_default();
+            let id = text_field(&fields, "id").unwrap_or("blocked-connection");
+            push_batch2_finding(
+                "PB-T30",
+                Severity::Low,
+                SubjectKind::System,
+                format!("blocked-connection-no-process:{id}"),
+                fact_pairs(&[
+                    ("direction", FactValue::Text(direction.to_string())),
+                    ("destination", FactValue::Text(destination.to_string())),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    if let Some(omitted) =
+        singleton_integer(snapshot, "firewall", "threat_indicator_hit_rows_truncated")
+            .filter(|omitted| *omitted > 0)
+    {
+        push_batch2_finding(
+            "PB-T31",
+            Severity::Low,
+            SubjectKind::System,
+            "firewall.threat-hit-evidence-truncated",
+            fact_pairs(&[("omitted_threat_hit_row_count", FactValue::Integer(omitted))]),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+
+    for fields in scoped_rows(snapshot, "threat_indicator_hit").into_values() {
+        let count = integer_field(&fields, "count_since_previous_status").unwrap_or(0);
+        if count <= 0 {
+            continue;
+        }
+        let kind = text_field(&fields, "kind").unwrap_or_default();
+        let value = text_field(&fields, "value").unwrap_or_default();
+        if kind.is_empty() || value.is_empty() {
+            continue;
+        }
+        let mut facts = fact_pairs(&[
+            ("threat_kind", FactValue::Text(kind.to_string())),
+            ("value", FactValue::Text(value.to_string())),
+            ("hit_count", FactValue::Integer(count)),
+        ]);
+        if let Some(last) = integer_field(&fields, "last") {
+            put_fact(&mut facts, "last", FactValue::TimestampUnixMs(last));
+        }
+        push_batch2_finding(
+            "PB-T32",
+            Severity::High,
+            SubjectKind::System,
+            format!("threat-hit:{kind}:{value}"),
+            facts,
+            snapshot.collected_at,
+            findings,
+        );
+    }
+}
+
+fn evaluate_dns_state_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let now = snapshot.collected_at;
+    let system_subject = "dns-filtering-resolver";
+    let system = |kind: &str,
+                  severity: Severity,
+                  subject: &str,
+                  facts: FactMap,
+                  findings: &mut Vec<Finding>| {
+        push_batch2_finding(
+            kind,
+            severity,
+            SubjectKind::Service,
+            subject,
+            facts,
+            now,
+            findings,
+        );
+    };
+
+    if singleton_bool(snapshot, "adblock", "enabled") == Some(true)
+        && singleton_bool(snapshot, "adblock", "resolver_running") == Some(false)
+    {
+        system(
+            "PB-D09",
+            Severity::High,
+            system_subject,
+            FactMap::new(),
+            findings,
+        );
+    }
+    if let Some(error) =
+        singleton_text(snapshot, "adblock", "last_error").filter(|error| !error.trim().is_empty())
+    {
+        system(
+            "PB-D10",
+            Severity::Medium,
+            system_subject,
+            fact_pairs(&[("error", FactValue::Text(error.to_string()))]),
+            findings,
+        );
+    }
+    if singleton_bool(snapshot, "adblock", "encrypted_dns_enabled") == Some(true)
+        && singleton_bool(snapshot, "adblock", "encrypted_dns_active") == Some(false)
+    {
+        system(
+            "PB-D11",
+            Severity::Medium,
+            "encrypted-dns",
+            FactMap::new(),
+            findings,
+        );
+    }
+    if let Some(error) = singleton_text(snapshot, "adblock", "encrypted_dns_last_error")
+        .filter(|error| !error.trim().is_empty())
+    {
+        system(
+            "PB-D12",
+            Severity::Medium,
+            "encrypted-dns",
+            fact_pairs(&[("error", FactValue::Text(error.to_string()))]),
+            findings,
+        );
+    }
+    if let Some(count) = singleton_integer(snapshot, "adblock", "encrypted_dns_failures_total")
+        .filter(|count| *count > 0)
+    {
+        system(
+            "PB-D13",
+            Severity::Low,
+            "encrypted-dns",
+            fact_pairs(&[("encrypted_dns_failure_count", FactValue::Integer(count))]),
+            findings,
+        );
+    }
+    if let Some(count) =
+        singleton_integer(snapshot, "adblock", "upstream_errors_total").filter(|count| *count > 0)
+    {
+        system(
+            "PB-D14",
+            Severity::Low,
+            system_subject,
+            fact_pairs(&[("upstream_error_count", FactValue::Integer(count))]),
+            findings,
+        );
+    }
+    if singleton_text_list(snapshot, "adblock", "upstreams").is_empty()
+        && singleton_bool(snapshot, "adblock", "encrypted_dns_active") == Some(false)
+    {
+        system(
+            "PB-D15",
+            Severity::High,
+            system_subject,
+            FactMap::new(),
+            findings,
+        );
+    }
+    if let Some(mode) =
+        singleton_text(snapshot, "adblock", "query_log_mode").filter(|mode| *mode != "Full")
+    {
+        system(
+            "PB-D16",
+            Severity::Low,
+            system_subject,
+            fact_pairs(&[("mode", FactValue::Text(mode.to_string()))]),
+            findings,
+        );
+    }
+
+    if let Some(query_rows) = singleton_integer(snapshot, "adblock", "recent_query_row_count")
+        .filter(|count| *count == snm_core::MAX_DNS_QUERY_LOG_ENTRIES as i64)
+    {
+        system(
+            "PB-D17",
+            Severity::Low,
+            system_subject,
+            fact_pairs(&[("retained_query_row_count", FactValue::Integer(query_rows))]),
+            findings,
+        );
+    }
+    if let Some(paused_until) = singleton_integer(snapshot, "adblock", "paused_until")
+        .filter(|paused_until| *paused_until > now.0)
+    {
+        system(
+            "PB-D18",
+            Severity::Medium,
+            system_subject,
+            fact_pairs(&[(
+                "until",
+                FactValue::Text(format_unix_ms_minutes(paused_until)),
+            )]),
+            findings,
+        );
+    }
+}
+
+fn format_unix_ms_minutes(unix_ms: i64) -> String {
+    let seconds = unix_ms.div_euclid(1000);
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute]");
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()
+        .and_then(|datetime| datetime.format(&format).ok())
+        .unwrap_or_else(|| unix_ms.to_string())
+}
+
+fn evaluate_dns_list_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let lists = collected_adblock_lists(snapshot);
+    if singleton_bool(snapshot, "adblock", "enabled") == Some(true)
+        && singleton_integer(snapshot, "adblock", "list_rows_truncated") == Some(0)
+        && !lists.iter().any(|list| list.enabled)
+    {
+        push_batch2_finding(
+            "PB-D19",
+            Severity::Medium,
+            SubjectKind::Service,
+            "dns-filtering-lists",
+            FactMap::new(),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+
+    for list in &lists {
+        if list.enabled && list.domain_rules == 0 && list.network_rules == 0 {
+            push_batch2_finding(
+                "PB-D20",
+                Severity::Medium,
+                SubjectKind::List,
+                format!("adblock-list:{}", list.list_id),
+                fact_pairs(&[
+                    ("list_name", FactValue::Text(list.name.clone())),
+                    ("list_id", FactValue::Integer(list.list_id)),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    if let Some(omitted) =
+        singleton_integer(snapshot, "adblock", "list_rows_truncated").filter(|omitted| *omitted > 0)
+    {
+        push_batch2_finding(
+            "PB-D21",
+            Severity::Low,
+            SubjectKind::System,
+            "dns-list-evidence-truncated",
+            fact_pairs(&[("omitted_list_row_count", FactValue::Integer(omitted))]),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+
+    for (field, list_name, subject) in [
+        (
+            "allow_entry_rows_truncated",
+            "allow list",
+            "personal-dns-allow-list",
+        ),
+        (
+            "block_entry_rows_truncated",
+            "block list",
+            "personal-dns-block-list",
+        ),
+    ] {
+        if let Some(omitted) =
+            singleton_integer(snapshot, "adblock", field).filter(|omitted| *omitted > 0)
+        {
+            push_batch2_finding(
+                "PB-D22",
+                Severity::Low,
+                SubjectKind::List,
+                subject,
+                fact_pairs(&[
+                    ("list_name", FactValue::Text(list_name.to_string())),
+                    ("omitted_personal_entry_count", FactValue::Integer(omitted)),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    for entry in collected_entries(snapshot, "adblock_block_entry") {
+        if !broad_block_entry(&entry.normalized) {
+            continue;
+        }
+        push_batch2_finding(
+            "PB-D30",
+            Severity::Medium,
+            SubjectKind::Domain,
+            format!("block-pattern:{}", entry.normalized),
+            fact_pairs(&[
+                ("pattern", FactValue::Text(entry.raw.clone())),
+                ("domain", FactValue::Text(entry.raw.clone())),
+            ]),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+}
+
+fn collected_entries(snapshot: &FactSnapshot, collection: &str) -> Vec<CollectedAllowEntry> {
+    let mut entries = scoped_rows(snapshot, collection)
+        .into_values()
+        .filter_map(|fields| {
+            let raw = text_field(&fields, "raw")?.to_string();
+            Some(CollectedAllowEntry {
+                line_number: integer_field(&fields, "line_number").unwrap_or(0),
+                normalized: text_field(&fields, "normalized")
+                    .unwrap_or_default()
+                    .to_string(),
+                raw,
+            })
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| {
+        left.line_number
+            .cmp(&right.line_number)
+            .then_with(|| left.normalized.cmp(&right.normalized))
+    });
+    entries
+}
+
+fn broad_block_entry(normalized: &str) -> bool {
+    let value = normalized.trim().trim_end_matches('.').to_ascii_lowercase();
+    if value == "*" {
+        return true;
+    }
+    let value = value.strip_prefix("@@").unwrap_or(value.as_str());
+    let (suffix, explicit_suffix) = if let Some(suffix) = value.strip_prefix("*.") {
+        (suffix, true)
+    } else if let Some(rest) = value.strip_prefix("||") {
+        let Some(end) = rest.find('^') else {
+            return false;
+        };
+        let after = &rest[end + 1..];
+        if !(after.is_empty() || after.starts_with('$')) {
+            return false;
+        }
+        (&rest[..end], true)
+    } else {
+        (value, false)
+    };
+    let suffix = suffix.trim().trim_end_matches('.');
+    if suffix.is_empty()
+        || suffix.contains(char::is_whitespace)
+        || suffix.contains('*')
+        || suffix.contains('/')
+    {
+        return false;
+    }
+    let mut label_count = 0_usize;
+    for label in suffix.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            return false;
+        }
+        label_count += 1;
+    }
+    label_count == 1
+        || (explicit_suffix && suffix.chars().count() <= ALLOW_LIST_SHORT_PATTERN_MAX_CHARS)
+}
+
+#[derive(Clone, Debug)]
+struct CollectedAdblockQuery {
+    domain: String,
+    result: String,
+    count: i64,
+    count_last_hour: i64,
+    count_last_24h: i64,
+    client_process_names: Vec<String>,
+}
+
+fn collected_adblock_queries(snapshot: &FactSnapshot) -> Vec<CollectedAdblockQuery> {
+    scoped_rows(snapshot, "adblock_query")
+        .into_values()
+        .filter_map(|fields| {
+            let domain = text_field(&fields, "domain")?.to_string();
+            (!domain.is_empty()).then_some(CollectedAdblockQuery {
+                result: text_field(&fields, "result")
+                    .unwrap_or_default()
+                    .to_string(),
+                count: integer_field(&fields, "count").unwrap_or(0),
+                count_last_hour: integer_field(&fields, "count_last_hour").unwrap_or(0),
+                count_last_24h: integer_field(&fields, "count_last_24h").unwrap_or(0),
+                client_process_names: text_list_field(&fields, "client_process_names"),
+                domain,
+            })
+        })
+        .collect()
+}
+
+fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let queries = collected_adblock_queries(snapshot);
+    let mut by_domain: BTreeMap<String, Vec<&CollectedAdblockQuery>> = BTreeMap::new();
+    for query in &queries {
+        by_domain
+            .entry(query.domain.clone())
+            .or_default()
+            .push(query);
+    }
+
+    for (domain, rows) in &by_domain {
+        let blocked_rows = rows
+            .iter()
+            .filter(|row| row.result == "blocked")
+            .copied()
+            .collect::<Vec<_>>();
+        let blocked_24h: i64 = blocked_rows.iter().map(|row| row.count_last_24h).sum();
+        if blocked_24h >= HEAVILY_BLOCKED_DOMAIN_THRESHOLD {
+            push_batch2_finding(
+                "PB-D23",
+                Severity::Medium,
+                SubjectKind::Domain,
+                domain.clone(),
+                fact_pairs(&[
+                    ("blocked_count_24h", FactValue::Integer(blocked_24h)),
+                    ("domain", FactValue::Text(domain.clone())),
+                    (
+                        "hours",
+                        FactValue::Integer(HEAVILY_BLOCKED_DOMAIN_WINDOW_MS / (60 * 60 * 1000)),
+                    ),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+
+        let has_blocked = !blocked_rows.is_empty();
+        let has_non_blocked = rows.iter().any(|row| row.result != "blocked");
+        if has_blocked && has_non_blocked {
+            push_batch2_finding(
+                "PB-D24",
+                Severity::Medium,
+                SubjectKind::Domain,
+                domain.clone(),
+                fact_pairs(&[("domain", FactValue::Text(domain.clone()))]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+
+        for row in &blocked_rows {
+            let processes = row
+                .client_process_names
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            if processes.is_empty() {
+                push_batch2_finding(
+                    "PB-D25",
+                    Severity::Low,
+                    SubjectKind::Domain,
+                    domain.clone(),
+                    fact_pairs(&[("domain", FactValue::Text(domain.clone()))]),
+                    snapshot.collected_at,
+                    findings,
+                );
+            } else if processes.len() >= 2 {
+                push_batch2_finding(
+                    "PB-D26",
+                    Severity::Low,
+                    SubjectKind::Domain,
+                    domain.clone(),
+                    fact_pairs(&[
+                        ("domain", FactValue::Text(domain.clone())),
+                        ("processes", FactValue::TextList(processes)),
+                    ]),
+                    snapshot.collected_at,
+                    findings,
+                );
+            }
+        }
+
+        let blocked_hour: i64 = blocked_rows.iter().map(|row| row.count_last_hour).sum();
+        if blocked_hour >= REPEATED_BLOCKS_THRESHOLD {
+            push_batch2_finding(
+                "PB-D27",
+                Severity::Low,
+                SubjectKind::Domain,
+                domain.clone(),
+                fact_pairs(&[
+                    ("blocked_count_hour", FactValue::Integer(blocked_hour)),
+                    ("domain", FactValue::Text(domain.clone())),
+                    (
+                        "window_minutes",
+                        FactValue::Integer(REPEATED_BLOCKS_WINDOW_MS / (60 * 1000)),
+                    ),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+
+    let distinct_blocked = by_domain
+        .iter()
+        .filter(|(_, rows)| rows.iter().any(|row| row.result == "blocked"))
+        .count()
+        .min(i64::MAX as usize) as i64;
+    if distinct_blocked >= DISTINCT_BLOCKED_DOMAINS_THRESHOLD {
+        push_batch2_finding(
+            "PB-D28",
+            Severity::Low,
+            SubjectKind::System,
+            "dns-many-blocked-domains",
+            fact_pairs(&[(
+                "distinct_blocked_domain_count",
+                FactValue::Integer(distinct_blocked),
+            )]),
+            snapshot.collected_at,
+            findings,
+        );
+    }
+
+    let retained_count: i64 = queries.iter().map(|row| row.count).sum();
+    let blocked_count: i64 = queries
+        .iter()
+        .filter(|row| row.result == "blocked")
+        .map(|row| row.count)
+        .sum();
+    if retained_count >= BLOCKED_QUERY_SHARE_MIN_ROWS && retained_count > 0 {
+        let percent = blocked_count.saturating_mul(100) / retained_count;
+        if percent >= BLOCKED_QUERY_SHARE_MIN_PERCENT {
+            push_batch2_finding(
+                "PB-D29",
+                Severity::Low,
+                SubjectKind::System,
+                "dns-large-blocked-share",
+                fact_pairs(&[
+                    ("blocked_percent", FactValue::Integer(percent)),
+                    ("retained_query_count", FactValue::Integer(retained_count)),
+                ]),
+                snapshot.collected_at,
+                findings,
+            );
+        }
+    }
+}
+
+fn network_device_fact_map(device: &CollectedNetworkDevice) -> FactMap {
+    fact_pairs(&[
+        ("device_name", FactValue::Text(device.display_or_id())),
+        ("device_id", FactValue::Text(device.id.clone())),
+        ("address", FactValue::Text(first_address(device))),
+        ("ip", FactValue::Text(first_address(device))),
+        (
+            "mac",
+            FactValue::Text(crate::network::normalize_mac(&device.mac)),
+        ),
+    ])
+}
+
+fn push_device_finding(
+    kind: &str,
+    severity: Severity,
+    device: &CollectedNetworkDevice,
+    facts: FactMap,
+    now: UnixMillis,
+    findings: &mut Vec<Finding>,
+) {
+    push_batch2_finding(
+        kind,
+        severity,
+        SubjectKind::Device,
+        device.id.clone(),
+        facts,
+        now,
+        findings,
+    );
+}
+
+fn unknown_vendor_text(vendor: &str) -> bool {
+    let value = vendor.trim();
+    value.is_empty()
+        || value.eq_ignore_ascii_case("unknown")
+        || value.eq_ignore_ascii_case("unknown vendor")
+}
+
+fn normalized_hostname(value: &str) -> String {
+    value.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn evaluate_network_inventory_findings_batch2(
+    snapshot: &FactSnapshot,
+    findings: &mut Vec<Finding>,
+) {
+    let now = snapshot.collected_at;
+    let devices = collected_network_devices(snapshot);
+    let gateways = devices
+        .iter()
+        .filter(|device| device.gateway)
+        .collect::<Vec<_>>();
+
+    for gateway in &gateways {
+        if unknown_vendor_text(&gateway.vendor) {
+            let mut facts = network_device_fact_map(gateway);
+            put_fact(
+                &mut facts,
+                "mac",
+                FactValue::Text(crate::network::normalize_mac(&gateway.mac)),
+            );
+            push_device_finding("PB-N06", Severity::Low, gateway, facts, now, findings);
+        }
+        if gateway.kind != "router" || gateway.confidence < GATEWAY_KIND_MIN_CONFIDENCE {
+            let mut facts = network_device_fact_map(gateway);
+            put_fact(
+                &mut facts,
+                "device_kind",
+                FactValue::Text(gateway.kind.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "confidence",
+                FactValue::Integer(gateway.confidence),
+            );
+            push_device_finding("PB-N07", Severity::Low, gateway, facts, now, findings);
+        }
+    }
+
+    if gateways.len() >= 2 {
+        let mut facts = fact_pairs(&[(
+            "gateway_count",
+            FactValue::Integer(gateways.len().min(i64::MAX as usize) as i64),
+        )]);
+        if let Some(gateway) = gateways.first() {
+            put_fact(&mut facts, "device_id", FactValue::Text(gateway.id.clone()));
+        }
+        push_batch2_finding(
+            "PB-N08",
+            Severity::Medium,
+            SubjectKind::System,
+            "network.multiple-gateways",
+            facts,
+            now,
+            findings,
+        );
+    } else if !devices.is_empty() && gateways.is_empty() {
+        let mut facts = FactMap::new();
+        if let Some(device) = devices.first() {
+            put_fact(&mut facts, "device_id", FactValue::Text(device.id.clone()));
+        }
+        push_batch2_finding(
+            "PB-N09",
+            Severity::Low,
+            SubjectKind::System,
+            "network.no-visible-gateway",
+            facts,
+            now,
+            findings,
+        );
+    }
+
+    for device in &devices {
+        if device.online
+            && !device.gateway
+            && crate::network::normalize_mac(&device.mac).is_empty()
+            && !device.addresses().is_empty()
+        {
+            push_device_finding(
+                "PB-N10",
+                Severity::Low,
+                device,
+                network_device_fact_map(device),
+                now,
+                findings,
+            );
+        }
+        if device.online && device.hostname.trim().is_empty() && device.mdns_name.trim().is_empty()
+        {
+            push_device_finding(
+                "PB-N11",
+                Severity::Low,
+                device,
+                network_device_fact_map(device),
+                now,
+                findings,
+            );
+        }
+        if device.online && device.kind == "unknown" && device.user_label.trim().is_empty() {
+            push_device_finding(
+                "PB-N12",
+                Severity::Medium,
+                device,
+                network_device_fact_map(device),
+                now,
+                findings,
+            );
+        }
+        if device.online
+            && device.user_kind.trim().is_empty()
+            && device.confidence < LOW_DEVICE_KIND_CONFIDENCE
+        {
+            let mut facts = network_device_fact_map(device);
+            put_fact(
+                &mut facts,
+                "device_kind",
+                FactValue::Text(device.kind.clone()),
+            );
+            put_fact(
+                &mut facts,
+                "confidence",
+                FactValue::Integer(device.confidence),
+            );
+            push_device_finding("PB-N13", Severity::Low, device, facts, now, findings);
+        }
+    }
+
+    for (left_index, left) in devices.iter().enumerate() {
+        let left_hostname = normalized_hostname(&left.hostname);
+        if !left.online || left_hostname.is_empty() {
+            continue;
+        }
+        for right in devices.iter().skip(left_index + 1) {
+            let right_hostname = normalized_hostname(&right.hostname);
+            if !right.online || right_hostname.is_empty() || right_hostname != left_hostname {
+                continue;
+            }
+            let (first, second) = if left.id <= right.id {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let mut facts = fact_pairs(&[
+                ("device_name", FactValue::Text(first.display_or_id())),
+                ("other_device_name", FactValue::Text(second.display_or_id())),
+                ("hostname", FactValue::Text(left_hostname.clone())),
+                ("device_id", FactValue::Text(first.id.clone())),
+                ("other_device_id", FactValue::Text(second.id.clone())),
+            ]);
+            put_fact(&mut facts, "address", FactValue::Text(first_address(first)));
+            push_batch2_finding(
+                "PB-N14",
+                Severity::Medium,
+                SubjectKind::Device,
+                format!(
+                    "shared-hostname:{}:{}:{}",
+                    left_hostname, first.id, second.id
+                ),
+                facts,
+                now,
+                findings,
+            );
+        }
+    }
+
+    const SERVICE_PORT_CARDS: [(i64, &str, Severity); 8] = [
+        (22, "PB-N15", Severity::Medium),
+        (80, "PB-N16", Severity::Medium),
+        (443, "PB-N17", Severity::Low),
+        (445, "PB-N18", Severity::Medium),
+        (548, "PB-N19", Severity::Medium),
+        (631, "PB-N20", Severity::Low),
+        (9100, "PB-N21", Severity::Medium),
+        (554, "PB-N22", Severity::Medium),
+    ];
+    for device in &devices {
+        for (port, kind, severity) in SERVICE_PORT_CARDS {
+            if device.open_ports.contains(&port) {
+                push_device_finding(
+                    kind,
+                    severity,
+                    device,
+                    network_device_fact_map(device),
+                    now,
+                    findings,
+                );
+            }
+        }
+        let service_count = device.mdns_services.len().min(i64::MAX as usize) as i64;
+        if service_count >= MANY_MDNS_SERVICES_THRESHOLD {
+            let mut facts = network_device_fact_map(device);
+            put_fact(
+                &mut facts,
+                "mdns_service_count",
+                FactValue::Integer(service_count),
+            );
+            push_device_finding("PB-N23", Severity::Low, device, facts, now, findings);
+        }
+        if device.ipv4_addresses.len() >= 2 {
+            let mut facts = network_device_fact_map(device);
+            put_fact(
+                &mut facts,
+                "ipv4_address_count",
+                FactValue::Integer(device.ipv4_addresses.len().min(i64::MAX as usize) as i64),
+            );
+            put_fact(
+                &mut facts,
+                "addresses",
+                FactValue::TextList(device.ipv4_addresses.clone()),
+            );
+            push_device_finding("PB-N25", Severity::Low, device, facts, now, findings);
+        }
+    }
+
+    let device_count = devices.len();
+    if device_count == snm_core::MAX_NETWORK_INVENTORY_DEVICES {
+        let mut facts = fact_pairs(&[(
+            "network_device_count",
+            FactValue::Integer(device_count.min(i64::MAX as usize) as i64),
+        )]);
+        if let Some(device) = devices.first() {
+            put_fact(&mut facts, "device_id", FactValue::Text(device.id.clone()));
+        }
+        push_batch2_finding(
+            "PB-N24",
+            Severity::Low,
+            SubjectKind::System,
+            "network.inventory-capacity",
+            facts,
+            now,
+            findings,
+        );
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CollectedTlsScope {
+    id: String,
+    enabled: bool,
+    kind: String,
+    action: String,
+    value: String,
+    ports: Vec<String>,
+}
+
+fn collected_tls_scopes(snapshot: &FactSnapshot) -> Vec<CollectedTlsScope> {
+    let mut scopes = scoped_rows(snapshot, "tls_scope")
+        .into_values()
+        .filter_map(|fields| {
+            let id = text_field(&fields, "id")?.to_string();
+            (!id.is_empty()).then_some(CollectedTlsScope {
+                id: id.to_string(),
+                enabled: bool_field(&fields, "enabled").unwrap_or(false),
+                kind: text_field(&fields, "kind").unwrap_or_default().to_string(),
+                action: text_field(&fields, "action")
+                    .unwrap_or_default()
+                    .to_string(),
+                value: text_field(&fields, "value").unwrap_or_default().to_string(),
+                ports: text_list_field(&fields, "ports"),
+            })
+        })
+        .collect::<Vec<_>>();
+    scopes.sort_by(|left, right| left.id.cmp(&right.id));
+    scopes
+}
+
+fn tls_domain_within(domain: &str, suffix: &str) -> bool {
+    domain == suffix
+        || domain
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+fn tls_domains_overlap(left: &str, right: &str) -> bool {
+    let left = snm_core::normalize_tls_domain(left);
+    let right = snm_core::normalize_tls_domain(right);
+    !left.is_empty()
+        && !right.is_empty()
+        && (tls_domain_within(&left, &right) || tls_domain_within(&right, &left))
+}
+
+fn evaluate_tls_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Finding>) {
+    let now = snapshot.collected_at;
+    let enabled = singleton_bool(snapshot, "tls", "enabled") == Some(true);
+    if enabled && singleton_bool(snapshot, "tls", "implementation_available") == Some(false) {
+        push_batch2_finding(
+            "PB-L04",
+            Severity::High,
+            SubjectKind::Service,
+            "tls-inspection",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if enabled && singleton_bool(snapshot, "tls", "proxy_running") == Some(false) {
+        push_batch2_finding(
+            "PB-L05",
+            Severity::High,
+            SubjectKind::Service,
+            "tls-inspection-proxy",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if enabled && singleton_bool(snapshot, "tls", "ca_present") == Some(false) {
+        push_batch2_finding(
+            "PB-L06",
+            Severity::High,
+            SubjectKind::Service,
+            "tls-local-certificate",
+            FactMap::new(),
+            now,
+            findings,
+        );
+    }
+    if enabled && singleton_bool(snapshot, "tls", "ca_present") == Some(true) {
+        if let Some(days_remaining) = singleton_integer(snapshot, "tls", "ca_days_remaining") {
+            if days_remaining < 0 {
+                push_batch2_finding(
+                    "PB-L07",
+                    Severity::High,
+                    SubjectKind::Service,
+                    "tls-local-certificate",
+                    fact_pairs(&[("days", FactValue::Integer(days_remaining.saturating_abs()))]),
+                    now,
+                    findings,
+                );
+            } else if days_remaining < TLS_CA_RENEWAL_WARNING_DAYS {
+                push_batch2_finding(
+                    "PB-L08",
+                    Severity::Medium,
+                    SubjectKind::Service,
+                    "tls-local-certificate",
+                    fact_pairs(&[("days", FactValue::Integer(days_remaining))]),
+                    now,
+                    findings,
+                );
+            }
+        }
+    }
+    if let Some(error) =
+        singleton_text(snapshot, "tls", "last_error").filter(|error| !error.trim().is_empty())
+    {
+        push_batch2_finding(
+            "PB-L09",
+            Severity::Medium,
+            SubjectKind::Service,
+            "tls-inspection",
+            fact_pairs(&[("error", FactValue::Text(error.to_string()))]),
+            now,
+            findings,
+        );
+    }
+
+    let scopes = collected_tls_scopes(snapshot);
+    for scope in &scopes {
+        if scope.enabled
+            && scope.kind == "domain"
+            && scope.action == "inspect"
+            && scope.ports.is_empty()
+        {
+            push_batch2_finding(
+                "PB-L10",
+                Severity::Medium,
+                SubjectKind::Domain,
+                format!("tls-inspect-all-ports:{}", scope.value),
+                fact_pairs(&[("domain", FactValue::Text(scope.value.clone()))]),
+                now,
+                findings,
+            );
+        }
+    }
+    for pass in scopes
+        .iter()
+        .filter(|scope| scope.enabled && scope.kind == "domain" && scope.action == "pass_through")
+    {
+        for inspect in scopes
+            .iter()
+            .filter(|scope| scope.enabled && scope.kind == "domain" && scope.action == "inspect")
+        {
+            if !tls_domains_overlap(&pass.value, &inspect.value) {
+                continue;
+            }
+            push_batch2_finding(
+                "PB-L11",
+                Severity::Medium,
+                SubjectKind::Domain,
+                format!("tls-scope-overlap:{}:{}", pass.id, inspect.id),
+                fact_pairs(&[
+                    ("domain", FactValue::Text(pass.value.clone())),
+                    ("inspect_domain", FactValue::Text(inspect.value.clone())),
+                ]),
+                now,
+                findings,
+            );
+        }
+    }
+
+    if scopes.len() == snm_core::MAX_TLS_INSPECTION_SCOPE_ENTRIES {
+        push_batch2_finding(
+            "PB-L12",
+            Severity::Low,
+            SubjectKind::System,
+            "tls.scope-capacity",
+            fact_pairs(&[(
+                "tls_scope_count",
+                FactValue::Integer(scopes.len().min(i64::MAX as usize) as i64),
+            )]),
+            now,
+            findings,
+        );
+    }
+    if let Some(omitted) =
+        singleton_integer(snapshot, "tls", "flow_rows_truncated").filter(|omitted| *omitted > 0)
+    {
+        push_batch2_finding(
+            "PB-L13",
+            Severity::Low,
+            SubjectKind::System,
+            "tls.flow-evidence-truncated",
+            fact_pairs(&[("omitted_tls_flow_row_count", FactValue::Integer(omitted))]),
+            now,
+            findings,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1170,7 +2382,9 @@ mod tests {
     use crate::scorecard::{
         FactorHit, PREFERENCE_FEATURE_COUNT, ScoreBand, ScoreResult, ScoredItem,
     };
-    use snm_core::{AdblockListInfo, AdblockStatus, FirewallDaemonStatus, ForwardedDeviceRule};
+    use snm_core::{
+        AdblockListInfo, AdblockStatus, FirewallDaemonStatus, ForwardedDeviceRule, PortRange,
+    };
 
     const NOW: i64 = 100 * DAY_MS;
     const NOW_U64: u64 = NOW as u64;
@@ -1222,7 +2436,7 @@ mod tests {
             bound_addresses: vec!["127.0.0.1".into()],
             upstreams: vec!["192.0.2.53".into()],
             blocked_answer: "refused".into(),
-            query_log_mode: "full".into(),
+            query_log_mode: "Full".into(),
             encrypted_dns: snm_core::EncryptedDnsConfig::default(),
             encrypted_dns_status: snm_core::EncryptedDnsRuntimeStatus::default(),
             lan_dns: snm_core::LanDnsRuntimeStatus::default(),
@@ -1575,6 +2789,7 @@ mod tests {
             ..FirewallDaemonStatus::default()
         };
         status.forwarding.enabled = true;
+        status.forwarding.policy = snm_core::ForwardingPolicy::Drop;
         status.forwarding.device_rules = device_rules;
         status.forwarding_traffic.available = true;
         status.forwarding_traffic.top_talkers = vec![snm_core::ForwardedDeviceTrafficCounter {
@@ -1783,22 +2998,1357 @@ mod tests {
     }
 
     #[test]
+    fn batch2_scorecard_factor_cards_positive_negative_and_exact_facts() {
+        let cases = [
+            ("S01", "PB-T13", Severity::High),
+            ("S02", "PB-T14", Severity::High),
+            ("S03", "PB-T15", Severity::Medium),
+            ("S04", "PB-T16", Severity::Medium),
+            ("S05", "PB-T17", Severity::Medium),
+            ("S06", "PB-T18", Severity::Low),
+            ("S07", "PB-T19", Severity::Medium),
+            ("S08", "PB-T20", Severity::High),
+            ("S09", "PB-T21", Severity::Medium),
+            ("S10", "PB-T22", Severity::High),
+            ("S11", "PB-T23", Severity::Medium),
+            ("S12", "PB-T24", Severity::High),
+            ("R03", "PB-T25", Severity::Medium),
+            ("U01", "PB-T26", Severity::Medium),
+        ];
+        for (factor_id, kind, severity) in cases {
+            let item = scored_item(
+                ScoreBand::HighAttention,
+                -1,
+                vec![factor_hit(factor_id, 20)],
+            );
+            let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
+            let factor_finding = finding(&evaluation, kind)
+                .unwrap_or_else(|| panic!("active factor {factor_id} must fire {kind}"));
+            assert_eq!(factor_finding.severity, severity);
+            assert_eq!(factor_finding.subject.id, "risky.app|bad.example");
+            assert_eq!(
+                fact_text(factor_finding, "item_key"),
+                Some("risky.app|bad.example".into())
+            );
+            assert_eq!(fact_integer(factor_finding, "score"), Some(70));
+            assert!(
+                fact_text(factor_finding, "factor").is_some_and(|value| !value.is_empty()),
+                "factor title fallback must always be non-empty"
+            );
+
+            let unrelated = scored_item(ScoreBand::HighAttention, -1, vec![factor_hit("S99", 20)]);
+            assert!(
+                finding(&evaluate_scorecard(&[unrelated]), kind).is_none(),
+                "{kind} must not fire without {factor_id}"
+            );
+
+            let looks_fine =
+                scored_item(ScoreBand::HighAttention, 0, vec![factor_hit(factor_id, 20)]);
+            assert!(
+                finding(&evaluate_scorecard(&[looks_fine]), kind).is_none(),
+                "an explicit looks-fine decision suppresses {kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn batch2_scorecard_incomplete_and_truncation_visibility() {
+        let mut inactive_hit = factor_hit("S01", 0);
+        inactive_hit.inactive = true;
+        let mut item = scored_item(ScoreBand::Review, -1, Vec::new());
+        item.result.not_checked = vec![inactive_hit];
+        let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
+        let incomplete = finding(&evaluation, "PB-T27").expect("inactive checks fire");
+        assert_eq!(fact_integer(incomplete, "unavailable_check_count"), Some(1));
+        assert_eq!(
+            fact_text(incomplete, "item_key"),
+            Some("risky.app|bad.example".into())
+        );
+
+        let complete = scored_item(ScoreBand::Review, -1, Vec::new());
+        assert!(
+            finding(&evaluate_scorecard(&[complete]), "PB-T27").is_none(),
+            "no inactive factor rows means no incomplete-check finding"
+        );
+
+        let truncated_item = scored_item(ScoreBand::HighAttention, -1, vec![factor_hit("S04", 70)]);
+        let truncated_items = vec![truncated_item; 1001];
+        let truncated_evaluation = evaluate_scorecard(&truncated_items);
+        let truncated = finding(&truncated_evaluation, "PB-T28")
+            .expect("one row beyond the bounded inventory fires");
+        assert_eq!(
+            fact_integer(truncated, "omitted_scorecard_row_count"),
+            Some(1)
+        );
+        assert_eq!(
+            fact_text(truncated, "item_key"),
+            Some("risky.app|bad.example".into()),
+            "the approved card requires a deterministic scorecard detail key"
+        );
+
+        let untruncated = scored_item(ScoreBand::HighAttention, -1, vec![factor_hit("S04", 70)]);
+        assert!(
+            finding(&evaluate_scorecard(&[untruncated]), "PB-T28").is_none(),
+            "a complete scorecard inventory does not fire"
+        );
+    }
+
+    fn visibility_firewall_status() -> FirewallDaemonStatus {
+        FirewallDaemonStatus {
+            enabled: true,
+            active: true,
+            backend: "linux-nftables".into(),
+            input_policy: "drop".into(),
+            mode: "silent_deny".into(),
+            ..FirewallDaemonStatus::default()
+        }
+    }
+
+    fn blocked_connection(id: &str) -> snm_core::FirewallBlockedConnection {
+        snm_core::FirewallBlockedConnection {
+            id: id.into(),
+            time_unix_ms: NOW_U64 - 1_000,
+            process_name: String::new(),
+            pid: None,
+            process_path: None,
+            source: "prompt".into(),
+            source_port: None,
+            destination: "198.51.100.10".into(),
+            destination_port: Some(443),
+            protocol: "tcp".into(),
+            direction: "outbound".into(),
+            rule_id: None,
+            reason: "blocked".into(),
+            decision_source: "test".into(),
+            decision_kind: "rule".into(),
+            decision_subject: "test-rule".into(),
+            decision_rule_action: "block".into(),
+            decision_rule_group: String::new(),
+            count: 1,
+        }
+    }
+
+    fn evaluate_visibility_firewall(
+        status: &FirewallDaemonStatus,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                firewall_status: Some(status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_snapshot(&snapshot)
+    }
+
+    #[test]
+    fn batch2_blocked_history_capacity_and_process_visibility_are_platform_honest() {
+        let mut full = visibility_firewall_status();
+        full.blocked = (0..snm_core::MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES)
+            .map(|index| blocked_connection(&format!("blocked-{index}")))
+            .collect();
+        let full_evaluation = evaluate_visibility_firewall(&full);
+        let capacity = finding(&full_evaluation, "PB-T29").expect("exact capacity fires");
+        assert_eq!(
+            fact_integer(capacity, "retained_blocked_row_count"),
+            Some(snm_core::MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES as i64)
+        );
+
+        let mut below = visibility_firewall_status();
+        below.blocked = (0..snm_core::MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES - 1)
+            .map(|index| blocked_connection(&format!("blocked-{index}")))
+            .collect();
+        assert!(
+            finding(&evaluate_visibility_firewall(&below), "PB-T29").is_none(),
+            "one row below capacity does not fire"
+        );
+
+        let mut unattributed = visibility_firewall_status();
+        unattributed.blocked = vec![blocked_connection("blocked-no-process")];
+        let unattributed_evaluation = evaluate_visibility_firewall(&unattributed);
+        let no_process = finding(&unattributed_evaluation, "PB-T30")
+            .expect("Linux outbound row without process identity fires");
+        assert_eq!(
+            fact_text(no_process, "destination"),
+            Some("198.51.100.10".into())
+        );
+
+        let mut attributed_row = blocked_connection("blocked-with-process");
+        attributed_row.pid = Some(123);
+        attributed_row.process_name = "example-app".into();
+        let mut attributed = visibility_firewall_status();
+        attributed.blocked = vec![attributed_row];
+        assert!(
+            finding(&evaluate_visibility_firewall(&attributed), "PB-T30").is_none(),
+            "pid plus process display is process identity"
+        );
+
+        let mut inbound_row = blocked_connection("blocked-inbound");
+        inbound_row.direction = "inbound".into();
+        let mut inbound = visibility_firewall_status();
+        inbound.blocked = vec![inbound_row];
+        assert!(
+            finding(&evaluate_visibility_firewall(&inbound), "PB-T30").is_none(),
+            "the approved card explicitly excludes inbound traffic"
+        );
+
+        let mut other_platform = visibility_firewall_status();
+        other_platform.backend = "windows-wfp".into();
+        other_platform.blocked = vec![blocked_connection("blocked-no-process")];
+        assert!(
+            finding(&evaluate_visibility_firewall(&other_platform), "PB-T30").is_none(),
+            "platforms without implemented attribution are honestly excluded"
+        );
+    }
+
+    #[test]
+    fn batch2_threat_hit_truncation_and_positive_hit_facts() {
+        let hit = |index: usize, count: u64| snm_core::ThreatIndicatorHit {
+            kind: "ip".into(),
+            value: format!("198.51.100.{index}"),
+            count,
+            last_unix_ms: NOW_U64 - 1_000,
+        };
+
+        let mut truncated = visibility_firewall_status();
+        truncated.threat_indicator_hits = (0..=1024).map(|index| hit(index, 0)).collect();
+        let truncated_evaluation = evaluate_visibility_firewall(&truncated);
+        let omitted = finding(&truncated_evaluation, "PB-T31")
+            .expect("one hit row beyond the collection bound fires");
+        assert_eq!(
+            fact_integer(omitted, "omitted_threat_hit_row_count"),
+            Some(1)
+        );
+
+        let mut untruncated = visibility_firewall_status();
+        untruncated.threat_indicator_hits = (0..1024).map(|index| hit(index, 0)).collect();
+        assert!(
+            finding(&evaluate_visibility_firewall(&untruncated), "PB-T31").is_none(),
+            "exactly fitting the collection bound is not truncation"
+        );
+
+        let mut positive = visibility_firewall_status();
+        positive.threat_indicator_hits = vec![hit(1, 3)];
+        let positive_evaluation = evaluate_visibility_firewall(&positive);
+        let threat_hit = finding(&positive_evaluation, "PB-T32").expect("positive hit delta fires");
+        assert_eq!(fact_text(threat_hit, "threat_kind"), Some("ip".into()));
+        assert_eq!(fact_text(threat_hit, "value"), Some("198.51.100.1".into()));
+        assert_eq!(fact_integer(threat_hit, "hit_count"), Some(3));
+        assert_eq!(
+            fact_integer(threat_hit, "last"),
+            Some(NOW - 1_000),
+            "the exact last-hit timestamp is typed evidence"
+        );
+
+        let mut zero = visibility_firewall_status();
+        zero.threat_indicator_hits = vec![hit(1, 0)];
+        assert!(
+            finding(&evaluate_visibility_firewall(&zero), "PB-T32").is_none(),
+            "a zero delta does not fire"
+        );
+    }
+
+    fn batch2_dns_base() -> AdblockStatus {
+        adblock_status(
+            vec![adblock_list(100, "Ads", true, NOW_U64, 0)],
+            "example.com\n",
+        )
+    }
+
+    #[test]
+    fn batch2_dns_resolver_state_positive_and_negative_cases() {
+        let mut resolver_down = batch2_dns_base();
+        resolver_down.resolver_running = false;
+        assert!(
+            finding(&evaluate_adblock(&resolver_down), "PB-D09").is_some(),
+            "enabled filtering with a stopped resolver fires"
+        );
+        let mut disabled = resolver_down.clone();
+        disabled.enabled = false;
+        assert!(
+            finding(&evaluate_adblock(&disabled), "PB-D09").is_none(),
+            "disabled filtering implements the negative case"
+        );
+        assert!(
+            finding(&evaluate_adblock(&batch2_dns_base()), "PB-D09").is_none(),
+            "a running resolver does not fire"
+        );
+
+        let mut error = batch2_dns_base();
+        error.last_error = Some("resolver bind failed".into());
+        let error_evaluation = evaluate_adblock(&error);
+        let error_finding = finding(&error_evaluation, "PB-D10").expect("DNS error fires");
+        assert_eq!(
+            fact_text(error_finding, "error"),
+            Some("resolver bind failed".into())
+        );
+        assert!(finding(&evaluate_adblock(&batch2_dns_base()), "PB-D10").is_none());
+
+        let mut encrypted_inactive = batch2_dns_base();
+        encrypted_inactive.encrypted_dns.enabled = true;
+        encrypted_inactive.encrypted_dns_status.active = false;
+        assert!(
+            finding(&evaluate_adblock(&encrypted_inactive), "PB-D11").is_some(),
+            "enabled but inactive encrypted DNS fires"
+        );
+        let mut encrypted_active = encrypted_inactive.clone();
+        encrypted_active.encrypted_dns_status.active = true;
+        assert!(
+            finding(&evaluate_adblock(&encrypted_active), "PB-D11").is_none(),
+            "active encrypted DNS does not fire"
+        );
+        assert!(
+            finding(&evaluate_adblock(&batch2_dns_base()), "PB-D11").is_none(),
+            "disabled encrypted DNS does not fire"
+        );
+
+        let mut encrypted_error = batch2_dns_base();
+        encrypted_error.encrypted_dns_status.last_error = "upstream handshake failed".into();
+        let encrypted_error_evaluation = evaluate_adblock(&encrypted_error);
+        let encrypted_error_finding =
+            finding(&encrypted_error_evaluation, "PB-D12").expect("encrypted-DNS error fires");
+        assert_eq!(
+            fact_text(encrypted_error_finding, "error"),
+            Some("upstream handshake failed".into())
+        );
+        assert!(finding(&evaluate_adblock(&batch2_dns_base()), "PB-D12").is_none());
+
+        let mut failures = batch2_dns_base();
+        failures.encrypted_dns_status.encrypted_failures_total = 2;
+        let failure_evaluation = evaluate_adblock(&failures);
+        let failure_finding =
+            finding(&failure_evaluation, "PB-D13").expect("failure counter fires");
+        assert_eq!(
+            fact_integer(failure_finding, "encrypted_dns_failure_count"),
+            Some(2)
+        );
+        assert!(finding(&evaluate_adblock(&batch2_dns_base()), "PB-D13").is_none());
+
+        let mut upstream_errors = batch2_dns_base();
+        upstream_errors.stats.upstream_errors_total = 3;
+        let upstream_evaluation = evaluate_adblock(&upstream_errors);
+        let upstream_finding =
+            finding(&upstream_evaluation, "PB-D14").expect("upstream error counter fires");
+        assert_eq!(
+            fact_integer(upstream_finding, "upstream_error_count"),
+            Some(3)
+        );
+        assert!(finding(&evaluate_adblock(&batch2_dns_base()), "PB-D14").is_none());
+
+        let mut no_upstreams = batch2_dns_base();
+        no_upstreams.upstreams.clear();
+        assert!(
+            finding(&evaluate_adblock(&no_upstreams), "PB-D15").is_some(),
+            "an empty upstream list fires while encrypted DNS is inactive"
+        );
+        let mut encrypted_active = no_upstreams.clone();
+        encrypted_active.encrypted_dns_status.active = true;
+        assert!(
+            finding(&evaluate_adblock(&encrypted_active), "PB-D15").is_none(),
+            "active encrypted DNS implements the card not_when clause"
+        );
+        assert!(
+            finding(&evaluate_adblock(&batch2_dns_base()), "PB-D15").is_none(),
+            "one configured upstream is the negative case"
+        );
+
+        let mut reduced_logging = batch2_dns_base();
+        reduced_logging.query_log_mode = "BlockedOnly".into();
+        let logging_evaluation = evaluate_adblock(&reduced_logging);
+        let logging = finding(&logging_evaluation, "PB-D16").expect("non-Full query logging fires");
+        assert_eq!(fact_text(logging, "mode"), Some("BlockedOnly".into()));
+        assert!(
+            finding(&evaluate_adblock(&batch2_dns_base()), "PB-D16").is_none(),
+            "the exact runtime spelling Full is the negative case"
+        );
+
+        let mut paused = batch2_dns_base();
+        paused.paused_until_unix_ms = NOW_U64 + 60_000;
+        let paused_evaluation = evaluate_adblock(&paused);
+        let paused_finding = finding(&paused_evaluation, "PB-D18").expect("future pause fires");
+        assert!(fact_text(paused_finding, "until").is_some());
+        let mut expired = batch2_dns_base();
+        expired.paused_until_unix_ms = NOW_U64 - 1;
+        assert!(finding(&evaluate_adblock(&expired), "PB-D18").is_none());
+    }
+
+    fn adblock_query(
+        name: &str,
+        result: &str,
+        time_unix_ms: u64,
+        process_name: Option<&str>,
+    ) -> snm_core::AdblockQueryLogEntry {
+        snm_core::AdblockQueryLogEntry {
+            time_unix_ms,
+            name: name.into(),
+            query_type: "A".into(),
+            result: result.into(),
+            matched_pattern: (result == "blocked").then(|| "blocked.example".into()),
+            list_id: (result == "blocked").then_some(1),
+            client_addr: Some("127.0.0.1".into()),
+            client_pid: process_name.map(|_| 1234),
+            client_process_name: process_name.map(str::to_string),
+            client_exe: process_name.map(|name| format!("/usr/bin/{name}")),
+        }
+    }
+
+    #[test]
+    fn batch2_dns_query_log_capacity_uses_raw_retained_rows() {
+        let mut full = batch2_dns_base();
+        full.recent_queries = (0..snm_core::MAX_DNS_QUERY_LOG_ENTRIES)
+            .map(|_| adblock_query("same.example", "allowed", NOW_U64 - 1_000, None))
+            .collect();
+        let evaluation = evaluate_adblock(&full);
+        let capacity = finding(&evaluation, "PB-D17")
+            .expect("500 raw rows fire even when they aggregate to one row");
+        assert_eq!(
+            fact_integer(capacity, "retained_query_row_count"),
+            Some(snm_core::MAX_DNS_QUERY_LOG_ENTRIES as i64)
+        );
+
+        let mut below = batch2_dns_base();
+        below.recent_queries = (0..snm_core::MAX_DNS_QUERY_LOG_ENTRIES - 1)
+            .map(|_| adblock_query("same.example", "allowed", NOW_U64 - 1_000, None))
+            .collect();
+        assert!(
+            finding(&evaluate_adblock(&below), "PB-D17").is_none(),
+            "499 raw rows do not fire"
+        );
+    }
+
+    #[test]
+    fn batch2_dns_list_state_quality_and_truncation_cases() {
+        let empty_lists = adblock_status(Vec::new(), "");
+        assert!(
+            finding(&evaluate_adblock(&empty_lists), "PB-D19").is_some(),
+            "enabled filtering without an enabled list fires"
+        );
+        let mut filtering_disabled = empty_lists.clone();
+        filtering_disabled.enabled = false;
+        assert!(
+            finding(&evaluate_adblock(&filtering_disabled), "PB-D19").is_none(),
+            "disabled filtering is the explicit negative case"
+        );
+        assert!(finding(&evaluate_adblock(&batch2_dns_base()), "PB-D19").is_none());
+        let many_disabled_lists = (0..257)
+            .map(|index| adblock_list(400 + index, "Ads", false, NOW_U64, 0))
+            .collect::<Vec<_>>();
+        assert!(
+            finding(
+                &evaluate_adblock(&adblock_status(many_disabled_lists, "")),
+                "PB-D19"
+            )
+            .is_none(),
+            "truncated list inventory cannot prove that no enabled list exists"
+        );
+
+        let mut empty_rule_list = adblock_list(101, "Ads", true, NOW_U64, 0);
+        empty_rule_list.domain_rules = 0;
+        empty_rule_list.network_rules = 0;
+        let empty_rule_status = adblock_status(vec![empty_rule_list], "");
+        let empty_rule_evaluation = evaluate_adblock(&empty_rule_status);
+        let no_rules =
+            finding(&empty_rule_evaluation, "PB-D20").expect("enabled zero-rule list fires");
+        assert_eq!(fact_text(no_rules, "list_name"), Some("List 101".into()));
+
+        let mut network_rule_list = adblock_list(102, "Ads", true, NOW_U64, 0);
+        network_rule_list.domain_rules = 0;
+        network_rule_list.network_rules = 1;
+        assert!(
+            finding(
+                &evaluate_adblock(&adblock_status(vec![network_rule_list], "")),
+                "PB-D20"
+            )
+            .is_none(),
+            "any positive rule count is negative evidence"
+        );
+        let mut disabled_empty = adblock_list(103, "Ads", false, NOW_U64, 0);
+        disabled_empty.domain_rules = 0;
+        disabled_empty.network_rules = 0;
+        assert!(
+            finding(
+                &evaluate_adblock(&adblock_status(vec![disabled_empty], "")),
+                "PB-D20"
+            )
+            .is_none(),
+            "disabled zero-rule lists do not fire"
+        );
+
+        let many_lists = (0..257)
+            .map(|index| adblock_list(200 + index, "Ads", true, NOW_U64, 0))
+            .collect::<Vec<_>>();
+        let truncated_lists = adblock_status(many_lists, "");
+        let truncated_lists_evaluation = evaluate_adblock(&truncated_lists);
+        let omitted_lists = finding(&truncated_lists_evaluation, "PB-D21")
+            .expect("one list beyond the collector bound fires");
+        assert_eq!(
+            fact_integer(omitted_lists, "omitted_list_row_count"),
+            Some(1)
+        );
+        let exact_lists = (0..256)
+            .map(|index| adblock_list(200 + index, "Ads", true, NOW_U64, 0))
+            .collect::<Vec<_>>();
+        assert!(
+            finding(
+                &evaluate_adblock(&adblock_status(exact_lists, "")),
+                "PB-D21"
+            )
+            .is_none(),
+            "exactly fitting the collection bound is not truncation"
+        );
+
+        let long_allow = (0..1025)
+            .map(|index| format!("allow{index}.example"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let truncated_allow = adblock_status(
+            vec![adblock_list(300, "Ads", true, NOW_U64, 0)],
+            &long_allow,
+        );
+        let truncated_allow_evaluation = evaluate_adblock(&truncated_allow);
+        let omitted_allow = finding(&truncated_allow_evaluation, "PB-D22")
+            .expect("one personal allow row beyond the collector bound fires");
+        assert_eq!(
+            fact_text(omitted_allow, "list_name"),
+            Some("allow list".into())
+        );
+        assert_eq!(
+            fact_integer(omitted_allow, "omitted_personal_entry_count"),
+            Some(1)
+        );
+
+        let mut truncated_block = batch2_dns_base();
+        truncated_block.personal_block_content = (0..1025)
+            .map(|index| format!("block{index}.example"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let truncated_block_evaluation = evaluate_adblock(&truncated_block);
+        let omitted_block = finding(&truncated_block_evaluation, "PB-D22")
+            .expect("block-list truncation also fires");
+        assert_eq!(
+            fact_text(omitted_block, "list_name"),
+            Some("block list".into())
+        );
+        assert!(
+            finding(&evaluate_adblock(&batch2_dns_base()), "PB-D22").is_none(),
+            "short personal lists are complete"
+        );
+    }
+
+    #[test]
+    fn batch2_dns_bounded_query_evidence_thresholds_and_attribution() {
+        let mut heavily_blocked = batch2_dns_base();
+        heavily_blocked.recent_queries = (0..200)
+            .map(|_| adblock_query("heavy.example", "blocked", NOW_U64 - 2_000, Some("app")))
+            .collect();
+        let heavy_evaluation = evaluate_adblock(&heavily_blocked);
+        let heavy = finding(&heavy_evaluation, "PB-D23").expect("200 retained blocks fire");
+        assert_eq!(fact_integer(heavy, "blocked_count_24h"), Some(200));
+        assert_eq!(fact_integer(heavy, "hours"), Some(24));
+
+        let mut below_heavy = batch2_dns_base();
+        below_heavy.recent_queries = (0..199)
+            .map(|_| adblock_query("heavy.example", "blocked", NOW_U64 - 2_000, Some("app")))
+            .collect();
+        assert!(finding(&evaluate_adblock(&below_heavy), "PB-D23").is_none());
+
+        let mut conflict = batch2_dns_base();
+        conflict.recent_queries = vec![
+            adblock_query("conflict.example", "blocked", NOW_U64 - 2_000, Some("app")),
+            adblock_query("conflict.example", "allowed", NOW_U64 - 1_000, Some("app")),
+        ];
+        assert!(
+            finding(&evaluate_adblock(&conflict), "PB-D24").is_some(),
+            "blocked and non-blocked rows for one normalized domain conflict"
+        );
+        let mut one_outcome = batch2_dns_base();
+        one_outcome.recent_queries = vec![adblock_query(
+            "conflict.example",
+            "blocked",
+            NOW_U64 - 2_000,
+            Some("app"),
+        )];
+        assert!(finding(&evaluate_adblock(&one_outcome), "PB-D24").is_none());
+
+        let mut unattributed = batch2_dns_base();
+        unattributed.recent_queries = vec![adblock_query(
+            "unattributed.example",
+            "blocked",
+            NOW_U64 - 1_000,
+            None,
+        )];
+        assert!(
+            finding(&evaluate_adblock(&unattributed), "PB-D25").is_some(),
+            "a blocked row without process names fires"
+        );
+        let mut attributed = batch2_dns_base();
+        attributed.recent_queries = vec![adblock_query(
+            "attributed.example",
+            "blocked",
+            NOW_U64 - 1_000,
+            Some("one-app"),
+        )];
+        let attributed_evaluation = evaluate_adblock(&attributed);
+        assert!(finding(&attributed_evaluation, "PB-D25").is_none());
+        assert!(finding(&attributed_evaluation, "PB-D26").is_none());
+
+        let mut ambiguous = batch2_dns_base();
+        ambiguous.recent_queries = vec![
+            adblock_query(
+                "ambiguous.example",
+                "blocked",
+                NOW_U64 - 1_000,
+                Some("one-app"),
+            ),
+            adblock_query(
+                "ambiguous.example",
+                "blocked",
+                NOW_U64 - 900,
+                Some("two-app"),
+            ),
+        ];
+        let ambiguous_evaluation = evaluate_adblock(&ambiguous);
+        let ambiguous_finding =
+            finding(&ambiguous_evaluation, "PB-D26").expect("two process names are ambiguous");
+        assert_eq!(
+            fact_text(ambiguous_finding, "processes"),
+            None,
+            "processes is a typed text list rather than display text"
+        );
+
+        let mut split_attribution = batch2_dns_base();
+        let mut split_one =
+            adblock_query("split.example", "blocked", NOW_U64 - 1_000, Some("one-app"));
+        split_one.matched_pattern = Some("one.example".into());
+        let mut split_two =
+            adblock_query("split.example", "blocked", NOW_U64 - 900, Some("two-app"));
+        split_two.matched_pattern = Some("two.example".into());
+        split_attribution.recent_queries = vec![split_one, split_two];
+        assert!(
+            finding(&evaluate_adblock(&split_attribution), "PB-D26").is_none(),
+            "different one-process aggregates must not be unioned into an ambiguity finding"
+        );
+
+        let mut mixed_attribution = batch2_dns_base();
+        let mut mixed_attributed =
+            adblock_query("mixed.example", "blocked", NOW_U64 - 1_000, Some("one-app"));
+        mixed_attributed.matched_pattern = Some("attributed.example".into());
+        let mut mixed_unattributed = adblock_query("mixed.example", "blocked", NOW_U64 - 900, None);
+        mixed_unattributed.matched_pattern = Some("unattributed.example".into());
+        mixed_attribution.recent_queries = vec![mixed_attributed, mixed_unattributed];
+        assert!(
+            finding(&evaluate_adblock(&mixed_attribution), "PB-D25").is_some(),
+            "one unattributed blocked aggregate fires even when another aggregate has a process"
+        );
+
+        let mut repeated = batch2_dns_base();
+        repeated.recent_queries = (0..20)
+            .map(|_| adblock_query("retry.example", "blocked", NOW_U64 - 30_000, Some("app")))
+            .collect();
+        let repeated_evaluation = evaluate_adblock(&repeated);
+        let retry = finding(&repeated_evaluation, "PB-D27")
+            .expect("20 blocked queries inside one hour fire");
+        assert_eq!(fact_integer(retry, "blocked_count_hour"), Some(20));
+        assert_eq!(fact_integer(retry, "window_minutes"), Some(60));
+        let mut below_repeated = batch2_dns_base();
+        below_repeated.recent_queries = (0..19)
+            .map(|_| adblock_query("retry.example", "blocked", NOW_U64 - 30_000, Some("app")))
+            .collect();
+        assert!(finding(&evaluate_adblock(&below_repeated), "PB-D27").is_none());
+    }
+
+    #[test]
+    fn batch2_dns_distinct_count_share_and_broad_block_entry_cases() {
+        let mut distinct = batch2_dns_base();
+        distinct.recent_queries = (0..50)
+            .map(|index| {
+                adblock_query(
+                    &format!("blocked{index}.example"),
+                    "blocked",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            })
+            .collect();
+        let distinct_evaluation = evaluate_adblock(&distinct);
+        let many = finding(&distinct_evaluation, "PB-D28").expect("50 distinct domains fire");
+        assert_eq!(
+            fact_integer(many, "distinct_blocked_domain_count"),
+            Some(50)
+        );
+
+        let mut below_distinct = batch2_dns_base();
+        below_distinct.recent_queries = (0..49)
+            .map(|index| {
+                adblock_query(
+                    &format!("blocked{index}.example"),
+                    "blocked",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            })
+            .collect();
+        assert!(finding(&evaluate_adblock(&below_distinct), "PB-D28").is_none());
+
+        let mut large_share = batch2_dns_base();
+        large_share.recent_queries = (0..25)
+            .map(|_| {
+                adblock_query(
+                    "blocked-share.example",
+                    "blocked",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            })
+            .chain((0..25).map(|_| {
+                adblock_query(
+                    "allowed-share.example",
+                    "allowed",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            }))
+            .collect();
+        let share_evaluation = evaluate_adblock(&large_share);
+        let share = finding(&share_evaluation, "PB-D29").expect("50 percent blocked share fires");
+        assert_eq!(fact_integer(share, "blocked_percent"), Some(50));
+        assert_eq!(fact_integer(share, "retained_query_count"), Some(50));
+
+        let mut lower_share = batch2_dns_base();
+        lower_share.recent_queries = (0..19)
+            .map(|_| {
+                adblock_query(
+                    "blocked-share.example",
+                    "blocked",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            })
+            .chain((0..31).map(|_| {
+                adblock_query(
+                    "allowed-share.example",
+                    "allowed",
+                    NOW_U64 - 1_000,
+                    Some("app"),
+                )
+            }))
+            .collect();
+        assert!(
+            finding(&evaluate_adblock(&lower_share), "PB-D29").is_none(),
+            "38 percent is below the 40 percent threshold"
+        );
+
+        for pattern in ["*", "com", "*.com"] {
+            let mut broad = batch2_dns_base();
+            broad.personal_block_content = format!("{pattern}\n");
+            let broad_evaluation = evaluate_adblock(&broad);
+            let broad_finding = finding(&broad_evaluation, "PB-D30")
+                .unwrap_or_else(|| panic!("broad pattern {pattern} must fire"));
+            assert_eq!(fact_text(broad_finding, "pattern"), Some(pattern.into()));
+            assert_eq!(fact_text(broad_finding, "domain"), Some(pattern.into()));
+        }
+        let mut narrow = batch2_dns_base();
+        narrow.personal_block_content = "*.example.com\n".into();
+        assert!(
+            finding(&evaluate_adblock(&narrow), "PB-D30").is_none(),
+            "a full wildcarded domain suffix is narrower than the deterministic broadness rule"
+        );
+        assert!(broad_block_entry("*.x.io"));
+        assert!(broad_block_entry("||com^"));
+        assert!(!broad_block_entry("x.io"));
+        assert!(!broad_block_entry("0.0.0.0 com"));
+    }
+
+    #[test]
+    fn batch2_gateway_inventory_quality_positive_and_negative_cases() {
+        let mut unknown_gateway =
+            network_device("mac:02:00:00:00:01:01", "02:00:00:00:01:01", "192.0.2.1");
+        unknown_gateway.gateway = true;
+        unknown_gateway.vendor.clear();
+        unknown_gateway.kind = crate::network::DeviceKind::Router;
+        unknown_gateway.confidence = 80;
+        let evaluation = evaluate_inventory(&inventory(vec![unknown_gateway]));
+        let vendor = finding(&evaluation, "PB-N06").expect("empty gateway vendor fires");
+        assert_eq!(fact_text(vendor, "mac"), Some("02:00:00:00:01:01".into()));
+
+        let mut meaningful =
+            network_device("mac:02:00:00:00:01:02", "02:00:00:00:01:02", "192.0.2.2");
+        meaningful.gateway = true;
+        meaningful.kind = crate::network::DeviceKind::Router;
+        meaningful.confidence = 80;
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![meaningful.clone()])),
+                "PB-N06"
+            )
+            .is_none(),
+            "a meaningful gateway vendor does not fire"
+        );
+        let mut private = meaningful.clone();
+        private.id = "mac:02:00:00:00:01:02".into();
+        private.vendor = crate::oui::PRIVATE_ADDRESS_LABEL.into();
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![private])), "PB-N06").is_none(),
+            "a private/randomized gateway address implements the explicit not_when clause"
+        );
+
+        let mut low_confidence = meaningful.clone();
+        low_confidence.id = "mac:02:00:00:00:01:03".into();
+        low_confidence.confidence = 49;
+        let low_evaluation = evaluate_inventory(&inventory(vec![low_confidence]));
+        let uncertain =
+            finding(&low_evaluation, "PB-N07").expect("router confidence below 50 fires");
+        assert_eq!(fact_integer(uncertain, "confidence"), Some(49));
+        assert_eq!(fact_text(uncertain, "device_kind"), Some("router".into()));
+
+        let mut wrong_kind = meaningful.clone();
+        wrong_kind.id = "mac:02:00:00:00:01:04".into();
+        wrong_kind.kind = crate::network::DeviceKind::Unknown;
+        wrong_kind.confidence = 90;
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![wrong_kind])), "PB-N07").is_some(),
+            "a non-router gateway kind fires even at high confidence"
+        );
+
+        let mut confident = meaningful.clone();
+        confident.id = "mac:02:00:00:00:01:05".into();
+        confident.kind = crate::network::DeviceKind::Router;
+        confident.confidence = 50;
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![confident])), "PB-N07").is_none(),
+            "exactly 50 percent router confidence is the negative boundary"
+        );
+    }
+
+    #[test]
+    fn batch2_gateway_count_presence_cases() {
+        let mut first = network_device("mac:02:00:00:00:01:11", "02:00:00:00:01:11", "192.0.2.11");
+        first.gateway = true;
+        first.kind = crate::network::DeviceKind::Router;
+        first.confidence = 90;
+        let mut second = network_device("mac:02:00:00:00:01:12", "02:00:00:00:01:12", "192.0.2.12");
+        second.gateway = true;
+        second.kind = crate::network::DeviceKind::Router;
+        second.confidence = 90;
+        let multiple = evaluate_inventory(&inventory(vec![first.clone(), second]));
+        let gateways = finding(&multiple, "PB-N08").expect("two gateway rows fire");
+        assert_eq!(fact_integer(gateways, "gateway_count"), Some(2));
+        assert!(
+            fact_text(gateways, "device_id").is_some(),
+            "the graph highlight target receives a deterministic device key"
+        );
+
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![first.clone()])),
+                "PB-N08"
+            )
+            .is_none(),
+            "one gateway does not fire"
+        );
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![first])), "PB-N09").is_none(),
+            "a visible gateway suppresses the no-gateway card"
+        );
+
+        let device = network_device("mac:02:00:00:00:01:13", "02:00:00:00:01:13", "192.0.2.13");
+        let no_gateway = evaluate_inventory(&inventory(vec![device]));
+        let missing = finding(&no_gateway, "PB-N09").expect("devices without a gateway fire");
+        assert!(fact_text(missing, "device_id").is_some());
+        assert!(
+            finding(&evaluate_inventory(&inventory(Vec::new())), "PB-N09").is_none(),
+            "empty inventory cannot prove that a network has no gateway"
+        );
+    }
+
+    #[test]
+    fn batch2_device_identity_quality_positive_and_negative_cases() {
+        let mut no_mac = network_device("ip:192.0.2.21", "", "192.0.2.21");
+        no_mac.gateway = false;
+        let evaluation = evaluate_inventory(&inventory(vec![no_mac]));
+        let missing_mac = finding(&evaluation, "PB-N10").expect("online address-only device fires");
+        assert_eq!(fact_text(missing_mac, "address"), Some("192.0.2.21".into()));
+        let mut with_mac =
+            network_device("mac:02:00:00:00:01:21", "02:00:00:00:01:21", "192.0.2.21");
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![with_mac.clone()])),
+                "PB-N10"
+            )
+            .is_none(),
+            "MAC evidence suppresses the card"
+        );
+        with_mac.online = false;
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![with_mac])), "PB-N10").is_none(),
+            "offline rows do not fire"
+        );
+
+        let mut unnamed =
+            network_device("mac:02:00:00:00:01:22", "02:00:00:00:01:22", "192.0.2.22");
+        unnamed.hostname.clear();
+        unnamed.mdns_name.clear();
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![unnamed])), "PB-N11").is_some(),
+            "no hostname or mDNS name fires"
+        );
+        let mut mdns_named =
+            network_device("mac:02:00:00:00:01:23", "02:00:00:00:01:23", "192.0.2.23");
+        mdns_named.hostname.clear();
+        mdns_named.mdns_name = "printer.local".into();
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![mdns_named])), "PB-N11").is_none(),
+            "either name source is sufficient negative evidence"
+        );
+
+        let mut unknown =
+            network_device("mac:02:00:00:00:01:24", "02:00:00:00:01:24", "192.0.2.24");
+        unknown.kind = crate::network::DeviceKind::Unknown;
+        unknown.user_label.clear();
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![unknown])), "PB-N12").is_some(),
+            "unknown online kind without a user label fires"
+        );
+        let mut labeled =
+            network_device("mac:02:00:00:00:01:25", "02:00:00:00:01:25", "192.0.2.25");
+        labeled.kind = crate::network::DeviceKind::Unknown;
+        labeled.user_label = "Known device".into();
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![labeled])), "PB-N12").is_none(),
+            "a user label suppresses the card"
+        );
+
+        let mut low_confidence =
+            network_device("mac:02:00:00:00:01:26", "02:00:00:00:01:26", "192.0.2.26");
+        low_confidence.kind = crate::network::DeviceKind::Laptop;
+        low_confidence.confidence = 39;
+        let low_evaluation = evaluate_inventory(&inventory(vec![low_confidence]));
+        let low = finding(&low_evaluation, "PB-N13").expect("confidence below 40 fires");
+        assert_eq!(fact_integer(low, "confidence"), Some(39));
+        let mut boundary =
+            network_device("mac:02:00:00:00:01:27", "02:00:00:00:01:27", "192.0.2.27");
+        boundary.kind = crate::network::DeviceKind::Laptop;
+        boundary.confidence = 40;
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![boundary])), "PB-N13").is_none(),
+            "exactly 40 is the negative boundary"
+        );
+        let mut overridden =
+            network_device("mac:02:00:00:00:01:28", "02:00:00:00:01:28", "192.0.2.28");
+        overridden.confidence = 0;
+        overridden.user_kind = Some(crate::network::DeviceKind::Printer);
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![overridden])), "PB-N13").is_none(),
+            "a user kind override suppresses low automatic confidence"
+        );
+    }
+
+    #[test]
+    fn batch2_shared_hostname_positive_negative_and_stable_facts() {
+        let mut left = network_device("mac:02:00:00:00:01:31", "02:00:00:00:01:31", "192.0.2.31");
+        left.hostname = "Printer.LAN.".into();
+        let mut right = network_device("mac:02:00:00:00:01:32", "02:00:00:00:01:32", "192.0.2.32");
+        right.hostname = "printer.lan".into();
+        let evaluation = evaluate_inventory(&inventory(vec![left, right]));
+        let shared = finding(&evaluation, "PB-N14").expect("normalized duplicate hostname fires");
+        assert_eq!(fact_text(shared, "hostname"), Some("printer.lan".into()));
+        assert!(fact_text(shared, "device_id").is_some());
+        assert!(fact_text(shared, "other_device_id").is_some());
+
+        let mut distinct_left =
+            network_device("mac:02:00:00:00:01:33", "02:00:00:00:01:33", "192.0.2.33");
+        distinct_left.hostname = "one.lan".into();
+        let mut distinct_right =
+            network_device("mac:02:00:00:00:01:34", "02:00:00:00:01:34", "192.0.2.34");
+        distinct_right.hostname = "two.lan".into();
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![distinct_left, distinct_right])),
+                "PB-N14"
+            )
+            .is_none(),
+            "distinct hostnames do not fire"
+        );
+
+        let mut offline_left =
+            network_device("mac:02:00:00:00:01:35", "02:00:00:00:01:35", "192.0.2.35");
+        offline_left.hostname = "same.lan".into();
+        offline_left.online = false;
+        let mut online_right =
+            network_device("mac:02:00:00:00:01:36", "02:00:00:00:01:36", "192.0.2.36");
+        online_right.hostname = "same.lan".into();
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![offline_left, online_right])),
+                "PB-N14"
+            )
+            .is_none(),
+            "both devices must be online"
+        );
+    }
+
+    #[test]
+    fn batch2_positive_service_port_cards_have_required_device_prefill() {
+        let cases = [
+            (22_u16, "PB-N15", Severity::Medium),
+            (80, "PB-N16", Severity::Medium),
+            (443, "PB-N17", Severity::Low),
+            (445, "PB-N18", Severity::Medium),
+            (548, "PB-N19", Severity::Medium),
+            (631, "PB-N20", Severity::Low),
+            (9100, "PB-N21", Severity::Medium),
+            (554, "PB-N22", Severity::Medium),
+        ];
+        for (port, kind, severity) in cases {
+            let mut device =
+                network_device("mac:02:00:00:00:02:01", "02:00:00:00:02:01", "192.0.2.101");
+            device.open_ports = vec![port];
+            let evaluation = evaluate_inventory(&inventory(vec![device]));
+            let service = finding(&evaluation, kind)
+                .unwrap_or_else(|| panic!("port {port} must fire {kind}"));
+            assert_eq!(service.severity, severity);
+            for key in ["device_id", "device_name", "address", "mac"] {
+                assert!(
+                    fact_text(service, key).is_some_and(|value| !value.is_empty()),
+                    "{kind} must carry non-empty prefill fact {key}"
+                );
+            }
+
+            let mut closed =
+                network_device("mac:02:00:00:00:02:02", "02:00:00:00:02:02", "192.0.2.102");
+            closed.open_ports.clear();
+            assert!(
+                finding(&evaluate_inventory(&inventory(vec![closed])), kind).is_none(),
+                "{kind} must not fire without port {port}"
+            );
+        }
+    }
+
+    #[test]
+    fn batch2_mdns_inventory_capacity_and_multiple_ipv4_cases() {
+        let mut many_services =
+            network_device("mac:02:00:00:00:02:11", "02:00:00:00:02:11", "192.0.2.111");
+        many_services.mdns_services = (0..5)
+            .map(|index| format!("_service{index}._tcp.local"))
+            .collect();
+        let evaluation = evaluate_inventory(&inventory(vec![many_services]));
+        let services = finding(&evaluation, "PB-N23").expect("five mDNS services fire");
+        assert_eq!(fact_integer(services, "mdns_service_count"), Some(5));
+
+        let mut fewer_services =
+            network_device("mac:02:00:00:00:02:12", "02:00:00:00:02:12", "192.0.2.112");
+        fewer_services.mdns_services = (0..4)
+            .map(|index| format!("_service{index}._tcp.local"))
+            .collect();
+        assert!(
+            finding(
+                &evaluate_inventory(&inventory(vec![fewer_services])),
+                "PB-N23"
+            )
+            .is_none(),
+            "four services do not meet the threshold"
+        );
+
+        let make_inventory_device = |index: usize| {
+            let mut device = network_device(
+                &format!(
+                    "mac:02:00:00:{:02x}:{:02x}:{:02x}",
+                    index >> 8,
+                    index & 0xff,
+                    0x99
+                ),
+                &format!(
+                    "02:00:00:{:02x}:{:02x}:{:02x}",
+                    index >> 8,
+                    index & 0xff,
+                    0x99
+                ),
+                &format!("10.0.{}.{}", index / 256, index % 256),
+            );
+            device.hostname = format!("device{index}.lan");
+            device
+        };
+        let full_devices = (0..snm_core::MAX_NETWORK_INVENTORY_DEVICES)
+            .map(make_inventory_device)
+            .collect::<Vec<_>>();
+        let full_evaluation = evaluate_inventory(&inventory(full_devices));
+        let capacity = finding(&full_evaluation, "PB-N24").expect("exact inventory capacity fires");
+        assert_eq!(
+            fact_integer(capacity, "network_device_count"),
+            Some(snm_core::MAX_NETWORK_INVENTORY_DEVICES as i64)
+        );
+        let below_devices = (0..snm_core::MAX_NETWORK_INVENTORY_DEVICES - 1)
+            .map(make_inventory_device)
+            .collect::<Vec<_>>();
+        assert!(
+            finding(&evaluate_inventory(&inventory(below_devices)), "PB-N24").is_none(),
+            "one below inventory capacity does not fire"
+        );
+
+        let mut multiple_addresses =
+            network_device("mac:02:00:00:00:02:13", "02:00:00:00:02:13", "192.0.2.113");
+        multiple_addresses.ipv4_addresses = vec!["192.0.2.113".into(), "192.0.2.114".into()];
+        let multiple_evaluation = evaluate_inventory(&inventory(vec![multiple_addresses]));
+        let multiple = finding(&multiple_evaluation, "PB-N25").expect("two IPv4 addresses fire");
+        assert_eq!(fact_integer(multiple, "ipv4_address_count"), Some(2));
+
+        let one_address =
+            network_device("mac:02:00:00:00:02:14", "02:00:00:00:02:14", "192.0.2.115");
+        assert!(
+            finding(&evaluate_inventory(&inventory(vec![one_address])), "PB-N25").is_none(),
+            "one IPv4 address does not fire"
+        );
+    }
+
+    fn tls_base_status() -> snm_core::TlsInspectionStatus {
+        snm_core::TlsInspectionStatus {
+            enabled: true,
+            implementation_available: true,
+            proxy_running: true,
+            ca_present: true,
+            ca_days_remaining: 365,
+            ..snm_core::TlsInspectionStatus::default()
+        }
+    }
+
+    fn evaluate_tls_status(
+        status: &snm_core::TlsInspectionStatus,
+    ) -> ThreatsDnsNetworkTlsEvaluation {
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                tls_status: Some(status),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(NOW),
+        );
+        evaluate_snapshot(&snapshot)
+    }
+
+    fn tls_scope(
+        id: &str,
+        action: snm_core::TlsInspectionAction,
+        value: &str,
+        ports: Vec<PortRange>,
+    ) -> snm_core::TlsInspectionScopeEntry {
+        snm_core::TlsInspectionScopeEntry {
+            id: id.into(),
+            enabled: true,
+            kind: snm_core::TlsInspectionScopeKind::Domain,
+            action,
+            value: value.into(),
+            ports,
+            ..snm_core::TlsInspectionScopeEntry::default()
+        }
+    }
+
+    #[test]
+    fn batch2_tls_service_state_positive_and_negative_cases() {
+        let mut unavailable = tls_base_status();
+        unavailable.implementation_available = false;
+        assert!(finding(&evaluate_tls_status(&unavailable), "PB-L04").is_some());
+        assert!(finding(&evaluate_tls_status(&tls_base_status()), "PB-L04").is_none());
+        let mut disabled = unavailable.clone();
+        disabled.enabled = false;
+        assert!(finding(&evaluate_tls_status(&disabled), "PB-L04").is_none());
+
+        let mut proxy_down = tls_base_status();
+        proxy_down.proxy_running = false;
+        assert!(finding(&evaluate_tls_status(&proxy_down), "PB-L05").is_some());
+        assert!(finding(&evaluate_tls_status(&tls_base_status()), "PB-L05").is_none());
+
+        let mut missing_ca = tls_base_status();
+        missing_ca.ca_present = false;
+        assert!(finding(&evaluate_tls_status(&missing_ca), "PB-L06").is_some());
+        assert!(finding(&evaluate_tls_status(&tls_base_status()), "PB-L06").is_none());
+
+        let mut expired = tls_base_status();
+        expired.ca_days_remaining = -2;
+        let expired_evaluation = evaluate_tls_status(&expired);
+        let expired_finding =
+            finding(&expired_evaluation, "PB-L07").expect("negative remaining days mean expired");
+        assert_eq!(fact_integer(expired_finding, "days"), Some(2));
+        assert!(finding(&evaluate_tls_status(&tls_base_status()), "PB-L07").is_none());
+
+        let mut expires_soon = tls_base_status();
+        expires_soon.ca_days_remaining = 29;
+        let expires_soon_evaluation = evaluate_tls_status(&expires_soon);
+        let soon = finding(&expires_soon_evaluation, "PB-L08").expect("29 remaining days fire");
+        assert_eq!(fact_integer(soon, "days"), Some(29));
+        let mut boundary = tls_base_status();
+        boundary.ca_days_remaining = 30;
+        assert!(
+            finding(&evaluate_tls_status(&boundary), "PB-L08").is_none(),
+            "exactly 30 days is outside the under-30-day window"
+        );
+        assert!(finding(&evaluate_tls_status(&expired), "PB-L08").is_none());
+
+        let mut error = tls_base_status();
+        error.last_error = "proxy bind failed".into();
+        let tls_error_evaluation = evaluate_tls_status(&error);
+        let error_finding = finding(&tls_error_evaluation, "PB-L09").expect("TLS error fires");
+        assert_eq!(
+            fact_text(error_finding, "error"),
+            Some("proxy bind failed".into())
+        );
+        assert!(finding(&evaluate_tls_status(&tls_base_status()), "PB-L09").is_none());
+    }
+
+    #[test]
+    fn batch2_tls_scope_quality_overlap_capacity_and_flow_truncation() {
+        let mut all_ports = tls_base_status();
+        all_ports.config.scope = vec![tls_scope(
+            "inspect-all",
+            snm_core::TlsInspectionAction::Inspect,
+            "example.com",
+            Vec::new(),
+        )];
+        let all_ports_evaluation = evaluate_tls_status(&all_ports);
+        let broad = finding(&all_ports_evaluation, "PB-L10").expect("empty inspect ports fire");
+        assert_eq!(fact_text(broad, "domain"), Some("example.com".into()));
+
+        let mut explicit_ports = tls_base_status();
+        explicit_ports.config.scope = vec![tls_scope(
+            "inspect-443",
+            snm_core::TlsInspectionAction::Inspect,
+            "example.com",
+            vec![PortRange::single(443)],
+        )];
+        assert!(
+            finding(&evaluate_tls_status(&explicit_ports), "PB-L10").is_none(),
+            "explicit ports are the negative case"
+        );
+
+        let mut overlap = tls_base_status();
+        overlap.config.scope = vec![
+            tls_scope(
+                "pass-parent",
+                snm_core::TlsInspectionAction::PassThrough,
+                "example.com",
+                vec![PortRange::single(443)],
+            ),
+            tls_scope(
+                "inspect-child",
+                snm_core::TlsInspectionAction::Inspect,
+                "shop.example.com",
+                vec![PortRange::single(443)],
+            ),
+        ];
+        let overlap_evaluation = evaluate_tls_status(&overlap);
+        let overlapping = finding(&overlap_evaluation, "PB-L11").expect("domain overlap fires");
+        assert_eq!(fact_text(overlapping, "domain"), Some("example.com".into()));
+        assert_eq!(
+            fact_text(overlapping, "inspect_domain"),
+            Some("shop.example.com".into())
+        );
+
+        let mut distinct = tls_base_status();
+        distinct.config.scope = vec![
+            tls_scope(
+                "pass-one",
+                snm_core::TlsInspectionAction::PassThrough,
+                "one.example",
+                vec![PortRange::single(443)],
+            ),
+            tls_scope(
+                "inspect-two",
+                snm_core::TlsInspectionAction::Inspect,
+                "two.example",
+                vec![PortRange::single(443)],
+            ),
+        ];
+        assert!(finding(&evaluate_tls_status(&distinct), "PB-L11").is_none());
+
+        let mut full_scopes = tls_base_status();
+        full_scopes.config.scope = (0..snm_core::MAX_TLS_INSPECTION_SCOPE_ENTRIES)
+            .map(|index| {
+                tls_scope(
+                    &format!("scope-{index:03}"),
+                    snm_core::TlsInspectionAction::PassThrough,
+                    &format!("scope{index}.example"),
+                    vec![PortRange::single(443)],
+                )
+            })
+            .collect();
+        let full_evaluation = evaluate_tls_status(&full_scopes);
+        let capacity = finding(&full_evaluation, "PB-L12").expect("exact scope capacity fires");
+        assert_eq!(
+            fact_integer(capacity, "tls_scope_count"),
+            Some(snm_core::MAX_TLS_INSPECTION_SCOPE_ENTRIES as i64)
+        );
+
+        let mut below_scopes = tls_base_status();
+        below_scopes.config.scope = full_scopes.config.scope[..255].to_vec();
+        assert!(
+            finding(&evaluate_tls_status(&below_scopes), "PB-L12").is_none(),
+            "255 scopes do not fire"
+        );
+
+        let mut truncated_flows = tls_base_status();
+        truncated_flows.recent_flows = (0..257)
+            .map(|index| snm_core::TlsFlowDecision {
+                remote: format!("192.0.2.{index}:443"),
+                host: format!("flow{index}.example"),
+                port: 443,
+                state: "inspected".into(),
+                detail: "test".into(),
+                time_unix_ms: NOW_U64 - index as u64,
+            })
+            .collect();
+        let flow_evaluation = evaluate_tls_status(&truncated_flows);
+        let truncated = finding(&flow_evaluation, "PB-L13")
+            .expect("one TLS flow beyond the collector bound fires");
+        assert_eq!(
+            fact_integer(truncated, "omitted_tls_flow_row_count"),
+            Some(1)
+        );
+
+        let mut exact_flows = tls_base_status();
+        exact_flows.recent_flows = truncated_flows.recent_flows[..256].to_vec();
+        assert!(
+            finding(&evaluate_tls_status(&exact_flows), "PB-L13").is_none(),
+            "exactly fitting the flow bound is not truncation"
+        );
+    }
+
+    #[test]
     fn golden_fixture_is_deterministic_across_all_supported_groups() {
         let mut new = network_device("mac:02:00:00:00:00:41", "02:00:00:00:00:41", "192.0.2.41");
         new.first_seen = (NOW - 30 * 60 * 1000) / 1000;
 
         let mut open = network_device("mac:02:00:00:00:00:42", "02:00:00:00:00:42", "192.0.2.42");
-        open.open_ports = vec![22, 80, 443, 631, 5000, 9000];
+        open.open_ports = vec![5000, 9000, 10000, 10001, 10002, 10003];
 
-        let conflict_left = conflict_device("mac:02:00:00:00:00:43", "02:00:00:00:00:43");
-        let conflict_right = conflict_device("mac:02:00:00:00:00:44", "02:00:00:00:00:44");
+        let mut conflict_left = conflict_device("mac:02:00:00:00:00:43", "02:00:00:00:00:43");
+        let mut conflict_right = conflict_device("mac:02:00:00:00:00:44", "02:00:00:00:00:44");
 
         let mut unknown =
             network_device("mac:02:00:00:00:00:45", "02:00:00:00:00:45", "192.0.2.45");
         unknown.vendor.clear();
         unknown.user_label.clear();
 
-        let inventory = inventory(vec![new, open, conflict_left, conflict_right, unknown]);
+        for device in [
+            &mut new,
+            &mut open,
+            &mut conflict_left,
+            &mut conflict_right,
+            &mut unknown,
+        ] {
+            device.kind = crate::network::DeviceKind::Laptop;
+            device.confidence = 90;
+        }
+        let mut gateway = network_device("mac:02:00:00:00:00:46", "02:00:00:00:00:46", "192.0.2.1");
+        gateway.gateway = true;
+        gateway.kind = crate::network::DeviceKind::Router;
+        gateway.confidence = 90;
+
+        let inventory = inventory(vec![
+            new,
+            open,
+            conflict_left,
+            conflict_right,
+            unknown,
+            gateway,
+        ]);
         let firewall = forwarded_status(Vec::new());
         let adblock = adblock_status(
             vec![
@@ -1842,11 +4392,11 @@ mod tests {
                 .map(|finding| finding.kind.as_str())
                 .collect::<Vec<_>>(),
             vec![
-                "PB-D06", "PB-N01", "PB-N02", "PB-N03", "PB-N04", "PB-T03", "PB-D01", "PB-D07",
-                "PB-N05",
+                "PB-D06", "PB-N01", "PB-N02", "PB-N03", "PB-N04", "PB-T03", "PB-T16", "PB-D01",
+                "PB-D07", "PB-N05",
             ]
         );
-        assert_eq!(first.findings.len(), 9);
+        assert_eq!(first.findings.len(), 10);
         assert!(
             first
                 .findings

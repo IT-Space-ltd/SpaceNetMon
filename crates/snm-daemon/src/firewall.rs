@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const CONFIG_KEY: &str = "firewall_config_v1";
 const PENDING_KEY: &str = "firewall_pending_apply_v1";
 const BLOCKED_HISTORY_KEY: &str = "firewall_blocked_history_v1";
-const MAX_BLOCKED_HISTORY: usize = 100;
+const MAX_BLOCKED_HISTORY: usize = snm_core::MAX_FIREWALL_BLOCKED_HISTORY_ENTRIES;
 const SAFE_APPLY_MS: u64 = 30_000;
 const ONCE_KERNEL_HIT_EXPIRY_GRACE_MS: u64 = 1_000;
 /// Minimum spacing between DNS-correlation-driven kernel reapplies. The
