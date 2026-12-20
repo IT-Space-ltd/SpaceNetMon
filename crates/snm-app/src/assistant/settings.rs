@@ -15,6 +15,13 @@ pub fn available_thread_count() -> usize {
         .unwrap_or(1)
 }
 
+/// Keep one logical CPU of headroom for the GUI and system whenever the host
+/// has more than one. This mirrors the owner requirement rather than exposing
+/// the full hardware parallelism as a valid helper setting.
+pub fn max_configurable_model_threads() -> usize {
+    available_thread_count().saturating_sub(1).max(1)
+}
+
 pub fn parse_threads(value: &str, maximum: usize) -> Option<usize> {
     let maximum = maximum.max(1);
     let threads = value.trim().parse::<usize>().ok()?;
@@ -52,7 +59,7 @@ pub fn set_model_enabled(db: &Db, enabled: bool) {
 pub fn model_threads(db: &Db) -> usize {
     parse_threads(
         &db.get_setting(MODEL_THREADS_SETTING, ""),
-        available_thread_count(),
+        max_configurable_model_threads(),
     )
     .unwrap_or(DEFAULT_MODEL_THREADS)
 }
@@ -60,7 +67,9 @@ pub fn model_threads(db: &Db) -> usize {
 pub fn set_model_threads(db: &Db, threads: usize) {
     db.set_setting(
         MODEL_THREADS_SETTING,
-        &threads.clamp(1, available_thread_count()).to_string(),
+        &threads
+            .clamp(1, max_configurable_model_threads())
+            .to_string(),
     );
 }
 
@@ -78,9 +87,9 @@ pub fn set_idle_unload_seconds(db: &Db, seconds: u64) {
 
 pub fn model_status_text(model_enabled: bool) -> &'static str {
     if model_enabled {
-        "Not downloaded — model packaging and download are not available in this build yet; deterministic card text remains in use"
+        "Not downloaded — model packaging, inference, and download are not available in this build; deterministic card text remains in use"
     } else {
-        "Disabled — no local model is installed; deterministic card text is used"
+        "Disabled — no local model is installed; deterministic card text is used and the optional helper remains stopped"
     }
 }
 
@@ -110,22 +119,23 @@ mod tests {
 
         set_review_enabled(&db, false);
         set_model_enabled(&db, true);
-        set_model_threads(&db, 2);
+        let desired_threads = 2.min(max_configurable_model_threads());
+        set_model_threads(&db, desired_threads);
         set_idle_unload_seconds(&db, 120);
         assert!(!review_enabled(&db));
         assert!(model_enabled(&db));
-        assert_eq!(model_threads(&db), 2);
+        assert_eq!(model_threads(&db), desired_threads);
         assert_eq!(idle_unload_seconds(&db), 120);
         assert_eq!(db.get_setting(REVIEW_ENABLED_SETTING, ""), "0");
         assert_eq!(db.get_setting(MODEL_ENABLED_SETTING, ""), "1");
         set_model_threads(&db, usize::MAX);
-        assert_eq!(model_threads(&db), available_thread_count());
-        set_model_threads(&db, 2);
+        assert_eq!(model_threads(&db), max_configurable_model_threads());
+        set_model_threads(&db, desired_threads);
     }
 
     #[test]
     fn numeric_settings_validate_required_ranges() {
-        let maximum = available_thread_count().max(2);
+        let maximum = max_configurable_model_threads().max(2);
         assert_eq!(parse_threads("1", maximum), Some(1));
         assert_eq!(parse_threads(" 2 ", maximum), Some(2));
         assert_eq!(parse_threads("0", maximum), None);

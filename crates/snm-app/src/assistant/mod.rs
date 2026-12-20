@@ -1,6 +1,7 @@
 pub mod adjust;
 pub mod facts;
 pub mod findings;
+pub mod model_helper;
 pub mod playbooks;
 pub mod review;
 pub mod rules_policy;
@@ -38,9 +39,10 @@ pub use rules_policy::{
 pub use settings::{
     DEFAULT_IDLE_UNLOAD_SECONDS, DEFAULT_MODEL_THREADS, IDLE_UNLOAD_SECONDS_SETTING,
     MAX_IDLE_UNLOAD_SECONDS, MODEL_ENABLED_SETTING, MODEL_THREADS_SETTING, REVIEW_ENABLED_SETTING,
-    available_thread_count, format_bytes, idle_unload_seconds, model_enabled, model_status_text,
-    model_threads, parse_idle_unload_seconds, parse_threads, review_enabled,
-    set_idle_unload_seconds, set_model_enabled, set_model_threads, set_review_enabled,
+    available_thread_count, format_bytes, idle_unload_seconds, max_configurable_model_threads,
+    model_enabled, model_status_text, model_threads, parse_idle_unload_seconds, parse_threads,
+    review_enabled, set_idle_unload_seconds, set_model_enabled, set_model_threads,
+    set_review_enabled,
 };
 pub use store::{
     ASSISTANT_CACHE_RETENTION_SECS, ASSISTANT_DATA_SIZE_LIMIT_BYTES,

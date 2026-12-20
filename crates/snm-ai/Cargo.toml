@@ -1,0 +1,31 @@
+[package]
+name = "snm-ai"
+version = "1.0.2"
+edition = "2024"
+license = "MIT"
+description = "Space Net Monitor optional local Assistant model-helper protocol and process boundary"
+
+[features]
+default = ["assistant-engine"]
+# The inference engine dependencies will be attached to this feature by the
+# inference row. Keeping the feature now preserves the documented build switch
+# without pulling any model/runtime dependency into the process boundary.
+assistant-engine = []
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.183"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
+
+[[bin]]
+name = "spacenetmon-ai"
+path = "src/bin/spacenetmon-ai.rs"
+required-features = ["assistant-engine"]

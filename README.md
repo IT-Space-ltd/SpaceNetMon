@@ -90,7 +90,7 @@ The top-bar **AI** button opens a deterministic local Assistant review of firewa
 
 Findings can be dismissed once, for 30 days, or always for that exact kind-plus-item key, and dismissed rows can be restored in Settings → Assistant. Thumbs-up/down feedback and kind-only coverage counters are stored only in the local SQLite database; they are never uploaded and do not change enforcement or finding order. Cache, feedback, coverage, first-seen state, and dismissal data are bounded locally as described in `docs/assistant.md`.
 
-No assistant model is required or included in the current build. The optional future model is separate: even if it is approved and implemented later, it would be local and would rewrite only the short plain-words paragraph after explicit user setup. The current deterministic review works without any model download, helper runtime, telemetry, chat, or cloud assistance service.
+No assistant model package, tokenizer, inference engine, model download, or AI rewrite path is included in the current build. Release packages do include the same-build `spacenetmon-ai` helper executable as a local process/protocol boundary, but it remains stopped in normal use and cannot produce text because inference, masking, validation, packaging, and download are not implemented yet. The optional model remains separate: if completed later, it would rewrite only the short plain-words paragraph locally after explicit user setup. The current deterministic review works without any model, telemetry, chat, or cloud assistance service.
 
 ## Scorecard advice, tray count, and notifications
 

@@ -23,7 +23,8 @@ esac
 
 GUI_BIN="$ROOT/bin/$ARCH/spacenetmon"
 DAEMON_BIN="$ROOT/bin/$ARCH/spacenetmond"
-if [ ! -f "$GUI_BIN" ] || [ ! -f "$DAEMON_BIN" ]; then
+AI_BIN="$ROOT/bin/$ARCH/spacenetmon-ai"
+if [ ! -f "$GUI_BIN" ] || [ ! -f "$DAEMON_BIN" ] || [ ! -f "$AI_BIN" ]; then
     echo "The package is incomplete: missing binaries for $ARCH." >&2
     exit 1
 fi
@@ -38,6 +39,7 @@ mkdir -p \
 
 install -m 0755 "$GUI_BIN" "$PREFIX/bin/spacenetmon"
 install -m 0755 "$DAEMON_BIN" "$PREFIX/sbin/spacenetmond"
+install -m 0755 "$AI_BIN" "$PREFIX/bin/spacenetmon-ai"
 install -m 0644 "$ROOT/desktop/spacenetmon.desktop" "$PREFIX/share/applications/spacenetmon.desktop"
 install -m 0644 "$ROOT/desktop/spacenetmon.png" "$PREFIX/share/icons/hicolor/512x512/apps/spacenetmon.png"
 install -m 0644 "$ROOT/catalog/catalog.sqlite" "$PREFIX/share/spacenetmon/catalog/catalog.sqlite"
@@ -74,7 +76,8 @@ Space Net Monitor has been installed for Linux/$ARCH.
 Start it from the application menu or run:
   spacenetmon
 
-The privileged daemon binary was installed at $PREFIX/sbin/spacenetmond, but no
-service was enabled automatically. Open Space Net Monitor and use "Install service"
+The privileged daemon binary was installed at $PREFIX/sbin/spacenetmond, and the
+optional local Assistant helper was installed beside the GUI at
+$PREFIX/bin/spacenetmon-ai. No service was enabled automatically. Open Space Net Monitor and use "Install service"
 only if you want the optional enforcement daemon.
 MSG

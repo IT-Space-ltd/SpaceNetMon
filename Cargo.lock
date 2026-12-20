@@ -5121,6 +5121,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "snm-ai"
+version = "1.0.2"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "snm-app"
 version = "1.0.2"
 dependencies = [
@@ -5150,6 +5160,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "slint",
+ "snm-ai",
  "snm-app-ui",
  "snm-core",
  "snm-fw",

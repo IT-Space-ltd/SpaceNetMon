@@ -31,6 +31,8 @@ jobs:
         run: cargo check --workspace
       - name: Test workspace
         run: cargo test --workspace --no-fail-fast
+      - name: Audit Assistant helper network boundary
+        run: ./tools/check-ai-no-network.sh
 
   licenses:
     runs-on: ubuntu-latest

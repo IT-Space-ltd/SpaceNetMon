@@ -3750,17 +3750,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let initial_assistant_model_enabled = assistant::settings::model_enabled(&db);
     let initial_assistant_threads = assistant::settings::model_threads(&db);
     let initial_assistant_idle_unload = assistant::settings::idle_unload_seconds(&db);
-    let assistant_thread_maximum = assistant::settings::available_thread_count();
+    let assistant_thread_maximum = assistant::settings::max_configurable_model_threads();
     app.set_assistant_review_enabled(initial_assistant_review_enabled);
     app.set_assistant_model_enabled(initial_assistant_model_enabled);
     app.set_assistant_model_status_text(
         assistant::settings::model_status_text(initial_assistant_model_enabled).into(),
     );
     app.set_assistant_threads_text(initial_assistant_threads.to_string().into());
-    app.set_assistant_threads_hint(format!("1–{assistant_thread_maximum} logical CPUs").into());
+    app.set_assistant_threads_hint(format!("1–{assistant_thread_maximum} helper threads").into());
     app.set_assistant_idle_unload_text(initial_assistant_idle_unload.to_string().into());
     app.set_assistant_settings_status_text("".into());
     app.set_assistant_reset_confirm(false);
+    if let Err(error) = assistant::model_helper::configure_from_settings(&db) {
+        db.log_event(
+            "assistant",
+            &format!("Assistant helper lifecycle unavailable at startup: {error}"),
+        );
+    }
     refresh_assistant_local_data_status(&app, &db);
     let initial_icon_preferences = icon_preferences_from_db(&db);
     app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
@@ -7937,15 +7943,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |enabled| {
             let Some(app) = weak.upgrade() else { return };
             assistant::settings::set_model_enabled(&db, enabled);
+            let lifecycle_message = match assistant::model_helper::configure_from_settings(&db) {
+                Ok(_) => None,
+                Err(error) => Some(format!(" Helper lifecycle could not be configured: {error}.")),
+            };
             app.set_assistant_model_status_text(
                 assistant::settings::model_status_text(enabled).into(),
             );
             app.set_assistant_settings_status_text(
-                if enabled {
-                    "Preference saved. No model package or download exists in this build, so deterministic card text remains in use."
-                } else {
-                    "AI model use is off; deterministic card text is used."
-                }
+                format!(
+                    "{}{}",
+                    if enabled {
+                        "Preference saved. No model package, inference engine, or download exists in this build, so deterministic card text remains in use."
+                    } else {
+                        "AI model use is off; deterministic card text is used and the helper is stopped."
+                    },
+                    lifecycle_message.unwrap_or_default()
+                )
                 .into(),
             );
         }
@@ -7955,14 +7969,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         let db = Arc::clone(&db);
         move |text| {
             let Some(app) = weak.upgrade() else { return };
-            let maximum = assistant::settings::available_thread_count();
+            let maximum = assistant::settings::max_configurable_model_threads();
             if let Some(threads) = assistant::settings::parse_threads(text.trim(), maximum) {
                 assistant::settings::set_model_threads(&db, threads);
+                let lifecycle = match assistant::model_helper::configure_from_settings(&db) {
+                    Ok(true) => {
+                        "the lifecycle value is ready for the future masked rewrite path".to_string()
+                    }
+                    Ok(false) => {
+                        "it is stored for the lazy helper while the model preference remains off"
+                            .to_string()
+                    }
+                    Err(error) => format!("helper lifecycle configuration failed: {error}"),
+                };
                 app.set_assistant_settings_status_text(
-                    format!(
-                        "Assistant thread setting saved ({threads}); it is reserved for the future local helper."
-                    )
-                    .into(),
+                    format!("Assistant thread setting saved ({threads}); {lifecycle}.")
+                        .into(),
                 );
             } else {
                 app.set_assistant_settings_status_text(
@@ -7979,9 +8001,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             let Some(app) = weak.upgrade() else { return };
             if let Some(seconds) = assistant::settings::parse_idle_unload_seconds(text.trim()) {
                 assistant::settings::set_idle_unload_seconds(&db, seconds);
+                let lifecycle = match assistant::model_helper::configure_from_settings(&db) {
+                    Ok(true) => {
+                        "the helper exits and unloads after this idle interval".to_string()
+                    }
+                    Ok(false) => {
+                        "it is stored for the lazy helper while the model preference remains off"
+                            .to_string()
+                    }
+                    Err(error) => format!("helper lifecycle configuration failed: {error}"),
+                };
                 app.set_assistant_settings_status_text(
                     format!(
-                        "Assistant idle-unload setting saved ({seconds} seconds); it is reserved for the future local helper."
+                        "Assistant idle-unload setting saved ({seconds} seconds); {lifecycle}."
                     )
                     .into(),
                 );
@@ -9058,8 +9090,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         move || {
             let Some(app) = weak.upgrade() else { return };
             let main_window_visible = app.window().is_visible();
-            let window_visible = main_window_visible || panel.window().is_visible();
+            let panel_visible = panel.window().is_visible();
+            let window_visible = main_window_visible || panel_visible;
+            let any_unminimized_window = (main_window_visible && !app.window().is_minimized())
+                || (panel_visible && !panel.window().is_minimized());
             control.hidden.store(!window_visible, Ordering::Relaxed);
+            assistant::model_helper::set_window_minimized(!any_unminimized_window);
             if !window_visible {
                 // Release immediately on the hide event rather than waiting for
                 // the collector's deliberately slowed hidden snapshot cadence.
@@ -16289,7 +16325,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "What it does not do",
-                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. In this build no model package, helper runtime, or AI rewrite exists; card text is shown without an AI-generated label. The optional future model is separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
+                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. This build has no model package, tokenizer, inference engine, AI rewrite path, or download; card text is shown without an AI-generated label. The optional future model is separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
                 ),
                 detail_section("Dismiss and feedback"),
                 detail_row(
@@ -16304,6 +16340,13 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "Existing editors",
                     "Adjust buttons navigate to the existing editor with deterministic playbook/fact prefill only. The Assistant never saves or applies the change itself. Use the editor's normal preview, Save, Apply, or safe-apply confirmation; immediate-apply pages are labelled honestly rather than pretending to have a draft.",
+                ),
+                detail_row(
+                    "Helper boundary",
+                    &format!(
+                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary. It is not started by opening Settings, never downloads anything, and cannot produce text in this build because inference, masking, validation, and model packaging are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
+                        assistant::model_helper::isolation_status()
+                    ),
                 ),
                 detail_row(
                     "Deferred cards",
@@ -16536,7 +16579,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "AI summaries and local data",
-                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values stored for the future local helper. No helper or model runtime exists in this build and opening the page never starts a download. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
+                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. The helper executable is only a same-build process boundary in this build: opening the page never starts it or a download, and no inference engine can produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
                 ),
             ],
         ),
