@@ -2305,6 +2305,7 @@ struct AppState {
     assistant_adblock_state_known: bool,
     assistant_adblock_status_available: bool,
     assistant_review_enabled: bool,
+    assistant_model_package_ready: bool,
     assistant_model_download_cancel: Option<Arc<AtomicBool>>,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_maintain_day: i64,
@@ -2430,6 +2431,7 @@ impl AppState {
             assistant_adblock_state_known: false,
             assistant_adblock_status_available: false,
             assistant_review_enabled: true,
+            assistant_model_package_ready: false,
             assistant_model_download_cancel: None,
             assistant_reset_clicked_at: None,
             assistant_maintain_day: 0,
@@ -2658,7 +2660,9 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 .into(),
         );
         app.set_assistant_show_more_visible(false);
-        app.set_assistant_enable_summaries_visible(true);
+        app.set_assistant_enable_summaries_visible(
+            !(state.assistant_model_package_ready && app.get_assistant_model_enabled()),
+        );
         return;
     }
     app.set_assistant_rerun_enabled(!state.assistant_throttle.in_flight());
@@ -2681,7 +2685,9 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
             "The first deterministic review has not completed yet.".into(),
         );
         app.set_assistant_show_more_visible(false);
-        app.set_assistant_enable_summaries_visible(true);
+        app.set_assistant_enable_summaries_visible(
+            !(state.assistant_model_package_ready && app.get_assistant_model_enabled()),
+        );
         return;
     };
 
@@ -2724,6 +2730,7 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 title: finding.title.as_str().into(),
                 context: finding.context.as_str().into(),
                 plain_words: finding.plain_words.as_str().into(),
+                plain_words_ai_generated: finding.plain_words_ai_generated,
                 why: finding.why.as_str().into(),
                 if_allowed_label: finding.if_allowed_label.as_str().into(),
                 if_allowed: finding.if_allowed.as_str().into(),
@@ -2801,23 +2808,31 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
     app.set_assistant_show_more_text(
         format!("Show more ({} of {})", visible_count, result.findings.len()).into(),
     );
-    app.set_assistant_enable_summaries_visible(true);
+    app.set_assistant_enable_summaries_visible(
+        !(state.assistant_model_package_ready && app.get_assistant_model_enabled()),
+    );
 }
 
-fn refresh_assistant_model_package_ui(app: &AppWindow, download_active: bool) {
+fn refresh_assistant_model_package_ui(app: &AppWindow, db: &Db, download_active: bool) -> bool {
+    let mut package_ready = false;
     match assistant::model_package::embedded_contract() {
         Ok(contract) => {
             let state = assistant::model_package::inspect_local_package(
                 &assistant::model_package::default_models_root(),
                 contract,
             );
-            app.set_assistant_model_status_text(
-                assistant::settings::model_state_status_text(
-                    app.get_assistant_model_enabled(),
-                    &state,
-                )
-                .into(),
+            package_ready = matches!(
+                state,
+                assistant::model_package::ModelPackageState::Installed { .. }
             );
+            let mut status_text = assistant::settings::model_state_status_text(
+                app.get_assistant_model_enabled(),
+                &state,
+            );
+            if let Some(note) = assistant::settings::model_quality_disabled_note(db) {
+                status_text = format!("{status_text} · {note}");
+            }
+            app.set_assistant_model_status_text(status_text.into());
             app.set_assistant_model_download_enabled(
                 !download_active
                     && !matches!(
@@ -2847,6 +2862,7 @@ fn refresh_assistant_model_package_ui(app: &AppWindow, download_active: bool) {
     if !download_active {
         app.set_assistant_model_progress_text("".into());
     }
+    package_ready
 }
 
 fn assistant_model_progress_text(progress: &assistant::model_package::DownloadProgress) -> String {
@@ -3831,7 +3847,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_assistant_idle_unload_text(initial_assistant_idle_unload.to_string().into());
     app.set_assistant_settings_status_text("".into());
     app.set_assistant_reset_confirm(false);
-    refresh_assistant_model_package_ui(&app, false);
+    let initial_assistant_model_package_ready =
+        refresh_assistant_model_package_ui(&app, &db, false);
     if let Err(error) = assistant::model_helper::configure_from_settings(&db) {
         db.log_event(
             "assistant",
@@ -4030,6 +4047,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
         state.assistant_review_enabled = initial_assistant_review_enabled;
+        state.assistant_model_package_ready = initial_assistant_model_package_ready;
         state.icon_preferences = initial_icon_preferences;
         state.network_graph_manual_positions = network::graph::decode_positions(
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
@@ -8019,8 +8037,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(_) => None,
                 Err(error) => Some(format!(" Helper lifecycle could not be configured: {error}.")),
             };
-            let download_active = state.borrow().assistant_model_download_cancel.is_some();
-            refresh_assistant_model_package_ui(&app, download_active);
+            let mut state = state.borrow_mut();
+            let download_active = state.assistant_model_download_cancel.is_some();
+            state.assistant_model_package_ready =
+                refresh_assistant_model_package_ui(&app, &db, download_active);
+            refresh_assistant_panel(&app, &mut state);
             app.set_assistant_settings_status_text(
                 format!(
                     "{}{}",
@@ -8037,6 +8058,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     app.on_assistant_download_model({
         let weak = app.as_weak();
+        let db = Arc::clone(&db);
         let state = Rc::clone(&state);
         let model_download_tx = model_download_tx.clone();
         move || {
@@ -8063,7 +8085,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_assistant_model_progress_text(
                 "Preparing the explicit model download; no request has started yet…".into(),
             );
-            refresh_assistant_model_package_ui(&app, true);
+            state.assistant_model_package_ready =
+                refresh_assistant_model_package_ui(&app, &db, true);
             app.set_assistant_settings_status_text(
                 "Model download started after the shown source/size consent. Only the pinned package files are downloaded; no local finding or connection data is uploaded."
                     .into(),
@@ -8143,7 +8166,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             };
             let _ = assistant::model_helper::configure_from_settings(&db);
-            refresh_assistant_model_package_ui(&app, false);
+            let mut state = state.borrow_mut();
+            state.assistant_model_package_ready =
+                refresh_assistant_model_package_ui(&app, &db, false);
+            refresh_assistant_panel(&app, &mut state);
             app.set_assistant_settings_status_text(message.into());
         }
     });
@@ -8157,7 +8183,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 assistant::settings::set_model_threads(&db, threads);
                 let lifecycle = match assistant::model_helper::configure_from_settings(&db) {
                     Ok(true) => {
-                        "the lifecycle value is ready for the future masked rewrite path".to_string()
+                        "the lifecycle value is used by the masked rewrite path".to_string()
                     }
                     Ok(false) => {
                         "it is stored for the lazy helper while the model preference remains off"
@@ -9400,9 +9426,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                 state
                     .assistant_expanded_keys
                     .retain(|key| current_keys.contains(key));
+                let model_quality_disabled = result.model_quality_disabled;
+                let model_preference_enabled = result.model_preference_enabled;
                 state.assistant_result = Some(result);
+                let model_preference_cutoff =
+                    !model_preference_enabled && app.get_assistant_model_enabled();
+                if model_preference_cutoff {
+                    app.set_assistant_model_enabled(false);
+                    state.assistant_model_package_ready =
+                        refresh_assistant_model_package_ui(&app, &db, false);
+                }
                 refresh_assistant_panel(&app, &mut state);
                 refresh_assistant_local_data_status(&app, &db);
+                if model_quality_disabled {
+                    app.set_assistant_settings_status_text(
+                        assistant::settings::MODEL_QUALITY_DISABLED_MESSAGE.into(),
+                    );
+                } else if model_preference_cutoff {
+                    app.set_assistant_settings_status_text(
+                        "The optional model was switched off after three consecutive helper failures; turn it back on only after the cause is fixed."
+                            .into(),
+                    );
+                }
             }
             let mut geo_results = Vec::new();
             while let Ok(result) = geo_rx.try_recv() {
@@ -9465,7 +9510,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 message
                             }
                         };
-                        refresh_assistant_model_package_ui(&app, false);
+                        let mut state = state.borrow_mut();
+                        state.assistant_model_package_ready =
+                            refresh_assistant_model_package_ui(&app, &db, false);
+                        refresh_assistant_panel(&app, &mut state);
                         app.set_assistant_settings_status_text(message.into());
                     }
                 }
@@ -16553,7 +16601,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "What it does not do",
-                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. A pinned optional model package can be explicitly downloaded or removed in Settings, but this build still has no privacy masking/validation path or production AI rewrite caller; card text is shown without an AI-generated label. The optional model remains separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
+                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. A pinned optional model package can be explicitly downloaded or removed in Settings. When enabled and verified, the local helper rewrites only the short plain-words meaning+why paragraph after entity masking; validated output is cached locally, restored for display, labeled exactly 'AI-generated summary, may be wrong', and otherwise falls back to card text. Consequences, steps, severity, ordering, findings, and adjustments stay deterministic. Model meaning quality is not evaluated yet.",
                 ),
                 detail_section("Dismiss and feedback"),
                 detail_row(
@@ -16572,7 +16620,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "Helper boundary",
                     &format!(
-                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary with a local candle inference engine. It is not started by opening Settings and never downloads anything; only the application downloads the explicitly requested pinned package. The helper cannot produce user-visible text in this build because masking, validation, evaluation, cache integration, and the production rewrite caller are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
+                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary with a local candle inference engine. It is not started by opening Settings and never downloads anything; only the application downloads the explicitly requested pinned package. When enabled with a verified package, the helper receives only masked plain-words input from the background review worker; generated text is validated, cached masked, restored locally, and labeled exactly 'AI-generated summary, may be wrong', with deterministic card text as fallback. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
                         assistant::model_helper::isolation_status()
                     ),
                 ),
@@ -16807,7 +16855,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "AI summaries and local data",
-                    "Settings → Assistant contains the default-off Use AI model preference, exact installed/missing/incomplete/corrupt package status, functional Download/Cancel/Remove model controls, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. Download is explicit only after the pinned GitHub source and total size are shown; files are hash-verified locally and no finding or connection data is uploaded. Opening the page never starts the helper or a download. The helper executable contains a local inference engine but remains only a same-build process boundary in this build because masking, validation, evaluation, cache integration, and the production rewrite path cannot yet produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
+                    "Settings → Assistant contains the default-off Use AI model preference, exact installed/missing/incomplete/corrupt package status, functional Download/Cancel/Remove model controls, and Threads/Idle-unload values used by the lazy local helper. Download is explicit only after the pinned GitHub source and total size are shown; files are hash-verified locally and no finding or connection data is uploaded. Opening the page never starts the helper or a download. When enabled with a verified package, only the plain-words meaning+why paragraph is rewritten on the background review worker. Entities are masked before inference, output is shape-validated, validated masked output is cached locally, entities are restored only for display, and rejected/unavailable output falls back to deterministic card text. At most the top three findings receive proactive model attempts in one review; expansion-triggered rewriting is not integrated yet, so other findings use deterministic text unless already cached. Seven validation failures in a rolling twenty-output window switch the model off and show the exact quality note here; re-enabling starts a fresh window. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback, coverage, masked cache rows, and validation counts never leave this device.",
                 ),
             ],
         ),

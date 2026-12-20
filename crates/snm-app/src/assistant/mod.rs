@@ -5,6 +5,7 @@ pub mod model_helper;
 pub mod model_package;
 pub mod playbooks;
 pub mod review;
+pub mod rewrite;
 pub mod rules_policy;
 pub mod settings;
 pub mod store;

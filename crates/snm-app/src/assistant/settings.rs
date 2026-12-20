@@ -4,6 +4,10 @@ pub const REVIEW_ENABLED_SETTING: &str = "assistant_review_enabled";
 pub const MODEL_ENABLED_SETTING: &str = "assistant_model_enabled";
 pub const MODEL_THREADS_SETTING: &str = "assistant_model_threads";
 pub const IDLE_UNLOAD_SECONDS_SETTING: &str = "assistant_idle_unload_seconds";
+pub const MODEL_QUALITY_NOTE_SETTING: &str = "assistant_model_quality_note";
+pub const REWRITE_QUALITY_WINDOW_SETTING: &str = "assistant_rewrite_quality_window";
+pub const MODEL_QUALITY_DISABLED_MESSAGE: &str =
+    "Model disabled because output quality was low. Re-enable to try again.";
 
 pub const DEFAULT_MODEL_THREADS: usize = 1;
 pub const DEFAULT_IDLE_UNLOAD_SECONDS: u64 = 60;
@@ -54,6 +58,17 @@ pub fn model_enabled(db: &Db) -> bool {
 
 pub fn set_model_enabled(db: &Db, enabled: bool) {
     db.set_setting(MODEL_ENABLED_SETTING, if enabled { "1" } else { "0" });
+    if enabled {
+        // Re-enable is the explicit owner-required retry path: the quality
+        // note disappears and the rolling validation window starts over.
+        db.set_setting(MODEL_QUALITY_NOTE_SETTING, "");
+        db.set_setting(REWRITE_QUALITY_WINDOW_SETTING, "");
+    }
+}
+
+pub fn model_quality_disabled_note(db: &Db) -> Option<String> {
+    let note = db.get_setting(MODEL_QUALITY_NOTE_SETTING, "");
+    (!note.is_empty() && !model_enabled(db)).then_some(note)
 }
 
 pub fn model_threads(db: &Db) -> usize {
@@ -93,7 +108,7 @@ pub fn model_state_status_text(
     let prefix = if model_enabled { "Enabled" } else { "Disabled" };
     match state {
         ModelPackageState::Installed { size_bytes } => format!(
-            "{prefix} — model package is installed and hash-verified ({}) locally; deterministic card text remains in use because the validated rewrite path is not implemented yet",
+            "{prefix} — model package is installed and hash-verified ({}) locally; validated cached rewrites are used when possible, with deterministic card text as the fallback",
             format_bytes(*size_bytes)
         ),
         ModelPackageState::Missing => format!(

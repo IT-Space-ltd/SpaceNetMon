@@ -7,6 +7,39 @@ pub const MODEL_PACKAGE_DIR_NAME: &str = "flan-t5-small-v1";
 
 static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelperRewriteError {
+    message: String,
+    input_rejected: bool,
+}
+
+impl HelperRewriteError {
+    pub fn new(message: String, input_rejected: bool) -> Self {
+        Self {
+            message,
+            input_rejected,
+        }
+    }
+
+    pub fn input_rejected(&self) -> bool {
+        self.input_rejected
+    }
+}
+
+impl std::fmt::Display for HelperRewriteError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HelperRewriteError {}
+
+impl From<String> for HelperRewriteError {
+    fn from(message: String) -> Self {
+        Self::new(message, false)
+    }
+}
+
 /// The Assistant model folder lives below the same data root as the app
 /// database. This function creates no directory and downloads nothing itself;
 /// it is the stable location contract shared by lifecycle preflight and the
@@ -26,14 +59,15 @@ pub fn default_model_dir() -> PathBuf {
 
 #[cfg(feature = "assistant-engine")]
 mod enabled {
-    use super::{Db, WINDOW_MINIMIZED};
+    use super::{Db, HelperRewriteError, WINDOW_MINIMIZED};
     use snm_ai::client::{
-        AssistantHelperClient, HelperClientConfig, helper_binary_near_current_exe,
+        AssistantHelperClient, HelperClientConfig, HelperClientError,
+        helper_binary_near_current_exe,
     };
     use std::sync::atomic::Ordering;
-    use std::sync::{LazyLock, Mutex};
+    use std::sync::{Arc, LazyLock, Mutex};
 
-    static HELPER: LazyLock<Mutex<Option<AssistantHelperClient>>> =
+    static HELPER: LazyLock<Mutex<Option<Arc<Mutex<AssistantHelperClient>>>>> =
         LazyLock::new(|| Mutex::new(None));
 
     pub fn config_from_settings(db: &Db) -> Result<HelperClientConfig, String> {
@@ -56,7 +90,8 @@ mod enabled {
 
     /// Refresh the one process-wide helper client configuration. The client is
     /// only a lifecycle object at this point: it does not spawn the helper until
-    /// a future masked rewrite request, and it never performs a network request.
+    /// the worker-only masked rewrite path requests output, and it never performs
+    /// a network request.
     pub fn configure_from_settings(db: &Db) -> Result<bool, String> {
         if !crate::assistant::settings::model_enabled(db) {
             shutdown();
@@ -66,15 +101,25 @@ mod enabled {
         let mut guard = HELPER
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let recreate = guard
-            .as_ref()
-            .is_none_or(|client| client.config() != &config);
+        let recreate = guard.as_ref().is_none_or(|client| {
+            match client.try_lock() {
+                Ok(running) => running.config() != &config,
+                // A busy client belongs to an older configuration snapshot.
+                // Replacing the slot is safe because the worker owns an Arc;
+                // do not wait behind model latency here.
+                Err(_) => true,
+            }
+        });
         if recreate {
+            // Dropping the Arc inside this slot does not stop a helper while a
+            // background rewrite still holds its own clone. The final clone's
+            // Drop stops the child, so replacing settings never blocks the UI
+            // behind an in-flight 15-second rewrite.
             *guard = None;
             let mut client =
                 AssistantHelperClient::new(config).map_err(|error| error.to_string())?;
             client.set_minimized(WINDOW_MINIMIZED.load(Ordering::Relaxed));
-            *guard = Some(client);
+            *guard = Some(Arc::new(Mutex::new(client)));
         }
         Ok(true)
     }
@@ -89,37 +134,54 @@ mod enabled {
     }
 
     pub fn shutdown() {
-        if let Some(mut client) = HELPER
+        if let Some(client) = HELPER
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
         {
-            client.stop();
+            // If a rewrite owns the client mutex, do not wait behind it on a
+            // UI/settings path. Removing the process-wide slot is enough: the
+            // client Drop implementation stops the child when that final clone
+            // finishes, while a quiescent helper is stopped immediately here.
+            if let Ok(mut running) = client.try_lock() {
+                running.stop();
+            }
         }
     }
 
-    /// Reserved for the AI13 masked rewrite path. There is deliberately no
-    /// production caller because feeding unmasked finding text to the helper
-    /// would violate the privacy boundary.
-    #[allow(dead_code)]
+    /// Synchronous entry point used only by the background review worker. The
+    /// process-wide slot lock is released before the blocking rewrite starts so
+    /// Settings callbacks cannot be stuck behind model latency.
     pub fn rewrite_masked(
         db: &Db,
-        masked_text: String,
-        prompt_version: String,
-    ) -> Result<snm_ai::client::RewriteSuccess, String> {
-        if !configure_from_settings(db)? {
-            return Err("the optional Assistant model is disabled".to_string());
+        masked_text: &str,
+        prompt_version: &str,
+    ) -> Result<String, HelperRewriteError> {
+        let configured =
+            configure_from_settings(db).map_err(|error| HelperRewriteError::new(error, false))?;
+        if !configured {
+            return Err(HelperRewriteError::new(
+                "the optional Assistant model is disabled".to_string(),
+                false,
+            ));
         }
-        let mut guard = HELPER
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let client = guard
-            .as_mut()
-            .ok_or_else(|| "Assistant helper client is not configured".to_string())?;
-        client.set_minimized(WINDOW_MINIMIZED.load(Ordering::Relaxed));
-        let result = client.rewrite(masked_text, prompt_version);
-        let automatic_disable = client.automatic_disable_recommended();
-        drop(guard);
+        let client = {
+            HELPER
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_ref()
+                .cloned()
+        }
+        .ok_or_else(|| "Assistant helper client is not configured".to_string())?;
+        let (result, automatic_disable) = {
+            let mut running = client
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            running.set_minimized(WINDOW_MINIMIZED.load(Ordering::Relaxed));
+            let result = running.rewrite(masked_text.to_string(), prompt_version.to_string());
+            let automatic_disable = running.automatic_disable_recommended();
+            (result, automatic_disable)
+        };
         if automatic_disable {
             let cause = match &result {
                 Err(error) => error.to_string(),
@@ -127,11 +189,21 @@ mod enabled {
             };
             crate::assistant::settings::set_model_enabled(db, false);
             shutdown();
-            return Err(format!(
-                "{cause} The optional model was switched off after three consecutive helper failures; turn it back on only after the cause is fixed."
+            return Err(HelperRewriteError::new(
+                format!(
+                    "{cause} The optional model was switched off after three consecutive helper failures; turn it back on only after the cause is fixed."
+                ),
+                false,
             ));
         }
-        result.map_err(|error| error.to_string())
+        let input_rejected = matches!(
+            &result,
+            Err(HelperClientError::HelperReported { code, .. })
+                if code == snm_ai::protocol::ERROR_INPUT_REJECTED
+        );
+        result
+            .map(|success| success.text)
+            .map_err(|error| HelperRewriteError::new(error.to_string(), input_rejected))
     }
 
     pub fn helper_file_status() -> String {
@@ -167,6 +239,18 @@ mod disabled {
 
     pub fn shutdown() {}
 
+    pub fn rewrite_masked(
+        _db: &Db,
+        _masked_text: &str,
+        _prompt_version: &str,
+    ) -> Result<String, super::HelperRewriteError> {
+        Err(super::HelperRewriteError::new(
+            "assistant-engine Cargo feature is disabled; the Assistant helper is not compiled"
+                .to_string(),
+            false,
+        ))
+    }
+
     pub fn helper_file_status() -> String {
         "assistant-engine Cargo feature is disabled; helper client integration was not compiled"
             .to_string()
@@ -179,11 +263,13 @@ mod disabled {
 
 #[cfg(not(feature = "assistant-engine"))]
 pub use disabled::{
-    configure_from_settings, helper_file_status, isolation_status, set_window_minimized, shutdown,
+    configure_from_settings, helper_file_status, isolation_status, rewrite_masked,
+    set_window_minimized, shutdown,
 };
 #[cfg(feature = "assistant-engine")]
 pub use enabled::{
-    configure_from_settings, helper_file_status, isolation_status, set_window_minimized, shutdown,
+    configure_from_settings, helper_file_status, isolation_status, rewrite_masked,
+    set_window_minimized, shutdown,
 };
 
 #[cfg(test)]

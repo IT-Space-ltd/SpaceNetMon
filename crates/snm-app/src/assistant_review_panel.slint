@@ -9,6 +9,7 @@ export struct AssistantFindingRow {
     title: string,
     context: string,
     plain_words: string,
+    plain_words_ai_generated: bool,
     why: string,
     if_allowed_label: string,
     if_allowed: string,
@@ -282,6 +283,13 @@ export component AssistantReviewPanel inherits Rectangle {
                                 padding-right: 4px;
 
                                 AssistantSectionHeading { text: "In plain words"; }
+                                if row.plain_words_ai_generated: Text {
+                                    text: "AI-generated summary, may be wrong";
+                                    color: ItSpaceTheme.warning-text;
+                                    font-size: 10.5px;
+                                    font-weight: 700;
+                                    wrap: word-wrap;
+                                }
                                 AssistantBodyText { text: row.plain_words; }
                                 AssistantSectionHeading { text: "Why it matters"; }
                                 AssistantBodyText { text: row.why; }
@@ -429,7 +437,7 @@ export component AssistantReviewPanel inherits Rectangle {
             height: 32px;
             spacing: 7px;
             if root.enable_summaries_visible: Text {
-                text: "AI summaries are off because no local model is installed.";
+                text: "AI summaries are off or no verified local model is installed.";
                 color: ItSpaceTheme.foreground.transparentize(0.38);
                 font-size: 10.5px;
                 vertical-alignment: center;

@@ -4568,7 +4568,7 @@ slint::slint! {
                                                         Text { text: "seconds"; width: 45px; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                                     }
                                                     Text {
-                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. They cannot produce rewritten text in this build because the privacy masking/validation path and production rewrite caller do not exist yet, even when the optional package is installed.";
+                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. When the verified model is enabled, the helper rewrites only masked plain-words text in the background; invalid or unavailable output always falls back to deterministic card text.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.34);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
