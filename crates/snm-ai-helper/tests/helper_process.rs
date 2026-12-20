@@ -1,6 +1,6 @@
 use snm_ai::client::{AssistantHelperClient, HelperClientConfig, HelperClientError};
 use snm_ai::protocol::{
-    ERROR_ENGINE_UNAVAILABLE, ERROR_MODEL_CORRUPT, ERROR_MODEL_MISSING, ERROR_PROTOCOL,
+    ERROR_INPUT_REJECTED, ERROR_MODEL_CORRUPT, ERROR_MODEL_MISSING, ERROR_PROTOCOL,
     MAX_MESSAGE_BYTES, Message, parse_message, read_limited_line,
 };
 use std::fs;
@@ -47,6 +47,16 @@ fn write_structural_model(model_dir: &Path) {
     fs::create_dir_all(model_dir).expect("model directory is created");
     fs::write(model_dir.join("model.gguf"), b"GGUFplaceholder")
         .expect("structural placeholder model is written");
+    fs::write(
+        model_dir.join("tokenizer.json"),
+        br#"{"model":{"type":"Unigram"}}"#,
+    )
+    .expect("structural placeholder tokenizer is written");
+    fs::write(
+        model_dir.join("config.json"),
+        br#"{"architectures":["T5ForConditionalGeneration"]}"#,
+    )
+    .expect("structural placeholder config is written");
 }
 
 fn client_for(model_dir: &Path, idle_seconds: u64) -> AssistantHelperClient {
@@ -160,6 +170,23 @@ fn helper_survives_malformed_unknown_and_oversized_input_with_protocol_errors() 
         Ok(Message::Error(error)) if error.id == Some(9) && error.code == ERROR_MODEL_MISSING
     ));
 
+    stdin
+        .write_all(br#"{"type":"rewrite","id":10,"masked_text":"safe","prompt_version":"other-v1","limits":{}}"#.as_slice())
+        .expect("unsupported-version rewrite writes");
+    stdin
+        .write_all(
+            b"
+",
+        )
+        .expect("rewrite newline writes");
+    let rejected = lines
+        .recv_timeout(Duration::from_secs(3))
+        .expect("input rejection arrives");
+    assert!(matches!(
+        parse_message(&rejected),
+        Ok(Message::Error(error)) if error.id == Some(10) && error.code == ERROR_INPUT_REJECTED
+    ));
+
     drop(child.stdin.take());
     assert!(
         wait_for_exit(&mut child, Duration::from_secs(3)),
@@ -168,7 +195,7 @@ fn helper_survives_malformed_unknown_and_oversized_input_with_protocol_errors() 
 }
 
 #[test]
-fn client_reports_missing_corrupt_and_unimplemented_engine_placeholders() {
+fn client_reports_missing_and_corrupt_model_packages() {
     let temp = TempDir::new("models");
     let missing_dir = temp.path().join("missing");
     let mut missing = client_for(&missing_dir, 30);
@@ -184,6 +211,8 @@ fn client_reports_missing_corrupt_and_unimplemented_engine_placeholders() {
     let corrupt_dir = temp.path().join("corrupt");
     fs::create_dir_all(&corrupt_dir).expect("corrupt directory is created");
     fs::write(corrupt_dir.join("model.gguf"), b"bad!").expect("corrupt model is written");
+    fs::write(corrupt_dir.join("tokenizer.json"), b"{}").expect("tokenizer file is written");
+    fs::write(corrupt_dir.join("config.json"), b"{}").expect("config file is written");
     let mut corrupt = client_for(&corrupt_dir, 30);
     let error = corrupt
         .rewrite("safe masked text", "plain-v1")
@@ -195,14 +224,12 @@ fn client_reports_missing_corrupt_and_unimplemented_engine_placeholders() {
     );
 
     let structural_dir = temp.path().join("structural");
-    fs::create_dir_all(&structural_dir).expect("structural directory is created");
-    fs::write(structural_dir.join("model.gguf"), b"GGUFplaceholder")
-        .expect("structural placeholder is written");
+    write_structural_model(&structural_dir);
     let mut structural = client_for(&structural_dir, 30);
     let error = structural
         .rewrite("safe masked text", "plain-v1")
-        .expect_err("AI10 does not claim inference");
-    assert_eq!(helper_error_id(&error), Some(ERROR_ENGINE_UNAVAILABLE));
+        .expect_err("invalid quantized GGUF content is reported");
+    assert_eq!(helper_error_id(&error), Some(ERROR_MODEL_CORRUPT));
 }
 
 #[test]
@@ -247,7 +274,7 @@ fn killed_helper_is_contained_and_next_request_can_restart() {
         matches!(
             recovered,
             Err(HelperClientError::HelperReported { ref code, .. })
-                if code == ERROR_ENGINE_UNAVAILABLE
+                if code == ERROR_MODEL_CORRUPT
         ),
         "a later lazy request starts a fresh helper: {recovered:?}"
     );

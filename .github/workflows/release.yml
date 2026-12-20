@@ -101,7 +101,7 @@ jobs:
         run: |
           cargo build --release -p snm-app --bin spacenetmon --target "${{ matrix.target }}"
           cargo build --release -p snm-daemon --bin spacenetmond --target "${{ matrix.target }}"
-          cargo build --release -p snm-ai --bin spacenetmon-ai --target "${{ matrix.target }}"
+          cargo build --release -p snm-ai-helper --bin spacenetmon-ai --target "${{ matrix.target }}"
       - name: Stage architecture binaries
         run: |
           set -euo pipefail
@@ -192,7 +192,7 @@ jobs:
         run: |
           cargo build --release -p snm-app --bin spacenetmon
           cargo build --release -p snm-daemon --bin spacenetmond
-          cargo build --release -p snm-ai --bin spacenetmon-ai
+          cargo build --release -p snm-ai-helper --bin spacenetmon-ai
       - name: Build NSIS installer
         shell: pwsh
         run: |
@@ -253,7 +253,7 @@ jobs:
           for target in x86_64-apple-darwin aarch64-apple-darwin; do
             cargo build --release -p snm-app --bin spacenetmon --target "$target"
             cargo build --release -p snm-daemon --bin spacenetmond --target "$target"
-            cargo build --release -p snm-ai --bin spacenetmon-ai --target "$target"
+            cargo build --release -p snm-ai-helper --bin spacenetmon-ai --target "$target"
             arch="${target%%-*}"
             cp "target/$target/release/spacenetmon" "dist/macos/input/$arch/"
             cp "target/$target/release/spacenetmond" "dist/macos/input/$arch/"
@@ -336,7 +336,7 @@ jobs:
             export CARGO_TARGET_DIR="$HOME/spacenetmon-target"
             cargo build --release -p snm-app --bin spacenetmon
             cargo build --release -p snm-daemon --bin spacenetmond
-            cargo build --release -p snm-ai --bin spacenetmon-ai
+            cargo build --release -p snm-ai-helper --bin spacenetmon-ai
             version="$RELEASE_VERSION"
             stage="$PWD/dist/freebsd-stage"
             outdir="$PWD/dist/freebsd-release"

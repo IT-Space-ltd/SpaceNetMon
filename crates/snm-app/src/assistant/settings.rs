@@ -87,7 +87,7 @@ pub fn set_idle_unload_seconds(db: &Db, seconds: u64) {
 
 pub fn model_status_text(model_enabled: bool) -> &'static str {
     if model_enabled {
-        "Not downloaded — model packaging, inference, and download are not available in this build; deterministic card text remains in use"
+        "Not downloaded — model packaging and download are not available in this build; deterministic card text remains in use"
     } else {
         "Disabled — no local model is installed; deterministic card text is used and the optional helper remains stopped"
     }

@@ -8,9 +8,9 @@ pub const MODEL_PACKAGE_DIR_NAME: &str = "flan-t5-small-v1";
 static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 /// The Assistant model folder lives below the same data root as the app
-/// database. AI10 creates no directory and downloads nothing; this function is
-/// only the stable location contract used by the lifecycle boundary and later
-/// packaging rows.
+/// database. The application creates no directory and downloads nothing; this
+/// function is only the stable location contract used by the lifecycle boundary
+/// and later packaging rows.
 pub fn default_model_dir() -> PathBuf {
     crate::db::db_path()
         .parent()
@@ -91,7 +91,7 @@ mod enabled {
         }
     }
 
-    /// Reserved for the AI13 masked rewrite path. AI10 deliberately has no
+    /// Reserved for the AI13 masked rewrite path. There is deliberately no
     /// production caller because feeding unmasked finding text to the helper
     /// would violate the privacy boundary.
     #[allow(dead_code)]

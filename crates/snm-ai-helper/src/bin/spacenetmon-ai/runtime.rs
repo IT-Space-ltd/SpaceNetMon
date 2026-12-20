@@ -1,15 +1,17 @@
 use crate::isolation::{NetworkIsolationReport, apply_network_isolation, lower_process_priority};
-use snm_ai::model::{ModelPlaceholder, inspect_model_placeholder};
+use snm_ai::model::inspect_model_package;
 use snm_ai::protocol::{
-    ERROR_ENGINE_UNAVAILABLE, ERROR_PROTOCOL, Hello, LineReadError, MAX_MESSAGE_BYTES, Message,
-    PROTOCOL_VERSION, read_limited_line, write_message,
+    ERROR_PROTOCOL, Hello, LineReadError, MAX_MESSAGE_BYTES, Message, PROTOCOL_VERSION,
+    read_limited_line, write_message,
 };
 use snm_ai::{build_id, version};
+use snm_ai_helper::engine::CandleT5Engine;
+use snm_ai_helper::prompt::{MAX_OUTPUT_TOKENS, ensure_prompt_version, validate_prompt_input};
 use std::io::{self, BufReader};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -39,10 +41,9 @@ impl HelperConfig {
     }
 }
 
-#[derive(Debug)]
 pub struct HelperSession {
     config: HelperConfig,
-    model: Option<ModelPlaceholder>,
+    model: Option<CandleT5Engine>,
 }
 
 impl HelperSession {
@@ -83,24 +84,53 @@ impl HelperSession {
                 "masked rewrite input exceeds the protocol size limit",
             );
         }
+        if let Err(error) = ensure_prompt_version(&request.prompt_version)
+            .and_then(|()| validate_prompt_input(&request.masked_text))
+        {
+            return Message::error(
+                Some(request.id),
+                snm_ai::protocol::ERROR_INPUT_REJECTED,
+                error.to_string(),
+            );
+        }
+        let started = Instant::now();
         if self.model.is_none() {
-            match inspect_model_placeholder(&self.config.model_dir) {
-                Ok(model) => self.model = Some(model),
+            let package = match inspect_model_package(&self.config.model_dir) {
+                Ok(package) => package,
+                Err(error) => {
+                    return Message::error(Some(request.id), error.code(), error.message());
+                }
+            };
+            match CandleT5Engine::load(&package) {
+                Ok(engine) => self.model = Some(engine),
                 Err(error) => {
                     return Message::error(Some(request.id), error.code(), error.message());
                 }
             }
         }
-        // The boundary is intentionally complete before the inference row. A
-        // structurally valid file is therefore not enough to produce text yet.
-        Message::error(
-            Some(request.id),
-            ERROR_ENGINE_UNAVAILABLE,
-            format!(
-                "the AI10 helper process boundary is present, but candle inference is not implemented; configured helper threads: {}",
-                self.config.threads
-            ),
-        )
+        let requested_output_tokens = request
+            .limits
+            .max_output_tokens
+            .map(|limit| limit as usize)
+            .unwrap_or(MAX_OUTPUT_TOKENS)
+            .min(MAX_OUTPUT_TOKENS);
+        let engine = self
+            .model
+            .as_mut()
+            .expect("engine was loaded or returned above");
+        match engine.rewrite(
+            &request.masked_text,
+            &request.prompt_version,
+            requested_output_tokens,
+        ) {
+            Ok(result) => Message::Result(snm_ai::protocol::RewriteResult {
+                id: request.id,
+                text: result.text,
+                tokens: result.output_tokens,
+                ms: started.elapsed().as_millis() as u64,
+            }),
+            Err(error) => Message::error(Some(request.id), error.code(), error.message()),
+        }
     }
 }
 
@@ -229,9 +259,8 @@ pub fn run_stdio_helper(config: HelperConfig) -> i32 {
                 return 67;
             }
             Err(RecvTimeoutError::Timeout) => {
-                // Process exit is also the model unload. Because inference is
-                // introduced only in AI11, the placeholder never keeps model
-                // bytes in memory across this exit.
+                // Process exit is also the model unload: the candle engine is
+                // owned only by this process and never crosses it.
                 return 0;
             }
             Err(RecvTimeoutError::Disconnected) => return 0,
@@ -242,7 +271,9 @@ pub fn run_stdio_helper(config: HelperConfig) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snm_ai::protocol::{ERROR_MODEL_CORRUPT, ERROR_MODEL_MISSING, Rewrite, RewriteLimits};
+    use snm_ai::protocol::{
+        ERROR_INPUT_REJECTED, ERROR_MODEL_CORRUPT, ERROR_MODEL_MISSING, Rewrite, RewriteLimits,
+    };
     use std::fs;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -284,6 +315,43 @@ mod tests {
         .expect("valid helper session")
     }
 
+    fn write_valid_auxiliary_files(path: &Path) {
+        fs::write(
+            path.join("config.json"),
+            r#"{
+                "vocab_size": 32128,
+                "d_model": 512,
+                "d_kv": 64,
+                "d_ff": 1024,
+                "num_layers": 8,
+                "num_decoder_layers": 8,
+                "num_heads": 6,
+                "relative_attention_num_buckets": 32,
+                "dropout_rate": 0.1,
+                "layer_norm_epsilon": 1e-6,
+                "initializer_factor": 1.0,
+                "feed_forward_proj": "gated-gelu",
+                "is_encoder_decoder": true,
+                "use_cache": true,
+                "pad_token_id": 0,
+                "eos_token_id": 1,
+                "decoder_start_token_id": 0,
+                "tie_word_embeddings": false
+            }"#,
+        )
+        .expect("config fixture is written");
+        let model = tokenizers::models::unigram::Unigram::from(
+            vec![("<unk>".to_string(), 0.0)],
+            Some(0),
+            true,
+        )
+        .expect("minimal tokenizer model is valid");
+        let tokenizer = tokenizers::Tokenizer::new(model);
+        tokenizer
+            .save(path.join("tokenizer.json"), true)
+            .expect("tokenizer fixture is written");
+    }
+
     fn rewrite() -> Message {
         Message::Rewrite(Rewrite {
             id: 42,
@@ -306,6 +374,7 @@ mod tests {
         ));
         assert!(!missing.model_loaded());
 
+        write_valid_auxiliary_files(temp.path());
         fs::write(temp.path().join("model.gguf"), b"bad!").expect("corrupt model is written");
         let mut corrupt = session(temp.path());
         let responses = corrupt.handle(&rewrite());
@@ -318,19 +387,18 @@ mod tests {
     }
 
     #[test]
-    fn structurally_valid_placeholder_is_not_claimed_as_inference() {
+    fn invalid_gguf_content_is_model_corrupt_and_not_cached() {
         let temp = TempDir::new("valid");
+        write_valid_auxiliary_files(temp.path());
         fs::write(temp.path().join("model.gguf"), b"GGUFplaceholder").expect("model is written");
         let mut session = session(temp.path());
         let responses = session.handle(&rewrite());
         assert!(matches!(
             responses.first(),
             Some(Message::Error(error))
-                if error.id == Some(42)
-                    && error.code == ERROR_ENGINE_UNAVAILABLE
-                    && error.message.contains("inference is not implemented")
+                if error.id == Some(42) && error.code == ERROR_MODEL_CORRUPT
         ));
-        assert!(session.model_loaded());
+        assert!(!session.model_loaded());
     }
 
     #[cfg(unix)]
@@ -352,6 +420,24 @@ mod tests {
                     && error.code == ERROR_MODEL_CORRUPT
                     && error.message.contains("outside the model package folder")
         ));
+    }
+
+    #[test]
+    fn unsupported_prompt_is_input_rejected_before_model_loading() {
+        let temp = TempDir::new("bad-prompt");
+        let missing_path = temp.path().join("absent");
+        let mut session = session(&missing_path);
+        let Message::Rewrite(mut request) = rewrite() else {
+            panic!("rewrite fixture type")
+        };
+        request.prompt_version = "other-v1".to_string();
+        let responses = session.handle(&Message::Rewrite(request));
+        assert!(matches!(
+            responses.first(),
+            Some(Message::Error(error))
+                if error.id == Some(42) && error.code == ERROR_INPUT_REJECTED
+        ));
+        assert!(!session.model_loaded());
     }
 
     #[test]

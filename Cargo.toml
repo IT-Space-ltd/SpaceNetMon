@@ -6,10 +6,11 @@ members = [
     "crates/snm-dns",
     "crates/snm-daemon",
     "crates/snm-ai",
+    "crates/snm-ai-helper",
     "crates/snm-app",
     "crates/snm-app-ui",
 ]
-default-members = ["crates/snm-app", "crates/snm-daemon", "crates/snm-ai"]
+default-members = ["crates/snm-app", "crates/snm-daemon", "crates/snm-ai", "crates/snm-ai-helper"]
 resolver = "3"
 
 [patch.crates-io]

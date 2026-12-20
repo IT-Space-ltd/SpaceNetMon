@@ -7954,7 +7954,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 format!(
                     "{}{}",
                     if enabled {
-                        "Preference saved. No model package, inference engine, or download exists in this build, so deterministic card text remains in use."
+                        "Preference saved. No model package or download exists in this build, so deterministic card text remains in use."
                     } else {
                         "AI model use is off; deterministic card text is used and the helper is stopped."
                     },
@@ -16325,7 +16325,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "What it does not do",
-                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. This build has no model package, tokenizer, inference engine, AI rewrite path, or download; card text is shown without an AI-generated label. The optional future model is separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
+                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. This build has no model package, AI rewrite path, or download; card text is shown without an AI-generated label. The optional model remains separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
                 ),
                 detail_section("Dismiss and feedback"),
                 detail_row(
@@ -16344,7 +16344,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "Helper boundary",
                     &format!(
-                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary. It is not started by opening Settings, never downloads anything, and cannot produce text in this build because inference, masking, validation, and model packaging are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
+                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary with a local candle inference engine. It is not started by opening Settings, never downloads anything, and cannot produce user-visible text in this build because masking, validation, model packaging/download, evaluation, and the production rewrite caller are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
                         assistant::model_helper::isolation_status()
                     ),
                 ),
@@ -16579,7 +16579,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "AI summaries and local data",
-                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. The helper executable is only a same-build process boundary in this build: opening the page never starts it or a download, and no inference engine can produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
+                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. The helper executable contains a local inference engine but remains only a same-build process boundary in this build: opening the page never starts it or a download, and no packaged model or production rewrite path can produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
                 ),
             ],
         ),

@@ -6,12 +6,14 @@ use std::io::{self, BufRead, Write};
 
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const PROTOCOL_VERSION: u16 = 1;
+pub const MAX_OUTPUT_TOKENS: u32 = 96;
 
 pub const ERROR_PROTOCOL: &str = "protocol";
 pub const ERROR_VERSION_MISMATCH: &str = "version_mismatch";
 pub const ERROR_MODEL_MISSING: &str = "model_missing";
 pub const ERROR_MODEL_CORRUPT: &str = "model_corrupt";
 pub const ERROR_ENGINE_UNAVAILABLE: &str = "engine_unavailable";
+pub const ERROR_INPUT_REJECTED: &str = "input_rejected";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hello {

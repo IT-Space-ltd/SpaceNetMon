@@ -1,7 +1,7 @@
-use crate::model::inspect_model_placeholder;
+use crate::model::inspect_model_package;
 use crate::protocol::{
-    ERROR_VERSION_MISMATCH, Hello, MAX_MESSAGE_BYTES, Message, Rewrite, RewriteResult,
-    read_limited_line, write_message,
+    ERROR_INPUT_REJECTED, ERROR_VERSION_MISMATCH, Hello, MAX_MESSAGE_BYTES, MAX_OUTPUT_TOKENS,
+    Message, Rewrite, RewriteResult, read_limited_line, write_message,
 };
 use crate::{build_id, max_configurable_threads, version};
 use std::error::Error;
@@ -127,10 +127,14 @@ impl HelperClientError {
     }
 
     fn counts_toward_failure_streak(&self) -> bool {
-        !matches!(
-            self,
-            Self::Minimized | Self::Backoff { .. } | Self::InvalidConfiguration(_)
-        )
+        match self {
+            Self::Minimized | Self::Backoff { .. } | Self::InvalidConfiguration(_) => false,
+            // Input rejection is a property of the caller-supplied masked text,
+            // not a helper/model failure. AI13 pre-validates input, but even an
+            // unexpected rejection must not disable the model by itself.
+            Self::HelperReported { code, .. } if code == ERROR_INPUT_REJECTED => false,
+            _ => true,
+        }
     }
 }
 
@@ -417,7 +421,7 @@ impl AssistantHelperClient {
         if self.running.is_some() && !self.process_exited() {
             return Ok(());
         }
-        if let Err(error) = inspect_model_placeholder(&self.config.model_dir) {
+        if let Err(error) = inspect_model_package(&self.config.model_dir) {
             return Err(HelperClientError::ModelUnavailable {
                 code: error.code().to_string(),
                 message: error.message().to_string(),
@@ -505,7 +509,7 @@ impl AssistantHelperClient {
             prompt_version,
             limits: crate::protocol::RewriteLimits {
                 max_input_bytes: Some(MAX_MESSAGE_BYTES as u32),
-                max_output_tokens: Some(96),
+                max_output_tokens: Some(MAX_OUTPUT_TOKENS),
                 timeout_ms: Some(REWRITE_TIMEOUT.as_millis() as u32),
             },
         });
@@ -609,6 +613,26 @@ mod tests {
                 Duration::from_secs(1),
             ))
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn input_rejection_is_not_a_helper_failure_streak() {
+        assert!(
+            !HelperClientError::HelperReported {
+                id: 1,
+                code: ERROR_INPUT_REJECTED.to_string(),
+                message: "unsupported prompt version".to_string(),
+            }
+            .counts_toward_failure_streak()
+        );
+        assert!(
+            HelperClientError::HelperReported {
+                id: 1,
+                code: crate::protocol::ERROR_MODEL_CORRUPT.to_string(),
+                message: "bad model".to_string(),
+            }
+            .counts_toward_failure_streak()
         );
     }
 

@@ -156,7 +156,7 @@ if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
 
-if [ "$ID" = "AI10" ]; then
+if [ "$ID" = "AI10" ] || [ "$ID" = "AI11" ]; then
     run_step ./.devin/check-ai10-helper.sh || exit 1
 fi
 

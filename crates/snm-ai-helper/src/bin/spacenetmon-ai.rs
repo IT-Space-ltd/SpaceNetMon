@@ -61,9 +61,23 @@ fn parse_args() -> Result<Option<HelperConfig>, String> {
     Ok(Some(config))
 }
 
+fn configure_candle_thread_environment(threads: usize) {
+    let value = threads.to_string();
+    // SAFETY: this runs in the helper entry point before the runtime creates
+    // its input thread or any candle worker pool, so no other thread can be
+    // concurrently reading or writing the process environment.
+    unsafe {
+        std::env::set_var("CANDLE_NUM_THREADS", &value);
+        std::env::set_var("RAYON_NUM_THREADS", &value);
+    }
+}
+
 fn main() {
     match parse_args() {
-        Ok(Some(config)) => std::process::exit(run_stdio_helper(config)),
+        Ok(Some(config)) => {
+            configure_candle_thread_environment(config.threads);
+            std::process::exit(run_stdio_helper(config))
+        }
         Ok(None) => {
             eprintln!("{}", usage("spacenetmon-ai"));
         }

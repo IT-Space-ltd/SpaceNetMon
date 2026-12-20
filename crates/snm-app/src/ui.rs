@@ -4560,7 +4560,7 @@ slint::slint! {
                                                         Text { text: "seconds"; width: 45px; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                                     }
                                                     Text {
-                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. They cannot produce rewritten text in this build because no model package or inference engine exists yet.";
+                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. They cannot produce rewritten text in this build because no model package, masking/validation path, or production rewrite caller exists yet.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.34);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4605,7 +4605,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: "Download and Remove are deliberately disabled because model packaging, hash verification, inference, and the explicit download flow are not implemented yet. Release packages place the same-build spacenetmon-ai helper beside the app only as a lazy local process boundary; opening this page never starts it, a download, or any network request. The only network use ever permitted for the Assistant is a later explicit user-approved model download.";
+                                                        text: "Download and Remove are deliberately disabled because model packaging, hash verification, and the explicit download flow are not implemented yet. Release packages place the same-build spacenetmon-ai helper beside the app with a local inference engine, but no model is packaged and no production rewrite path exists; opening this page never starts it, a download, or any network request. The only network use ever permitted for the Assistant is a later explicit user-approved model download.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.24);
                                                         font-size: 11px;
                                                         wrap: word-wrap;

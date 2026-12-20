@@ -19,25 +19,27 @@ require_grep() {
 }
 
 require_grep '"crates/snm-ai"' Cargo.toml
-require_grep 'default-members = ["crates/snm-app", "crates/snm-daemon", "crates/snm-ai"]' Cargo.toml
+require_grep '"crates/snm-ai-helper"' Cargo.toml
+require_grep 'default-members = ["crates/snm-app", "crates/snm-daemon", "crates/snm-ai", "crates/snm-ai-helper"]' Cargo.toml
 require_grep 'assistant-engine' crates/snm-app/Cargo.toml
 require_grep 'snm-ai = { path = "../snm-ai", optional = true, default-features = false }' crates/snm-app/Cargo.toml
-require_grep 'name = "spacenetmon-ai"' crates/snm-ai/Cargo.toml
-require_grep 'required-features = ["assistant-engine"]' crates/snm-ai/Cargo.toml
+require_grep 'name = "spacenetmon-ai"' crates/snm-ai-helper/Cargo.toml
+require_grep 'required-features = ["assistant-engine"]' crates/snm-ai-helper/Cargo.toml
 require_grep 'MAX_MESSAGE_BYTES: usize = 64 * 1024' crates/snm-ai/src/protocol.rs
-require_grep 'linux-seccomp' crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs
-require_grep 'macos-seatbelt-nonet' crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs
-require_grep 'dependency-audit-only' crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs
-require_grep 'PR_SET_SECCOMP' crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs
-require_grep 'sandbox_init' crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs
+require_grep 'linux-seccomp' crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs
+require_grep 'macos-seatbelt-nonet' crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs
+require_grep 'dependency-audit-only' crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs
+require_grep 'PR_SET_SECCOMP' crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs
+require_grep 'sandbox_init' crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs
 
 # AI-18 means the helper implementation must remain outside the library that
 # the GUI links for protocol/client types. Shared missing/corrupt preflight and
 # user-facing isolation explanations are intentional library code; process
-# runtime and enforcement machinery are not.
+# runtime, inference, and enforcement machinery are not. AI11 therefore puts
+# the candle/tokenizer engine in the separate snm-ai-helper crate.
 for file in \
-    crates/snm-ai/src/bin/spacenetmon-ai/runtime.rs \
-    crates/snm-ai/src/bin/spacenetmon-ai/isolation.rs; do
+    crates/snm-ai-helper/src/bin/spacenetmon-ai/runtime.rs \
+    crates/snm-ai-helper/src/bin/spacenetmon-ai/isolation.rs; do
     [ -f "$file" ] || fail "missing binary-only helper module $file"
 done
 if [ -e crates/snm-ai/src/runtime.rs ]; then
@@ -50,8 +52,18 @@ if grep -niE 'apply_network_isolation|lower_process_priority|run_stdio_helper' c
     fail 'helper runtime/isolation enforcement appears in the app-linked library source root'
 fi
 
+if grep -Eq '^(candle|candle-core|candle-nn|candle-transformers|tokenizers)[[:space:]]*=' crates/snm-ai/Cargo.toml; then
+    fail 'inference dependencies entered the app-linked snm-ai manifest'
+fi
+if grep -RniE '(use|crate)::(candle|tokenizers)|^(use|extern crate) (candle|tokenizers)' crates/snm-ai/src/*.rs >/dev/null 2>&1; then
+    fail 'inference engine code entered the app-linked snm-ai library'
+fi
+if grep -q 'snm-ai-helper' crates/snm-app/Cargo.toml; then
+    fail 'the GUI must not depend on the inference helper crate'
+fi
+
 for needle in \
-    'cargo build --release -p snm-ai --bin spacenetmon-ai' \
+    'cargo build --release -p snm-ai-helper --bin spacenetmon-ai' \
     'spacenetmon-ai'; do
     require_grep "$needle" .github/workflows/release.yml
 done
@@ -64,8 +76,8 @@ require_grep 'not claim sandboxing' docs/assistant.md
 
 ./tools/check-ai-no-network.sh
 
-# The helper contains platform-specific isolation/priority code. Cross-check
-# the small crate for every installed desktop target available in the local
+# The helper contains platform-specific isolation/priority and inference code.
+# Cross-check the helper crate for every installed desktop target available in the local
 # toolchain, but do not make verification depend on targets that are absent
 # from a particular host. These are check-only invocations and remain inside
 # the external verifier's serialized memory-capped environment.
@@ -73,11 +85,11 @@ check_installed_target() {
     local target=$1
     if command -v rustup >/dev/null 2>&1 \
         && rustup target list --installed 2>/dev/null | grep -qx "$target"; then
-        cargo check -p snm-ai --target "$target" \
-            || fail "cargo check failed for snm-ai target $target"
-        echo "snm-ai target $target check: PASS"
+        cargo check -p snm-ai-helper --locked --target "$target" \
+            || fail "cargo check failed for snm-ai-helper target $target"
+        echo "snm-ai-helper target $target check: PASS"
     else
-        echo "snm-ai target $target check: SKIP (target/rustup unavailable)"
+        echo "snm-ai-helper target $target check: SKIP (target/rustup unavailable)"
     fi
 }
 
