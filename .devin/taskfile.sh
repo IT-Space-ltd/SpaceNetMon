@@ -16,6 +16,7 @@ usage:
   taskfile.sh bump <ID>
   taskfile.sh add <ID> <task text>   # append a pending row to the task table
   taskfile.sh insert-after <after-ID> <ID> <task text>   # insert a pending row after an existing row
+  taskfile.sh move-before <before-ID> <ID>   # move an existing row before another row
   taskfile.sh append-detail <ID>     # markdown on stdin
   taskfile.sh list
 fields: task|status|attempts|notes
@@ -208,6 +209,63 @@ with open(path,'w',encoding='utf-8') as out:
 PY
 }
 
+py_move_before() {
+python3 - "$FILE" "$1" "$2" <<'PYMOVE'
+import sys
+path,before,want=sys.argv[1:4]
+if before == want:
+    raise SystemExit('cannot move a row before itself')
+lines=open(path, encoding='utf-8').read().splitlines(keepends=True)
+header=None
+detail=None
+for n,line in enumerate(lines):
+    if line.startswith('## Task details'):
+        detail=n
+        break
+    text=line.strip()
+    if text.startswith('|') and text.endswith('|'):
+        cells=[c.strip() for c in text.strip('|').split('|')]
+        if cells==['ID','Task','Status','Attempts','Notes']:
+            header=n
+if header is None or detail is None:
+    raise SystemExit('task table header/details boundary not found')
+
+def row_id(line):
+    text=line.strip()
+    if not (text.startswith('|') and text.endswith('|')):
+        return None
+    cells=[c.strip() for c in text.strip('|').split('|')]
+    if len(cells)!=5 or cells[0] in ('ID','----') or cells[0].startswith('---'):
+        return None
+    return cells[0]
+
+want_idx=None
+before_idx=None
+for n in range(header+1, detail):
+    rid=row_id(lines[n])
+    if rid == want:
+        want_idx=n
+    elif rid == before:
+        before_idx=n
+if want_idx is None:
+    raise SystemExit('task not found '+want)
+if before_idx is None:
+    raise SystemExit('anchor task not found '+before)
+row=lines.pop(want_idx)
+detail=next(n for n,line in enumerate(lines) if line.startswith('## Task details'))
+before_idx=None
+for n in range(header+1, detail):
+    if row_id(lines[n]) == before:
+        before_idx=n
+        break
+if before_idx is None:
+    raise SystemExit('anchor task not found after removal '+before)
+lines.insert(before_idx, row)
+with open(path,'w',encoding='utf-8') as out:
+    out.writelines(lines)
+PYMOVE
+}
+
 append_detail() {
 addition=$(cat)
 SNM_TASK_DETAIL_ADDITION="$addition" python3 - "$FILE" "$1" <<'PY'
@@ -254,6 +312,8 @@ case "$cmd" in
         [ $# -eq 3 ] || usage; flock 9; py_add "$2" "$3" ;;
     insert-after)
         [ $# -eq 4 ] || usage; flock 9; py_insert_after "$2" "$3" "$4" ;;
+    move-before)
+        [ $# -eq 3 ] || usage; flock 9; py_move_before "$2" "$3" ;;
     append-detail)
         [ $# -eq 2 ] || usage; flock 9; append_detail "$2" ;;
     with-lock)
