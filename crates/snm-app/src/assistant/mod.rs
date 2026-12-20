@@ -2,6 +2,7 @@ pub mod adjust;
 pub mod facts;
 pub mod findings;
 pub mod model_helper;
+pub mod model_package;
 pub mod playbooks;
 pub mod review;
 pub mod rules_policy;

@@ -28,3 +28,10 @@
 # tracked because exact approved wording is part of the implementation contract.
 .devin/task-inputs/*
 !.devin/task-inputs/assistant/
+
+# Maintainer-generated Assistant model quantization/build artifacts (not source)
+/models/build/
+/models/package/
+
+# tensor-tools is maintainer-only build tooling; its Cargo target is local output
+/tools/tensor-tools/target/

@@ -42,8 +42,20 @@ protocol_allowed=$(mktemp)
 helper_allowed=$(mktemp)
 trap 'rm -f "$protocol_allowed" "$helper_allowed"' EXIT
 
+# AI12 review: sha2 and its pure Rust support crates are allowlisted because
+# exact local model-package hashes must be verified before helper startup. They
+# provide digest/hex-type or CPU-feature detection support only and contain no
+# network client or socket API.
 cat >"$protocol_allowed" <<'ALLOWED'
+block-buffer
+cfg-if
+const-oid
+cpufeatures
+crypto-common
+digest
+hybrid-array
 itoa
+libc
 memchr
 proc-macro2
 quote
@@ -51,8 +63,10 @@ serde
 serde_core
 serde_derive
 serde_json
+sha2
 snm-ai
 syn
+typenum
 unicode-ident
 zmij
 ALLOWED
@@ -66,6 +80,7 @@ base64
 bit-set
 bit-vec
 bitflags
+block-buffer
 bumpalo
 bytemuck
 bytemuck_derive
@@ -77,12 +92,15 @@ castaway
 cfg-if
 cfg_aliases
 compact_str
+const-oid
 constant_time_eq
+cpufeatures
 crc32fast
 crossbeam-deque
 crossbeam-epoch
 crossbeam-utils
 crunchy
+crypto-common
 daachorse
 darling
 darling_core
@@ -91,6 +109,7 @@ dary_heap
 derive_builder
 derive_builder_core
 derive_builder_macro
+digest
 dyn-stack
 dyn-stack-macros
 either
@@ -115,6 +134,7 @@ half
 hashbrown
 heck
 hermit-abi
+hybrid-array
 ident_case
 indexmap
 itertools
@@ -174,6 +194,7 @@ serde_core
 serde_derive
 serde_json
 serde_plain
+sha2
 smallvec
 snm-ai
 snm-ai-helper
@@ -192,6 +213,7 @@ tracing
 tracing-attributes
 tracing-core
 typed-path
+typenum
 unicode-ident
 unicode-normalization-alignments
 unicode-segmentation

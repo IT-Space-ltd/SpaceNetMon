@@ -85,12 +85,35 @@ pub fn set_idle_unload_seconds(db: &Db, seconds: u64) {
     );
 }
 
-pub fn model_status_text(model_enabled: bool) -> &'static str {
-    if model_enabled {
-        "Not downloaded — model packaging and download are not available in this build; deterministic card text remains in use"
-    } else {
-        "Disabled — no local model is installed; deterministic card text is used and the optional helper remains stopped"
+pub fn model_state_status_text(
+    model_enabled: bool,
+    state: &crate::assistant::model_package::ModelPackageState,
+) -> String {
+    use crate::assistant::model_package::ModelPackageState;
+    let prefix = if model_enabled { "Enabled" } else { "Disabled" };
+    match state {
+        ModelPackageState::Installed { size_bytes } => format!(
+            "{prefix} — model package is installed and hash-verified ({}) locally; deterministic card text remains in use because the validated rewrite path is not implemented yet",
+            format_bytes(*size_bytes)
+        ),
+        ModelPackageState::Missing => format!(
+            "{prefix} — no local model is installed; deterministic card text is used and the optional helper remains stopped"
+        ),
+        ModelPackageState::Incomplete { resumed_bytes } => format!(
+            "{prefix} — download is incomplete ({} reusable locally); choose Download model to resume or restart it, while deterministic card text remains in use",
+            format_bytes(*resumed_bytes)
+        ),
+        ModelPackageState::Corrupt { reason } => format!(
+            "{prefix} — the local model package failed hash/manifest verification and is treated as missing: {reason}. Download it again or remove it; deterministic card text remains in use"
+        ),
     }
+}
+
+pub fn model_status_text(model_enabled: bool) -> String {
+    model_state_status_text(
+        model_enabled,
+        &crate::assistant::model_package::ModelPackageState::Missing,
+    )
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -166,7 +189,7 @@ mod tests {
         assert!(!model_enabled(&db));
         assert_eq!(model_threads(&db), DEFAULT_MODEL_THREADS);
         assert_eq!(idle_unload_seconds(&db), DEFAULT_IDLE_UNLOAD_SECONDS);
-        assert!(model_status_text(true).contains("Not downloaded"));
+        assert!(model_status_text(true).contains("no local model is installed"));
         assert!(model_status_text(false).contains("Disabled"));
     }
 }

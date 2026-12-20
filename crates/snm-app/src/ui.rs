@@ -1315,6 +1315,11 @@ slint::slint! {
         in-out property <bool> assistant_review_enabled: true;
         in-out property <bool> assistant_model_enabled: false;
         in-out property <string> assistant_model_status_text: "Disabled — no local model is installed";
+        in-out property <bool> assistant_model_download_enabled: false;
+        in-out property <bool> assistant_model_remove_enabled: false;
+        in-out property <bool> assistant_model_cancel_visible: false;
+        in-out property <string> assistant_model_progress_text: "";
+        in-out property <string> assistant_model_about_text: "";
         in-out property <string> assistant_threads_text: "1";
         in-out property <string> assistant_threads_hint: "of 1 local CPU thread";
         in-out property <string> assistant_idle_unload_text: "60";
@@ -1908,6 +1913,9 @@ slint::slint! {
         callback assistant_enable_summaries();
         callback assistant_review_changed(bool);
         callback assistant_model_changed(bool);
+        callback assistant_download_model();
+        callback assistant_cancel_model_download();
+        callback assistant_remove_model();
         callback assistant_threads_changed(string);
         callback assistant_idle_unload_changed(string);
         callback assistant_restore_dismissed();
@@ -4560,7 +4568,7 @@ slint::slint! {
                                                         Text { text: "seconds"; width: 45px; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
                                                     }
                                                     Text {
-                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. They cannot produce rewritten text in this build because no model package, masking/validation path, or production rewrite caller exists yet.";
+                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. They cannot produce rewritten text in this build because the privacy masking/validation path and production rewrite caller do not exist yet, even when the optional package is installed.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.34);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4582,7 +4590,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 266px;
+                                                height: 342px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4600,12 +4608,31 @@ slint::slint! {
                                                     }
                                                     HorizontalLayout {
                                                         spacing: 7px;
-                                                        AppButton { text: "Download model"; enabled: false; clicked => { } }
-                                                        AppButton { text: "Remove model"; enabled: false; clicked => { } }
+                                                        AppButton {
+                                                            text: "Download model";
+                                                            enabled: root.assistant_model_download_enabled;
+                                                            clicked => { root.assistant_download_model(); }
+                                                        }
+                                                        AppButton {
+                                                            text: "Remove model";
+                                                            enabled: root.assistant_model_remove_enabled;
+                                                            destructive: true;
+                                                            clicked => { root.assistant_remove_model(); }
+                                                        }
+                                                        if root.assistant_model_cancel_visible: AppButton {
+                                                            text: "Cancel download";
+                                                            clicked => { root.assistant_cancel_model_download(); }
+                                                        }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
+                                                    if root.assistant_model_progress_text != "": SelectableText {
+                                                        text: root.assistant_model_progress_text;
+                                                        color: ItSpaceTheme.accent;
+                                                        font-size: 11px;
+                                                        height: 20px;
+                                                    }
                                                     Text {
-                                                        text: "Download and Remove are deliberately disabled because model packaging, hash verification, and the explicit download flow are not implemented yet. Release packages place the same-build spacenetmon-ai helper beside the app with a local inference engine, but no model is packaged and no production rewrite path exists; opening this page never starts it, a download, or any network request. The only network use ever permitted for the Assistant is a later explicit user-approved model download.";
+                                                        text: "Download is explicit and local-install only: the exact FLAN-T5-small Q6_K package source and total size are shown below before you click. Files download as .part data from the pinned GitHub model release, every file is SHA-256 verified against hashes compiled into this app, verified files are renamed atomically, and cancellation leaves partial data only for a later resume/restart. The helper never downloads. Opening this page starts no helper, download, or network request.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.24);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4614,16 +4641,16 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 210px;
+                                                height: 230px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 6px;
                                                     Text { text: "About model"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    Text { text: "Name: FLAN-T5-small quantized rewriting model (planned; not packaged in this build)"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
-                                                    Text { text: "Version/package: not yet available"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
-                                                    Text { text: "Licence: Apache-2.0 upstream model licence; bundled notice and exact package review are pending"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
-                                                    Text { text: "Source: no download source is configured in this build"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
-                                                    Text { text: "Size: not downloaded; exact package size is not yet published"; color: ItSpaceTheme.foreground.transparentize(0.14); font-size: 11px; wrap: word-wrap; }
+                                                    TextEdit {
+                                                        vertical-stretch: 1;
+                                                        text: root.assistant_model_about_text;
+                                                        read-only: true;
+                                                    }
                                                 }
                                             }
 

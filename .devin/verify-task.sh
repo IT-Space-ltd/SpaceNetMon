@@ -156,8 +156,13 @@ if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
 
-if [ "$ID" = "AI10" ] || [ "$ID" = "AI11" ]; then
+if [ "$ID" = "AI10" ] || [ "$ID" = "AI11" ] || [ "$ID" = "AI12" ]; then
     run_step ./.devin/check-ai10-helper.sh || exit 1
+fi
+
+if [ "$ID" = "AI12" ]; then
+    run_step tools/quantize-model.sh --validate-only || exit 1
+    run_step cargo check --locked --manifest-path tools/tensor-tools/Cargo.toml || exit 1
 fi
 
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then

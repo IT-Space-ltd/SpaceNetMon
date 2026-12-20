@@ -8,16 +8,20 @@ pub const MODEL_PACKAGE_DIR_NAME: &str = "flan-t5-small-v1";
 static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 /// The Assistant model folder lives below the same data root as the app
-/// database. The application creates no directory and downloads nothing; this
-/// function is only the stable location contract used by the lifecycle boundary
-/// and later packaging rows.
+/// database. This function creates no directory and downloads nothing itself;
+/// it is the stable location contract shared by lifecycle preflight and the
+/// explicit user-initiated package download/removal implementation.
 pub fn default_model_dir() -> PathBuf {
-    crate::db::db_path()
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("models")
-        .join(MODEL_PACKAGE_DIR_NAME)
+    crate::assistant::model_package::embedded_contract()
+        .map(|contract| {
+            crate::assistant::model_package::package_dir(
+                &crate::assistant::model_package::default_models_root(),
+                contract,
+            )
+        })
+        .unwrap_or_else(|_| {
+            crate::assistant::model_package::default_models_root().join(MODEL_PACKAGE_DIR_NAME)
+        })
 }
 
 #[cfg(feature = "assistant-engine")]
@@ -39,12 +43,15 @@ mod enabled {
         if !helper_path.is_file() {
             return Err(snm_ai::client::missing_helper_message(&helper_path));
         }
+        let contract = crate::assistant::model_package::embedded_contract()
+            .map_err(|error| format!("embedded model download contract is invalid: {error}"))?;
         Ok(HelperClientConfig::for_current_build(
             helper_path,
             super::default_model_dir(),
             crate::assistant::settings::model_threads(db),
             std::time::Duration::from_secs(crate::assistant::settings::idle_unload_seconds(db)),
-        ))
+        )
+        .with_model_integrity(crate::assistant::model_package::helper_integrity(contract)))
     }
 
     /// Refresh the one process-wide helper client configuration. The client is

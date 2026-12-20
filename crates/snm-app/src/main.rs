@@ -83,6 +83,11 @@ struct RecommendedFeed {
     bundled: Option<&'static [u8]>,
 }
 
+enum AssistantModelDownloadUiEvent {
+    Progress(assistant::model_package::DownloadProgress),
+    Finished(Result<String, assistant::model_package::ModelDownloadError>),
+}
+
 const DEFAULT_FEED_SEED_VERSION: &str = "2";
 static PHISHING_DATABASE_SNAPSHOT: &[u8] =
     include_bytes!("../assets/adblock-lists/phishing-database-active-domains.txt.gz");
@@ -2300,6 +2305,7 @@ struct AppState {
     assistant_adblock_state_known: bool,
     assistant_adblock_status_available: bool,
     assistant_review_enabled: bool,
+    assistant_model_download_cancel: Option<Arc<AtomicBool>>,
     assistant_reset_clicked_at: Option<std::time::Instant>,
     assistant_maintain_day: i64,
     history_index: i32,
@@ -2424,6 +2430,7 @@ impl AppState {
             assistant_adblock_state_known: false,
             assistant_adblock_status_available: false,
             assistant_review_enabled: true,
+            assistant_model_download_cancel: None,
             assistant_reset_clicked_at: None,
             assistant_maintain_day: 0,
             history_index: 0,
@@ -2795,6 +2802,63 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
         format!("Show more ({} of {})", visible_count, result.findings.len()).into(),
     );
     app.set_assistant_enable_summaries_visible(true);
+}
+
+fn refresh_assistant_model_package_ui(app: &AppWindow, download_active: bool) {
+    match assistant::model_package::embedded_contract() {
+        Ok(contract) => {
+            let state = assistant::model_package::inspect_local_package(
+                &assistant::model_package::default_models_root(),
+                contract,
+            );
+            app.set_assistant_model_status_text(
+                assistant::settings::model_state_status_text(
+                    app.get_assistant_model_enabled(),
+                    &state,
+                )
+                .into(),
+            );
+            app.set_assistant_model_download_enabled(
+                !download_active
+                    && !matches!(
+                        state,
+                        assistant::model_package::ModelPackageState::Installed { .. }
+                    ),
+            );
+            app.set_assistant_model_remove_enabled(!download_active && state.removable());
+            app.set_assistant_model_cancel_visible(download_active);
+            app.set_assistant_model_about_text(
+                assistant::model_package::about_text(contract).into(),
+            );
+        }
+        Err(error) => {
+            app.set_assistant_model_status_text(
+                format!("Model package contract is invalid in this build: {error}").into(),
+            );
+            app.set_assistant_model_download_enabled(false);
+            app.set_assistant_model_remove_enabled(false);
+            app.set_assistant_model_cancel_visible(false);
+            app.set_assistant_model_about_text(
+                "The compiled model package metadata is invalid; deterministic review remains available."
+                    .into(),
+            );
+        }
+    }
+    if !download_active {
+        app.set_assistant_model_progress_text("".into());
+    }
+}
+
+fn assistant_model_progress_text(progress: &assistant::model_package::DownloadProgress) -> String {
+    format!(
+        "Downloading {} ({}/{}) — {} of {} file bytes, {}% of total package",
+        progress.file_name,
+        progress.file_index + 1,
+        progress.file_count,
+        assistant::settings::format_bytes(progress.file_bytes),
+        assistant::settings::format_bytes(progress.file_size),
+        progress.percent()
+    )
 }
 
 fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
@@ -3531,6 +3595,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     firewall_ui::start_dns_bypass_sync_worker(Arc::clone(&db), firewall_tx.clone());
     let (geo_tx, geo_source_rx) = bounded::<Result<String, String>>(4);
     let (geo_event_tx, geo_rx) = bounded::<Result<String, String>>(4);
+    let (model_download_tx, model_download_source_rx) =
+        bounded::<AssistantModelDownloadUiEvent>(128);
+    let (model_download_event_tx, model_download_rx) =
+        bounded::<AssistantModelDownloadUiEvent>(128);
     let (scorecard_tx, scorecard_source_rx) =
         scorecard::start_worker(Arc::clone(&db), Arc::clone(&capture_state));
     let (scorecard_event_tx, scorecard_rx) = bounded::<scorecard::ScorecardRunResult>(2);
@@ -3606,6 +3674,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     start_ui_event_forwarder(adblock_source_rx, adblock_event_tx, app.as_weak());
     start_ui_event_forwarder(firewall_source_rx, firewall_event_tx, app.as_weak());
     start_ui_event_forwarder(geo_source_rx, geo_event_tx, app.as_weak());
+    start_ui_event_forwarder(
+        model_download_source_rx,
+        model_download_event_tx,
+        app.as_weak(),
+    );
     start_ui_event_forwarder(scorecard_source_rx, scorecard_event_tx, app.as_weak());
     start_ui_event_forwarder(assistant_source_rx, assistant_event_tx, app.as_weak());
     start_ui_event_forwarder(catalog_source_rx, catalog_event_tx, app.as_weak());
@@ -3753,14 +3826,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let assistant_thread_maximum = assistant::settings::max_configurable_model_threads();
     app.set_assistant_review_enabled(initial_assistant_review_enabled);
     app.set_assistant_model_enabled(initial_assistant_model_enabled);
-    app.set_assistant_model_status_text(
-        assistant::settings::model_status_text(initial_assistant_model_enabled).into(),
-    );
     app.set_assistant_threads_text(initial_assistant_threads.to_string().into());
     app.set_assistant_threads_hint(format!("1–{assistant_thread_maximum} helper threads").into());
     app.set_assistant_idle_unload_text(initial_assistant_idle_unload.to_string().into());
     app.set_assistant_settings_status_text("".into());
     app.set_assistant_reset_confirm(false);
+    refresh_assistant_model_package_ui(&app, false);
     if let Err(error) = assistant::model_helper::configure_from_settings(&db) {
         db.log_event(
             "assistant",
@@ -7940,6 +8011,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.on_assistant_model_changed({
         let weak = app.as_weak();
         let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
         move |enabled| {
             let Some(app) = weak.upgrade() else { return };
             assistant::settings::set_model_enabled(&db, enabled);
@@ -7947,14 +8019,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(_) => None,
                 Err(error) => Some(format!(" Helper lifecycle could not be configured: {error}.")),
             };
-            app.set_assistant_model_status_text(
-                assistant::settings::model_status_text(enabled).into(),
-            );
+            let download_active = state.borrow().assistant_model_download_cancel.is_some();
+            refresh_assistant_model_package_ui(&app, download_active);
             app.set_assistant_settings_status_text(
                 format!(
                     "{}{}",
                     if enabled {
-                        "Preference saved. No model package or download exists in this build, so deterministic card text remains in use."
+                        "Preference saved. The model is used only when a verified local package is installed; deterministic card text remains the fallback."
                     } else {
                         "AI model use is off; deterministic card text is used and the helper is stopped."
                     },
@@ -7962,6 +8033,118 @@ fn main() -> Result<(), Box<dyn Error>> {
                 )
                 .into(),
             );
+        }
+    });
+    app.on_assistant_download_model({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let model_download_tx = model_download_tx.clone();
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let contract = match assistant::model_package::embedded_contract() {
+                Ok(contract) => contract,
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Cannot download the model because the compiled package contract is invalid: {error}")
+                            .into(),
+                    );
+                    return;
+                }
+            };
+            let mut state = state.borrow_mut();
+            if state.assistant_model_download_cancel.is_some() {
+                app.set_assistant_settings_status_text(
+                    "A model download is already running.".into(),
+                );
+                return;
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            state.assistant_model_download_cancel = Some(Arc::clone(&cancel));
+            app.set_assistant_model_progress_text(
+                "Preparing the explicit model download; no request has started yet…".into(),
+            );
+            refresh_assistant_model_package_ui(&app, true);
+            app.set_assistant_settings_status_text(
+                "Model download started after the shown source/size consent. Only the pinned package files are downloaded; no local finding or connection data is uploaded."
+                    .into(),
+            );
+            let tx = model_download_tx.clone();
+            let models_root = assistant::model_package::default_models_root();
+            spawn_named("snm-model-download", move || {
+                let result = assistant::model_package::download_package(
+                    contract,
+                    &models_root,
+                    &cancel,
+                    |progress| {
+                        let _ = tx.send(AssistantModelDownloadUiEvent::Progress(progress));
+                    },
+                )
+                .map(|path| path.display().to_string());
+                let _ = tx.send(AssistantModelDownloadUiEvent::Finished(result));
+            });
+        }
+    });
+    app.on_assistant_cancel_model_download({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let state = state.borrow();
+            if let Some(cancel) = &state.assistant_model_download_cancel {
+                cancel.store(true, Ordering::Relaxed);
+                app.set_assistant_settings_status_text(
+                    "Model download cancellation requested; partial .part data is kept only for an explicit later resume/restart."
+                        .into(),
+                );
+            }
+        }
+    });
+    app.on_assistant_remove_model({
+        let weak = app.as_weak();
+        let db = Arc::clone(&db);
+        let state = Rc::clone(&state);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            if state.borrow().assistant_model_download_cancel.is_some() {
+                app.set_assistant_settings_status_text(
+                    "Cancel the running model download before removing the package.".into(),
+                );
+                return;
+            }
+            let contract = match assistant::model_package::embedded_contract() {
+                Ok(contract) => contract,
+                Err(error) => {
+                    app.set_assistant_settings_status_text(
+                        format!("Cannot remove the model because the compiled package contract is invalid: {error}")
+                            .into(),
+                    );
+                    return;
+                }
+            };
+            assistant::model_helper::shutdown();
+            assistant::settings::set_model_enabled(&db, false);
+            app.set_assistant_model_enabled(false);
+            let message = match assistant::model_package::remove_model_package(
+                &assistant::model_package::default_models_root(),
+                contract,
+            ) {
+                Ok(true) => {
+                    let message = "Assistant model package removed; AI model use is off and deterministic review remains available.".to_string();
+                    db.log_event("assistant", &message);
+                    message
+                }
+                Ok(false) => {
+                    "No Assistant model package was installed; AI model use is off.".to_string()
+                }
+                Err(error) => {
+                    let message = format!("Assistant model removal failed: {error}");
+                    db.log_event("assistant", &message);
+                    message
+                }
+            };
+            let _ = assistant::model_helper::configure_from_settings(&db);
+            refresh_assistant_model_package_ui(&app, false);
+            app.set_assistant_settings_status_text(message.into());
         }
     });
     app.on_assistant_threads_changed({
@@ -9240,6 +9423,51 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 if main_window_visible {
                     render(&app, &mut state, &db, &tray, &panel);
+                }
+            }
+            let mut model_download_events = Vec::new();
+            while let Ok(event) = model_download_rx.try_recv() {
+                model_download_events.push(event);
+            }
+            for event in model_download_events {
+                match event {
+                    AssistantModelDownloadUiEvent::Progress(progress) => {
+                        if state.borrow().assistant_model_download_cancel.is_some() {
+                            app.set_assistant_model_progress_text(
+                                assistant_model_progress_text(&progress).into(),
+                            );
+                        }
+                    }
+                    AssistantModelDownloadUiEvent::Finished(result) => {
+                        {
+                            let mut state = state.borrow_mut();
+                            state.assistant_model_download_cancel = None;
+                        }
+                        let message = match result {
+                            Ok(path) => {
+                                let message = format!(
+                                    "Assistant model package downloaded, hash-verified, and installed at {path}. Deterministic review remains available without it."
+                                );
+                                db.log_event("assistant", &message);
+                                let _ = assistant::model_helper::configure_from_settings(&db);
+                                message
+                            }
+                            Err(assistant::model_package::ModelDownloadError::Cancelled) => {
+                                let message = "Assistant model download cancelled. Verified files and partial .part data were left only for a later explicit resume or restart.".to_string();
+                                db.log_event("assistant", &message);
+                                message
+                            }
+                            Err(assistant::model_package::ModelDownloadError::Failed(error)) => {
+                                let message = format!(
+                                    "Assistant model download failed before installation: {error}"
+                                );
+                                db.log_event("assistant", &message);
+                                message
+                            }
+                        };
+                        refresh_assistant_model_package_ui(&app, false);
+                        app.set_assistant_settings_status_text(message.into());
+                    }
                 }
             }
             let mut security_results = Vec::new();
@@ -16325,7 +16553,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "What it does not do",
-                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. This build has no model package, AI rewrite path, or download; card text is shown without an AI-generated label. The optional model remains separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
+                    "There is no chat, question box, cloud service, telemetry, automatic fix, blocking decision, or generated command. A pinned optional model package can be explicitly downloaded or removed in Settings, but this build still has no privacy masking/validation path or production AI rewrite caller; card text is shown without an AI-generated label. The optional model remains separate and would only rewrite the short plain-words paragraph locally after explicit setup.",
                 ),
                 detail_section("Dismiss and feedback"),
                 detail_row(
@@ -16344,7 +16572,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_row(
                     "Helper boundary",
                     &format!(
-                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary with a local candle inference engine. It is not started by opening Settings, never downloads anything, and cannot produce user-visible text in this build because masking, validation, model packaging/download, evaluation, and the production rewrite caller are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
+                        "Normal release packages place a same-build spacenetmon-ai executable beside the app as a lazy local process boundary with a local candle inference engine. It is not started by opening Settings and never downloads anything; only the application downloads the explicitly requested pinned package. The helper cannot produce user-visible text in this build because masking, validation, evaluation, cache integration, and the production rewrite caller are absent. Platform isolation for this build: {}. If a hard isolation filter cannot be installed where one is implemented, the helper exits rather than running unfiltered.",
                         assistant::model_helper::isolation_status()
                     ),
                 ),
@@ -16579,7 +16807,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "AI summaries and local data",
-                    "Settings → Assistant contains the default-off Use AI model preference, honest not-downloaded status, disabled Download/Remove placeholders, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. The helper executable contains a local inference engine but remains only a same-build process boundary in this build: opening the page never starts it or a download, and no packaged model or production rewrite path can produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
+                    "Settings → Assistant contains the default-off Use AI model preference, exact installed/missing/incomplete/corrupt package status, functional Download/Cancel/Remove model controls, and Threads/Idle-unload values used to configure the lazy local helper lifecycle. Download is explicit only after the pinned GitHub source and total size are shown; files are hash-verified locally and no finding or connection data is uploaded. Opening the page never starts the helper or a download. The helper executable contains a local inference engine but remains only a same-build process boundary in this build because masking, validation, evaluation, cache integration, and the production rewrite path cannot yet produce rewritten text. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals/cache/feedback/coverage/first-seen rows while preserving settings and unrelated user data. Cache is retained at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB locally; feedback and coverage never leave this device.",
                 ),
             ],
         ),

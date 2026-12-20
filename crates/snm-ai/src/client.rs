@@ -1,4 +1,4 @@
-use crate::model::inspect_model_package;
+use crate::model::{ModelIntegrity, inspect_model_package, inspect_model_package_with_integrity};
 use crate::protocol::{
     ERROR_INPUT_REJECTED, ERROR_VERSION_MISMATCH, Hello, MAX_MESSAGE_BYTES, MAX_OUTPUT_TOKENS,
     Message, Rewrite, RewriteResult, read_limited_line, write_message,
@@ -27,6 +27,7 @@ pub struct HelperClientConfig {
     pub idle_timeout: Duration,
     pub expected_version: String,
     pub expected_build_id: String,
+    pub model_integrity: Option<ModelIntegrity>,
 }
 
 impl HelperClientConfig {
@@ -43,7 +44,13 @@ impl HelperClientConfig {
             idle_timeout,
             expected_version: version().to_string(),
             expected_build_id: build_id(),
+            model_integrity: None,
         }
+    }
+
+    pub fn with_model_integrity(mut self, integrity: ModelIntegrity) -> Self {
+        self.model_integrity = Some(integrity);
+        self
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -421,7 +428,13 @@ impl AssistantHelperClient {
         if self.running.is_some() && !self.process_exited() {
             return Ok(());
         }
-        if let Err(error) = inspect_model_package(&self.config.model_dir) {
+        let inspection = match &self.config.model_integrity {
+            Some(integrity) => {
+                inspect_model_package_with_integrity(&self.config.model_dir, integrity)
+            }
+            None => inspect_model_package(&self.config.model_dir),
+        };
+        if let Err(error) = inspection {
             return Err(HelperClientError::ModelUnavailable {
                 code: error.code().to_string(),
                 message: error.message().to_string(),
