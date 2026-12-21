@@ -9,7 +9,6 @@ use super::review::{
     MAX_PRESENTED_FINDINGS, finding_states_for_persistence, ordered_findings, presented_cases,
     review_cases,
 };
-use super::rewrite;
 use super::rules_policy::{RulesPolicyContext, evaluate_rules_policy};
 use super::store;
 use super::threats_dns_network_tls::{
@@ -89,9 +88,6 @@ pub struct AssistantFindingView {
     pub title: String,
     pub context: String,
     pub plain_words: String,
-    /// True when any part of the plain-words paragraph came from the local
-    /// validated model path rather than embedded card text.
-    pub plain_words_ai_generated: bool,
     pub why: String,
     pub if_allowed_label: String,
     pub if_allowed: String,
@@ -116,13 +112,6 @@ pub struct AssistantReviewResult {
     pub total_cases: usize,
     pub unavailable_sources: Vec<String>,
     pub errors: Vec<String>,
-    /// Exact count-only state used by the UI to refresh Settings immediately
-    /// when the rolling validator gate switched the model preference off.
-    pub model_quality_disabled: bool,
-    /// Model preference state at the end of the background review. Helper
-    /// failures can switch it off inside the worker, so the UI uses this to
-    /// avoid leaving a stale enabled switch visible.
-    pub model_preference_enabled: bool,
 }
 
 impl AssistantReviewResult {
@@ -412,7 +401,6 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         }
     };
     let mut findings_out = Vec::new();
-    let mut rewrite_batch = rewrite::production_rewrite_batch(db);
     match embedded_playbooks() {
         Ok(playbooks) => {
             for case in presented_cases(&cases) {
@@ -420,7 +408,6 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
                     case,
                     playbooks,
                     &feedback_by_key,
-                    &mut rewrite_batch,
                     &mut errors,
                 ));
             }
@@ -434,7 +421,6 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             }
         }
     }
-    let rewrite_stats = rewrite_batch.finish(&mut errors);
     let unavailable_sources = snapshot
         .unavailable_sources
         .iter()
@@ -452,8 +438,6 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
         total_cases,
         unavailable_sources,
         errors,
-        model_quality_disabled: rewrite_stats.quality_disabled,
-        model_preference_enabled: super::settings::model_enabled(db),
     }
 }
 
@@ -485,7 +469,6 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
         title: finding.kind.as_str().to_string(),
         context: finding_context(finding),
         plain_words: "The deterministic explanation for this finding could not be rendered. The finding is still shown rather than hidden.".to_string(),
-        plain_words_ai_generated: false,
         why: "The playbook text is unavailable, so review the affected item manually before changing it.".to_string(),
         if_allowed_label: "If allowed".to_string(),
         if_allowed: String::new(),
@@ -538,7 +521,6 @@ fn render_case_view(
     case: &super::review::FindingCase,
     playbooks: &PlaybookSet,
     feedback_by_key: &BTreeMap<super::findings::StableKey, store::FeedbackVote>,
-    rewrite_batch: &mut rewrite::RewriteBatch<'_>,
     errors: &mut Vec<String>,
 ) -> AssistantFindingView {
     let Some(primary) = case.findings.first() else {
@@ -552,7 +534,6 @@ fn render_case_view(
             title: "Empty finding".to_string(),
             context: String::new(),
             plain_words: String::new(),
-            plain_words_ai_generated: false,
             why: String::new(),
             if_allowed_label: "If allowed".to_string(),
             if_allowed: String::new(),
@@ -626,11 +607,6 @@ fn render_case_view(
         votes.len() == case.findings.len() && votes.iter().all(|vote| vote == first_vote)
     });
     let feedback_mixed = !votes.is_empty() && unanimous_vote.is_none();
-    let plain_rewrites = rendered_pairs
-        .iter()
-        .map(|(finding, card)| rewrite_batch.rewrite_plain_words(finding, card))
-        .collect::<Vec<_>>();
-    let plain_words_ai_generated = plain_rewrites.iter().any(|rewrite| rewrite.ai_generated);
     AssistantFindingView {
         stable_key: primary.stable_key().to_string(),
         finding_keys,
@@ -640,8 +616,7 @@ fn render_case_view(
         severity_label: severity_label(case.severity).to_string(),
         title: first.title.clone(),
         context,
-        plain_words: join_plain_rewrites(&plain_rewrites),
-        plain_words_ai_generated,
+        plain_words: join_card_fields(&rendered, |card| card.meaning.as_str()),
         why: join_card_fields(&rendered, |card| card.why.as_str()),
         if_allowed_label: first.consequence_labels.if_allowed.to_string(),
         if_allowed: join_card_fields(&rendered, |card| card.if_allowed.as_str()),
@@ -652,18 +627,6 @@ fn render_case_view(
         steps_text: numbered_steps(&rendered),
         adjusts,
     }
-}
-
-fn join_plain_rewrites(rewrites: &[rewrite::PlainWordsRewrite]) -> String {
-    if rewrites.len() == 1 {
-        return rewrites[0].text.clone();
-    }
-    rewrites
-        .iter()
-        .enumerate()
-        .map(|(index, rewrite)| format!("{}. {}", index + 1, rewrite.text))
-        .collect::<Vec<_>>()
-        .join("\n\n")
 }
 
 fn join_card_fields(
@@ -894,7 +857,6 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rewrite;
     use super::*;
 
     fn finding_for_test(subject: &str) -> Finding {
@@ -1030,6 +992,17 @@ mod tests {
     fn hidden_findings_keep_first_seen_state_and_count_toward_kind_coverage() {
         let status = quiet_firewall_status(vec![broad_allow_rule()]);
         let db = Db::open_in_memory().expect("in-memory database opens");
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_cache (cache_key,text,created) VALUES (?1,?2,?3)",
+                rusqlite::params![
+                    "dt02-legacy",
+                    "masked historical rewrite",
+                    now_unix_millis() / 1000
+                ],
+            )
+        })
+        .expect("legacy cache row inserts");
         let key = super::super::findings::StableKey::from_canonical("PB-R04|rule|broad-allow")
             .expect("valid stable key");
         store::save_dismissal(
@@ -1056,6 +1029,13 @@ mod tests {
                 .expect("finding states load")
                 .contains_key(&key),
             "dismissal hides presentation without erasing first-seen state"
+        );
+        assert_eq!(
+            store::assistant_local_data_summary(&db)
+                .expect("assistant data summary loads")
+                .cache_entries,
+            1,
+            "deterministic review must neither write nor migrate legacy cache rows before DT03"
         );
         assert_eq!(
             store::coverage_entries(&db).expect("coverage loads"),
@@ -1141,13 +1121,10 @@ mod tests {
 
         let no_feedback = BTreeMap::new();
         let mut errors = Vec::new();
-        let db = Db::open_in_memory().expect("in-memory database opens");
-        let mut rewrite_batch = rewrite::production_rewrite_batch(&db);
         let view = render_case_view(
             &case,
             embedded_playbooks().expect("embedded playbooks"),
             &no_feedback,
-            &mut rewrite_batch,
             &mut errors,
         );
         assert_eq!(
@@ -1165,7 +1142,6 @@ mod tests {
             &case,
             embedded_playbooks().expect("embedded playbooks"),
             &unanimous,
-            &mut rewrite_batch,
             &mut errors,
         );
         assert_eq!(view.feedback_vote, Some(store::FeedbackVote::Up));
@@ -1179,7 +1155,6 @@ mod tests {
             &case,
             embedded_playbooks().expect("embedded playbooks"),
             &mixed,
-            &mut rewrite_batch,
             &mut errors,
         );
         assert_eq!(view.feedback_vote, None);
@@ -1292,13 +1267,10 @@ mod tests {
         );
         let case = super::super::review::FindingCase::from_finding(finding);
         let mut errors = Vec::new();
-        let db = Db::open_in_memory().expect("in-memory database opens");
-        let mut rewrite_batch = rewrite::production_rewrite_batch(&db);
         let view = render_case_view(
             &case,
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
-            &mut rewrite_batch,
             &mut errors,
         );
         assert!(errors.is_empty(), "unexpected render errors: {errors:?}");
@@ -1341,13 +1313,13 @@ mod tests {
         assert!(ui_source.contains("\"Assistant\""));
         assert!(!panel_source.contains("LineEdit"));
         assert!(!panel_source.contains("TextEdit"));
-        assert!(panel_source.contains("AI-generated summary, may be wrong"));
-        assert!(panel_source.contains("if row.plain_words_ai_generated"));
+        assert!(!panel_source.contains("AI-generated summary"));
+        assert!(!panel_source.contains("plain_words_ai_generated"));
         assert!(panel_source.contains("In plain words"));
         assert!(panel_source.contains("Why it matters"));
         assert!(panel_source.contains("What you can do"));
-        assert!(panel_source.contains("Enable AI summaries"));
-        assert!(panel_source.contains("accessible-label: root.text"));
+        assert!(!panel_source.contains("Enable AI summaries"));
+        assert!(panel_source.contains("Review text is deterministic, local-only"));
         assert!(panel_source.contains("the Assistant never applies a change by itself"));
         assert!(panel_source.contains("Dismiss once"));
         assert!(panel_source.contains("For 30 days"));
@@ -1369,7 +1341,8 @@ mod tests {
         assert!(
             main_source.contains("app.set_assistant_empty_title_text(\"No issues found\".into());")
         );
-        assert!(main_source.contains("app.set_settings_category(7);"));
+        assert!(!ui_source.contains("assistant_enable_summaries"));
+        assert!(!main_source.contains("app.on_assistant_enable_summaries({"));
     }
 
     #[test]
@@ -1382,31 +1355,29 @@ mod tests {
         assert!(ui_source.contains(
             "settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0"
         ));
-        assert!(ui_source.contains("Deterministic local review and optional AI summaries"));
+        assert!(ui_source.contains("Deterministic local review"));
         assert!(ui_source.contains("if root.settings_category_safe == 7: VerticalLayout"));
         assert!(ui_source.contains("root.assistant_review_changed(value)"));
         assert!(ui_source.contains("root.assistant_restore_dismissed()"));
         assert!(ui_source.contains("root.assistant_reset_data()"));
-        assert!(ui_source.contains("text: \"Download model\";"));
-        assert!(ui_source.contains("text: \"Remove model\";"));
-        assert!(ui_source.contains("enabled: root.assistant_model_download_enabled;"));
-        assert!(ui_source.contains("enabled: root.assistant_model_remove_enabled;"));
-        assert!(ui_source.contains("root.assistant_download_model();"));
-        assert!(ui_source.contains("root.assistant_remove_model();"));
-        assert!(ui_source.contains("root.assistant_cancel_model_download();"));
+        assert!(!ui_source.contains("text: \"Download model\";"));
+        assert!(!ui_source.contains("text: \"Remove model\";"));
+        assert!(!ui_source.contains("assistant_model_"));
+        assert!(!ui_source.contains("assistant_threads_changed"));
+        assert!(!ui_source.contains("assistant_idle_unload_changed"));
         assert!(main_source.contains("app.on_assistant_review_changed({"));
-        assert!(main_source.contains("app.on_assistant_model_changed({"));
-        assert!(main_source.contains("app.on_assistant_download_model({"));
-        assert!(main_source.contains("app.on_assistant_remove_model({"));
-        assert!(main_source.contains("app.on_assistant_cancel_model_download({"));
-        assert!(main_source.contains("assistant::model_package::download_package("));
-        assert!(main_source.contains("assistant::model_package::remove_model_package("));
-        assert!(main_source.contains("app.on_assistant_threads_changed({"));
-        assert!(main_source.contains("app.on_assistant_idle_unload_changed({"));
+        assert!(!main_source.contains("app.on_assistant_model_changed({"));
+        assert!(!main_source.contains("app.on_assistant_download_model({"));
+        assert!(!main_source.contains("app.on_assistant_remove_model({"));
+        assert!(!main_source.contains("app.on_assistant_cancel_model_download({"));
+        assert!(!main_source.contains("model_package::"));
+        assert!(!main_source.contains("model_helper::"));
+        assert!(!main_source.contains("app.on_assistant_threads_changed({"));
+        assert!(!main_source.contains("app.on_assistant_idle_unload_changed({"));
         assert!(main_source.contains("app.on_assistant_restore_dismissed({"));
         assert!(main_source.contains("app.on_assistant_reset_data({"));
         assert!(main_source.contains("assistant::settings::set_review_enabled(&db, enabled)"));
-        assert!(main_source.contains("assistant::settings::set_model_enabled(&db, enabled)"));
+        assert!(!main_source.contains("assistant::settings::set_model_enabled"));
         assert!(main_source.contains("assistant::store::restore_dismissed_findings(&db)"));
         assert!(main_source.contains("assistant::store::reset_assistant_data(&db)"));
         assert!(main_source.contains("assistant::store::maintain_local_data(&db, now_unix())"));
@@ -1434,13 +1405,10 @@ mod tests {
         );
         let case = super::super::review::FindingCase::from_finding(finding);
         let mut errors = Vec::new();
-        let db = Db::open_in_memory().expect("in-memory database opens");
-        let mut rewrite_batch = rewrite::production_rewrite_batch(&db);
         let view = render_case_view(
             &case,
             embedded_playbooks().expect("embedded playbooks"),
             &BTreeMap::new(),
-            &mut rewrite_batch,
             &mut errors,
         );
         assert_eq!(view.title, "PB-R01");

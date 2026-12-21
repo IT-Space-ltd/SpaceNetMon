@@ -12,12 +12,6 @@ ignore = [
     # i-slint-core. slint 1.19.1 is the newest release, so no upgrade path
     # exists. Only datetime formatting is involved.
     "RUSTSEC-2026-0543",
-    # paste — unmaintained (RUSTSEC-2024-0436). Reached only through
-    # netlink-packet-utils 0.5.2, which netstat2 0.11.2 (latest) still pins
-    # alongside netlink-packet-sock-diag 0.4. Replacing netstat2 would mean
-    # reimplementing cross-platform socket-table enumeration. Macro-only
-    # crate; no code path in the shipped binary depends on it at runtime.
-    "RUSTSEC-2024-0436",
     # pin-utils — unmaintained (RUSTSEC-2026-0441). Reached only through
     # spin_on inside slint-macros/i-slint-compiler; proc-macro/build-time
     # dependency, never shipped in the release binary.

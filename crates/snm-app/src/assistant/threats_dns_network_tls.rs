@@ -181,7 +181,7 @@ pub fn deferred_threats_dns_network_tls_cards() -> Vec<DeferredPolicyCard> {
         let playbook_id = playbook_reference_for_finding(&kind)?;
         Some(DeferredPolicyCard {
             playbook_id,
-            missing_facts: missing.iter().copied().collect(),
+            missing_facts: missing.to_vec(),
         })
     })
     .collect()
@@ -513,7 +513,7 @@ fn collected_adblock_lists(snapshot: &FactSnapshot) -> Vec<CollectedAdblockList>
             })
         })
         .collect::<Vec<_>>();
-    lists.sort_by(|left, right| left.list_id.cmp(&right.list_id));
+    lists.sort_by_key(|list| list.list_id);
     lists
 }
 
@@ -1885,7 +1885,7 @@ fn evaluate_dns_query_findings_batch2(snapshot: &FactSnapshot, findings: &mut Ve
         .filter(|row| row.result == "blocked")
         .map(|row| row.count)
         .sum();
-    if retained_count >= BLOCKED_QUERY_SHARE_MIN_ROWS && retained_count > 0 {
+    if retained_count >= BLOCKED_QUERY_SHARE_MIN_ROWS {
         let percent = blocked_count.saturating_mul(100) / retained_count;
         if percent >= BLOCKED_QUERY_SHARE_MIN_PERCENT {
             push_batch2_finding(
@@ -2262,29 +2262,30 @@ fn evaluate_tls_findings_batch2(snapshot: &FactSnapshot, findings: &mut Vec<Find
             findings,
         );
     }
-    if enabled && singleton_bool(snapshot, "tls", "ca_present") == Some(true) {
-        if let Some(days_remaining) = singleton_integer(snapshot, "tls", "ca_days_remaining") {
-            if days_remaining < 0 {
-                push_batch2_finding(
-                    "PB-L07",
-                    Severity::High,
-                    SubjectKind::Service,
-                    "tls-local-certificate",
-                    fact_pairs(&[("days", FactValue::Integer(days_remaining.saturating_abs()))]),
-                    now,
-                    findings,
-                );
-            } else if days_remaining < TLS_CA_RENEWAL_WARNING_DAYS {
-                push_batch2_finding(
-                    "PB-L08",
-                    Severity::Medium,
-                    SubjectKind::Service,
-                    "tls-local-certificate",
-                    fact_pairs(&[("days", FactValue::Integer(days_remaining))]),
-                    now,
-                    findings,
-                );
-            }
+    if enabled
+        && singleton_bool(snapshot, "tls", "ca_present") == Some(true)
+        && let Some(days_remaining) = singleton_integer(snapshot, "tls", "ca_days_remaining")
+    {
+        if days_remaining < 0 {
+            push_batch2_finding(
+                "PB-L07",
+                Severity::High,
+                SubjectKind::Service,
+                "tls-local-certificate",
+                fact_pairs(&[("days", FactValue::Integer(days_remaining.saturating_abs()))]),
+                now,
+                findings,
+            );
+        } else if days_remaining < TLS_CA_RENEWAL_WARNING_DAYS {
+            push_batch2_finding(
+                "PB-L08",
+                Severity::Medium,
+                SubjectKind::Service,
+                "tls-local-certificate",
+                fact_pairs(&[("days", FactValue::Integer(days_remaining))]),
+                now,
+                findings,
+            );
         }
     }
     if let Some(error) =

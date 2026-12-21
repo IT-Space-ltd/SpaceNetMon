@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "corrected_prompt_version": "plain-v2",
+  "decision_utc": "2026-12-21 (date only; exact UTC time not recorded)",
+  "meaning_reviews": {
+    "q6k": {
+      "reviewed_passed_outputs": 30,
+      "meaning_wrong_count": null,
+      "meaning_wrong_rows": [],
+      "owner_call": "rejected: not approved for meaning preservation or practical simplification value",
+      "evidence_note": "Developer pre-review flagged eval-009 and eval-049 as apparent Q6_K meaning problems, but the owner closure was a broader meaning/value rejection rather than a row-by-row adjudication."
+    },
+    "q8_0": {
+      "reviewed_passed_outputs": 30,
+      "meaning_wrong_count": null,
+      "meaning_wrong_rows": [],
+      "owner_call": "rejected: mostly copied input and did not provide enough practical simplification value",
+      "evidence_note": "The owner closure was a broader meaning/value rejection rather than a row-by-row adjudication."
+    }
+  },
+  "final_ai92_result": "fail-close-model-path",
+  "selected_quantization": null,
+  "closure_note": "FLAN-T5-small passed the numeric validator/latency/memory gates but was not approved for meaning/value. The separate FLAN-T5-base experiment exceeded acceptable resource cost while mostly copying input. Deterministic playbook cards remain the only plain-words source."
+}

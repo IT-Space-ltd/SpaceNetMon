@@ -1,11 +1,8 @@
 pub mod adjust;
 pub mod facts;
 pub mod findings;
-pub mod model_helper;
-pub mod model_package;
 pub mod playbooks;
 pub mod review;
-pub mod rewrite;
 pub mod rules_policy;
 pub mod settings;
 pub mod store;
@@ -38,19 +35,11 @@ pub use rules_policy::{
     DeferredPolicyCard, RulesPolicyContext, RulesPolicyEvaluation, deferred_rules_policy_cards,
     evaluate_rules_policy,
 };
-pub use settings::{
-    DEFAULT_IDLE_UNLOAD_SECONDS, DEFAULT_MODEL_THREADS, IDLE_UNLOAD_SECONDS_SETTING,
-    MAX_IDLE_UNLOAD_SECONDS, MODEL_ENABLED_SETTING, MODEL_THREADS_SETTING, REVIEW_ENABLED_SETTING,
-    available_thread_count, format_bytes, idle_unload_seconds, max_configurable_model_threads,
-    model_enabled, model_status_text, model_threads, parse_idle_unload_seconds, parse_threads,
-    review_enabled, set_idle_unload_seconds, set_model_enabled, set_model_threads,
-    set_review_enabled,
-};
+pub use settings::{REVIEW_ENABLED_SETTING, format_bytes, review_enabled, set_review_enabled};
 pub use store::{
-    ASSISTANT_CACHE_RETENTION_SECS, ASSISTANT_DATA_SIZE_LIMIT_BYTES,
-    ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCacheEntry, AssistantCoverage, AssistantDismissal,
-    AssistantFeedback, AssistantFindingState, AssistantLocalDataSummary, AssistantPruneStats,
-    AssistantResetStats, CacheKey, DismissalScope, FeedbackVote,
+    ASSISTANT_DATA_SIZE_LIMIT_BYTES, ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCoverage,
+    AssistantDismissal, AssistantFeedback, AssistantFindingState, AssistantLocalDataSummary,
+    AssistantPruneStats, AssistantResetStats, DismissalScope, FeedbackVote,
 };
 pub use threats_dns_network_tls::{
     ThreatsDnsNetworkTlsContext, ThreatsDnsNetworkTlsEvaluation,

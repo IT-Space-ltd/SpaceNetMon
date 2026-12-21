@@ -9,7 +9,6 @@ export struct AssistantFindingRow {
     title: string,
     context: string,
     plain_words: string,
-    plain_words_ai_generated: bool,
     why: string,
     if_allowed_label: string,
     if_allowed: string,
@@ -66,63 +65,6 @@ component AssistantBodyText inherits Text {
     wrap: word-wrap;
 }
 
-component AssistantTextLink inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    width: max(74px, link_text.preferred-width + 4px);
-    height: 24px;
-    horizontal-stretch: 0;
-    opacity: root.enabled ? 1 : 0.58;
-    forward-focus: focus_scope;
-    accessible-role: button;
-    accessible-enabled: root.enabled;
-    accessible-label: root.text;
-    accessible-action-default => {
-        if root.enabled {
-            root.clicked();
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => {
-            if root.enabled {
-                root.clicked();
-            }
-        }
-    }
-    link_text := Text {
-        width: parent.width;
-        height: parent.height - 2px;
-        text: root.text;
-        color: touch.has-hover || focus_scope.has-focus ? ItSpaceTheme.info : ItSpaceTheme.accent;
-        font-size: 11px;
-        font-weight: 700;
-        vertical-alignment: center;
-    }
-    Rectangle {
-        x: 0px;
-        y: parent.height - 3px;
-        width: parent.width;
-        height: 1px;
-        background: touch.has-hover || focus_scope.has-focus ? ItSpaceTheme.info : ItSpaceTheme.accent.transparentize(0.34);
-    }
-    focus_scope := FocusScope {
-        x: 0px;
-        width: 0px;
-        enabled <=> root.enabled;
-        key-pressed(event) => {
-            if event.text == Key.Space || event.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            return reject;
-        }
-    }
-}
-
 export component AssistantReviewPanel inherits Rectangle {
     in property <[AssistantFindingRow]> rows: [];
     in property <string> last_review_text: "No review yet";
@@ -132,7 +74,6 @@ export component AssistantReviewPanel inherits Rectangle {
     in property <bool> rerun_enabled: true;
     in property <bool> show_more_visible: false;
     in property <string> show_more_text: "Show more";
-    in property <bool> enable_summaries_visible: true;
     callback close_requested();
     callback rerun_requested();
     callback show_more_requested();
@@ -141,7 +82,6 @@ export component AssistantReviewPanel inherits Rectangle {
     callback dismiss_requested(int, int);
     callback feedback_requested(int, int);
     callback help_requested();
-    callback enable_summaries_requested();
 
     border-radius: 10px;
     background: ItSpaceTheme.surface-opaque;
@@ -283,13 +223,6 @@ export component AssistantReviewPanel inherits Rectangle {
                                 padding-right: 4px;
 
                                 AssistantSectionHeading { text: "In plain words"; }
-                                if row.plain_words_ai_generated: Text {
-                                    text: "AI-generated summary, may be wrong";
-                                    color: ItSpaceTheme.warning-text;
-                                    font-size: 10.5px;
-                                    font-weight: 700;
-                                    wrap: word-wrap;
-                                }
                                 AssistantBodyText { text: row.plain_words; }
                                 AssistantSectionHeading { text: "Why it matters"; }
                                 AssistantBodyText { text: row.why; }
@@ -436,17 +369,13 @@ export component AssistantReviewPanel inherits Rectangle {
         HorizontalLayout {
             height: 32px;
             spacing: 7px;
-            if root.enable_summaries_visible: Text {
-                text: "AI summaries are off or no verified local model is installed.";
+            Text {
+                text: "Review text is deterministic, local-only, and never changes settings or rules by itself.";
                 color: ItSpaceTheme.foreground.transparentize(0.38);
                 font-size: 10.5px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
                 wrap: word-wrap;
-            }
-            if root.enable_summaries_visible: AssistantTextLink {
-                text: "Enable AI summaries";
-                clicked => { root.enable_summaries_requested(); }
             }
         }
     }

@@ -101,15 +101,13 @@ jobs:
         run: |
           cargo build --release -p snm-app --bin spacenetmon --target "${{ matrix.target }}"
           cargo build --release -p snm-daemon --bin spacenetmond --target "${{ matrix.target }}"
-          cargo build --release -p snm-ai-helper --bin spacenetmon-ai --target "${{ matrix.target }}"
       - name: Stage architecture binaries
         run: |
           set -euo pipefail
           mkdir -p "artifacts/linux-${{ matrix.arch }}"
           cp "target/${{ matrix.target }}/release/spacenetmon" "artifacts/linux-${{ matrix.arch }}/"
           cp "target/${{ matrix.target }}/release/spacenetmond" "artifacts/linux-${{ matrix.arch }}/"
-          cp "target/${{ matrix.target }}/release/spacenetmon-ai" "artifacts/linux-${{ matrix.arch }}/"
-          chmod 0755 "artifacts/linux-${{ matrix.arch }}/spacenetmon" "artifacts/linux-${{ matrix.arch }}/spacenetmond" "artifacts/linux-${{ matrix.arch }}/spacenetmon-ai"
+          chmod 0755 "artifacts/linux-${{ matrix.arch }}/spacenetmon" "artifacts/linux-${{ matrix.arch }}/spacenetmond"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
@@ -149,10 +147,8 @@ jobs:
             "$outdir"
           cp downloaded-linux/linux-x86_64/spacenetmon "$stage/bin/x86_64/"
           cp downloaded-linux/linux-x86_64/spacenetmond "$stage/bin/x86_64/"
-          cp downloaded-linux/linux-x86_64/spacenetmon-ai "$stage/bin/x86_64/"
           cp downloaded-linux/linux-aarch64/spacenetmon "$stage/bin/aarch64/"
           cp downloaded-linux/linux-aarch64/spacenetmond "$stage/bin/aarch64/"
-          cp downloaded-linux/linux-aarch64/spacenetmon-ai "$stage/bin/aarch64/"
           chmod 0755 "$stage/bin"/x86_64/* "$stage/bin"/aarch64/*
           cp packaging/linux/install.sh "$stage/install.sh"
           chmod 0755 "$stage/install.sh"
@@ -170,8 +166,6 @@ jobs:
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip"
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'catalog/catalog.sqlite'
           unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'catalog/catalog-ccbysa.sqlite'
-          unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'bin/x86_64/spacenetmon-ai'
-          unzip -l "$outdir/spacenetmon-${version}-linux-universal.zip" | grep -F 'bin/aarch64/spacenetmon-ai'
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -192,7 +186,6 @@ jobs:
         run: |
           cargo build --release -p snm-app --bin spacenetmon
           cargo build --release -p snm-daemon --bin spacenetmond
-          cargo build --release -p snm-ai-helper --bin spacenetmon-ai
       - name: Build NSIS installer
         shell: pwsh
         run: |
@@ -202,7 +195,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $payload, 'dist/windows/payload/licenses', 'dist/windows/payload/assets', 'dist/windows/payload/catalog-licenses' | Out-Null
           Copy-Item target/release/spacenetmon.exe "$payload/spacenetmon.exe"
           Copy-Item target/release/spacenetmond.exe "$payload/spacenetmond.exe"
-          Copy-Item target/release/spacenetmon-ai.exe "$payload/spacenetmon-ai.exe"
           Copy-Item LICENSE "$payload/LICENSE"
           Copy-Item packaging/windows/spacenetmon.ico spacenetmon.ico
           Copy-Item packaging/windows/spacenetmon-installer.nsi spacenetmon-installer.nsi
@@ -223,7 +215,6 @@ jobs:
           }
           & $makensis -V2 "-DVERSION=$version" spacenetmon-installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
-          if (!(Test-Path "$payload/spacenetmon-ai.exe")) { throw 'spacenetmon-ai.exe was not staged' }
           if (!(Test-Path "$payload/assets/catalog.sqlite")) { throw 'catalog.sqlite was not staged' }
           if (!(Test-Path "$payload/assets/catalog-ccbysa.sqlite")) { throw 'catalog-ccbysa.sqlite was not staged' }
           if (!(Test-Path 'dist/windows/NetMoninstall.exe')) { throw 'NetMoninstall.exe was not produced' }
@@ -253,11 +244,9 @@ jobs:
           for target in x86_64-apple-darwin aarch64-apple-darwin; do
             cargo build --release -p snm-app --bin spacenetmon --target "$target"
             cargo build --release -p snm-daemon --bin spacenetmond --target "$target"
-            cargo build --release -p snm-ai-helper --bin spacenetmon-ai --target "$target"
             arch="${target%%-*}"
             cp "target/$target/release/spacenetmon" "dist/macos/input/$arch/"
             cp "target/$target/release/spacenetmond" "dist/macos/input/$arch/"
-            cp "target/$target/release/spacenetmon-ai" "dist/macos/input/$arch/"
             rm -rf "target/$target"
           done
       - name: Create universal app bundle and DMG
@@ -267,7 +256,7 @@ jobs:
           root="$GITHUB_WORKSPACE/dist/macos"
           app="$root/dmg-root/Space Net Monitor.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/licenses" "$app/Contents/Resources/catalog" "$app/Contents/Resources/catalog-licenses"
-          for binary in spacenetmon spacenetmond spacenetmon-ai; do
+          for binary in spacenetmon spacenetmond; do
             lipo -create \
               "dist/macos/input/x86_64/$binary" \
               "dist/macos/input/aarch64/$binary" \
@@ -286,7 +275,6 @@ jobs:
           cp crates/snm-app/assets/oui/NOTICES.md "$app/Contents/Resources/licenses/oui-NOTICES.md"
           cp crates/snm-app/assets/adblock-lists/NOTICES.md "$app/Contents/Resources/licenses/adblock-lists-NOTICES.md"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmond"
-          codesign --force --sign - "$app/Contents/MacOS/spacenetmon-ai"
           codesign --force --sign - "$app/Contents/MacOS/spacenetmon"
           codesign --force --deep --sign - "$app"
           ln -s /Applications "$root/dmg-root/Applications"
@@ -296,7 +284,6 @@ jobs:
             -srcfolder "$root/dmg-root" \
             -ov -format UDZO \
             "$root/release/spacenetmon-${version}-macos-universal.dmg"
-          test -s "$app/Contents/MacOS/spacenetmon-ai"
           test -s "$app/Contents/Resources/catalog/catalog.sqlite"
           test -s "$app/Contents/Resources/catalog/catalog-ccbysa.sqlite"
           test -s "$root/release/spacenetmon-${version}-macos-universal.dmg"
@@ -336,7 +323,6 @@ jobs:
             export CARGO_TARGET_DIR="$HOME/spacenetmon-target"
             cargo build --release -p snm-app --bin spacenetmon
             cargo build --release -p snm-daemon --bin spacenetmond
-            cargo build --release -p snm-ai-helper --bin spacenetmon-ai
             version="$RELEASE_VERSION"
             stage="$PWD/dist/freebsd-stage"
             outdir="$PWD/dist/freebsd-release"
@@ -344,8 +330,7 @@ jobs:
             mkdir -p "$stage/bin/x86_64" "$stage/desktop" "$stage/licenses" "$stage/catalog" "$stage/catalog-licenses" "$outdir"
             cp "$CARGO_TARGET_DIR/release/spacenetmon" "$stage/bin/x86_64/"
             cp "$CARGO_TARGET_DIR/release/spacenetmond" "$stage/bin/x86_64/"
-            cp "$CARGO_TARGET_DIR/release/spacenetmon-ai" "$stage/bin/x86_64/"
-            chmod 0755 "$stage/bin/x86_64/spacenetmon" "$stage/bin/x86_64/spacenetmond" "$stage/bin/x86_64/spacenetmon-ai"
+            chmod 0755 "$stage/bin/x86_64/spacenetmon" "$stage/bin/x86_64/spacenetmond"
             cp packaging/freebsd/install.sh "$stage/install.sh"
             chmod 0755 "$stage/install.sh"
             cp packaging/linux/spacenetmon.desktop "$stage/desktop/"
@@ -361,7 +346,6 @@ jobs:
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | head -80
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | grep -F 'catalog/catalog.sqlite'
             unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | grep -F 'catalog/catalog-ccbysa.sqlite'
-            unzip -l "$outdir/spacenetmon-${version}-freebsd-x86_64.zip" | grep -F 'bin/x86_64/spacenetmon-ai'
       - uses: actions/upload-artifact@v4
         with:
           name: release-freebsd

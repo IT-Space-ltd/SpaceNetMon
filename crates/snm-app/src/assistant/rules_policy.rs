@@ -76,7 +76,7 @@ pub fn deferred_rules_policy_cards() -> Vec<DeferredPolicyCard> {
         let playbook_id = playbook_reference_for_finding(&kind)?;
         Some(DeferredPolicyCard {
             playbook_id,
-            missing_facts: missing.iter().copied().collect(),
+            missing_facts: missing.to_vec(),
         })
     })
     .collect()
@@ -1964,21 +1964,16 @@ fn evaluate_forwarded_rule_hygiene_batch2(snapshot: &FactSnapshot, findings: &mu
             push_forwarded_rule_finding("PB-R47", Severity::Low, rule, facts, now, findings);
         }
 
-        if rule.match_by == "ip" && rule.device_mac.is_none() && mac_pin_supported {
-            if let Some(device) = correlate_device_by_address(rule, &devices) {
-                let mac = normalized_mac_text(&device.mac);
-                if !mac.is_empty() {
-                    let mut facts = forwarded_rule_facts(rule);
-                    put_fact(&mut facts, "mac", FactValue::Text(mac));
-                    push_forwarded_rule_finding(
-                        "PB-R48",
-                        Severity::Medium,
-                        rule,
-                        facts,
-                        now,
-                        findings,
-                    );
-                }
+        if rule.match_by == "ip"
+            && rule.device_mac.is_none()
+            && mac_pin_supported
+            && let Some(device) = correlate_device_by_address(rule, &devices)
+        {
+            let mac = normalized_mac_text(&device.mac);
+            if !mac.is_empty() {
+                let mut facts = forwarded_rule_facts(rule);
+                put_fact(&mut facts, "mac", FactValue::Text(mac));
+                push_forwarded_rule_finding("PB-R48", Severity::Medium, rule, facts, now, findings);
             }
         }
         if let Some(rule_mac) = rule.device_mac.as_deref() {

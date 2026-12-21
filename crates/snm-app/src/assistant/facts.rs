@@ -1972,7 +1972,9 @@ mod tests {
                 FactSource::DaemonAudit,
             ]
         );
-        assert!(!DAEMON_AUDIT_IPC_AVAILABLE);
+        const {
+            assert!(!DAEMON_AUDIT_IPC_AVAILABLE);
+        }
     }
 
     fn collector_rule(id: &str, priority: RulePriority, note: &str) -> FirewallRule {

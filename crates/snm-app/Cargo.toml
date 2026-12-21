@@ -18,14 +18,9 @@ path = "src/bin/catalog-builder.rs"
 name = "playbook-lint"
 path = "src/bin/playbook-lint.rs"
 
-[features]
-default = ["assistant-engine"]
-assistant-engine = ["dep:snm-ai"]
-
 [dependencies]
 snm-core = { path = "../snm-core" }
 snm-ipc = { path = "../snm-ipc" }
-snm-ai = { path = "../snm-ai", optional = true, default-features = false }
 snm-app-ui = { path = "../snm-app-ui" }
 slint = { version = "1.19.1", features = ["backend-winit", "renderer-femtovg", "renderer-software", "unstable-winit-030"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

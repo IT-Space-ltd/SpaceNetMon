@@ -305,7 +305,7 @@ struct RawPlaybookDocument {
     cards: Option<Vec<RawPlaybookCard>>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawPlaybookCard {
     id: Option<String>,
@@ -323,44 +323,13 @@ struct RawPlaybookCard {
     adjust: Option<Vec<RawPlaybookAdjust>>,
 }
 
-impl Default for RawPlaybookCard {
-    fn default() -> Self {
-        Self {
-            id: None,
-            title: None,
-            severity_hint: None,
-            vars: None,
-            fires_when: None,
-            not_when: None,
-            meaning: None,
-            why: None,
-            if_allowed: None,
-            if_blocked: None,
-            if_ignored: None,
-            steps: None,
-            adjust: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawPlaybookAdjust {
     target: Option<String>,
     prefill_keys: Option<Vec<String>>,
     actions: Option<Vec<String>>,
     instruction: Option<String>,
-}
-
-impl Default for RawPlaybookAdjust {
-    fn default() -> Self {
-        Self {
-            target: None,
-            prefill_keys: None,
-            actions: None,
-            instruction: None,
-        }
-    }
 }
 
 pub fn load_playbook_cards_json(input: &str) -> Result<PlaybookSet, PlaybookLoadError> {

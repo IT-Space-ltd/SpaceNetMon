@@ -203,7 +203,7 @@ fn encode_component(value: &str) -> String {
         let digest = Sha256::digest(value.as_bytes());
         let mut encoded = String::with_capacity(71);
         encoded.push_str("sha256-");
-        for byte in digest.iter().copied() {
+        for byte in digest.iter() {
             let _ = write!(encoded, "{byte:02x}");
         }
         return encoded;

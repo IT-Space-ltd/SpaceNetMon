@@ -567,25 +567,52 @@ mod tests {
             ("tls_inspection_settings", "tls-settings"),
         ] {
             let plan = plan_adjustment(target, &values, &actions).expect("typed plan");
-            let matched = match (family, plan) {
+            let matched = matches!(
+                (family, plan),
                 ("personal-list", AssistantAdjustPlan::AdblockPersonalList(_))
-                | ("adblock-list", AssistantAdjustPlan::AdblockListSettings { .. })
-                | ("app", AssistantAdjustPlan::AppDetails { .. })
-                | ("dns", AssistantAdjustPlan::DnsSettings { .. })
-                | ("firewall-control", AssistantAdjustPlan::FirewallControlSettings)
-                | ("default-policy", AssistantAdjustPlan::FirewallDefaultPolicySettings { .. })
-                | ("rule", AssistantAdjustPlan::FirewallRuleEditor(_))
-                | ("group-assignment", AssistantAdjustPlan::FirewallRuleGroupAssignment)
-                | ("expired-list", AssistantAdjustPlan::FirewallRuleListExpired)
-                | ("service-status", AssistantAdjustPlan::FirewallServiceStatusSettings)
-                | ("forwarded-device", AssistantAdjustPlan::ForwardedDeviceRuleEditor(_))
-                | ("network-device", AssistantAdjustPlan::NetworkDeviceDetails(_))
-                | ("network-graph", AssistantAdjustPlan::NetworkGraphHighlightDevices(_))
-                | ("scorecard", AssistantAdjustPlan::ScorecardDetails { .. })
-                | ("tls-exclusions", AssistantAdjustPlan::TlsInspectionExclusions { .. })
-                | ("tls-settings", AssistantAdjustPlan::TlsInspectionSettings) => true,
-                _ => false,
-            };
+                    | (
+                        "adblock-list",
+                        AssistantAdjustPlan::AdblockListSettings { .. }
+                    )
+                    | ("app", AssistantAdjustPlan::AppDetails { .. })
+                    | ("dns", AssistantAdjustPlan::DnsSettings { .. })
+                    | (
+                        "firewall-control",
+                        AssistantAdjustPlan::FirewallControlSettings
+                    )
+                    | (
+                        "default-policy",
+                        AssistantAdjustPlan::FirewallDefaultPolicySettings { .. }
+                    )
+                    | ("rule", AssistantAdjustPlan::FirewallRuleEditor(_))
+                    | (
+                        "group-assignment",
+                        AssistantAdjustPlan::FirewallRuleGroupAssignment
+                    )
+                    | ("expired-list", AssistantAdjustPlan::FirewallRuleListExpired)
+                    | (
+                        "service-status",
+                        AssistantAdjustPlan::FirewallServiceStatusSettings
+                    )
+                    | (
+                        "forwarded-device",
+                        AssistantAdjustPlan::ForwardedDeviceRuleEditor(_)
+                    )
+                    | (
+                        "network-device",
+                        AssistantAdjustPlan::NetworkDeviceDetails(_)
+                    )
+                    | (
+                        "network-graph",
+                        AssistantAdjustPlan::NetworkGraphHighlightDevices(_)
+                    )
+                    | ("scorecard", AssistantAdjustPlan::ScorecardDetails { .. })
+                    | (
+                        "tls-exclusions",
+                        AssistantAdjustPlan::TlsInspectionExclusions { .. }
+                    )
+                    | ("tls-settings", AssistantAdjustPlan::TlsInspectionSettings)
+            );
             assert!(matched, "target {target} mapped to the wrong editor family");
         }
     }

@@ -23,15 +23,9 @@
 .devin/pf06/
 .devin/pf07/
 .devin/__pycache__/
+docs/archive/model-evaluation/__pycache__/
 .devin/*.log
 # Task-input packages are local by default; the assistant requirements are
 # tracked because exact approved wording is part of the implementation contract.
 .devin/task-inputs/*
 !.devin/task-inputs/assistant/
-
-# Maintainer-generated Assistant model quantization/build artifacts (not source)
-/models/build/
-/models/package/
-
-# tensor-tools is maintainer-only build tooling; its Cargo target is local output
-/tools/tensor-tools/target/

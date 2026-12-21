@@ -3,7 +3,7 @@ use crate::db::Db;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, types::Type};
 use serde::{Deserialize, Serialize};
 
-pub const ASSISTANT_CACHE_RETENTION_SECS: i64 = 90 * 24 * 60 * 60;
+const ASSISTANT_CACHE_RETENTION_SECS: i64 = 90 * 24 * 60 * 60;
 pub const ASSISTANT_FEEDBACK_RETENTION_SECS: i64 = 365 * 24 * 60 * 60;
 pub const ASSISTANT_DATA_SIZE_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -39,34 +39,6 @@ pub struct AssistantDismissal {
     pub finding_key: StableKey,
     pub scope: DismissalScope,
     pub until: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct CacheKey(String);
-
-impl CacheKey {
-    pub fn new(value: impl Into<String>) -> Option<Self> {
-        let value = value.into();
-        if value.is_empty()
-            || value.len() > 1024
-            || value.bytes().any(|byte| !(0x21..=0x7e).contains(&byte))
-        {
-            return None;
-        }
-        Some(Self(value))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AssistantCacheEntry {
-    pub key: CacheKey,
-    pub text: String,
-    pub created: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,35 +168,6 @@ pub fn dismissals(db: &Db) -> rusqlite::Result<Vec<AssistantDismissal>> {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()
-    })
-}
-
-pub fn put_cache_entry(db: &Db, entry: &AssistantCacheEntry) -> rusqlite::Result<()> {
-    db.with_connection(|conn| {
-        conn.execute(
-            "INSERT OR REPLACE INTO assistant_cache (cache_key,text,created) VALUES (?1,?2,?3)",
-            params![entry.key.as_str(), entry.text.as_str(), entry.created],
-        )
-        .map(|_| ())
-    })
-}
-
-pub fn cache_entry(db: &Db, key: &CacheKey) -> rusqlite::Result<Option<AssistantCacheEntry>> {
-    db.with_connection(|conn| {
-        conn.query_row(
-            "SELECT cache_key,text,created FROM assistant_cache WHERE cache_key=?1",
-            params![key.as_str()],
-            |row| {
-                let stored_key = row.get::<_, String>(0)?;
-                Ok(AssistantCacheEntry {
-                    key: CacheKey::new(stored_key.clone())
-                        .ok_or_else(|| invalid_text_column(0, &stored_key))?,
-                    text: row.get(1)?,
-                    created: row.get(2)?,
-                })
-            },
-        )
-        .optional()
     })
 }
 
@@ -668,6 +611,40 @@ mod tests {
         finding.stable_key()
     }
 
+    fn insert_legacy_cache_row(db: &Db, key: &str, text: &str, created: i64) {
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO assistant_cache (cache_key,text,created) VALUES (?1,?2,?3)",
+                params![key, text, created],
+            )
+        })
+        .expect("legacy cache row inserts");
+    }
+
+    fn legacy_cache_row_exists(db: &Db, key: &str) -> bool {
+        db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM assistant_cache WHERE cache_key=?1",
+                params![key],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+        .expect("legacy cache row count loads")
+            > 0
+    }
+
+    fn legacy_cache_row_text(db: &Db, key: &str) -> Option<String> {
+        db.with_connection(|conn| {
+            conn.query_row(
+                "SELECT text FROM assistant_cache WHERE cache_key=?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+        })
+        .expect("legacy cache row loads")
+    }
+
     #[test]
     fn assistant_schema_tables_and_columns_are_created_additively() {
         let db = Db::open_in_memory().expect("in-memory database opens");
@@ -755,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn dismissal_feedback_cache_and_coverage_round_trip() {
+    fn dismissal_feedback_legacy_cache_and_coverage_round_trip() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let key = stable_key("rule-1");
         let dismissal = AssistantDismissal {
@@ -766,16 +743,10 @@ mod tests {
         save_dismissal(&db, &dismissal).expect("dismissal saves");
         assert_eq!(dismissals(&db).expect("dismissals load"), vec![dismissal]);
 
-        let cache_key = CacheKey::new("PB-R01:summary").expect("valid cache key");
-        let cache = AssistantCacheEntry {
-            key: cache_key.clone(),
-            text: "Plain words".to_owned(),
-            created: 1_000,
-        };
-        put_cache_entry(&db, &cache).expect("cache saves");
+        insert_legacy_cache_row(&db, "PB-R01:summary", "Plain words", 1_000);
         assert_eq!(
-            cache_entry(&db, &cache_key).expect("cache loads"),
-            Some(cache)
+            legacy_cache_row_text(&db, "PB-R01:summary").as_deref(),
+            Some("Plain words")
         );
 
         let feedback = AssistantFeedback {
@@ -901,26 +872,8 @@ mod tests {
             },
         )
         .expect("dismissal saves");
-        let old_cache_key = CacheKey::new("old").expect("valid cache key");
-        put_cache_entry(
-            &db,
-            &AssistantCacheEntry {
-                key: old_cache_key,
-                text: "old".to_owned(),
-                created: 0,
-            },
-        )
-        .expect("old cache saves");
-        let new_cache_key = CacheKey::new("new").expect("valid cache key");
-        put_cache_entry(
-            &db,
-            &AssistantCacheEntry {
-                key: new_cache_key.clone(),
-                text: "new".to_owned(),
-                created: ASSISTANT_FEEDBACK_RETENTION_SECS + 1,
-            },
-        )
-        .expect("new cache saves");
+        insert_legacy_cache_row(&db, "old", "old", 0);
+        insert_legacy_cache_row(&db, "new", "new", ASSISTANT_FEEDBACK_RETENTION_SECS + 1);
         record_feedback(
             &db,
             &AssistantFeedback {
@@ -936,11 +889,7 @@ mod tests {
         assert_eq!(stats.expired_dismissals, 1);
         assert_eq!(stats.expired_cache_entries, 1);
         assert_eq!(stats.expired_feedback_entries, 1);
-        assert!(
-            cache_entry(&db, &new_cache_key)
-                .expect("cache loads")
-                .is_some()
-        );
+        assert_eq!(legacy_cache_row_text(&db, "new").as_deref(), Some("new"));
     }
     #[test]
     fn restore_dismissed_findings_removes_only_dismissal_rows() {
@@ -955,13 +904,7 @@ mod tests {
             },
         )
         .expect("dismissal saves");
-        let cache_key = CacheKey::new("restore-cache").expect("valid cache key");
-        let cache = AssistantCacheEntry {
-            key: cache_key.clone(),
-            text: "kept".to_owned(),
-            created: 10,
-        };
-        put_cache_entry(&db, &cache).expect("cache saves");
+        insert_legacy_cache_row(&db, "restore-cache", "kept", 10);
 
         assert_eq!(
             restore_dismissed_findings(&db).expect("dismissals restore"),
@@ -969,8 +912,8 @@ mod tests {
         );
         assert!(dismissals(&db).expect("dismissals load").is_empty());
         assert_eq!(
-            cache_entry(&db, &cache_key).expect("cache loads"),
-            Some(cache)
+            legacy_cache_row_text(&db, "restore-cache").as_deref(),
+            Some("kept")
         );
         assert_eq!(
             restore_dismissed_findings(&db).expect("empty restore succeeds"),
@@ -991,15 +934,7 @@ mod tests {
             },
         )
         .expect("dismissal saves");
-        put_cache_entry(
-            &db,
-            &AssistantCacheEntry {
-                key: CacheKey::new("reset-cache").expect("valid cache key"),
-                text: "reset".to_owned(),
-                created: 10,
-            },
-        )
-        .expect("cache saves");
+        insert_legacy_cache_row(&db, "reset-cache", "reset", 10);
         record_feedback(
             &db,
             &AssistantFeedback {
@@ -1055,15 +990,7 @@ mod tests {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let one_mib = "x".repeat(1024 * 1024);
         for index in 0..10 {
-            put_cache_entry(
-                &db,
-                &AssistantCacheEntry {
-                    key: CacheKey::new(format!("cache-{index}")).expect("valid cache key"),
-                    text: one_mib.clone(),
-                    created: index,
-                },
-            )
-            .expect("cache entry saves");
+            insert_legacy_cache_row(&db, &format!("cache-{index}"), &one_mib, index);
         }
         let key = stable_key("size-order");
         save_dismissal(
@@ -1114,16 +1041,8 @@ mod tests {
         assert_eq!(stats.size_evicted_finding_states, 0);
         assert_eq!(stats.size_evicted_dismissals, 0);
         assert!(stats.logical_size_bytes <= ASSISTANT_DATA_SIZE_LIMIT_BYTES);
-        assert!(
-            cache_entry(&db, &CacheKey::new("cache-0").expect("valid cache key"))
-                .expect("oldest cache loads")
-                .is_none()
-        );
-        assert!(
-            cache_entry(&db, &CacheKey::new("cache-9").expect("valid cache key"))
-                .expect("newest cache loads")
-                .is_some()
-        );
+        assert!(!legacy_cache_row_exists(&db, "cache-0"));
+        assert!(legacy_cache_row_exists(&db, "cache-9"));
         assert_eq!(dismissals(&db).expect("dismissals load").len(), 1);
         assert_eq!(feedback_entries(&db).expect("feedback loads").len(), 1);
         assert_eq!(coverage_entries(&db).expect("coverage loads").len(), 1);

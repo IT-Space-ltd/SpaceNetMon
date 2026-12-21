@@ -156,13 +156,16 @@ if [ "$ID" = "HF101" ]; then
     run_step ./.devin/check-hf101-hotfix.sh || exit 1
 fi
 
-if [ "$ID" = "AI10" ] || [ "$ID" = "AI11" ] || [ "$ID" = "AI12" ]; then
-    run_step ./.devin/check-ai10-helper.sh || exit 1
+if [ "$ID" = "AI14" ]; then
+    run_step python3 docs/archive/model-evaluation/run_evaluation.py --self-test || exit 1
+    run_step python3 docs/archive/model-evaluation/check_evaluation.py || exit 1
 fi
 
-if [ "$ID" = "AI12" ]; then
-    run_step tools/quantize-model.sh --validate-only || exit 1
-    run_step cargo check --locked --manifest-path tools/tensor-tools/Cargo.toml || exit 1
+if [ "$ID" = "DT02" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step ./.devin/check-static.sh || exit 1
+    run_step ./.devin/check-security.sh || exit 1
 fi
 
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then

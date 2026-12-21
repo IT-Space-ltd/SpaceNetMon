@@ -1267,7 +1267,7 @@ slint::slint! {
         in-out property <int> settings_category: 0;
         private property <int> settings_category_safe: settings_category >= 0 && settings_category < settings_titles.length ? settings_category : 0;
         private property <[string]> settings_titles: ["General", "Network", "Threat intelligence", "Adblock lists", "Data & storage", "Scorecard", "Network graph", "Assistant", "About"];
-        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review and optional AI summaries", "Features, version, and changelog"];
+        private property <[string]> settings_subtitles: ["Alerts and application attribution", "Interfaces, capture, and router flow input", "Offline GeoIP, ASN, and local indicator feeds", "Daemon-enforced DNS blocking lists and personal rules", "Retention, backup, and local database cleanup", "Local learning, retention, and advisory scorecard behavior", "Local network graph discovery, retention, and notifications", "Deterministic local review", "Features, version, and changelog"];
         in-out property <string> about_version: "";
         in-out property <string> about_changelog: "";
         in-out property <int> tray_backend_index: 0;
@@ -1311,18 +1311,7 @@ slint::slint! {
         in-out property <bool> assistant_rerun_enabled: true;
         in-out property <bool> assistant_show_more_visible: false;
         in-out property <string> assistant_show_more_text: "Show more";
-        in-out property <bool> assistant_enable_summaries_visible: true;
         in-out property <bool> assistant_review_enabled: true;
-        in-out property <bool> assistant_model_enabled: false;
-        in-out property <string> assistant_model_status_text: "Disabled — no local model is installed";
-        in-out property <bool> assistant_model_download_enabled: false;
-        in-out property <bool> assistant_model_remove_enabled: false;
-        in-out property <bool> assistant_model_cancel_visible: false;
-        in-out property <string> assistant_model_progress_text: "";
-        in-out property <string> assistant_model_about_text: "";
-        in-out property <string> assistant_threads_text: "1";
-        in-out property <string> assistant_threads_hint: "of 1 local CPU thread";
-        in-out property <string> assistant_idle_unload_text: "60";
         in-out property <string> assistant_settings_status_text: "";
         in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
         in-out property <bool> assistant_restore_dismissed_enabled: false;
@@ -1910,14 +1899,7 @@ slint::slint! {
         callback assistant_dismiss_requested(int, int);
         callback assistant_feedback_requested(int, int);
         callback assistant_help_requested();
-        callback assistant_enable_summaries();
         callback assistant_review_changed(bool);
-        callback assistant_model_changed(bool);
-        callback assistant_download_model();
-        callback assistant_cancel_model_download();
-        callback assistant_remove_model();
-        callback assistant_threads_changed(string);
-        callback assistant_idle_unload_changed(string);
         callback assistant_restore_dismissed();
         callback assistant_reset_data();
         callback settings_category_changed(int);
@@ -4532,7 +4514,7 @@ slint::slint! {
                                         if root.settings_category_safe == 7: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 342px;
+                                                height: 218px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4548,31 +4530,6 @@ slint::slint! {
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
                                                     }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        Text { text: "Threads"; width: 42px; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            width: 64px;
-                                                            height: 30px;
-                                                            text <=> root.assistant_threads_text;
-                                                            edited(text) => { root.assistant_threads_changed(text); }
-                                                        }
-                                                        Text { text: root.assistant_threads_hint; horizontal-stretch: 1; color: ItSpaceTheme.foreground.transparentize(0.34); font-size: 10.5px; vertical-alignment: center; overflow: elide; }
-                                                        Text { text: "Idle unload"; width: 62px; color: ItSpaceTheme.foreground; font-size: 11px; vertical-alignment: center; }
-                                                        LineEdit {
-                                                            width: 72px;
-                                                            height: 30px;
-                                                            text <=> root.assistant_idle_unload_text;
-                                                            edited(text) => { root.assistant_idle_unload_changed(text); }
-                                                        }
-                                                        Text { text: "seconds"; width: 45px; color: ItSpaceTheme.foreground.transparentize(0.28); font-size: 10.5px; vertical-alignment: center; }
-                                                    }
-                                                    Text {
-                                                        text: "Threads and idle unload are stored locally and configure the optional lazy helper lifecycle. When the verified model is enabled, the helper rewrites only masked plain-words text in the background; invalid or unavailable output always falls back to deterministic card text.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.34);
-                                                        font-size: 11px;
-                                                        wrap: word-wrap;
-                                                    }
                                                     SelectableText {
                                                         text: root.assistant_settings_status_text;
                                                         color: ItSpaceTheme.accent;
@@ -4585,71 +4542,6 @@ slint::slint! {
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 342px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 7px;
-                                                    Text { text: "Optional AI summaries"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    NotificationSwitch {
-                                                        text: "Use AI model for plain-words text";
-                                                        checked: root.assistant_model_enabled;
-                                                        toggled(value) => { root.assistant_model_enabled = value; root.assistant_model_changed(value); }
-                                                    }
-                                                    SelectableText {
-                                                        text: "Model status: " + root.assistant_model_status_text;
-                                                        color: ItSpaceTheme.accent;
-                                                        font-size: 11.5px;
-                                                        height: 38px;
-                                                    }
-                                                    HorizontalLayout {
-                                                        spacing: 7px;
-                                                        AppButton {
-                                                            text: "Download model";
-                                                            enabled: root.assistant_model_download_enabled;
-                                                            clicked => { root.assistant_download_model(); }
-                                                        }
-                                                        AppButton {
-                                                            text: "Remove model";
-                                                            enabled: root.assistant_model_remove_enabled;
-                                                            destructive: true;
-                                                            clicked => { root.assistant_remove_model(); }
-                                                        }
-                                                        if root.assistant_model_cancel_visible: AppButton {
-                                                            text: "Cancel download";
-                                                            clicked => { root.assistant_cancel_model_download(); }
-                                                        }
-                                                        Rectangle { horizontal-stretch: 1; }
-                                                    }
-                                                    if root.assistant_model_progress_text != "": SelectableText {
-                                                        text: root.assistant_model_progress_text;
-                                                        color: ItSpaceTheme.accent;
-                                                        font-size: 11px;
-                                                        height: 20px;
-                                                    }
-                                                    Text {
-                                                        text: "Download is explicit and local-install only: the exact FLAN-T5-small Q6_K package source and total size are shown below before you click. Files download as .part data from the pinned GitHub model release, every file is SHA-256 verified against hashes compiled into this app, verified files are renamed atomically, and cancellation leaves partial data only for a later resume/restart. The helper never downloads. Opening this page starts no helper, download, or network request.";
-                                                        color: ItSpaceTheme.foreground.transparentize(0.24);
-                                                        font-size: 11px;
-                                                        wrap: word-wrap;
-                                                    }
-                                                }
-                                            }
-
-                                            Panel {
-                                                height: 230px;
-                                                VerticalLayout {
-                                                    padding: 11px;
-                                                    spacing: 6px;
-                                                    Text { text: "About model"; color: ItSpaceTheme.foreground; font-size: 15px; font-weight: 700; }
-                                                    TextEdit {
-                                                        vertical-stretch: 1;
-                                                        text: root.assistant_model_about_text;
-                                                        read-only: true;
                                                     }
                                                 }
                                             }
@@ -4681,13 +4573,13 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, cache, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
+                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
                                                         color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Retention is local and automatic: cache entries are kept at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. If that bound is reached, regenerable cache is evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
+                                                        text: "Retention is local and automatic: legacy cached rows are kept at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. New deterministic reviews do not write generated-text cache entries. If that bound is reached, regenerable legacy cached rows are evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -5740,7 +5632,6 @@ slint::slint! {
             rerun_enabled: root.assistant_rerun_enabled;
             show_more_visible: root.assistant_show_more_visible;
             show_more_text: root.assistant_show_more_text;
-            enable_summaries_visible: root.assistant_enable_summaries_visible;
             close_requested => { root.assistant_close(); }
             rerun_requested => { root.assistant_rerun(); }
             show_more_requested => { root.assistant_show_more(); }
@@ -5749,7 +5640,6 @@ slint::slint! {
             dismiss_requested(row, scope) => { root.assistant_dismiss_requested(row, scope); }
             feedback_requested(row, vote) => { root.assistant_feedback_requested(row, vote); }
             help_requested => { root.assistant_help_requested(); }
-            enable_summaries_requested => { root.assistant_enable_summaries(); }
         }
 
         if root.details_visible: Rectangle {
