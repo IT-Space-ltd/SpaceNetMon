@@ -1,15 +1,212 @@
 use super::facts::{FactKey, FactMap, FactValue};
 use super::findings::{FindingKind, Severity};
 use super::{AssistantTypeError, validate_card_id, validate_lower_key};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt::{Display, Formatter, Write as _};
 use std::sync::OnceLock;
 
-pub const PLAYBOOK_SCHEMA_VERSION: u32 = 1;
+pub const PLAYBOOK_SCHEMA_VERSION: u32 = 2;
+pub const MIN_SUPPORTED_PLAYBOOK_SCHEMA_VERSION: u32 = 1;
 pub const MAX_CARD_TEXT_WORDS: usize = 80;
+pub const MAX_CARD_EVIDENCE_FACT_IDS: usize = 5;
+pub const MAX_CARD_CONFIDENCE_FACT_RULES: usize = 5;
+pub const MAX_CARD_RELATED_IDS: usize = 3;
+pub const MAX_CARD_SUGGESTED_OPTION_IDS: usize = 3;
+pub const SUGGESTED_OPTION_KEEP_WATCHING: &str = "keep_watching";
+pub const SUGGESTED_OPTION_MUTE_APP: &str = "mute_app";
 pub const STARTING_PLAYBOOK_COUNT: usize = 44;
+
+const FORBIDDEN_CARD_WORDS: &[&str] = &[
+    "safe",
+    "secure",
+    "dangerous",
+    "malware",
+    "hacked",
+    "infected",
+    "trusted",
+    "virus",
+];
+
+const LEGACY_APPROVED_FORBIDDEN_TEXT_SHA256: &[(&str, &str, &str)] = &[
+    (
+        "PB-R05",
+        "not_when",
+        "ecf3a55aae67a121050ef72bf6cac0a0e6af211b171ed69f91fdf12907dfb591",
+    ),
+    (
+        "PB-R11",
+        "if_blocked",
+        "55f4ba947e964e3a6fcd48469b55c5c517eea8a0cb7f6d0675fdada0c0c5974f",
+    ),
+    (
+        "PB-R13",
+        "if_blocked",
+        "baf2afd9cdeb9d92ba89d681462f6db883ae82c186f3b251eeba70fdd3711223",
+    ),
+    (
+        "PB-R16",
+        "not_when",
+        "3917626e712aad3b1e6247a6a473be7869ad9ed32ca5c72b0ad6d1a6a6e9fc10",
+    ),
+    (
+        "PB-T01",
+        "why",
+        "c36adb2368a8e881cac3eedee8355c52a79db7e4ec723a48f8b3b9a4fc9f4471",
+    ),
+    (
+        "PB-T02",
+        "fires_when",
+        "7ef56017f0fc3aa69fdd53aecaa003c7db528fafb86a35fa11335c0e4ce96caf",
+    ),
+    (
+        "PB-T02",
+        "why",
+        "e23e3126e3f6dddea8b6cb273e1cb5e2fa729ae1e10184cc1add08401d006067",
+    ),
+    (
+        "PB-T03",
+        "not_when",
+        "9ac40fb9dc61414a42967f842b7aeffa6a7d07fc592105cf8e4dbedabc957e38",
+    ),
+    (
+        "PB-T03",
+        "steps",
+        "36abc350986583f1b12fb81e6b893cc394d018a650d93d72652885fb36b96231",
+    ),
+    (
+        "PB-T06",
+        "why",
+        "5e29e325f6a6135996c1be4989c65cd552f006658203bb3581a796b309180907",
+    ),
+    (
+        "PB-T07",
+        "steps",
+        "cb5411bb5acae7ce60887ead114f01736c67dc9bfc57e34eb2b1511ed1a8a7ea",
+    ),
+    (
+        "PB-T08",
+        "fires_when",
+        "ce439f4eadc3001fa6b77cba8932ddacb1cfa1280dea33d0936f227918563a00",
+    ),
+    (
+        "PB-L01",
+        "title",
+        "8c62f2eb53ff27607ead33a77d1f4a807623050b182d2eef9e278a23fc282e39",
+    ),
+    (
+        "PB-L01",
+        "meaning",
+        "ebb7a310f9cd5ddb12bbecc661310b7a0b669e6359d36d52fa3e20fc556ed59a",
+    ),
+    (
+        "PB-R19",
+        "steps",
+        "fe7b00034ad6c8e2ee00576c847ea7f820871d7299225f69fc8b961db8294bb2",
+    ),
+    (
+        "PB-R44",
+        "not_when",
+        "6ab8b0a55e287ebabe843c62e64583f16ce974454662ebeea8e25b11043a9101",
+    ),
+    (
+        "PB-T14",
+        "title",
+        "631604c44e41d25f735df8f2e87b50683eaad2cbcbb82989768b6ac11f64c74e",
+    ),
+    (
+        "PB-T14",
+        "fires_when",
+        "f738bd48e6e66d4c8d260f2959657d3a6bc5b6011f8f4528d7e97cf68c6a5d6e",
+    ),
+    (
+        "PB-T14",
+        "meaning",
+        "d7c80f82dcb0a0f94c4a4317c54ed34303749c16a1bbe6bbe714895937ca48c4",
+    ),
+    (
+        "PB-T15",
+        "why",
+        "4a58aca3616c800a2ee6e7c1753e69e7db6a96baeb06381d8b95878c093c585b",
+    ),
+    (
+        "PB-T22",
+        "steps",
+        "0ba6d33427fd434fd4a6cffd4552eaab839f4a93fc7892431898ee16520034ee",
+    ),
+    (
+        "PB-T27",
+        "why",
+        "7e70f61dfc1a972c7dd41568e9c3aa84c9a9e7865425fd7f0483c7713be292f4",
+    ),
+    (
+        "PB-T27",
+        "steps",
+        "6594dac58e2f281013c8ffbd95487fe1b7fdcad7726595f9405b3c50075700fe",
+    ),
+    (
+        "PB-T28",
+        "why",
+        "93490322d65ec84cb73db0c219d6370ddaee626e6452ccf619663c8ae33ba4d0",
+    ),
+    (
+        "PB-D15",
+        "if_blocked",
+        "c8fa3e13c2f79c196cfb49a2efa11440021dad70e818f1b2604c1f8808e3b29e",
+    ),
+    (
+        "PB-N15",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N16",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N17",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N18",
+        "why",
+        "06550c84dba0fece38b482d5ebe81a4bbebe14f4dcd5bd067e562786ddbe6b53",
+    ),
+    (
+        "PB-N18",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N19",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N20",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N21",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-N22",
+        "if_ignored",
+        "58ce3612f7a7cd26c52fb2db73b82026a0c1d0263c8b7f9f7effbb6c2251be31",
+    ),
+    (
+        "PB-L06",
+        "why",
+        "163a7e2a9416854c5778c0a6476b9a7a8cdfeead2adeca861b8ec5bfc4496683",
+    ),
+];
 
 pub const STARTING_PLAYBOOK_IDS: &[&str] = &[
     "PB-R01", "PB-R02", "PB-R03", "PB-R04", "PB-R05", "PB-R06", "PB-R07", "PB-R08", "PB-R09",
@@ -163,6 +360,28 @@ pub struct PlaybookAdjust {
     pub instruction: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybookEvidenceGroup {
+    Identity,
+    Destination,
+    Behaviour,
+    Protocol,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybookEvidenceStrength {
+    Strong,
+    Weak,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct PlaybookConfidenceFactRule {
+    pub group: PlaybookEvidenceGroup,
+    pub strength: PlaybookEvidenceStrength,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaybookCard {
     pub id: String,
@@ -178,6 +397,11 @@ pub struct PlaybookCard {
     pub if_ignored: String,
     pub steps: Vec<String>,
     pub adjust: Vec<PlaybookAdjust>,
+    pub evidence: Vec<String>,
+    pub confidence_rule: BTreeMap<String, PlaybookConfidenceFactRule>,
+    pub related: Vec<String>,
+    pub false_positive: Option<String>,
+    pub suggest: Vec<String>,
 }
 
 impl PlaybookCard {
@@ -321,6 +545,31 @@ struct RawPlaybookCard {
     if_ignored: Option<String>,
     steps: Option<Vec<String>>,
     adjust: Option<Vec<RawPlaybookAdjust>>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional")]
+    evidence: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional")]
+    confidence_rule: Option<BTreeMap<String, RawPlaybookConfidenceFactRule>>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional")]
+    related: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional")]
+    false_positive: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_strict_optional")]
+    suggest: Option<Vec<String>>,
+}
+
+fn deserialize_strict_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawPlaybookConfidenceFactRule {
+    group: Option<String>,
+    strength: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -375,10 +624,11 @@ fn load_embedded_playbooks() -> Result<PlaybookSet, PlaybookLoadError> {
 
 fn validate_document(document: RawPlaybookDocument) -> Result<PlaybookSet, PlaybookLoadError> {
     let mut issues = Vec::new();
-    match document.schema_version {
-        Some(PLAYBOOK_SCHEMA_VERSION) => {}
+    let schema_version = document.schema_version;
+    match schema_version {
+        Some(version) if (MIN_SUPPORTED_PLAYBOOK_SCHEMA_VERSION..=PLAYBOOK_SCHEMA_VERSION).contains(&version) => {}
         Some(version) => issues.push(PlaybookValidationIssue::document(format!(
-            "unsupported schema_version {version}; expected {PLAYBOOK_SCHEMA_VERSION}"
+            "unsupported schema_version {version}; supported versions are {MIN_SUPPORTED_PLAYBOOK_SCHEMA_VERSION} and {PLAYBOOK_SCHEMA_VERSION}"
         ))),
         None => issues.push(PlaybookValidationIssue::document(
             "missing field: schema_version",
@@ -473,6 +723,9 @@ fn validate_document(document: RawPlaybookDocument) -> Result<PlaybookSet, Playb
             }
         }
 
+        validate_schema_v2_field_versions(&mut issues, index, &card_id, schema_version, &raw);
+        validate_confidence_rule_shape(&mut issues, index, &card_id, raw.confidence_rule.as_ref());
+
         let vars = raw.vars.clone().unwrap_or_default();
         let steps = raw.steps.clone().unwrap_or_default();
         let adjust = raw
@@ -487,6 +740,31 @@ fn validate_document(document: RawPlaybookDocument) -> Result<PlaybookSet, Playb
                 instruction: adjust.instruction.unwrap_or_default(),
             })
             .collect::<Vec<_>>();
+        let confidence_rule = raw
+            .confidence_rule
+            .as_ref()
+            .map_or_else(BTreeMap::new, |rules| {
+                rules
+                    .iter()
+                    .map(|(fact, rule)| {
+                        (
+                            fact.clone(),
+                            PlaybookConfidenceFactRule {
+                                group: rule
+                                    .group
+                                    .as_deref()
+                                    .and_then(parse_evidence_group)
+                                    .unwrap_or(PlaybookEvidenceGroup::Identity),
+                                strength: rule
+                                    .strength
+                                    .as_deref()
+                                    .and_then(parse_evidence_strength)
+                                    .unwrap_or(PlaybookEvidenceStrength::Weak),
+                            },
+                        )
+                    })
+                    .collect()
+            });
         for (step_index, step) in steps.iter().enumerate() {
             if step.trim().is_empty() {
                 issues.push(PlaybookValidationIssue::card(
@@ -537,13 +815,26 @@ fn validate_document(document: RawPlaybookDocument) -> Result<PlaybookSet, Playb
             if_ignored: raw.if_ignored.clone().unwrap_or_default(),
             steps,
             adjust,
+            evidence: raw.evidence.clone().unwrap_or_default(),
+            confidence_rule,
+            related: raw.related.clone().unwrap_or_default(),
+            false_positive: raw.false_positive.clone(),
+            suggest: raw.suggest.clone().unwrap_or_default(),
         };
         validate_vars(&mut issues, index, &card);
         validate_adjust(&mut issues, index, &card);
+        validate_evidence(&mut issues, index, &card);
+        validate_confidence_references(&mut issues, index, &card);
+        validate_related_shape(&mut issues, index, &card);
+        validate_false_positive(&mut issues, index, &card);
+        validate_suggest(&mut issues, index, &card);
         validate_variable_use(&mut issues, index, &card);
         validate_negation_consistency(&mut issues, index, &card);
+        validate_forbidden_words(&mut issues, index, &card);
         cards.push(card);
     }
+
+    validate_related_references(&mut issues, &cards, &seen_ids);
 
     if issues.is_empty() {
         Ok(PlaybookSet::new(cards))
@@ -559,6 +850,392 @@ fn parse_severity(value: &str) -> Option<Severity> {
         "high" => Some(Severity::High),
         _ => None,
     }
+}
+
+fn parse_evidence_group(value: &str) -> Option<PlaybookEvidenceGroup> {
+    match value {
+        "identity" => Some(PlaybookEvidenceGroup::Identity),
+        "destination" => Some(PlaybookEvidenceGroup::Destination),
+        "behaviour" => Some(PlaybookEvidenceGroup::Behaviour),
+        "protocol" => Some(PlaybookEvidenceGroup::Protocol),
+        _ => None,
+    }
+}
+
+fn parse_evidence_strength(value: &str) -> Option<PlaybookEvidenceStrength> {
+    match value {
+        "strong" => Some(PlaybookEvidenceStrength::Strong),
+        "weak" => Some(PlaybookEvidenceStrength::Weak),
+        _ => None,
+    }
+}
+
+fn validate_schema_v2_field_versions(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card_id: &Option<String>,
+    schema_version: Option<u32>,
+    raw: &RawPlaybookCard,
+) {
+    if schema_version == Some(MIN_SUPPORTED_PLAYBOOK_SCHEMA_VERSION) {
+        for (field, present) in [
+            ("evidence", raw.evidence.is_some()),
+            ("confidence_rule", raw.confidence_rule.is_some()),
+            ("related", raw.related.is_some()),
+            ("false_positive", raw.false_positive.is_some()),
+            ("suggest", raw.suggest.is_some()),
+        ] {
+            if present {
+                issues.push(PlaybookValidationIssue::card(
+                    index,
+                    card_id.clone(),
+                    format!("{field} requires schema_version {PLAYBOOK_SCHEMA_VERSION}"),
+                ));
+            }
+        }
+    }
+    for (field, empty) in [
+        (
+            "evidence",
+            raw.evidence
+                .as_ref()
+                .is_some_and(|values| values.is_empty()),
+        ),
+        (
+            "confidence_rule",
+            raw.confidence_rule
+                .as_ref()
+                .is_some_and(|rules| rules.is_empty()),
+        ),
+        (
+            "related",
+            raw.related.as_ref().is_some_and(|values| values.is_empty()),
+        ),
+        (
+            "suggest",
+            raw.suggest.as_ref().is_some_and(|values| values.is_empty()),
+        ),
+    ] {
+        if empty {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                card_id.clone(),
+                format!("{field} must not be empty when present"),
+            ));
+        }
+    }
+}
+
+fn validate_confidence_rule_shape(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card_id: &Option<String>,
+    rules: Option<&BTreeMap<String, RawPlaybookConfidenceFactRule>>,
+) {
+    let Some(rules) = rules else {
+        return;
+    };
+    if rules.len() > MAX_CARD_CONFIDENCE_FACT_RULES {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            card_id.clone(),
+            format!("confidence_rule has more than {MAX_CARD_CONFIDENCE_FACT_RULES} fact rules"),
+        ));
+    }
+    for (fact, rule) in rules {
+        if let Err(error) = validate_lower_key(fact, "confidence fact id", 128) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                card_id.clone(),
+                format!("invalid confidence fact id {fact:?}: {error}"),
+            ));
+        }
+        let group = rule.group.as_deref();
+        if group.is_none_or(|value| value.is_empty()) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                card_id.clone(),
+                format!("missing confidence_rule group for fact {fact}"),
+            ));
+        } else {
+            let value = group.unwrap_or_default();
+            if parse_evidence_group(value).is_none() {
+                issues.push(PlaybookValidationIssue::card(
+                    index,
+                    card_id.clone(),
+                    format!("invalid confidence_rule group {value:?} for fact {fact}"),
+                ));
+            }
+        }
+        let strength = rule.strength.as_deref();
+        if strength.is_none_or(|value| value.is_empty()) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                card_id.clone(),
+                format!("missing confidence_rule strength for fact {fact}"),
+            ));
+        } else {
+            let value = strength.unwrap_or_default();
+            if parse_evidence_strength(value).is_none() {
+                issues.push(PlaybookValidationIssue::card(
+                    index,
+                    card_id.clone(),
+                    format!("invalid confidence_rule strength {value:?} for fact {fact}"),
+                ));
+            }
+        }
+    }
+}
+
+fn validate_evidence(issues: &mut Vec<PlaybookValidationIssue>, index: usize, card: &PlaybookCard) {
+    if card.evidence.len() > MAX_CARD_EVIDENCE_FACT_IDS {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            format!("evidence has more than {MAX_CARD_EVIDENCE_FACT_IDS} fact ids"),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for fact in &card.evidence {
+        if let Err(error) = validate_lower_key(fact, "evidence fact id", 128) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("invalid evidence fact id {fact:?}: {error}"),
+            ));
+        }
+        if !seen.insert(fact.as_str()) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("duplicate evidence fact id {fact}"),
+            ));
+        }
+    }
+}
+
+fn validate_confidence_references(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card: &PlaybookCard,
+) {
+    for fact in card.confidence_rule.keys() {
+        if !card.evidence.iter().any(|evidence| evidence == fact) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("confidence_rule fact id {fact} is not listed in evidence"),
+            ));
+        }
+    }
+}
+
+fn validate_related_shape(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card: &PlaybookCard,
+) {
+    if card.related.len() > MAX_CARD_RELATED_IDS {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            format!("related has more than {MAX_CARD_RELATED_IDS} card ids"),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for related in &card.related {
+        if let Err(error) = validate_card_id(related, "related card id", 64) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("invalid related card id {related:?}: {error}"),
+            ));
+        }
+        if related == &card.id {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                "related card id must not reference the card itself",
+            ));
+        }
+        if !seen.insert(related.as_str()) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("duplicate related card id {related}"),
+            ));
+        }
+    }
+}
+
+fn validate_related_references(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    cards: &[PlaybookCard],
+    seen_ids: &BTreeMap<String, usize>,
+) {
+    for (index, card) in cards.iter().enumerate() {
+        for related in &card.related {
+            if validate_card_id(related, "related card id", 64).is_ok()
+                && !seen_ids.contains_key(related)
+            {
+                issues.push(PlaybookValidationIssue::card(
+                    index,
+                    Some(card.id.clone()),
+                    format!("related card id {related} does not exist"),
+                ));
+            }
+        }
+    }
+}
+
+fn validate_false_positive(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card: &PlaybookCard,
+) {
+    let Some(false_positive) = card.false_positive.as_deref() else {
+        return;
+    };
+    if false_positive.trim().is_empty() {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            "false_positive must not be empty when present",
+        ));
+        return;
+    }
+    if word_count(false_positive) > MAX_CARD_TEXT_WORDS {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            format!("false_positive is over the {MAX_CARD_TEXT_WORDS}-word limit"),
+        ));
+    }
+    if !is_single_sentence(false_positive) {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            "false_positive must be one sentence",
+        ));
+    }
+}
+
+fn is_single_sentence(text: &str) -> bool {
+    let terminal_count = text
+        .chars()
+        .filter(|character| matches!(character, '.' | '!' | '?'))
+        .count();
+    terminal_count == 1
+        && text
+            .trim_end()
+            .chars()
+            .last()
+            .is_some_and(|character| matches!(character, '.' | '!' | '?'))
+}
+
+fn validate_suggest(issues: &mut Vec<PlaybookValidationIssue>, index: usize, card: &PlaybookCard) {
+    if card.suggest.len() > MAX_CARD_SUGGESTED_OPTION_IDS {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            format!("suggest has more than {MAX_CARD_SUGGESTED_OPTION_IDS} option ids"),
+        ));
+    }
+    let mut available: BTreeSet<&str> = card
+        .adjust
+        .iter()
+        .flat_map(|adjust| adjust.actions.iter().map(String::as_str))
+        .collect();
+    available.insert(SUGGESTED_OPTION_KEEP_WATCHING);
+    available.insert(SUGGESTED_OPTION_MUTE_APP);
+    let mut seen = BTreeSet::new();
+    for option in &card.suggest {
+        if let Err(error) = validate_lower_key(option, "suggested option id", 96) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("invalid suggested option id {option:?}: {error}"),
+            ));
+        }
+        if !seen.insert(option.as_str()) {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!("duplicate suggested option id {option}"),
+            ));
+        }
+        if validate_lower_key(option, "suggested option id", 96).is_ok()
+            && !available.contains(option.as_str())
+        {
+            issues.push(PlaybookValidationIssue::card(
+                index,
+                Some(card.id.clone()),
+                format!(
+                    "suggested option id {option} is not an adjust action, {SUGGESTED_OPTION_KEEP_WATCHING}, or {SUGGESTED_OPTION_MUTE_APP}"
+                ),
+            ));
+        }
+    }
+}
+
+fn validate_forbidden_words(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card: &PlaybookCard,
+) {
+    validate_forbidden_text(issues, index, card, "title", &card.title);
+    validate_forbidden_text(issues, index, card, "fires_when", &card.fires_when);
+    validate_forbidden_text(issues, index, card, "not_when", &card.not_when);
+    validate_forbidden_text(issues, index, card, "meaning", &card.meaning);
+    validate_forbidden_text(issues, index, card, "why", &card.why);
+    validate_forbidden_text(issues, index, card, "if_allowed", &card.if_allowed);
+    validate_forbidden_text(issues, index, card, "if_blocked", &card.if_blocked);
+    validate_forbidden_text(issues, index, card, "if_ignored", &card.if_ignored);
+    for step in &card.steps {
+        validate_forbidden_text(issues, index, card, "steps", step);
+    }
+    for adjust in &card.adjust {
+        validate_forbidden_text(
+            issues,
+            index,
+            card,
+            "adjust.instruction",
+            &adjust.instruction,
+        );
+    }
+    if let Some(false_positive) = &card.false_positive {
+        validate_forbidden_text(issues, index, card, "false_positive", false_positive);
+    }
+}
+
+fn validate_forbidden_text(
+    issues: &mut Vec<PlaybookValidationIssue>,
+    index: usize,
+    card: &PlaybookCard,
+    field: &'static str,
+    text: &str,
+) {
+    let words = lowercase_words(text)
+        .into_iter()
+        .filter(|word| FORBIDDEN_CARD_WORDS.contains(&word.as_str()))
+        .collect::<BTreeSet<_>>();
+    if words.is_empty() || is_legacy_approved_forbidden_text(&card.id, field, text) {
+        return;
+    }
+    for word in words {
+        issues.push(PlaybookValidationIssue::card(
+            index,
+            Some(card.id.clone()),
+            format!("{field} uses forbidden word {word} in new or changed text"),
+        ));
+    }
+}
+
+fn is_legacy_approved_forbidden_text(card_id: &str, field: &str, text: &str) -> bool {
+    let digest = snm_core::hex_lower(Sha256::digest(text.as_bytes()));
+    LEGACY_APPROVED_FORBIDDEN_TEXT_SHA256
+        .iter()
+        .any(|entry| entry.0 == card_id && entry.1 == field && entry.2 == digest.as_str())
 }
 
 fn validate_required_text(
@@ -780,6 +1457,9 @@ fn card_template_texts(card: &PlaybookCard) -> Vec<&str> {
     ];
     texts.extend(card.steps.iter().map(String::as_str));
     texts.extend(card.adjust.iter().map(|adjust| adjust.instruction.as_str()));
+    if let Some(false_positive) = &card.false_positive {
+        texts.push(false_positive.as_str());
+    }
     texts
 }
 
@@ -921,6 +1601,11 @@ pub struct RenderedPlaybookCard {
     pub if_ignored: String,
     pub steps: Vec<String>,
     pub adjust: Vec<PlaybookAdjust>,
+    pub evidence: Vec<String>,
+    pub confidence_rule: BTreeMap<String, PlaybookConfidenceFactRule>,
+    pub related: Vec<String>,
+    pub false_positive: Option<String>,
+    pub suggest: Vec<String>,
 }
 
 pub fn render_playbook_card(
@@ -955,6 +1640,10 @@ pub fn render_playbook_card(
             instruction: render_template(&adjust.instruction, facts, &mut missing, &mut malformed),
         })
         .collect();
+    let false_positive = card
+        .false_positive
+        .as_ref()
+        .map(|text| render_template(text, facts, &mut missing, &mut malformed));
     if malformed {
         return Err(PlaybookRenderError::MalformedTemplate);
     }
@@ -977,6 +1666,11 @@ pub fn render_playbook_card(
         if_ignored,
         steps,
         adjust,
+        evidence: card.evidence.clone(),
+        confidence_rule: card.confidence_rule.clone(),
+        related: card.related.clone(),
+        false_positive,
+        suggest: card.suggest.clone(),
     })
 }
 
@@ -1010,6 +1704,26 @@ pub fn stable_rendered_output(rendered: &RenderedPlaybookCard) -> String {
         rendered.consequence_labels.if_ignored
     );
     let _ = writeln!(output, "if_ignored: {}", rendered.if_ignored);
+    if !rendered.evidence.is_empty() {
+        let _ = writeln!(output, "evidence: {}", rendered.evidence.join(","));
+    }
+    for (fact, rule) in &rendered.confidence_rule {
+        let _ = writeln!(
+            output,
+            "confidence_rule {fact}: {} {}",
+            evidence_group_text(rule.group),
+            evidence_strength_text(rule.strength)
+        );
+    }
+    if !rendered.related.is_empty() {
+        let _ = writeln!(output, "related: {}", rendered.related.join(","));
+    }
+    if let Some(false_positive) = &rendered.false_positive {
+        let _ = writeln!(output, "false_positive: {false_positive}");
+    }
+    if !rendered.suggest.is_empty() {
+        let _ = writeln!(output, "suggest: {}", rendered.suggest.join(","));
+    }
     for (index, step) in rendered.steps.iter().enumerate() {
         let _ = writeln!(output, "step {}: {}", index + 1, step);
     }
@@ -1035,6 +1749,22 @@ pub fn stable_rendered_output(rendered: &RenderedPlaybookCard) -> String {
         );
     }
     output
+}
+
+fn evidence_group_text(group: PlaybookEvidenceGroup) -> &'static str {
+    match group {
+        PlaybookEvidenceGroup::Identity => "identity",
+        PlaybookEvidenceGroup::Destination => "destination",
+        PlaybookEvidenceGroup::Behaviour => "behaviour",
+        PlaybookEvidenceGroup::Protocol => "protocol",
+    }
+}
+
+fn evidence_strength_text(strength: PlaybookEvidenceStrength) -> &'static str {
+    match strength {
+        PlaybookEvidenceStrength::Strong => "strong",
+        PlaybookEvidenceStrength::Weak => "weak",
+    }
 }
 
 fn severity_text(severity: Severity) -> &'static str {
@@ -1242,7 +1972,12 @@ mod tests {
         let ids: Vec<&str> = set.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
         for id in EMBEDDED_PLAYBOOK_IDS {
-            assert!(set.get(id).is_some(), "missing embedded card {id}");
+            let card = set.get(id).expect("embedded card");
+            assert!(card.evidence.is_empty());
+            assert!(card.confidence_rule.is_empty());
+            assert!(card.related.is_empty());
+            assert!(card.false_positive.is_none());
+            assert!(card.suggest.is_empty());
         }
         assert!(set.iter().all(|card| card.consequence_labels().is_some()));
     }
@@ -1411,6 +2146,275 @@ mod tests {
             .is_ok(),
             "a corrective rather than contradictory consequence must pass"
         );
+    }
+
+    #[test]
+    fn schema_v1_fixture_loads_without_v2_fields() {
+        let set = load_playbook_cards_json(include_str!("testdata/schema-v1-valid.json"))
+            .expect("schema v1 fixture loads");
+        let card = set.get("PB-T99").expect("fixture card");
+        assert!(card.evidence.is_empty());
+        assert!(card.confidence_rule.is_empty());
+        assert!(card.related.is_empty());
+        assert!(card.false_positive.is_none());
+        assert!(card.suggest.is_empty());
+    }
+
+    #[test]
+    fn schema_v2_fixture_loads_optional_fields_and_renders_them() {
+        let set = load_playbook_cards_json(include_str!("testdata/schema-v2-valid.json"))
+            .expect("schema v2 fixture loads");
+        let card = set.get("PB-T98").expect("schema v2 card");
+        assert_eq!(
+            card.evidence,
+            vec!["name".to_owned(), "hit_count".to_owned()]
+        );
+        assert_eq!(
+            card.confidence_rule.get("name"),
+            Some(&PlaybookConfidenceFactRule {
+                group: PlaybookEvidenceGroup::Identity,
+                strength: PlaybookEvidenceStrength::Weak,
+            })
+        );
+        assert_eq!(
+            card.confidence_rule.get("hit_count"),
+            Some(&PlaybookConfidenceFactRule {
+                group: PlaybookEvidenceGroup::Behaviour,
+                strength: PlaybookEvidenceStrength::Strong,
+            })
+        );
+        assert_eq!(card.related, vec!["PB-T99".to_owned()]);
+        assert_eq!(
+            card.false_positive.as_deref(),
+            Some("The item {name} may be a planned test.")
+        );
+        assert_eq!(
+            card.suggest,
+            vec!["disable".to_owned(), "keep_watching".to_owned()]
+        );
+
+        let rendered =
+            render_playbook_card(card, &sample_facts(card)).expect("render schema v2 card");
+        assert_eq!(
+            rendered.false_positive.as_deref(),
+            Some("The item sample-name may be a planned test.")
+        );
+        let stable = stable_rendered_output(&rendered);
+        assert!(stable.contains("evidence: name,hit_count\n"));
+        assert!(stable.contains("confidence_rule hit_count: behaviour strong\n"));
+        assert!(stable.contains("confidence_rule name: identity weak\n"));
+        assert!(stable.contains("related: PB-T99\n"));
+        assert!(stable.contains("false_positive: The item sample-name may be a planned test.\n"));
+        assert!(stable.contains("suggest: disable,keep_watching\n"));
+    }
+
+    #[test]
+    fn schema_v1_rejects_all_v2_only_fields() {
+        let mut card = valid_card("PB-T99");
+        card["evidence"] = json!(["name"]);
+        card["confidence_rule"] = json!({
+            "name": {"group": "identity", "strength": "weak"}
+        });
+        card["related"] = json!(["PB-T99"]);
+        card["false_positive"] = json!("This is one sentence.");
+        card["suggest"] = json!(["disable"]);
+        let messages = lint_messages(json!({"schema_version": 1, "cards": [card]}));
+        for field in [
+            "evidence",
+            "confidence_rule",
+            "related",
+            "false_positive",
+            "suggest",
+        ] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message == &format!("{field} requires schema_version 2")),
+                "missing schema-version error for {field}: {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_v2_malformed_fixture_fails_lint() {
+        let error = load_playbook_cards_json(include_str!("testdata/schema-v2-malformed.json"))
+            .expect_err("malformed schema v2 fixture must fail lint");
+        let messages = error
+            .issues
+            .iter()
+            .map(|issue| issue.message.clone())
+            .collect::<Vec<_>>();
+        for expected in [
+            "evidence has more than 5 fact ids",
+            "duplicate evidence fact id fact_two",
+            "confidence_rule has more than 5 fact rules",
+            "invalid confidence_rule group \"network\" for fact fact_two",
+            "invalid confidence_rule strength \"certain\" for fact fact_two",
+            "confidence_rule fact id fact_six is not listed in evidence",
+            "related has more than 3 card ids",
+            "related card id must not reference the card itself",
+            "duplicate related card id PB-T98",
+            "related card id PB-T98 does not exist",
+            "false_positive must be one sentence",
+            "suggest has more than 3 option ids",
+            "duplicate suggested option id disable",
+            "suggested option id missing_option is not an adjust action",
+        ] {
+            assert!(
+                messages.iter().any(|message| message.contains(expected)),
+                "missing lint error {expected:?}: {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_v2_rejects_empty_or_invalid_optional_values() {
+        let mut empty = valid_card("PB-T99");
+        empty["evidence"] = json!([]);
+        empty["confidence_rule"] = json!({});
+        empty["related"] = json!([]);
+        empty["false_positive"] = json!("");
+        empty["suggest"] = json!([]);
+        let messages = lint_messages(json!({"schema_version": 2, "cards": [empty]}));
+        for field in [
+            "evidence",
+            "confidence_rule",
+            "related",
+            "false_positive",
+            "suggest",
+        ] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|message| message == &format!("{field} must not be empty when present")),
+                "missing empty-value error for {field}: {messages:?}"
+            );
+        }
+
+        let mut invalid = valid_card("PB-T99");
+        invalid["evidence"] = json!(["Bad Fact"]);
+        invalid["confidence_rule"] = json!({
+            "Bad Fact": {"group": "identity", "strength": "weak"}
+        });
+        invalid["related"] = json!(["pb-t99"]);
+        invalid["suggest"] = json!(["Bad Option"]);
+        let messages = lint_messages(json!({"schema_version": 2, "cards": [invalid]}));
+        for expected in [
+            "invalid evidence fact id",
+            "invalid confidence fact id",
+            "invalid related card id",
+            "invalid suggested option id",
+        ] {
+            assert!(
+                messages.iter().any(|message| message.contains(expected)),
+                "missing lint error {expected:?}: {messages:?}"
+            );
+        }
+
+        for field in [
+            "evidence",
+            "confidence_rule",
+            "related",
+            "false_positive",
+            "suggest",
+        ] {
+            let mut null_card = valid_card("PB-T99");
+            null_card[field] = json!(null);
+            let error = load_playbook_cards_json(
+                &serde_json::to_string(&json!({"schema_version": 2, "cards": [null_card]}))
+                    .expect("document serializes"),
+            )
+            .expect_err("explicit null optional field must fail schema parsing");
+            assert!(
+                error
+                    .issues
+                    .iter()
+                    .any(|issue| issue.message.contains("invalid type")),
+                "missing null-type parse error for {field}: {error}"
+            );
+        }
+
+        let mut padded = valid_card("PB-T99");
+        padded["evidence"] = json!(["name"]);
+        padded["confidence_rule"] = json!({
+            "name": {"group": " identity ", "strength": "strong"}
+        });
+        let messages = lint_messages(json!({"schema_version": 2, "cards": [padded]}));
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("invalid confidence_rule group \" identity \"")),
+            "padded enum values must not be accepted: {messages:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_card_fields_still_fail_lint() {
+        let mut unknown = valid_card("PB-T99");
+        unknown["unexpected"] = json!(true);
+        let error = load_playbook_cards_json(
+            &serde_json::to_string(&json!({"schema_version": 2, "cards": [unknown]}))
+                .expect("document serializes"),
+        )
+        .expect_err("unknown field must fail lint");
+        assert!(
+            error
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains("unknown field")),
+            "missing unknown-field parse error: {}",
+            error
+        );
+    }
+
+    #[test]
+    fn forbidden_word_lint_grandfathers_exact_legacy_text_only() {
+        let mut legacy = valid_card("PB-T14");
+        legacy["title"] = json!("Port linked to malware");
+        assert!(
+            load_playbook_cards_json(
+                &serde_json::to_string(&json!({"schema_version": 1, "cards": [legacy]}))
+                    .expect("document serializes")
+            )
+            .is_ok(),
+            "the exact approved legacy field text remains grandfathered"
+        );
+
+        let mut changed = valid_card("PB-T14");
+        changed["title"] = json!("Port linked to malware.");
+        let messages = lint_messages(json!({"schema_version": 1, "cards": [changed]}));
+        assert!(
+            messages.iter().any(
+                |message| message == "title uses forbidden word malware in new or changed text"
+            ),
+            "changed legacy text must be linted: {messages:?}"
+        );
+
+        let mut reused_on_new_card = valid_card("PB-T99");
+        reused_on_new_card["title"] = json!("Port linked to malware");
+        let messages = lint_messages(json!({"schema_version": 1, "cards": [reused_on_new_card]}));
+        assert!(
+            messages.iter().any(
+                |message| message == "title uses forbidden word malware in new or changed text"
+            ),
+            "legacy approval is scoped to the original card and field: {messages:?}"
+        );
+    }
+
+    #[test]
+    fn forbidden_word_lint_covers_every_word_in_new_v2_text() {
+        for word in FORBIDDEN_CARD_WORDS {
+            let mut card = valid_card("PB-T99");
+            card["false_positive"] = json!(format!("This wording uses {word}."));
+            let messages = lint_messages(json!({"schema_version": 2, "cards": [card]}));
+            assert!(
+                messages.iter().any(|message| message
+                    == &format!(
+                        "false_positive uses forbidden word {word} in new or changed text"
+                    )),
+                "missing forbidden-word error for {word}: {messages:?}"
+            );
+        }
     }
 
     #[test]

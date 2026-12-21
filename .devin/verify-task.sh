@@ -175,6 +175,11 @@ if [ "$ID" = "DT03" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt03-gui" || exit 1
 fi
 
+if [ "$ID" = "DT04" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+fi
+
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi

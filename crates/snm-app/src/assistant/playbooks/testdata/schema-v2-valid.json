@@ -1,0 +1,63 @@
+{
+  "schema_version": 2,
+  "cards": [
+    {
+      "id": "PB-T98",
+      "title": "Schema v2 test card",
+      "severity_hint": "Low",
+      "vars": ["name"],
+      "fires_when": "The test fact is present.",
+      "not_when": "The user approved it.",
+      "meaning": "The item {name} is present.",
+      "why": "This is a controlled schema fixture.",
+      "if_allowed": "The item stays as it is.",
+      "if_blocked": "Changing it removes the test state.",
+      "if_ignored": "The item stays present.",
+      "steps": ["Review the item."],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": ["rule_id"],
+          "actions": ["disable"],
+          "instruction": "Open the rule editor and review the item."
+        }
+      ],
+      "evidence": ["name", "hit_count"],
+      "confidence_rule": {
+        "name": {
+          "group": "identity",
+          "strength": "weak"
+        },
+        "hit_count": {
+          "group": "behaviour",
+          "strength": "strong"
+        }
+      },
+      "related": ["PB-T99"],
+      "false_positive": "The item {name} may be a planned test.",
+      "suggest": ["disable", "keep_watching"]
+    },
+    {
+      "id": "PB-T99",
+      "title": "Schema v1-compatible card",
+      "severity_hint": "Low",
+      "vars": ["name"],
+      "fires_when": "The test fact is present.",
+      "not_when": "The user approved it.",
+      "meaning": "The item {name} is present.",
+      "why": "This is a controlled schema fixture.",
+      "if_allowed": "The item stays as it is.",
+      "if_blocked": "Changing it removes the test state.",
+      "if_ignored": "The item stays present.",
+      "steps": ["Review the item."],
+      "adjust": [
+        {
+          "target": "firewall_rule_editor",
+          "prefill_keys": ["rule_id"],
+          "actions": ["disable"],
+          "instruction": "Open the rule editor and review the item."
+        }
+      ]
+    }
+  ]
+}
