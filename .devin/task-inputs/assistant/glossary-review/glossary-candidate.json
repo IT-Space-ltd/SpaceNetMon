@@ -1,0 +1,386 @@
+{
+  "schema_version": 1,
+  "terms": [
+    {
+      "id": "dns",
+      "term": "DNS",
+      "aliases": [
+        "Domain Name System"
+      ],
+      "definition": "The internet naming system that turns domain names into network addresses and other lookup results."
+    },
+    {
+      "id": "resolver",
+      "term": "resolver",
+      "aliases": [
+        "DNS resolver",
+        "resolvers"
+      ],
+      "definition": "A server or local service that answers DNS lookups for applications."
+    },
+    {
+      "id": "filtering-resolver",
+      "term": "filtering resolver",
+      "aliases": [
+        "local filtering resolver"
+      ],
+      "definition": "The local resolver that checks DNS lookups against enabled filtering lists before answering."
+    },
+    {
+      "id": "dns-upstream",
+      "term": "DNS upstream",
+      "aliases": [
+        "upstream resolver",
+        "DNS upstream resolver",
+        "upstream DNS resolver"
+      ],
+      "definition": "The external resolver that the local filtering resolver asks for allowed DNS lookups."
+    },
+    {
+      "id": "encrypted-dns",
+      "term": "encrypted DNS",
+      "aliases": [
+        "encrypted-DNS",
+        "DoH",
+        "DNS-over-HTTPS",
+        "DoT",
+        "DNS-over-TLS"
+      ],
+      "definition": "DNS transport protected by TLS or HTTPS so observers on the network path cannot easily read or change lookups."
+    },
+    {
+      "id": "plaintext-dns",
+      "term": "plaintext DNS",
+      "aliases": [
+        "plain DNS",
+        "unencrypted DNS",
+        "plaintext upstream resolver"
+      ],
+      "definition": "DNS sent without transport encryption, usually over UDP or TCP port 53."
+    },
+    {
+      "id": "tls",
+      "term": "TLS",
+      "aliases": [
+        "Transport Layer Security"
+      ],
+      "definition": "The encryption protocol that protects most HTTPS and other modern network connections."
+    },
+    {
+      "id": "tls-inspection",
+      "term": "TLS inspection",
+      "aliases": [],
+      "definition": "The optional local feature that decrypts selected TLS connections passing through this computer to examine metadata and enforce policy."
+    },
+    {
+      "id": "tls-proxy",
+      "term": "TLS proxy",
+      "aliases": [
+        "local TLS proxy"
+      ],
+      "definition": "The local component that can terminate selected TLS connections and create separate encrypted connections to destinations."
+    },
+    {
+      "id": "certificate-authority",
+      "term": "certificate authority",
+      "aliases": [
+        "CA",
+        "local certificate authority",
+        "local CA"
+      ],
+      "definition": "A certificate issuer that systems use to decide whether another certificate is valid for a name."
+    },
+    {
+      "id": "tcp",
+      "term": "TCP",
+      "aliases": [
+        "Transmission Control Protocol"
+      ],
+      "definition": "A transport protocol that provides ordered, reliable byte streams for most connection-oriented internet traffic."
+    },
+    {
+      "id": "udp",
+      "term": "UDP",
+      "aliases": [
+        "User Datagram Protocol"
+      ],
+      "definition": "A transport protocol that sends independent datagrams without TCP's ordering, retransmission, or connection state."
+    },
+    {
+      "id": "port",
+      "term": "port",
+      "aliases": [
+        "ports"
+      ],
+      "definition": "A numbered transport endpoint that lets one network address carry separate services or connections."
+    },
+    {
+      "id": "listener",
+      "term": "listener",
+      "aliases": [
+        "listeners",
+        "listening",
+        "listens"
+      ],
+      "definition": "A program state that waits for incoming connections on a port."
+    },
+    {
+      "id": "interface",
+      "term": "interface",
+      "aliases": [
+        "interfaces"
+      ],
+      "definition": "A network attachment point or exposed service boundary, depending on context; examples include Ethernet, Wi-Fi, VPN, loopback, or a device web interface."
+    },
+    {
+      "id": "inbound",
+      "term": "inbound",
+      "aliases": [
+        "incoming"
+      ],
+      "definition": "Traffic initiated by another device toward this computer."
+    },
+    {
+      "id": "outbound",
+      "term": "outbound",
+      "aliases": [
+        "outgoing"
+      ],
+      "definition": "Traffic initiated by this computer toward another device or service."
+    },
+    {
+      "id": "forwarding",
+      "term": "forwarding",
+      "aliases": [
+        "routed traffic",
+        "forwarded traffic"
+      ],
+      "definition": "Passing traffic through this computer so another local device can reach a different network."
+    },
+    {
+      "id": "forwarded-device",
+      "term": "forwarded device",
+      "aliases": [
+        "forwarded devices",
+        "forwarded-device",
+        "forwarded-device rule"
+      ],
+      "definition": "A local device whose traffic passes through this computer rather than directly through the gateway."
+    },
+    {
+      "id": "default-policy",
+      "term": "default policy",
+      "aliases": [
+        "default firewall policy"
+      ],
+      "definition": "The firewall decision used when no rule matches a connection."
+    },
+    {
+      "id": "firewall",
+      "term": "firewall",
+      "aliases": [],
+      "definition": "The enforcement layer that allows, blocks, rejects, or asks about network connections using configured rules."
+    },
+    {
+      "id": "background-service",
+      "term": "background service",
+      "aliases": [
+        "daemon",
+        "protection daemon",
+        "protection service"
+      ],
+      "definition": "The privileged SpaceNetMon component that keeps enforcement and filtering active outside the desktop application."
+    },
+    {
+      "id": "threat-list",
+      "term": "threat list",
+      "aliases": [
+        "threat lists",
+        "blocklist",
+        "blocklists",
+        "block list",
+        "block lists",
+        "threat source",
+        "threat sources"
+      ],
+      "definition": "A source of indicators describing addresses, domains, or endpoints reported for unwanted or harmful activity."
+    },
+    {
+      "id": "threat-indicator",
+      "term": "threat indicator",
+      "aliases": [
+        "threat indicators",
+        "indicator",
+        "indicators"
+      ],
+      "definition": "One entry from a threat list, such as an IP address, network range, domain, or IP-and-port pair."
+    },
+    {
+      "id": "hit-count",
+      "term": "hit count",
+      "aliases": [
+        "hit counts",
+        "lifetime hits",
+        "threat hit",
+        "threat-hit",
+        "hit event",
+        "hit events",
+        "indicator hit"
+      ],
+      "definition": "A counted match showing that traffic or a lookup encountered an indicator, rule, or filtering entry."
+    },
+    {
+      "id": "beaconing",
+      "term": "beaconing",
+      "aliases": [],
+      "definition": "Repeated connections with unusually regular timing, often small and persistent."
+    },
+    {
+      "id": "cleartext",
+      "term": "cleartext",
+      "aliases": [
+        "plaintext",
+        "unencrypted"
+      ],
+      "definition": "Application data sent without encryption, which network observers can read and potentially alter."
+    },
+    {
+      "id": "baseline",
+      "term": "baseline",
+      "aliases": [
+        "local baseline"
+      ],
+      "definition": "Recorded local history of destinations, network owners, countries, ports, and timing patterns used for comparison."
+    },
+    {
+      "id": "network-owner",
+      "term": "network owner",
+      "aliases": [
+        "network operator"
+      ],
+      "definition": "The organization or autonomous system registered as operating the network containing an address."
+    },
+    {
+      "id": "asn",
+      "term": "ASN",
+      "aliases": [
+        "Autonomous System Number",
+        "autonomous system"
+      ],
+      "definition": "Autonomous System Number: the registered identifier of an autonomous system, usually the network operator routing a block of internet addresses."
+    },
+    {
+      "id": "cdn",
+      "term": "CDN",
+      "aliases": [
+        "content delivery network"
+      ],
+      "definition": "A content delivery network: distributed servers that host content for many unrelated services."
+    },
+    {
+      "id": "scorecard",
+      "term": "Scorecard",
+      "aliases": [],
+      "definition": "SpaceNetMon's local assessment that combines evidence factors into an item score."
+    },
+    {
+      "id": "local-catalog",
+      "term": "local catalog",
+      "aliases": [],
+      "definition": "The bundled offline application and service information used for identity, descriptions, categories, and comparison."
+    },
+    {
+      "id": "process-identity",
+      "term": "process identity",
+      "aliases": [],
+      "definition": "Evidence linking network activity to a program, sometimes including executable path, script path, user, or content hash."
+    },
+    {
+      "id": "executable-pin",
+      "term": "executable pin",
+      "aliases": [
+        "executable hash"
+      ],
+      "definition": "A recorded cryptographic hash used to verify that a rule still matches the same executable content."
+    },
+    {
+      "id": "script-pin",
+      "term": "script pin",
+      "aliases": [
+        "script hash"
+      ],
+      "definition": "A recorded cryptographic hash used to verify that a rule still matches the same script content."
+    },
+    {
+      "id": "sha-256",
+      "term": "SHA-256",
+      "aliases": [
+        "SHA256"
+      ],
+      "definition": "A widely used cryptographic hash algorithm that produces a fixed-length fingerprint of file content."
+    },
+    {
+      "id": "ip-address",
+      "term": "IP address",
+      "aliases": [
+        "IP addresses",
+        "IP",
+        "IPv4",
+        "IPv6"
+      ],
+      "definition": "A numeric network address used to send traffic to a device or service, in either IPv4 or IPv6 form."
+    },
+    {
+      "id": "mac-address",
+      "term": "MAC address",
+      "aliases": [
+        "MAC addresses",
+        "MAC"
+      ],
+      "definition": "A link-layer identifier used on local networks; it can be randomized, changed, or spoofed."
+    },
+    {
+      "id": "hostname",
+      "term": "hostname",
+      "aliases": [
+        "hostnames",
+        "host name"
+      ],
+      "definition": "A device or service name used by people and software, separate from its numeric network address."
+    },
+    {
+      "id": "gateway",
+      "term": "gateway",
+      "aliases": [
+        "gateways"
+      ],
+      "definition": "The local device that forwards traffic toward other networks, usually the router."
+    },
+    {
+      "id": "active-discovery",
+      "term": "active discovery",
+      "aliases": [
+        "active-discovery",
+        "active-discovery check",
+        "active discovery check"
+      ],
+      "definition": "The opt-in local probing feature that checks selected devices and services instead of only listening passively."
+    },
+    {
+      "id": "mdns",
+      "term": "mDNS",
+      "aliases": [
+        "multicast DNS"
+      ],
+      "definition": "A local-network service discovery protocol devices use to advertise names and services without a central server."
+    },
+    {
+      "id": "domain",
+      "term": "domain",
+      "aliases": [
+        "domains"
+      ],
+      "definition": "A registered or delegated DNS name, often representing a service or organization."
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+DT05 glossary candidate validation (implementation-phase, non-shipping)
+terms: 44
+definition word counts: min=8, max=22, limit=25
+required terms present: dns, resolver, tls, port, listener, beaconing, cleartext, threat-list, baseline, asn, cdn (11/11)
+unique ids: PASS
+unique case-insensitive canonical/alias keys: PASS
+single-line sentence-ending definitions: PASS
+forbidden judgmental words in definitions: none
+current visible-card match audit: informational only; zero matches are acceptable where DET-10 explicitly requires a concept or the wording uses a synonym
+terms with zero current visible-card exact/alias matches: asn
