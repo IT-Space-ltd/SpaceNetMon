@@ -278,7 +278,7 @@ def click_relative(rel_x, rel_y):
     time.sleep(0.12)
     xtest.fake_input(disp, X.ButtonRelease, detail=1, x=abs_x, y=abs_y)
     disp.sync()
-    evidence.append(f"click target: root {abs_x},{abs_y} (window-relative {rel_x},{rel_y}, intended AI button)")
+    evidence.append(f"click target: root {abs_x},{abs_y} (window-relative {rel_x},{rel_y}, intended Assistant button)")
 
 before = capture("01-overview-1280x720", render_timeout=20)
 click_relative(730, 26)
@@ -303,7 +303,7 @@ def panel_like_ratio(image):
 panel_ratio = panel_like_ratio(after)
 evidence.append(f"assistant-panel-color ratio: {panel_ratio:.4f} (heuristic threshold 0.2000)")
 if panel_ratio < 0.20:
-    raise SystemExit(f"gui-smoke-assistant: AI click did not show the opaque review panel (ratio {panel_ratio:.4f})")
+    raise SystemExit(f"gui-smoke-assistant: Assistant click did not show the opaque review panel (ratio {panel_ratio:.4f})")
 
 def press_keysym(keysym):
     keycode = disp.keysym_to_keycode(keysym)
@@ -323,7 +323,7 @@ if closed_ratio > 0.08:
 
 # Reopen while the wide toolbar hit target is visible, then resize the bare
 # Xvfb window. This exercises the panel's reduced-width layout path; the
-# horizontally scrollable toolbar intentionally keeps the AI control reachable
+# horizontally scrollable toolbar intentionally keeps the Assistant control reachable
 # by scrolling rather than compressing every toolbar control into 700 px.
 click_relative(730, 26)
 time.sleep(1)

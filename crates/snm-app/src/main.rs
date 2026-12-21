@@ -3456,6 +3456,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     assistant::embedded_playbooks()?;
 
     let db = Arc::new(Db::open()?);
+    let data_dir = db::db_path()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    match assistant::cleanup::run_startup_cleanup(&db, &data_dir) {
+        Ok(stats) if stats.has_notice() => {
+            db.log_event("assistant", &stats.event_text());
+        }
+        Ok(_) => {}
+        Err(error) => {
+            db.log_event(
+                "assistant",
+                &format!("Could not complete Assistant first-start cleanup: {error}"),
+            );
+        }
+    }
     db.seed_services()?;
     scorecard::maintain(&db, now_unix());
     if let Err(error) = assistant::store::maintain_local_data(&db, now_unix()) {
@@ -16196,7 +16212,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 detail_section("What it does"),
                 detail_row(
                     "Deterministic review",
-                    "The AI button opens a local review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and relevant state changes, at most once per minute. Findings are sorted by severity and age, related findings about the same subject can merge into one case, and embedded playbook cards supply the explanation, consequences, and steps word for word.",
+                    "The Assistant button opens a local review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. It runs on app start, manual Re-run, and relevant state changes, at most once per minute. Findings are sorted by severity and age, related findings about the same subject can merge into one case, and embedded playbook cards supply the explanation, consequences, and steps word for word.",
                 ),
                 detail_row(
                     "What it does not do",
@@ -16218,7 +16234,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Local-only boundary",
-                    "Review uses facts already held by this application and embedded playbook text. It does not start a model helper, infer with a language model, download model files, use a network service, or send finding data anywhere. Local dismissals, feedback, coverage, first-seen state, and legacy stored rows remain bounded in the application database and can be reset in Settings → Assistant.",
+                    "Review uses facts already held by this application and embedded playbook text. It does not start a model helper, infer with a language model, download model files, use a network service, or send finding data anywhere. Local dismissals, feedback, coverage, and first-seen state remain bounded in the application database and can be reset in Settings → Assistant. On the first startup of the deterministic Assistant, obsolete generated-text cache rows are removed and only the exact app-owned FLAN-T5 package directory is deleted if it exists.",
                 ),
                 detail_row(
                     "Deferred cards",
@@ -16443,7 +16459,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Deterministic review",
-                    "The top-bar AI button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
+                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. The review uses no chat, cloud service, model, or automatic changes.",
                 ),
                 detail_row(
                     "Dismiss and feedback",
@@ -16451,7 +16467,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Assistant local data",
-                    "Settings → Assistant controls deterministic Review plus local restore/reset. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals, legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Feedback is retained at most 365 days and assistant content is bounded at 10 MiB locally; feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
+                    "Settings → Assistant controls deterministic Review plus local restore/reset. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals, any residual legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Feedback is retained at most 365 days and assistant content is bounded at 10 MiB locally; feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
                 ),
             ],
         ),
@@ -16690,8 +16706,8 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_section("Assistant"),
                 detail_row(
-                    "AI button",
-                    "AI opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero or while Review is off. Explanations and steps come from embedded playbook cards, never from chat, free-text input, a language model, a cloud service, or automatic fixes. Settings → Assistant controls Review, local assistant-data restore/reset, and retention boundaries.",
+                    "Assistant button",
+                    "The Assistant button opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero or while Review is off. Explanations and steps come from embedded playbook cards, never from chat, free-text input, a language model, a cloud service, or automatic fixes. Settings → Assistant controls Review, local assistant-data restore/reset, and retention boundaries.",
                 ),
             ],
         ),

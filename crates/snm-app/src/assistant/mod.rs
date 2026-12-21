@@ -1,4 +1,5 @@
 pub mod adjust;
+pub mod cleanup;
 pub mod facts;
 pub mod findings;
 pub mod playbooks;

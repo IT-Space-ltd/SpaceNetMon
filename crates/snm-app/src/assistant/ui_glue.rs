@@ -1035,7 +1035,7 @@ mod tests {
                 .expect("assistant data summary loads")
                 .cache_entries,
             1,
-            "deterministic review must neither write nor migrate legacy cache rows before DT03"
+            "deterministic review must neither write cache rows nor invoke startup migration"
         );
         assert_eq!(
             store::coverage_entries(&db).expect("coverage loads"),
@@ -1305,7 +1305,8 @@ mod tests {
         let ui_source = include_str!("../ui.rs");
         let panel_source = include_str!("../assistant_review_panel.slint");
         let main_source = include_str!("../main.rs");
-        assert!(ui_source.contains("text: \"AI\";"));
+        assert!(ui_source.contains("text: \"Assistant\";"));
+        assert!(!ui_source.contains("text: \"AI\";"));
         assert!(ui_source.contains("if root.assistant_badge_text != \"\": Rectangle"));
         assert!(ui_source.contains("root.assistant_close();"));
         assert!(ui_source.contains("AssistantReviewPanel"));
@@ -1381,6 +1382,7 @@ mod tests {
         assert!(main_source.contains("assistant::store::restore_dismissed_findings(&db)"));
         assert!(main_source.contains("assistant::store::reset_assistant_data(&db)"));
         assert!(main_source.contains("assistant::store::maintain_local_data(&db, now_unix())"));
+        assert!(main_source.contains("assistant::cleanup::run_startup_cleanup(&db, &data_dir)"));
         assert!(main_source.contains("if !state.assistant_review_enabled {"));
         assert!(main_source.contains("state.assistant_throttle.clear_pending();"));
         assert!(

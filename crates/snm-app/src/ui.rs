@@ -2031,18 +2031,18 @@ slint::slint! {
                     clicked => { root.hide_to_tray(); }
                 }
                 Rectangle {
-                    width: assistant_ai_button.width + (root.assistant_badge_text != "" ? 12px : 0px);
+                    width: assistant_review_button.width + (root.assistant_badge_text != "" ? 12px : 0px);
                     height: 32px;
                     background: transparent;
-                    assistant_ai_button := ToolbarButton {
+                    assistant_review_button := ToolbarButton {
                         x: 0px;
                         y: 0px;
-                        text: "AI";
+                        text: "Assistant";
                         prominent: root.assistant_review_visible;
                         clicked => { root.assistant_toggle(); }
                     }
                     if root.assistant_badge_text != "": Rectangle {
-                        x: assistant_ai_button.width - 5px;
+                        x: assistant_review_button.width - 5px;
                         y: -3px;
                         width: max(18px, assistant_badge.preferred-width + 9px);
                         height: 17px;
@@ -4573,13 +4573,13 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
+                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
                                                         color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Retention is local and automatic: legacy cached rows are kept at most 90 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. New deterministic reviews do not write generated-text cache entries. If that bound is reached, regenerable legacy cached rows are evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
+                                                        text: "Retention is local and automatic: feedback is kept at most 365 days and assistant content is bounded at 10 MiB of logical SQLite content. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;

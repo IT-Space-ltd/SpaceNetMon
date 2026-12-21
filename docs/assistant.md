@@ -4,7 +4,7 @@ The Assistant is a local deterministic review feature and does not use a cloud s
 
 ## What it does
 
-The **AI** button opens a review panel with findings derived from facts already held by the application:
+The **Assistant** button opens a review panel with findings derived from facts already held by the application:
 
 - firewall status, rules, groups, blocked rows, forwarding information, DNS-bypass configuration, forwarded-device rules, and threat-indicator hits;
 - adblock status, lists, personal lists, and the bounded recent-query evidence already available to the UI;
@@ -27,7 +27,7 @@ The Assistant does not:
 - train a model on user data;
 - claim that unsupported cards or platforms are covered.
 
-There is no optional model path in this build: no helper executable, inference runtime, package download/removal control, model thread/idle setting, generated-text cache writer, or AI-generated-output label. The **In plain words** paragraph is embedded playbook card text with deterministic variable substitution.
+There is no optional model path in this build: no helper executable, inference runtime, package download/removal control, model thread/idle setting, generated-text cache writer, or generated-output label. The **In plain words** paragraph is embedded playbook card text with deterministic variable substitution.
 
 ## Findings and playbook cards
 
@@ -35,7 +35,7 @@ Playbooks are embedded JSON data in `crates/snm-app/src/assistant/playbooks/card
 
 A card declares its variables, firing intention, negative conditions, explanation, consequence blocks, ordered steps, and adjustment targets. Consequences and steps are rendered verbatim. Variables are filled only from typed deterministic facts, never from generated text. The lint target validates schema shape, duplicate identifiers, variable use, word limits, adjustment metadata, required negative conditions, and conservative direct contradictions.
 
-A finding kind must have a card before it can ship. If current facts cannot prove a card honestly, that card is deferred rather than guessed. Deterministic evaluators currently cover all 106 batch-2 cards plus the 20 starting cards that AI02 found supportable, for 126 implemented kinds. The 24 remaining starting-card gaps are documented in `docs/assistant-fact-report.md`; that report is an AI02 inventory of the original 44 cards, not a claim that batch 2 is deferred. Some implemented cards still carry narrower evidence limitations documented in finding facts and the handover, such as bounded recent-query windows, truncated row inventory, capacity-only visibility, or conditional Linux-only process attribution.
+A finding kind must have a card before it can ship. If current facts cannot prove a card honestly, that card is deferred rather than guessed. Deterministic evaluators currently cover all 106 batch-2 cards plus the 20 starting cards that AI02 found supportable, for 126 implemented kinds. The 24 remaining starting-card gaps are documented in `docs/assistant-fact-report.md`; that report is the original inventory of the first 44 cards, not a claim that batch 2 is deferred. Some implemented cards still carry narrower evidence limitations documented in finding facts and the handover, such as bounded recent-query windows, truncated row inventory, capacity-only visibility, or conditional Linux-only process attribution.
 
 Batch-2 capacity findings use centralized shared bounds rather than hard-coded evaluator numbers: 100 firewall blocked-history rows, 500 DNS query-log rows, 512 network-inventory devices, and 256 TLS-inspection scope entries. Truncation-aware findings distinguish positive evidence from completeness evidence. When rows are omitted by a bounded collector, evaluators suppress conclusions that would require seeing those rows and instead surface the explicit truncation/capacity cards where the approved playbook calls for them. Active-discovery service cards describe positive historical port observations only; they do not claim that a complete scan just ran. Process-attribution and MAC-pin wording remains platform-honest, including Linux-only transparent/forwarded-path enforcement boundaries.
 
@@ -69,7 +69,13 @@ The thumbs-up and thumbs-down controls store one local vote per stable finding k
 
 Coverage is a local quality metric in `assistant_coverage`. A completed review increments the count for each finding occurrence of a playbook kind observed in that review and updates the kind's last-seen time. It is an observation count, not a count of unique rules, applications, devices, or domains; repeated reviews of a persistent finding can increase it. Coverage rows contain only the playbook kind, count, and timestamp — no subject, hostname, application, device, or rule identity.
 
-Assistant legacy cached rows, feedback, coverage, first-seen state, and dismissal content share the 10 MiB logical SQLite-content bound. If eviction is necessary, regenerable legacy cached rows are removed first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. New reviews do not write generated-text cache entries.
+Assistant feedback, coverage, first-seen state, dismissal content, and any residual legacy cached rows share the 10 MiB logical SQLite-content bound. Historical generated-text cache rows are deleted by first-start cleanup and new reviews never write them. If eviction is necessary, any residual regenerable legacy cached rows are removed first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals.
+
+## First-start deterministic cleanup
+
+The first startup of the deterministic-only Assistant performs a one-time local migration. Because the legacy `assistant_cache` table existed only for generated-text rewrites, every row in that table is obsolete and is deleted. The migration also removes only the exact app-owned `<data dir>/models/flan-t5-small-v1/` directory when that path is a real directory. Partial-download, backup, sibling, unrelated application-data, and user files are outside that exact path and are not removed. If the exact model path exists but is not a directory, it is preserved rather than followed or deleted.
+
+The cleanup is recorded in a dedicated local setting so it does not run again. Valid settings are preserved. Old model preference keys and unknown future keys are not interpreted by this build and are not deleted merely because they are unknown. Dismissed findings, feedback, coverage, first-seen state, firewall data, scorecard data, history, and user catalog data are outside the cleanup boundary.
 
 ## Privacy boundary
 
