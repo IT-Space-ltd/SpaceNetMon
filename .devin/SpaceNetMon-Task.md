@@ -89,13 +89,35 @@ Rules for the agent working this file:
 | AI09 | Dismissals, feedback, coverage, and deterministic-assistant docs | done | 2 | Done: deterministic Assistant dismissal/feedback/coverage/docs completed. Expanded cases expose Dismiss once/30 days/always for exact stable kind+subject keys and local thumbs; merged cases transactionally write every current key, hide immediately, and queue a throttled review. Review persists first-seen state and cumulative kind-only coverage before filtering, consumes once only after completed absence, applies strict 30-day expiry, reports hidden counts, and shows unanimous/mixed merged feedback. Added transactional batched store writes, focused tests, panel Help/show_help_details 100, docs/assistant.md, README/REQUIREMENTS/help updates, THIRD-PARTY.md, and current AGENTS architecture wording; no model/helper/network/telemetry/chat/automatic mutation. External verification PASS 2026-12-19T23:32:58+01:00: cargo fmt --check, cargo check --workspace 40.81s, cargo test --workspace --no-fail-fast aggregate 877 passed/0 failed/8 ignored/95 filtered including focused persistence/scope/expiry/once/hidden-state/coverage/merged-feedback/source-wiring tests, cargo build --release 8m01s, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, cgroup peak 4012MiB. Finalize did not rerun compile/tests; git diff --check PASS and lightweight release Xvfb smoke PASS ratios 0.8856 open/0.0000 Escape/0.8694 at 700x620 with process alive. Caveats: Linux compile/unit/Xvfb evidence only, no real window manager/tray host/screen reader or Windows/macOS runtime; smoke had no populated daemon-backed finding case so it did not visually/end-to-end exercise Dismiss/thumbs; PB-R06/PB-R12 evaluator-level persistent-dismissal not_when suppressions intentionally create no coverage occurrence; optional model path remains unimplemented behind AI-GATE. |
 | AI-GATE | Owner decision gate for optional model continuation | done | 0 | Owner decision 2026-12-20: do both. Expand the deterministic no-model playbook first through AI15 then implement and evaluate the optional local model path AI10-AI14. AI16 and QL07 remain blocked until the model evaluation and owner meaning decision so final documentation and quality gate run once. |
 | AI15 | Playbook batch 2 growth toward 150 cards | done | 6 | Done: owner approval 2026-12-20 covered all 106 batch-2 cards verbatim with no edits or deferrals. Embedded cards.json is byte-identical to approved batch2-merged-candidate.json (150 cards; sha256 9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf) and golden-renders.txt is byte-identical to the approved merged renders (sha256 da82efac79ef8487479791f8654dbb19422bd7399dda14513b087610f72a68c3); no approved wording changed and no implementation-required wording deviation was needed. Deterministic evaluators cover every batch-2 kind across firewall/rules, scorecard/threat visibility, DNS/adblock, network inventory, and TLS, with positive/negative/not-when fixtures, exact prefill keys, aggregate DNS attribution, and truncation-aware suppression; 126 kinds are implemented and the original 24 remain deferred. Capacity constants are centralized in snm-core (100 firewall blocked rows, 500 DNS query rows, 512 network devices, 256 TLS scopes); raw pre-truncation DNS row count and forwarding capacity facts were added; no daemon schema change, daemon polling, network access, model code, or automatic mutation. External verification PASS 2026-12-20T19:06:55+01:00: cargo fmt --check, cargo check --workspace 2.70s, cargo test --workspace --no-fail-fast aggregate 901 passed/0 failed/8 ignored/95 filtered across 25 test-result targets, cargo check -p snm-fw --target x86_64-pc-windows-gnu 42.64s, cargo build --release 13m32s, playbook-lint passed 150 cards, cgroup peak exactly 4096MiB. Earlier external failures (borrow/move compile, temporary lifetimes, broad-block matching, merged forwarded subject, stale dismissal expectations) were repaired before final PASS. Caveats: Linux compile/unit evidence only; Windows cross-compile is not runtime validation; no Windows/macOS runtime, GUI smoke, desktop/tray/screen-reader, or namespace runtime validation; capacity equality is retained-row cap visibility rather than completeness proof; dedicated quality gates remain later QL rows. AI10-AI14 dependency bookkeeping is released without implementing model work. Finalize added only the narrow .gitattributes whitespace exception required by the byte-exact golden fixture; git diff --check, verify-task bash syntax, JSON parsing, and approved byte comparisons then passed. |
-| AI10 | Assistant helper crate, binary, IPC, lifecycle, and no-network isolation | done | 2 | Done: Assistant helper process boundary completed. Added snm-ai workspace crate and spacenetmon-ai default binary with bounded 64 KiB JSON-lines hello/rewrite/result/error protocol, unknown-field tolerance, protocol errors for malformed/unknown/oversized input, source-plus-target build-id handshake, lazy one-client lifecycle, missing/corrupt GGUF placeholder preflight before spawn, explicit engine-unavailable response for structural placeholders, idle/parent-exit termination, lower priority, CPU-minus-one thread cap, minimized/hidden new-work gate, timeout backoff, reserved AI55 auto-disable wrapper, Linux seccomp/macOS Seatbelt/audit-only platform isolation, binary-only runtime enforcement preserving AI-18, explicit dependency-network audit, installer/release packaging, and honest Settings/help/README/REQUIREMENTS/docs text. No inference, tokenizer, prompt pipeline, model package/download/removal, masking, validation, cache, production rewrite caller, or automatic general mutation. External verification PASS 2026-12-20T20:28:09+01:00: cargo fmt --check, cargo check --workspace 37.19s, cargo test --workspace --no-fail-fast aggregate 922 passed/0 failed/8 ignored/95 filtered across 29 test-result targets including 8 snm-ai library, 5 helper binary unit, and 6 process integration tests for malformed/unknown/oversized input, placeholder states, build mismatch, kill containment/restart, idle exit, and parent exit, cargo build --release 8m13s, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, and check-ai10-helper PASS covering no-network dependency/source audit, packaging assertions, and x86_64 Windows/macOS/FreeBSD small cross-checks while unavailable aarch64 targets skipped; cgroup peak exactly 4096MiB. Implementation-phase small-crate checks/clippy had also passed. Finalize updated only handover/task documentation and ran git diff --check plus shell syntax checks PASS, without rerunning compilation/tests. Caveats: Linux compile/unit/process evidence only; cross-compile is not Windows/macOS/FreeBSD runtime or installer validation; macOS Seatbelt compile-only; Windows/FreeBSD/other unsupported platforms audit-only; seccomp is not a filesystem/MAC proof and cannot prove inherited descriptor state; aarch64 cross-checks unavailable. Optional model functionality remains later AI11-AI14 work. |
-| AI11 | candle quantized T5 inference, tokenizer, prompt, and decoding | done | 3 | Done: separate snm-ai-helper crate owns spacenetmon-ai runtime/isolation and candle-only CPU quantized-T5 inference; snm-ai remains the small app-linked protocol/client/preflight library. Added exact pins candle-core/candle-nn/candle-transformers 0.11.1 and tokenizers 0.23.2 with tokenizer defaults minimized and no hf-hub or native tokenizer build dependency, fixed plain-v1 prompt, 300 input/96 output token caps, greedy deterministic decoding, repetition guard, input_rejected for unsupported input or over-2-percent unk tokens, three-file structural package preflight, and pinned FLAN-T5-small shape checks. C2 probe evidence: google/flan-t5-small revision 0fc9ddf78a1e988dac52e2dac162b0ede4fd74ab is Apache-2.0; tokenizer.json is the same upstream revision artifact under those model-card terms and the Rust tokenizer crate is Apache-2.0; candle tensor-tools quantization succeeded and candle 0.11.1 loaded the gated-gelu/untied GGUF; Q6_K 78,221,472 bytes sha256 7ec547cb611d7012fda8371f258da95717ee2af96bb9dbda694064d4bcf8dcb6, Q8_0 81,851,552 bytes sha256 28db9fc60e79d845fae427a41784e5e0fd4844315ab9b304c92f40e1f68c0fff, with source hashes/sizes in docs; probe unknown-token count was zero; a 638-token over-512 input hit the 96-token cap in about 1.65 s, peaked at about 242 MiB RSS, and repeated text, motivating the 300-token cap and guard; short-input Q6_K load was about 99 ms, 23 tokens about 84 ms, RSS about 199 MiB. External verification PASS 2026-12-20T21:35:52+01:00: cargo fmt --check, cargo check --workspace 0.84s, cargo test --workspace --no-fail-fast aggregate 935 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including focused prompt/tokenizer/config/greedy-decoding and helper-process tests, cargo build --release 11m55s, helper/no-network audit PASS, x86_64 Windows/macOS/FreeBSD helper cross-checks PASS, aarch64 Linux/macOS cross-checks skipped because targets unavailable, cgroup peak exactly 4096MiB; the initial external greedy-decoding unit failure was repaired before final PASS. Finalize measured Linux release spacenetmon-ai at 5,434,360 bytes and updated handover/task documentation only. Caveats: Linux compile/unit/process evidence only; cross-compile is not Windows/macOS/FreeBSD runtime or installer validation; macOS Seatbelt compile-only; Windows/FreeBSD audit-only network protection; Linux seccomp is not filesystem/MAC or inherited-descriptor proof. No model package/download/manifest, masking, validation, cache, production rewrite caller, evaluation, or user-visible rewrite feature exists; real-model ignored tests/evaluation remain AI14. |
-| AI12 | Model quantization tooling, package, release asset, download, and removal | done | 3 | Done: reproducible optional model packaging, release hosting, explicit download, verification, and removal completed. Added maintainer-only tools/quantize-model.sh plus pinned copied candle tensor-tools 0.11.1 with deterministic tensor/metadata ordering, exact pinned upstream source sizes/hashes, models/SOURCES.md reproducibility and Apache-2.0 license review, Q6_K artifact 78,221,472 bytes sha256 736c9092ee98fc5c8e14c3b5c0fefe63dd3e319e638ec23a2bcd659a285c83e7, and Q8_0 artifact 81,851,552 bytes sha256 103a1599f67e3a8669aa330ce3ff616c52b14fb760ba1b680972e661b515b317. The v1 package contract has model.gguf, tokenizer.json, config.json, MODEL-NOTICE.txt with full Apache-2.0 text plus Copyright 2022 The T5X Authors., quantization modification statement and upstream link, and manifest.json; root models.json compiles exact URLs/sizes/hashes and total 80,660,980 bytes. Assets are hosted only under GitHub tag model-flan-t5-small-q6k-v1; finalize confirmed all five uploaded asset names/sizes/SHA-256 digest metadata match exactly without downloading the model. Added snm-ai exact ModelIntegrity preflight and snm-app model_package state machine: explicit Settings download only after rendered source/size consent, existing ureq, hidden staging, .part resume/restart, cancellation/progress, per-file SHA-256 verification before atomic rename, exact file-set/manifest verification, staged package replacement with rollback attempt, missing/incomplete/installed/corrupt status, and bounded removal that disables only the model while deterministic review remains available; the helper never downloads. Settings/help/README/REQUIREMENTS/docs/THIRD-PARTY/AGENTS now distinguish package installation from the still-absent masking, validation, cache, evaluation, production rewrite caller, and user-visible rewrite feature. External verification PASS 2026-12-20T23:08:28+01:00: cargo fmt --check, cargo check --workspace 37.22s, cargo test --workspace --no-fail-fast aggregate 942 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including focused contract/hash/manifest/local-mock-download/resume/cancel/atomic-replace/remove and helper-preflight tests, cargo build --release 7m46s, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, check-ai10-helper PASS including no-network audit and x86_64 Windows/macOS/FreeBSD helper cross-checks with aarch64 unavailable, quantize validate-only PASS, locked tensor-tools cargo check PASS, cgroup peak exactly 4096MiB. The first external round failed only the new corruption unit test because its shorter replacement hit size verification before the intended SHA-256 branch; repair used same-length different bytes and the rerun passed. Finalize did not rerun compilation/tests or a real model download; lightweight local package hash/size comparison, exact GitHub release metadata comparison, and git diff --check passed. Caveats: Linux compile/unit/mock-server evidence only; helper cross-checks are not Windows/macOS/FreeBSD runtime or full app runtime validation; no GUI click-through, desktop/tray/screen-reader, installer runtime, fresh post-patch full quantization rerun, or full 80 MB real download was performed; remote asset evidence is digest metadata plus implementation small-file byte checks rather than a fresh complete download; pre-spawn hash verification is not a race-proof continuous integrity monitor. |
-| AI13 | Entity masker, output validator, and rewrite cache | done | 2 | Done: entity masking, output validation, masked rewrite cache, and worker-only production rewrite integration completed. Added assistant/rewrite.rs with bounded plain-input sanitization, conservative over-cap fallback, exact fact/subject plus lexical domain/IP/URL/date/number masking as reusable X placeholders, exact restoration, all AI-62 validators, plain-text/link/markup/Slint rejection, restored-length cap, SHA-256 masked-input plus prompt/model-version cache keys, masked-only assistant_cache writes with retention maintenance, count-only failure logging, boolean rolling quality window, exact AI-64 disable note/re-enable reset, input_rejected skip behavior, and focused positive/negative coverage. Integrated cache-first worker rewriting through model_helper with nonblocking Arc<Mutex> client lifecycle, lazy verified-package gating, at most three proactive helper attempts per review, validated cache writes, deterministic fallbacks, exact AI-generated summary label, Settings quality/helper cutoff synchronization, and honest help/README/REQUIREMENTS/docs/AGENTS/HANDOVER text. External verification PASS 2026-12-21T00:41:01+01:00: cargo fmt --check, cargo check --workspace 36.61s, cargo test --workspace --no-fail-fast aggregate 968 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including 26 focused rewrite tests for mask round trips, every validator rule, cache key/hit/cross-finding restore/input rejection/proactive cap/fallback/rolling-disable behavior, and cargo build --release 7m48s; Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed; cgroup peak exactly 4096MiB. Finalize updated handover/worklog/task notes only and did not rerun compilation/tests. Caveats: Linux compile/unit evidence with dependency-injected rewrite invokers only; no real quantized-model inference, real download, GUI click-through, installer execution, or Windows/macOS runtime validation was performed. AI14 evaluation/meaning/latency/memory decisions remain pending, so rewritten-text quality is not approved. Expansion-triggered lazy rewriting remains an explicit AI16 gap, so findings beyond the proactive top three use deterministic text unless already cached; static/leak/CPU/security/final quality gates remain later rows. |
-| AI14 | Model evaluation set, measurements, report, and pass/fail decision evidence | pending | 1 | Evaluation implementation/evidence complete but final quality gate cannot close: eval/ has 60 synthetic masked inputs (12/group, 26 original/34 batch2), exact no-download runner/transliterated-validator self-test, raw Q6_K/Q8_0 outputs, aggregate metrics, owner samples, report/README and consistency checker. Real Linux x86_64 release-helper measurements (plain-v1, 4 threads): Q6_K 52/60=86.67%, p95 434ms, peak RSS 197.27MiB, failures PlaceholderCountMismatch 5/NegationCountMismatch 3; Q8_0 51/60=85.00%, p95 347ms, peak RSS 225.09MiB, failures PlaceholderCountMismatch 7/NegationCountMismatch 2. Numeric gates pass, but developer pre-review found apparent meaning-wrong validator-passing outputs in both samples (Explicit->Explosive/Exploiting proxy; Q6 omission eval-009), so zero meaning-wrong cannot be asserted. Owner canceled the mandatory final meaning-review prompt; blocked-manual pending owner decision. Lightweight fmt/python syntax/self-test PASS; checker intentionally fails while pending; heavyweight external verification not run. OWNER RETRY DECISION 2026-12-21: owner approved exactly one final bounded prompt-template correction and retry. Supplemental evaluation inputs may be added only as clearly separated evidence; approved embedded playbook wording must not silently change, and playbook expansion cannot train the model. No open-ended tuning/fallback/weakening of hard gates. |
-| AI16 | Assistant coverage report, budgets, dependency documentation, and final docs | blocked | 0 | Remains blocked until AI14 closes successfully and the owner completes the required meaning-preservation decision; final documentation runs once after the model outcome. |
-| QL07 | Final assistant quality gate | blocked | 0 | Remains blocked until AI14 closes successfully and AI16 completes; running the final quality gate before the model outcome would duplicate the closeout. |
+| AI10 | Assistant helper crate, binary, IPC, lifecycle, and no-network isolation | done | 2 | Superseded, code removed in DT02. Original completion evidence preserved in git history. Done: Assistant helper process boundary completed. Added snm-ai workspace crate and spacenetmon-ai default binary with bounded 64 KiB JSON-lines hello/rewrite/result/error protocol, unknown-field tolerance, protocol errors for malformed/unknown/oversized input, source-plus-target build-id handshake, lazy one-client lifecycle, missing/corrupt GGUF placeholder preflight before spawn, explicit engine-unavailable response for structural placeholders, idle/parent-exit termination, lower priority, CPU-minus-one thread cap, minimized/hidden new-work gate, timeout backoff, reserved AI55 auto-disable wrapper, Linux seccomp/macOS Seatbelt/audit-only platform isolation, binary-only runtime enforcement preserving AI-18, explicit dependency-network audit, installer/release packaging, and honest Settings/help/README/REQUIREMENTS/docs text. No inference, tokenizer, prompt pipeline, model package/download/removal, masking, validation, cache, production rewrite caller, or automatic general mutation. External verification PASS 2026-12-20T20:28:09+01:00: cargo fmt --check, cargo check --workspace 37.19s, cargo test --workspace --no-fail-fast aggregate 922 passed/0 failed/8 ignored/95 filtered across 29 test-result targets including 8 snm-ai library, 5 helper binary unit, and 6 process integration tests for malformed/unknown/oversized input, placeholder states, build mismatch, kill containment/restart, idle exit, and parent exit, cargo build --release 8m13s, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, and check-ai10-helper PASS covering no-network dependency/source audit, packaging assertions, and x86_64 Windows/macOS/FreeBSD small cross-checks while unavailable aarch64 targets skipped; cgroup peak exactly 4096MiB. Implementation-phase small-crate checks/clippy had also passed. Finalize updated only handover/task documentation and ran git diff --check plus shell syntax checks PASS, without rerunning compilation/tests. Caveats: Linux compile/unit/process evidence only; cross-compile is not Windows/macOS/FreeBSD runtime or installer validation; macOS Seatbelt compile-only; Windows/FreeBSD/other unsupported platforms audit-only; seccomp is not a filesystem/MAC proof and cannot prove inherited descriptor state; aarch64 cross-checks unavailable. Optional model functionality remains later AI11-AI14 work. |
+| AI11 | candle quantized T5 inference, tokenizer, prompt, and decoding | done | 3 | Superseded, code removed in DT02. Original completion evidence preserved in git history. Done: separate snm-ai-helper crate owns spacenetmon-ai runtime/isolation and candle-only CPU quantized-T5 inference; snm-ai remains the small app-linked protocol/client/preflight library. Added exact pins candle-core/candle-nn/candle-transformers 0.11.1 and tokenizers 0.23.2 with tokenizer defaults minimized and no hf-hub or native tokenizer build dependency, fixed plain-v1 prompt, 300 input/96 output token caps, greedy deterministic decoding, repetition guard, input_rejected for unsupported input or over-2-percent unk tokens, three-file structural package preflight, and pinned FLAN-T5-small shape checks. C2 probe evidence: google/flan-t5-small revision 0fc9ddf78a1e988dac52e2dac162b0ede4fd74ab is Apache-2.0; tokenizer.json is the same upstream revision artifact under those model-card terms and the Rust tokenizer crate is Apache-2.0; candle tensor-tools quantization succeeded and candle 0.11.1 loaded the gated-gelu/untied GGUF; Q6_K 78,221,472 bytes sha256 7ec547cb611d7012fda8371f258da95717ee2af96bb9dbda694064d4bcf8dcb6, Q8_0 81,851,552 bytes sha256 28db9fc60e79d845fae427a41784e5e0fd4844315ab9b304c92f40e1f68c0fff, with source hashes/sizes in docs; probe unknown-token count was zero; a 638-token over-512 input hit the 96-token cap in about 1.65 s, peaked at about 242 MiB RSS, and repeated text, motivating the 300-token cap and guard; short-input Q6_K load was about 99 ms, 23 tokens about 84 ms, RSS about 199 MiB. External verification PASS 2026-12-20T21:35:52+01:00: cargo fmt --check, cargo check --workspace 0.84s, cargo test --workspace --no-fail-fast aggregate 935 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including focused prompt/tokenizer/config/greedy-decoding and helper-process tests, cargo build --release 11m55s, helper/no-network audit PASS, x86_64 Windows/macOS/FreeBSD helper cross-checks PASS, aarch64 Linux/macOS cross-checks skipped because targets unavailable, cgroup peak exactly 4096MiB; the initial external greedy-decoding unit failure was repaired before final PASS. Finalize measured Linux release spacenetmon-ai at 5,434,360 bytes and updated handover/task documentation only. Caveats: Linux compile/unit/process evidence only; cross-compile is not Windows/macOS/FreeBSD runtime or installer validation; macOS Seatbelt compile-only; Windows/FreeBSD audit-only network protection; Linux seccomp is not filesystem/MAC or inherited-descriptor proof. No model package/download/manifest, masking, validation, cache, production rewrite caller, evaluation, or user-visible rewrite feature exists; real-model ignored tests/evaluation remain AI14. |
+| AI12 | Model quantization tooling, package, release asset, download, and removal | done | 3 | Superseded, code removed in DT02. Original completion evidence preserved in git history. Done: reproducible optional model packaging, release hosting, explicit download, verification, and removal completed. Added maintainer-only tools/quantize-model.sh plus pinned copied candle tensor-tools 0.11.1 with deterministic tensor/metadata ordering, exact pinned upstream source sizes/hashes, models/SOURCES.md reproducibility and Apache-2.0 license review, Q6_K artifact 78,221,472 bytes sha256 736c9092ee98fc5c8e14c3b5c0fefe63dd3e319e638ec23a2bcd659a285c83e7, and Q8_0 artifact 81,851,552 bytes sha256 103a1599f67e3a8669aa330ce3ff616c52b14fb760ba1b680972e661b515b317. The v1 package contract has model.gguf, tokenizer.json, config.json, MODEL-NOTICE.txt with full Apache-2.0 text plus Copyright 2022 The T5X Authors., quantization modification statement and upstream link, and manifest.json; root models.json compiles exact URLs/sizes/hashes and total 80,660,980 bytes. Assets are hosted only under GitHub tag model-flan-t5-small-q6k-v1; finalize confirmed all five uploaded asset names/sizes/SHA-256 digest metadata match exactly without downloading the model. Added snm-ai exact ModelIntegrity preflight and snm-app model_package state machine: explicit Settings download only after rendered source/size consent, existing ureq, hidden staging, .part resume/restart, cancellation/progress, per-file SHA-256 verification before atomic rename, exact file-set/manifest verification, staged package replacement with rollback attempt, missing/incomplete/installed/corrupt status, and bounded removal that disables only the model while deterministic review remains available; the helper never downloads. Settings/help/README/REQUIREMENTS/docs/THIRD-PARTY/AGENTS now distinguish package installation from the still-absent masking, validation, cache, evaluation, production rewrite caller, and user-visible rewrite feature. External verification PASS 2026-12-20T23:08:28+01:00: cargo fmt --check, cargo check --workspace 37.22s, cargo test --workspace --no-fail-fast aggregate 942 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including focused contract/hash/manifest/local-mock-download/resume/cancel/atomic-replace/remove and helper-preflight tests, cargo build --release 7m46s, Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed, check-ai10-helper PASS including no-network audit and x86_64 Windows/macOS/FreeBSD helper cross-checks with aarch64 unavailable, quantize validate-only PASS, locked tensor-tools cargo check PASS, cgroup peak exactly 4096MiB. The first external round failed only the new corruption unit test because its shorter replacement hit size verification before the intended SHA-256 branch; repair used same-length different bytes and the rerun passed. Finalize did not rerun compilation/tests or a real model download; lightweight local package hash/size comparison, exact GitHub release metadata comparison, and git diff --check passed. Caveats: Linux compile/unit/mock-server evidence only; helper cross-checks are not Windows/macOS/FreeBSD runtime or full app runtime validation; no GUI click-through, desktop/tray/screen-reader, installer runtime, fresh post-patch full quantization rerun, or full 80 MB real download was performed; remote asset evidence is digest metadata plus implementation small-file byte checks rather than a fresh complete download; pre-spawn hash verification is not a race-proof continuous integrity monitor. |
+| AI13 | Entity masker, output validator, and rewrite cache | done | 2 | Superseded, code removed in DT02. Original completion evidence preserved in git history. Done: entity masking, output validation, masked rewrite cache, and worker-only production rewrite integration completed. Added assistant/rewrite.rs with bounded plain-input sanitization, conservative over-cap fallback, exact fact/subject plus lexical domain/IP/URL/date/number masking as reusable X placeholders, exact restoration, all AI-62 validators, plain-text/link/markup/Slint rejection, restored-length cap, SHA-256 masked-input plus prompt/model-version cache keys, masked-only assistant_cache writes with retention maintenance, count-only failure logging, boolean rolling quality window, exact AI-64 disable note/re-enable reset, input_rejected skip behavior, and focused positive/negative coverage. Integrated cache-first worker rewriting through model_helper with nonblocking Arc<Mutex> client lifecycle, lazy verified-package gating, at most three proactive helper attempts per review, validated cache writes, deterministic fallbacks, exact AI-generated summary label, Settings quality/helper cutoff synchronization, and honest help/README/REQUIREMENTS/docs/AGENTS/HANDOVER text. External verification PASS 2026-12-21T00:41:01+01:00: cargo fmt --check, cargo check --workspace 36.61s, cargo test --workspace --no-fail-fast aggregate 968 passed/0 failed/9 ignored/95 filtered across 31 test-result targets including 26 focused rewrite tests for mask round trips, every validator rule, cache key/hit/cross-finding restore/input rejection/proactive cap/fallback/rolling-disable behavior, and cargo build --release 7m48s; Windows snm-fw cross-check correctly skipped because no firewall/core/daemon source changed; cgroup peak exactly 4096MiB. Finalize updated handover/worklog/task notes only and did not rerun compilation/tests. Caveats: Linux compile/unit evidence with dependency-injected rewrite invokers only; no real quantized-model inference, real download, GUI click-through, installer execution, or Windows/macOS runtime validation was performed. AI14 evaluation/meaning/latency/memory decisions remain pending, so rewritten-text quality is not approved. Expansion-triggered lazy rewriting remains an explicit AI16 gap, so findings beyond the proactive top three use deterministic text unless already cached; static/leak/CPU/security/final quality gates remain later rows. |
+| AI14 | Model evaluation set, measurements, report, and pass/fail decision evidence | done | 2 | Closed by owner decision 2026-12-21, model path dropped, evidence kept. FLAN-T5-small numeric gates passed but meaning/value was not approved; the separate FLAN-T5-base experiment exceeded the memory budget and mostly copied input. Deterministic cards are the only plain-words source. Model removal and evidence archive are DT02. |
+| DT01 | Queue bookkeeping for deterministic assistant transition | done | 0 | Done interactively 2026-12-21: owner requirements preserved, model path closed, retry authorization removed, AI10-AI13 marked superseded, AI16/QL07 rescoped pending, DT01-DT18 plus owner-default SEC rows queued, and no product code changed. |
+| DT02 | Remove model code, crates, tooling, packaging, and dependencies | pending | 0 |  |
+| DT03 | Assistant UI, Settings, docs, and startup cleanup | pending | 0 |  |
+| DT04 | Assistant card schema v2 and lint changes | pending | 0 |  |
+| DT05 | Assistant glossary and tooltips | pending | 0 |  |
+| DT06 | Assistant evidence facts and confidence display | pending | 0 |  |
+| DT07 | Assistant suggested next step options | pending | 0 |  |
+| DT08 | Catalog additive schema tables, builder, and lint | pending | 0 |  |
+| DT09 | Catalog data batch 1 common applications | pending | 0 |  |
+| DT10 | Catalog data batch 2 applications and domain purpose tags | pending | 0 |  |
+| CB01j | Catalog data batch antivirus and endpoint-security tools | pending | 0 |  |
+| CB01k | Catalog data batch monitoring and logging tools | pending | 0 |  |
+| CB01l | Catalog data batch network and security-testing tools | pending | 0 |  |
+| CB07 | Security and network catalog closeout | pending | 0 |  |
+| DT11 | Port metadata table extension | pending | 0 |  |
+| DT12 | Assistant local baseline store, learning switch, and clear control | pending | 0 |  |
+| DT13 | Expected-destination suppression for existing threat cards | pending | 0 |  |
+| DT14 | New Assistant card wording batches and owner approval | pending | 0 |  |
+| DT15 | Assistant evaluators and cards for catalog and protocol groups | pending | 0 |  |
+| DT16 | Assistant evaluators and cards for baseline and purpose groups | pending | 0 |  |
+| DT17 | Assistant evaluators and cards for hygiene group | pending | 0 |  |
+| DT18 | Assistant settings additions and threshold controls | pending | 0 |  |
+| AI16 | Deterministic assistant coverage report, budgets, dependency documentation, and final docs | pending | 0 | Rescoped by owner decision 2026-12-21 for deterministic-only Assistant closeout. Runs after DT01-DT18; no model helper, model package, inference, download, or rewrite path remains in scope. |
+| QL07 | Final assistant quality gate | pending | 0 | Rescoped by owner decision 2026-12-21 as the final deterministic Assistant quality gate. Runs once after AI16 and all DT rows complete. |
 
 ## Task details
 
@@ -1106,11 +1128,7 @@ Verification: committed evaluation report with exact commands, model hashes, ver
 Sequencing amendment, 2026-12-20: because AI15 now runs first, the evaluation set must include both original playbook cards and representative expanded batch-2 cards across consequence labels and platforms. If some batch-2 cards were deferred or not approved, record the exact gap instead of silently narrowing the sample. AI16 and QL07 remain blocked until this evaluation closes successfully and the owner completes the meaning-preservation decision.
 
 
-Owner retry decision, 2026-12-21: the owner explicitly chose to try the model evaluation again using the remaining single bounded prompt-template correction. Q8_0 has already been measured as the quantization alternative; no prompt-template correction has been attempted yet. This is the final allowed correction attempt, not permission for open-ended tuning, a fallback model, extra inference engines, sampling/randomness, or weakening AI-92 hard gates.
-
-The owner also said to extend the playbook if needed. Interpret that narrowly and honestly: the embedded owner-approved playbook wording must not be changed silently, and adding playbook cards cannot train or improve the local model. If additional evidence is useful, the implementation may add clearly marked supplemental evaluation inputs or targeted regression cases, but the original 60-case evaluation must remain comparable and the report must distinguish original versus supplemental results. Any actual new playbook-card wording would still require separate owner wording review before shipping.
-
-After the corrected prompt evaluation, prepare a fresh concise owner meaning-review sample and stop for the mandatory owner meaning-preservation decision. If the hard gates still cannot pass honestly, record precise measurements and close the model path rather than hiding the failure.
+Owner final decision, 2026-12-21: the model path is closed and dropped. Deterministic cards remain the only source of "In plain words". The corrected FLAN-T5-small evidence and the separate non-integrated FLAN-T5-base experiment are retained only as historical evaluation evidence; DT02 archives that evidence and removes the model implementation. No further prompt correction, model retry, fallback model, extra inference engine, or model integration is authorized by this row.
 
 ### AI15
 
@@ -1133,28 +1151,28 @@ Owner wording approval, 2026-12-20: the owner reviewed the batch-2 review packag
 
 ### AI16
 
-Source: requirements A11/A12/A13 plus owner guidance item 13.
 
-Finish coverage, budgets, dependency documentation, and Assistant docs:
+Source: owner deterministic Assistant requirements 2026-12-21 (`.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`), especially DET-24 and DET-25.
+
+Deterministic-only closeout after DT01-DT18:
 
 - Produce coverage reporting for finding kinds/cards, including deferred cards and exact missing facts. Ensure assistant coverage data remains local and bounded.
-- Measure and document performance budgets: deterministic review CPU/open latency, background rewrite concurrency, helper memory, idle zero-memory behavior, rewrite latency, installer growth from helper, and package sizes. AI-92 metrics remain hard evaluation gates; non-gate budget misses require owner decision with exact measurements.
-- Verify `deny.toml`, license tree, NOTICE/THIRD-PARTY documentation for FLAN-T5-small/candle/tokenizer/other new dependencies. Ask case by case for license surprises.
-- Finish `docs/assistant.md`, Help, README, model rebuild/verification documentation, platform sandbox honesty, and privacy/no-telemetry statements.
-- Ensure no cloud model, telemetry, automatic fix, chat, or non-English scope crept in.
+- Measure and document deterministic Assistant budgets: panel open time, memory change, CPU behavior, baseline store size, retention/eviction behavior, and no new continuous work. There is no model/helper/package budget because the model path is removed.
+- Verify final dependency/license documentation after model-code removal. The candle/tokenizer/model documentation must be gone; remaining dependency documentation must be accurate.
+- Finish `docs/assistant.md`, Help, README, platform-limitation text, privacy/no-telemetry statements, and the exact owner decisions/defaults used.
+- Document honest limits: Linux evidence only unless tested elsewhere, and the 24 original deferred cards remain deferred.
+- Ensure no cloud model, telemetry, automatic fix, chat, language-model runtime, model download, or non-English scope crept in.
 
-Verification: budget measurements and docs evidence committed, cargo deny/security checks pass or precise blockers reported, external workspace verification.
-
-
-Sequencing amendment, 2026-12-20: AI16 intentionally runs once after the model evaluation outcome, not before the model work. It must document both the deterministic expanded playbook and the final accepted/rejected optional-model outcome without duplicating an earlier deterministic-only closeout.
+Verification: budget measurements and docs evidence committed, cargo deny/security checks pass or precise blockers reported, playbook lint passes with existing goldens byte-identical plus separate new-card goldens where applicable, external workspace verification.
 
 ### QL07
 
-Final Assistant quality gate.
 
-Run after all Assistant rows are done or explicitly closed/blocked with owner evidence. Preflight must fail if runnable AI rows remain. Verify the complete final quality suite sequentially under the existing capped workflow: fmt, workspace check/tests, playbook lint, assistant-focused tests, Windows/macOS compile checks where available, release build, static clippy gate, leak/CPU/security/quality gates, GUI smoke including the AI panel/settings at reduced width, helper packaging/dependency-network audit, installer artifact presence/size checks, and documentation consistency.
+Final deterministic Assistant quality gate.
 
-CI must not download the model. Real-model artifacts/evaluation remain AI14 evidence, not CI dependencies. The final commit body must be a complete audit summary with exact test counts, artifact sizes, platform limitations, deferred cards, owner decisions, and remaining caveats. Do not mark this row done while unresolved assistant requirements are pending or hidden.
+Run once after DT01-DT18 and AI16 are done. Preflight must fail if runnable DT/AI Assistant rows remain. Verify the complete final quality suite sequentially under the existing capped workflow: fmt, workspace check/tests, playbook lint, assistant-focused tests, Windows/macOS compile checks where available, release build, static clippy gate, leak/CPU/security/quality gates, GUI smoke including the Assistant panel/settings at reduced width, installer artifact presence/size checks, and documentation consistency.
+
+The product must contain no language-model runtime, helper, download package, tokenizer/candle dependency, model packaging, or model CI artifact. Historical model evaluation evidence may remain only as clearly marked archive documentation. The final commit body must be a complete audit summary with exact test counts, artifact sizes, platform limitations, deferred cards, owner decisions, and remaining caveats. Do not mark this row done while unresolved assistant requirements are pending or hidden.
 
 ### HF101
 
@@ -1225,3 +1243,272 @@ Verification required:
 - Do not claim new Windows/macOS runtime validation or repeat Linux performance measurements unless actually rerun. It is sufficient to preserve the ported tests/gates and honestly state that 1.0.2 performance evidence originated on Linux/Xvfb/network namespaces.
 
 Finalize acceptance: the merge commit body must list major conflict resolutions, intentionally excluded hotfix automation artifacts, exact verification results, catalog artifact state, Assistant preservation evidence, and remaining platform/performance caveats. Push the completed merge to `feature/2.0.0`. AI09 must remain pending until HF102 is done.
+
+### DT01
+
+
+Source: owner deterministic Assistant requirements 2026-12-21 in `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-01/DET-02 and section I.
+
+Queue bookkeeping only; no product code change. This row records the owner decision to drop the language-model path and continue with the deterministic Assistant. Required bookkeeping performed interactively before implementation rows may run:
+
+- preserve the owner requirements in `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`;
+- close AI14 as done with the exact owner-decision outcome and remove retry authorization;
+- keep AI10-AI13 done but marked superseded, with removal assigned to DT02;
+- rescope AI16 and QL07 to deterministic-only final docs/budgets/gate and make them pending after the DT rows;
+- insert the DT rows in owner-specified order;
+- apply unanswered owner defaults from section I: delete the GitHub model release assets after DT02 merges, enable expected-destination suppression, baseline learning default on, no Hungarian text now, and add the earlier SEC catalog rows after DT10.
+
+Verification for this row is queue consistency only: `taskfile.sh list` shows AI14 done, DT01 done, DT02 next, AI16/QL07 pending after the DT/SEC rows, and no product-source diff belongs to DT01.
+
+### DT02
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-03, DET-04 and DET-07.
+
+Remove the optional language-model implementation completely while preserving deterministic Assistant functionality. Treat the existing uncommitted AI14 files as interrupted model-path evidence: do not blindly revert them; separate historical evaluation evidence from product code before deletion.
+
+Required removal/cleanup:
+
+- remove workspace crates `snm-ai` and `snm-ai-helper` and all workspace/app dependency/feature references;
+- remove `assistant/model_helper.rs`, `assistant/model_package.rs`, and `assistant/rewrite.rs` plus all call sites, tests, settings state, cache behavior, worker logic, helper lifecycle, packaging and installer references;
+- remove `models/`, `models.json`, `tools/quantize-model.sh`, `tools/tensor-tools/`, `tools/check-ai-no-network.sh`, `.devin/check-ai10-helper.sh`, assistant-engine feature references, and candle/tokenizer dependency/documentation entries;
+- remove CI, installer, release packaging, deny/license/THIRD-PARTY, AGENTS/README/REQUIREMENTS/docs references that become obsolete;
+- move usable evaluation evidence from `eval/` into `docs/archive/model-evaluation/` and add one clear paragraph explaining the owner decision: FLAN-T5-small was not approved for meaning/value and FLAN-T5-base exceeded resource cost while mostly copying input;
+- keep the 150 approved cards, deterministic evaluators, dismissals, feedback, coverage, thresholds, retention/reset, and review panel intact;
+- update `.devin/verify-task.sh` and quality/security scripts so they no longer reference deleted model tooling and so this row externally runs the owner-required gates.
+
+Do not delete the external GitHub model release/tag inside this row. Owner default is deletion after DT02 merges, but that is an external side-effect requiring separate confirmation/execution.
+
+Verification required by DET-07: fmt, workspace check, workspace tests, playbook-lint proving 150 existing cards and existing `golden-renders.txt` byte-identical, release build through the normal external workflow, `.devin/check-static.sh`, and `.devin/check-security.sh`. Cargo.lock should return near the main package count of 717; report the exact before/after count and remaining caveats.
+
+### DT03
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-05.
+
+User-visible deterministic Assistant cleanup after DT02:
+
+- top-bar button and Settings category are both named Assistant; remove the word AI from UI, docs and help;
+- remove Enable AI summaries, model Download/Remove controls, model thread/idle settings, model-quality note, and AI-generated summary labeling;
+- first-start cleanup drops obsolete assistant_cache rewrite rows and removes only the app-owned `<data dir>/models/flan-t5-small-v1/` directory if present; delete nothing else and ignore unknown stored setting keys;
+- deterministic review must remain available without any model download or helper;
+- preserve existing dismissed findings, feedback, coverage data, retention controls, and valid settings.
+
+Add focused migration/cleanup tests proving only rewrite rows and the exact app-owned model directory are removed. Verify UI text/help/docs grep evidence, workspace checks/tests, playbook lint, and a lightweight Assistant GUI smoke where practical.
+
+### DT04
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-08 and DET-09.
+
+Implement additive card schema version 2. Existing owner-approved 150 cards, existing schema behavior, and existing `golden-renders.txt` must remain byte-identical and untouched.
+
+- optional fields only: `evidence` (maximum 5 fact ids), `confidence_rule`, `related` (maximum 3 card ids), `false_positive` (one sentence), and `suggest` (ordered option ids);
+- existing cards remain valid without the new fields;
+- unknown fields still fail lint;
+- existing lint rules for existing fields stay intact;
+- forbidden-word lint applies only to new or changed text, not retroactively to approved cards;
+- add schema/lint tests and fixtures proving old cards load unchanged and malformed new optional fields fail.
+
+Do not use this row to add new card wording. Wording batches remain DT14 and require owner-supplied/approved text.
+
+### DT05
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-10.
+
+Implement the glossary/tooltip support. Prepare about 40 concise term definitions, each at most 25 words, covering DNS, resolver, TLS, port, listener, beaconing, cleartext, threat list, baseline, ASN, CDN and related terms used in card text.
+
+Important approval boundary: the implementation agent may prepare reviewable definitions, but owner approval is required before embedding/shipping them. If approval is not already explicitly recorded, leave this row blocked-manual with exact review material. Do not silently edit approved card text; matching happens at display time through the term table.
+
+After approval, implement underlining/tooltips or the closest accessible Slint-native equivalent without changing card bytes. Add glossary id coverage tests, length lint, deterministic matching tests, and reduced-width UI verification where practical.
+
+### DT06
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-11 and section H.
+
+First verify whether the review panel already shows finding facts and a confidence label. If it already does, reduce this row to gap documentation/tests rather than duplicate UI.
+
+If missing, add a deterministic "What we saw" block using the card's declared evidence facts, formatted plainly with units, times and service-aware port labels. Add Low/Medium/High confidence exactly as specified: High requires agreeing facts from at least two groups (identity, destination, behaviour, protocol); Medium is one strong fact or two weak facts from one group; Low is one weak fact.
+
+Confidence must never alter severity, ordering, dismissal, or approved card wording. Add tests for fact formatting, group classification, confidence boundaries, deterministic ordering, and absence of evidence.
+
+### DT07
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-12.
+
+Implement Suggested next step as a short ordered list of at most 3 options using only the card's existing adjust actions plus Keep watching (existing dismissal) and Mute for this app. Every option shows the matching consequence line from `if_allowed` or `if_blocked`.
+
+Hard rules:
+
+- nothing is applied without a click;
+- Adjust only navigates to the existing editor;
+- protected system paths and catalog operating-system/security-category apps never offer Block/Delete first, and the card shows `Check the app's details first`;
+- if the user previously decided on the same app and destination, state that under What we saw and put the same choice first;
+- no automatic firewall, catalog, scorecard or settings mutation.
+
+Add tests for option ordering, safety rule, prior-decision correlation, consequence-line selection, maximum count, and deterministic behavior.
+
+### DT08
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-14 and DET-19.
+
+Add the catalog schema/builder/lint support only; do not add data in this row.
+
+Additive schema bump:
+
+- `entry_expected_domains`: domain suffix plus purpose enum sync/update/licence/telemetry/auth/api/cdn/crash-report;
+- `entry_location_hints`: usual install folders per OS;
+- `if_blocked`: maximum 120 characters, factual effect only, no advice;
+- `background_class`: always-on/on-demand/scheduled/updater/interactive;
+- `dual_use` flag.
+
+All additions are CC0 project-curated facts with sources. They must not become firewall or scorecard decision inputs; preserve/strengthen the existing test boundary. Builder lint must reject unsourced rows, invalid enums, overlong text, malformed domain suffixes/paths, duplicate/conflicting facts, and unknown schema fields. Include migration/backward-compatibility tests and report the exact schema version before/after.
+
+### DT09
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially section C, DET-14, DET-19, and queue section G.
+
+Catalog data batch 1: about 150 common applications. Add expected domains, location hints, background class, dual-use flags, and factual if_blocked lines where official documentation or real-install evidence exists. Items without a source are skipped and listed in the report.
+
+Use CC0 project-curated facts only. Do not copy restricted databases. Do not use these facts for firewall or scorecard enforcement. Validate builder lint, catalog consistency, source coverage, exact entry counts, skipped-item report, and no regression to the existing 1.0.2 catalog corpus merged by HF102.
+
+### DT10
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-15 and DET-19.
+
+Catalog data batch 2: about 150 additional applications and about 300 well-known domain purpose tags covering update, telemetry, crash-report, ads, cdn, cloud-api, auth, ocsp-crl, time-sync, captive-portal, push, package-registry and dns-resolver.
+
+Every expected domain, purpose tag and if_blocked line requires official documentation or real-install evidence; unsourced items are skipped and listed in the report. Preserve the existing catalog corpus and builder reproducibility. Report exact counts by purpose and source type.
+
+The owner-default SEC rows CB01j/CB01k/CB01l/CB07 follow immediately after this row before DT11.
+
+### CB01j
+
+
+Owner default from deterministic Assistant requirements section I: add the earlier antivirus/endpoint-security catalog batch as a separate row after DT10.
+
+Before implementing, port or reconstruct the authoritative security/network catalog requirements from the 1.0.2 hotfix work and reconcile them with the catalog data already merged into feature/2.0.0 by HF102. Do not duplicate entries that already exist. This row may become a gap-closure/verification row if the merged catalog already contains the batch.
+
+Add only factual, sourced, redistributable catalog metadata. No trust verdicts, signatures, firewall decisions or scorecard inputs. Verify builder lint, catalog consistency, source coverage, exact entry counts, and remaining gaps honestly.
+
+### CB01k
+
+
+Owner default from deterministic Assistant requirements section I: add the earlier monitoring/logging tools catalog batch as a separate row after CB01j.
+
+Reconcile with the already merged 1.0.2 catalog corpus before adding anything; avoid duplicates and document whether this is new data or gap closure. Use only factual, sourced, redistributable metadata. Verify builder lint, catalog consistency, source coverage, exact entry counts, and remaining gaps.
+
+### CB01l
+
+
+Owner default from deterministic Assistant requirements section I: add the earlier network/security-testing tools catalog batch as a separate row after CB01k.
+
+Reconcile with the already merged 1.0.2 catalog corpus before adding anything; avoid duplicates and document whether this is new data or gap closure. Dual-use marking must remain factual and sourced. These entries must not become firewall or scorecard decision inputs. Verify builder lint, catalog consistency, source coverage, exact entry counts, and remaining gaps.
+
+### CB07
+
+
+Owner default from deterministic Assistant requirements section I: close out the security/network catalog batches after CB01j-CB01l.
+
+Audit entry counts, source coverage, redistribution/license notes, builder reproducibility, catalog checksums, duplicate/conflict behavior, exact skipped/unsourced items, and whether threat-feed research documentation is consistent. If the 1.0.2 merge already completed part of this work, preserve that evidence and close only remaining gaps. No trust verdicts or enforcement-input expansion.
+
+### DT11
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-16.
+
+Extend the port metadata table for about 120 ports with purpose, cleartext flag, usually_internal flag, and one factual note per port. `MALWARE_PORTS` remains unchanged.
+
+Use factual sourced/service metadata already available in the project where possible. Do not turn port metadata into enforcement or scoring decisions. Add schema/lint/tests for enum/type validity, exact counts, cleartext/internal consistency, and display formatting used by later Assistant evidence blocks.
+
+### DT12
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-17 and DET-18.
+
+Implement the local baseline store and controls:
+
+- per app: first seen, destinations (maximum 200 with counts and last seen), hourly byte totals for 14 days, file size and modified time;
+- update only from events the daemon already handles, aggregated when Assistant opens or in the existing maintenance tick; no new polling and no hashing;
+- baseline findings require at least 7 days and 200 connections for that app;
+- retention: 30 days destinations, 14 days hourly totals;
+- Learn normal behaviour switch default on and Clear learned data button in Settings;
+- baseline data counts inside the existing 10 MiB assistant bound; eviction order is cache, oldest baseline rows, feedback, then coverage.
+
+Add migration, bounds, eviction-order, retention, aggregation, clear-button and no-new-polling tests. Document privacy/local-only behavior.
+
+### DT13
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-13. Depends on DT09 catalog expected-domain data.
+
+Owner default is yes: when a known app connects to a domain on its catalog expected-domain list, suppress evaluators PB-T08, PB-T16, PB-T17 and PB-T18. This is only an evaluator condition; it must not change approved card text, firewall behavior, scorecard behavior, or catalog data.
+
+Record the behavior in `docs/assistant.md`. Add positive/negative evaluator tests for exact suffix matching, unknown apps, apps without expected lists, subdomains, case normalization, and non-matching destinations.
+
+### DT14
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially section D and DET-22.
+
+Prepare owner-review material for the new card series without inventing wording. The owner prepares all card text in batches of 8 and approves it verbatim; the implementation agent prepares no card wording itself and must not ship unapproved text.
+
+Before review material, list existing R and D card titles and remove any proposed new card that duplicates already-covered behavior. Verify fact availability for PB-S01, PB-S03, PB-P02 and PB-P05. If owner wording is not already supplied, set this row blocked-manual with the exact batch template/dedup report and stop.
+
+Only after explicit owner approval may later rows embed the approved text. Existing `golden-renders.txt` remains untouched; new-card golden renders go in a separate file.
+
+### DT15
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially section D, DET-22 and DET-23.
+
+Implement evaluators and embed owner-approved cards for groups C and P only after DT14 owner approval covers them:
+
+- PB-C01, PB-C03, PB-C04, PB-C05, PB-C06;
+- PB-P02, PB-P03, PB-P05.
+
+First verify required facts: DNS-before-connect, encrypted-DNS ownership, refused-connection counters, remote-access/security catalog categories. If a fact source does not exist, implement the minimal deterministic fact source or honestly defer the exact card; do not fabricate evidence.
+
+Informational C04/C05 have severity Low and are hidden when Sensitivity is Low. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
+
+### DT16
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially section D, DET-22 and DET-23.
+
+Implement evaluators and embed owner-approved cards for groups B and U only after DT14 owner approval covers them:
+
+- PB-B03, PB-B04;
+- PB-U01, PB-U02, PB-U03.
+
+Use the DT12 baseline store and DT10/DT15 domain purpose tags. U cards are informational severity Low and hidden when Sensitivity is Low. Enforce baseline minimums/retention exactly. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
+
+### DT17
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially section D, DET-22 and DET-23.
+
+Implement evaluators and embed owner-approved cards for group S only after DT14 owner approval covers them: PB-S01 and PB-S03.
+
+First verify whether prompt counts and temporary-rule expiry/activity facts already exist. If absent, implement the minimal deterministic counters/fact source without new continuous polling. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
+
+### DT18
+
+
+Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md`, especially DET-20 and DET-21.
+
+Settings → Assistant additions:
+
+- keep restore dismissed and reset assistant data;
+- Sensitivity Low/Normal/High multiplying values in `thresholds.rs`: Low ×2, Normal ×1, High ×0.5;
+- finding-group checkboxes for Rules, Threats, DNS, Network, TLS, Catalog, Protocol, Baseline, Purpose, Hygiene;
+- Learn normal behaviour and Clear learned data controls from DT12;
+- Muted list with Unmute.
+
+Threshold numbers live only in `thresholds.rs`. Normal defaults for new rules: unusual hour 14 days with no traffic, refused connections 20 per minute, prompt fatigue 5 per day. Group visibility must not change facts, severity ordering, enforcement, or approved card wording; it only filters display/evaluator emission as documented. Add settings persistence, migration, sensitivity multiplier, group filtering, mute/unmute, and reduced-width UI tests.
