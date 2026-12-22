@@ -20,6 +20,9 @@ use super::history::{ScoreHistoryPoint, history_day_label, load_history, trend_s
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
 };
+use super::rollup::{
+    AppRollup, AppRollupInput, ROLLUP_HELP_TEXT, ROLLUP_HELP_TITLE, app_rollups, is_new_within_days,
+};
 use super::score::{ScoreBand, ScoreResult, score_item};
 use super::store::{self, PreferenceModelState};
 use super::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS, text};
@@ -163,6 +166,7 @@ pub enum ScoreSort {
     Score,
     Name,
     LastSeen,
+    Newest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +186,8 @@ pub struct ScoreRowData {
     pub unusual: String,
     pub suggestion: String,
     pub decided: i32,
+    pub review_text: String,
+    pub is_new: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,6 +244,11 @@ fn sorted_items(mut items: Vec<ScoredItem>, sort: ScoreSort) -> Vec<ScoredItem> 
             b.last_seen
                 .cmp(&a.last_seen)
                 .then_with(|| b.result.attention_score.cmp(&a.result.attention_score))
+                .then_with(|| a.item_key.cmp(&b.item_key))
+        }),
+        ScoreSort::Newest => items.sort_by(|a, b| {
+            b.first_seen
+                .cmp(&a.first_seen)
                 .then_with(|| a.item_key.cmp(&b.item_key))
         }),
     }
@@ -341,28 +352,51 @@ fn parse_score_token(token: &str, score: i32) -> bool {
         .is_some_and(|value| score == value)
 }
 
-pub fn control_filter(item: &ScoredItem, band_filter: i32, needs_review_only: bool) -> bool {
-    let band_matches = match band_filter {
-        1 => item.band_index() == 1,
-        2 => item.band_index() == 2,
-        3 => item.band_index() == 0,
+fn band_matches_filter(item_band: i32, band_filter: i32) -> bool {
+    match band_filter {
+        1 => item_band == 1,
+        2 => item_band == 2,
+        3 => item_band == 0,
         _ => true,
-    };
-    (!needs_review_only || item.result.attention_score >= 25) && band_matches
+    }
 }
 
-pub fn presentation_items(items: &[ScoredItem], mode: PresentationMode) -> Vec<ScoredItem> {
-    if mode == PresentationMode::Destinations {
-        return items.to_vec();
-    }
-    let mut counts = HashMap::<String, usize>::new();
-    let mut order = Vec::<String>::new();
+fn presentation_control_filter(
+    item: &ScoredItem,
+    rollup: Option<&AppRollup>,
+    band_filter: i32,
+    needs_review_only: bool,
+    new_this_week_only: bool,
+    now_unix: i64,
+) -> bool {
+    let item_band = rollup
+        .map(|rollup| band_index(rollup.highest_band()))
+        .unwrap_or_else(|| item.band_index());
+    let needs_review = rollup
+        .map(|rollup| rollup.attention_count() > 0)
+        .unwrap_or(item.result.attention_score >= 25);
+    let is_new = rollup
+        .map(|rollup| rollup.is_new(now_unix))
+        .unwrap_or(is_new_within_days(item.first_seen, now_unix));
+    band_matches_filter(item_band, band_filter)
+        && (!needs_review_only || needs_review)
+        && (!new_this_week_only || is_new)
+}
+
+fn application_presentations(items: &[ScoredItem]) -> Vec<(ScoredItem, AppRollup)> {
+    let rollup_inputs = items
+        .iter()
+        .map(|item| AppRollupInput {
+            app_key: &item.app_key,
+            app_name: &item.app_name,
+            attention_score: item.result.attention_score,
+            first_seen: item.first_seen,
+            last_seen: item.last_seen,
+        })
+        .collect::<Vec<_>>();
+    let rollups = app_rollups(rollup_inputs);
     let mut best = HashMap::<String, ScoredItem>::new();
     for item in items {
-        *counts.entry(item.app_key.clone()).or_insert(0) += 1;
-        if !best.contains_key(&item.app_key) {
-            order.push(item.app_key.clone());
-        }
         best.entry(item.app_key.clone())
             .and_modify(|current| {
                 if item.result.attention_score > current.result.attention_score
@@ -374,16 +408,15 @@ pub fn presentation_items(items: &[ScoredItem], mode: PresentationMode) -> Vec<S
             })
             .or_insert_with(|| item.clone());
     }
-    let mut output = Vec::with_capacity(order.len());
-    for app_key in order {
-        let Some(mut item) = best.remove(&app_key) else {
+    let mut output = Vec::with_capacity(rollups.len());
+    for rollup in rollups {
+        let Some(mut item) = best.remove(&rollup.app_key) else {
             continue;
         };
-        let count = counts.get(&app_key).copied().unwrap_or(1);
-        if count > 1 {
-            item.destination = format!("{count} scored destinations");
+        if rollup.items > 1 {
+            item.destination = format!("{} scored destinations", rollup.items);
         }
-        output.push(item);
+        output.push((item, rollup));
     }
     output
 }
@@ -393,33 +426,65 @@ pub fn build_table_rows(
     query: &str,
     band_filter: i32,
     needs_review_only: bool,
+    new_this_week_only: bool,
+    now_unix: i64,
     mode: PresentationMode,
 ) -> (Vec<ScoreRowData>, usize) {
-    let presented = presentation_items(items, mode);
+    let presented: Vec<(ScoredItem, Option<AppRollup>)> = if mode == PresentationMode::Destinations
+    {
+        items.iter().cloned().map(|item| (item, None)).collect()
+    } else {
+        application_presentations(items)
+            .into_iter()
+            .map(|(item, rollup)| (item, Some(rollup)))
+            .collect()
+    };
     let matching = presented
-        .iter()
-        .filter(|item| control_filter(item, band_filter, needs_review_only))
-        .filter(|item| item_matches_filter(item, query))
+        .into_iter()
+        .filter(|(item, rollup)| {
+            presentation_control_filter(
+                item,
+                rollup.as_ref(),
+                band_filter,
+                needs_review_only,
+                new_this_week_only,
+                now_unix,
+            )
+        })
+        .filter(|(item, _)| item_matches_filter(item, query))
         .collect::<Vec<_>>();
     let total = matching.len();
     let rows = matching
         .into_iter()
         .take(MAX_SCORECARD_ROWS)
-        .map(|item| ScoreRowData {
-            item_key: item.item_key.clone(),
-            score: item.result.attention_score,
-            band: item.band_index(),
-            app: item.app_name.clone(),
-            destination: item.destination.clone(),
-            reason: item.main_reason(),
-            unusual: item
-                .result
-                .unusualness
+        .map(|(item, rollup)| {
+            let (score, band) = rollup
                 .as_ref()
-                .map(|value| value.value.to_string())
-                .unwrap_or_else(|| "-".to_string()),
-            suggestion: item.suggestion.clone(),
-            decided: item.decision,
+                .map(|rollup| (rollup.max_score, band_index(rollup.highest_band())))
+                .unwrap_or((item.result.attention_score, item.band_index()));
+            ScoreRowData {
+                item_key: item.item_key.clone(),
+                score,
+                band,
+                app: item.app_name.clone(),
+                destination: item.destination.clone(),
+                reason: item.main_reason(),
+                unusual: item
+                    .result
+                    .unusualness
+                    .as_ref()
+                    .map(|value| value.value.to_string())
+                    .unwrap_or_else(|| "-".to_string()),
+                suggestion: item.suggestion.clone(),
+                decided: item.decision,
+                review_text: rollup
+                    .as_ref()
+                    .map(AppRollup::review_text)
+                    .unwrap_or_default(),
+                is_new: rollup
+                    .as_ref()
+                    .is_some_and(|rollup| rollup.is_new(now_unix)),
+            }
         })
         .collect::<Vec<_>>();
     (rows, total)
@@ -770,6 +835,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             "Filter tokens",
             "Use the main toolbar filter. In addition to app:, host:, port: and proto:, this tab understands band:high, band:review, band:low and score comparisons such as score:>=60.",
         ),
+        detail_row(ROLLUP_HELP_TITLE, ROLLUP_HELP_TEXT),
         detail_row(
             "Tray count",
             "When the tray setting is on, completed scoring runs publish the count of Review plus High-attention rows to the quick activity panel and Linux tray menu. Windows and macOS keep their native menus unchanged, so the panel is the only tray count surface there. Open Scorecard tab is available from the Linux tray menu.",
@@ -1429,6 +1495,10 @@ mod tests {
         }
     }
 
+    fn item_keys(items: &[ScoredItem]) -> Vec<&str> {
+        items.iter().map(|item| item.item_key.as_str()).collect()
+    }
+
     #[test]
     fn outbound_initiation_evidence_is_positive_only_and_does_not_cross_row_lifetime() {
         let mut evidence = HashSet::new();
@@ -1634,7 +1704,15 @@ mod tests {
         let items = (0..1005)
             .map(|index| item(&format!("k{index}"), "App", &format!("h{index}.example"), 1))
             .collect::<Vec<_>>();
-        let (rows, total) = build_table_rows(&items, "", 0, false, PresentationMode::Destinations);
+        let (rows, total) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            false,
+            0,
+            PresentationMode::Destinations,
+        );
         assert_eq!(rows.len(), MAX_SCORECARD_ROWS);
         assert_eq!(total, 1005);
     }
@@ -1797,15 +1875,179 @@ mod tests {
     fn control_filters_and_application_presentation() {
         let low = item("app|low", "App", "low.example", 5);
         let review = item("app|review", "App", "review.example", 30);
-        assert!(control_filter(&review, 0, true));
-        assert!(!control_filter(&low, 0, true));
-        assert!(control_filter(&review, 1, false));
-        assert!(!control_filter(&low, 1, false));
-        assert!(control_filter(&low, 3, false));
-        let presented = presentation_items(&[low, review], PresentationMode::Applications);
+        assert!(presentation_control_filter(
+            &review, None, 0, true, false, 1_000
+        ));
+        assert!(!presentation_control_filter(
+            &low, None, 0, true, false, 1_000
+        ));
+        assert!(presentation_control_filter(
+            &review, None, 1, false, false, 1_000
+        ));
+        assert!(!presentation_control_filter(
+            &low, None, 1, false, false, 1_000
+        ));
+        assert!(presentation_control_filter(
+            &low, None, 3, false, false, 1_000
+        ));
+        let presented = application_presentations(&[low, review]);
         assert_eq!(presented.len(), 1);
-        assert_eq!(presented[0].destination, "2 scored destinations");
-        assert_eq!(presented[0].result.attention_score, 30);
+        assert_eq!(presented[0].0.destination, "2 scored destinations");
+        assert_eq!(presented[0].0.result.attention_score, 30);
+    }
+
+    #[test]
+    fn newest_sort_is_newest_first_with_item_key_tiebreak_and_deterministic() {
+        let mut old = item("z-old", "App", "old.example", 10);
+        old.first_seen = 100;
+        let mut tie_a = item("a-tie", "App", "tie-a.example", 20);
+        tie_a.first_seen = 200;
+        let mut tie_b = item("b-tie", "App", "tie-b.example", 30);
+        tie_b.first_seen = 200;
+        let input = vec![tie_b, old, tie_a];
+        let first = merge_stable_order(&[], input.clone(), true, ScoreSort::Newest);
+        let second = merge_stable_order(
+            &[],
+            input.into_iter().rev().collect(),
+            true,
+            ScoreSort::Newest,
+        );
+        assert_eq!(item_keys(&first), vec!["a-tie", "b-tie", "z-old"]);
+        assert_eq!(item_keys(&second), item_keys(&first));
+    }
+
+    #[test]
+    fn application_rollup_rows_show_counts_highest_band_new_and_combine_filters() {
+        let now = 1_000_000;
+        let mut new_review = item("app|new", "App", "new.example", 30);
+        new_review.first_seen = now - 3_600;
+        new_review.last_seen = now - 60;
+        let mut old_high = item("app|high", "App", "high.example", 80);
+        old_high.first_seen = now - ((crate::scorecard::NEW_ITEM_DAYS + 1) * 24 * 60 * 60);
+        old_high.last_seen = now - 30;
+        let mut other_low = item("other|low", "Other", "other.example", 5);
+        other_low.first_seen = now - 60;
+        other_low.last_seen = now - 10;
+        let items = vec![old_high, new_review, other_low];
+
+        let (rows, total) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            false,
+            now,
+            PresentationMode::Applications,
+        );
+        assert_eq!(total, 2);
+        assert_eq!(rows.len(), 2);
+        let app_row = rows
+            .iter()
+            .find(|row| row.app == "App")
+            .expect("application rollup row exists");
+        assert_eq!(app_row.destination, "2 scored destinations");
+        assert_eq!(app_row.score, 80);
+        assert_eq!(app_row.band, 2);
+        assert_eq!(app_row.review_text, "2 to review");
+        assert!(app_row.is_new);
+        let other_row = rows
+            .iter()
+            .find(|row| row.app == "Other")
+            .expect("second application rollup row exists");
+        assert_eq!(other_row.review_text, "0 to review");
+        assert!(other_row.is_new);
+
+        let (new_rows, _) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            true,
+            now,
+            PresentationMode::Applications,
+        );
+        assert_eq!(new_rows.len(), 2);
+        let (high_new_rows, _) = build_table_rows(
+            &items,
+            "",
+            2,
+            false,
+            true,
+            now,
+            PresentationMode::Applications,
+        );
+        assert_eq!(high_new_rows.len(), 1);
+        assert_eq!(high_new_rows[0].app, "App");
+        let (low_new_rows, _) = build_table_rows(
+            &items,
+            "",
+            3,
+            false,
+            true,
+            now,
+            PresentationMode::Applications,
+        );
+        assert_eq!(low_new_rows.len(), 1);
+        assert_eq!(low_new_rows[0].app, "Other");
+        let (low_review_new_rows, _) = build_table_rows(
+            &items,
+            "",
+            3,
+            true,
+            true,
+            now,
+            PresentationMode::Applications,
+        );
+        assert!(low_review_new_rows.is_empty());
+
+        let (destination_rows, _) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            true,
+            now,
+            PresentationMode::Destinations,
+        );
+        assert_eq!(destination_rows.len(), 2);
+        assert!(
+            destination_rows
+                .iter()
+                .all(|row| row.item_key != "app|high")
+        );
+        assert!(
+            destination_rows
+                .iter()
+                .all(|row| row.review_text.is_empty() && !row.is_new)
+        );
+    }
+
+    #[test]
+    fn application_rollups_handle_one_thousand_scored_rows() {
+        let items = (0..1000)
+            .map(|index| {
+                let key = format!("app{}|host{}", index % 25, index);
+                let app = format!("App{}", index % 25);
+                let host = format!("host{index}.example");
+                item(&key, &app, &host, (index % 100) as i32)
+            })
+            .collect::<Vec<_>>();
+        let (rows, total) = build_table_rows(
+            &items,
+            "",
+            0,
+            false,
+            false,
+            10,
+            PresentationMode::Applications,
+        );
+        assert_eq!(total, 25);
+        assert_eq!(rows.len(), 25);
+        assert!(rows.iter().all(|row| !row.review_text.is_empty()));
+        assert!(
+            rows.iter()
+                .any(|row| row.destination == "40 scored destinations")
+        );
     }
 
     #[test]
@@ -1908,15 +2150,13 @@ mod tests {
         let first_low = item("app|low", "App", "alow.example", 5);
         let first_high = item("app|high", "App", "ahigh.example", 30);
         let second_app = item("other|host", "Other", "other.example", 10);
-        let presented = presentation_items(
-            &[first_low, first_high, second_app],
-            PresentationMode::Applications,
-        );
+        let presented = application_presentations(&[first_low, first_high, second_app]);
         assert_eq!(presented.len(), 2);
-        assert_eq!(presented[0].app_name, "App");
-        assert_eq!(presented[0].result.attention_score, 30);
-        assert_eq!(presented[0].destination, "2 scored destinations");
-        assert_eq!(presented[1].app_name, "Other");
+        assert_eq!(presented[0].0.app_name, "App");
+        assert_eq!(presented[0].0.result.attention_score, 30);
+        assert_eq!(presented[0].0.destination, "2 scored destinations");
+        assert_eq!(presented[0].1.items, 2);
+        assert_eq!(presented[1].0.app_name, "Other");
     }
 
     #[test]
@@ -1949,6 +2189,8 @@ mod tests {
             "",
             0,
             false,
+            false,
+            0,
             PresentationMode::Destinations,
         );
         assert_eq!(rows[0].unusual, "63");
@@ -1983,6 +2225,8 @@ mod tests {
             "",
             0,
             false,
+            false,
+            0,
             PresentationMode::Destinations,
         );
         assert_eq!(rows[0].suggestion, scored.suggestion);

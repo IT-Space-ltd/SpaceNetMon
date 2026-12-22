@@ -4,6 +4,7 @@ mod context_lines;
 mod factors;
 mod history;
 mod model;
+mod rollup;
 mod score;
 mod store;
 mod text;
@@ -27,6 +28,10 @@ pub use model::{
     PreferenceSample, UNUSUALNESS_FACTOR_ID, Unusualness, insufficient_suggestion,
     preference_features, preference_samples_fingerprint, suggestion_text, train_preference_model,
     unusualness,
+};
+pub use rollup::{
+    AppRollup, AppRollupInput, NEW_ITEM_DAYS, NEW_TAG_LABEL, NEW_THIS_WEEK_FILTER_LABEL,
+    NEWEST_SORT_LABEL, ROLLUP_HELP_TEXT, ROLLUP_HELP_TITLE, app_rollups, is_new_within_days,
 };
 pub use score::{ScoreBand, ScoreResult, band, score_item};
 pub use store::app_key;

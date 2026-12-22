@@ -1656,6 +1656,10 @@ slint::slint! {
         in-out property <int> scorecard_band_filter: 0;
         in-out property <int> scorecard_mode_index: 1;
         in-out property <bool> scorecard_needs_review_only: false;
+        in-out property <bool> scorecard_new_this_week_only: false;
+        in-out property <string> scorecard_newest_sort_label: "";
+        in-out property <string> scorecard_new_this_week_label: "";
+        in-out property <string> scorecard_new_tag_label: "";
         in-out property <length> scorecard_col_score: 68px;
         in-out property <length> scorecard_col_band: 98px;
         in-out property <length> scorecard_col_app: 165px;
@@ -1904,6 +1908,7 @@ slint::slint! {
         callback scorecard_band_selected(int);
         callback scorecard_mode_selected(int);
         callback scorecard_review_toggled(bool);
+        callback scorecard_new_this_week_toggled(bool);
         callback scorecard_row_clicked(int);
         callback scorecard_row_action(int, string);
         callback scorecard_learn_changed(bool);
@@ -3942,6 +3947,10 @@ slint::slint! {
                         band_filter <=> root.scorecard_band_filter;
                         mode_index <=> root.scorecard_mode_index;
                         needs_review_only <=> root.scorecard_needs_review_only;
+                        new_this_week_only <=> root.scorecard_new_this_week_only;
+                        newest_sort_label: root.scorecard_newest_sort_label;
+                        new_this_week_label: root.scorecard_new_this_week_label;
+                        new_tag_label: root.scorecard_new_tag_label;
                         col_score <=> root.scorecard_col_score;
                         col_band <=> root.scorecard_col_band;
                         col_app <=> root.scorecard_col_app;
@@ -3954,6 +3963,7 @@ slint::slint! {
                         band_selected(index) => { root.scorecard_band_selected(index); }
                         mode_selected(index) => { root.scorecard_mode_selected(index); }
                         review_toggled(value) => { root.scorecard_review_toggled(value); }
+                        new_this_week_toggled(value) => { root.scorecard_new_this_week_toggled(value); }
                         row_clicked(index) => { root.scorecard_row_clicked(index); }
                         row_action(index, action) => { root.scorecard_row_action(index, action); }
                         column_layout_changed() => { root.column_layout_changed(); }

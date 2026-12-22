@@ -4142,6 +4142,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => 1,
     });
     app.set_scorecard_learning_disclosure(scorecard::LEARNING_STORAGE_DISCLOSURE.into());
+    app.set_scorecard_newest_sort_label(scorecard::NEWEST_SORT_LABEL.into());
+    app.set_scorecard_new_this_week_label(scorecard::NEW_THIS_WEEK_FILTER_LABEL.into());
+    app.set_scorecard_new_tag_label(scorecard::NEW_TAG_LABEL.into());
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
     let initial_assistant_review_enabled = assistant::settings::review_enabled(&db);
@@ -6040,6 +6043,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     });
     app.on_scorecard_review_toggled({
+        let state = Rc::clone(&state);
+        let weak = app.as_weak();
+        move |_enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            refresh_scorecard_table(&app, &mut state);
+        }
+    });
+    app.on_scorecard_new_this_week_toggled({
         let state = Rc::clone(&state);
         let weak = app.as_weak();
         move |_enabled| {
@@ -11726,6 +11738,7 @@ fn scorecard_sort_from_index(index: i32) -> scorecard::ScoreSort {
     match index {
         1 => scorecard::ScoreSort::Name,
         2 => scorecard::ScoreSort::LastSeen,
+        3 => scorecard::ScoreSort::Newest,
         _ => scorecard::ScoreSort::Score,
     }
 }
@@ -12036,6 +12049,8 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
         &state.filter,
         app.get_scorecard_band_filter(),
         app.get_scorecard_needs_review_only(),
+        app.get_scorecard_new_this_week_only(),
+        now_unix(),
         mode,
     );
     let keys = rows
@@ -12071,6 +12086,8 @@ fn refresh_scorecard_table(app: &AppWindow, state: &mut AppState) {
             suggestion: row.suggestion.into(),
             icon,
             decided: row.decided,
+            review_text: row.review_text.into(),
+            is_new: row.is_new,
             selected: selected_key.as_deref() == Some(row.item_key.as_str()),
         });
     }
