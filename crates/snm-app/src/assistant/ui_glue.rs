@@ -82,6 +82,15 @@ pub struct AssistantAdjustView {
 pub struct AssistantFindingView {
     pub stable_key: String,
     pub finding_keys: Vec<String>,
+    /// Canonical app identity used by the click-only Mute-for-this-app path.
+    /// None means only exact item dismissal is available for this case.
+    pub app_mute_key: Option<String>,
+    /// Every exact normalized app-key candidate evidenced anywhere in this
+    /// merged case. Keeping the complete deterministic candidate set lets the
+    /// click path hide exactly the same currently visible cases that the next
+    /// persisted-review filter would hide, rather than only cases sharing the
+    /// primary key.
+    pub app_mute_keys: BTreeSet<String>,
     pub feedback_vote: Option<store::FeedbackVote>,
     pub feedback_mixed: bool,
     pub severity_rank: i32,
@@ -100,6 +109,8 @@ pub struct AssistantFindingView {
     pub if_ignored: String,
     pub steps_text: String,
     pub adjusts: Vec<AssistantAdjustView>,
+    pub suggestions: Vec<super::suggest::AssistantSuggestionView>,
+    pub check_details_first: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -228,6 +239,7 @@ struct DismissalFilterResult {
 fn filter_findings_with_dismissals(
     findings: Vec<Finding>,
     dismissals: &[store::AssistantDismissal],
+    muted_app_keys: &BTreeSet<String>,
     now_seconds: i64,
 ) -> DismissalFilterResult {
     let present_keys = findings
@@ -260,7 +272,8 @@ fn filter_findings_with_dismissals(
     let visible_findings = findings
         .into_iter()
         .filter(|finding| {
-            let suppressed = suppressed_keys.contains(&finding.stable_key());
+            let suppressed = suppressed_keys.contains(&finding.stable_key())
+                || super::mute::finding_matches_muted_app(finding, muted_app_keys);
             suppressed_findings += usize::from(suppressed);
             !suppressed
         })
@@ -339,6 +352,24 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
     );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
+    let mut suggestion_contexts = request
+        .scorecard_items
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .map(|item| super::suggest::SuggestionItemContext {
+            item_key: item.item_key.clone(),
+            app_key: item.app_key.clone(),
+            exe: item.exe.clone(),
+            catalog_category: item.catalog_category.clone(),
+            catalog_protected_path: item.catalog_protected_path,
+            decision: i64::from(item.decision),
+        })
+        .collect::<Vec<_>>();
+    suggestion_contexts.sort_by(|left, right| left.item_key.cmp(&right.item_key));
+    for finding in &mut findings {
+        super::suggest::enrich_finding_facts_with_suggestion_context(finding, &suggestion_contexts);
+    }
     let active_findings = findings.len();
     let states = finding_states_for_persistence(&findings, collected_at);
     let retained_findings = states.len();
@@ -367,8 +398,25 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             dismissals.clone()
         }
     };
-    let dismissal_filter =
-        filter_findings_with_dismissals(findings, &current_dismissals, started_unix_ms / 1000);
+    let muted_app_keys = match store::app_mutes(db) {
+        Ok(current) => current
+            .into_iter()
+            .map(|mute| super::mute::canonical_app_mute_key(&mute.app_key))
+            .filter(|key| !key.is_empty())
+            .collect::<BTreeSet<_>>(),
+        Err(error) => {
+            errors.push(format!(
+                "could not load assistant app mutes before filtering: {error}"
+            ));
+            BTreeSet::new()
+        }
+    };
+    let dismissal_filter = filter_findings_with_dismissals(
+        findings,
+        &current_dismissals,
+        &muted_app_keys,
+        started_unix_ms / 1000,
+    );
     for key in &dismissal_filter.consumed_once_keys {
         if let Err(error) = store::delete_dismissal(db, key) {
             errors.push(format!(
@@ -465,6 +513,8 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
     AssistantFindingView {
         stable_key: finding.stable_key().to_string(),
         finding_keys: vec![finding.stable_key().to_string()],
+        app_mute_key: super::mute::primary_app_mute_key(finding),
+        app_mute_keys: super::mute::finding_app_key_candidates(finding),
         feedback_vote: None,
         feedback_mixed: false,
         severity_rank: severity_rank(finding.severity),
@@ -483,6 +533,8 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
         if_ignored: String::new(),
         steps_text: "1. Open the related settings or editor and inspect this item.".to_string(),
         adjusts: Vec::new(),
+        suggestions: Vec::new(),
+        check_details_first: false,
     }
 }
 
@@ -532,6 +584,8 @@ fn render_case_view(
         return AssistantFindingView {
             stable_key: String::new(),
             finding_keys: Vec::new(),
+            app_mute_key: None,
+            app_mute_keys: BTreeSet::new(),
             feedback_vote: None,
             feedback_mixed: false,
             severity_rank: 0,
@@ -550,6 +604,8 @@ fn render_case_view(
             if_ignored: String::new(),
             steps_text: String::new(),
             adjusts: Vec::new(),
+            suggestions: Vec::new(),
+            check_details_first: false,
         };
     };
     let mut rendered_pairs: Vec<(
@@ -583,13 +639,21 @@ fn render_case_view(
         .map(|(_, _, card)| card.clone())
         .collect::<Vec<_>>();
     let first = &rendered[0];
-    let adjusts = rendered_pairs
-        .iter()
-        .flat_map(|(finding, _, card)| card.adjust.iter().map(move |adjust| ((*finding), adjust)))
-        .take(MAX_PRESENTED_ADJUSTMENTS)
-        .map(|(finding, adjust)| {
+    let mut adjusts = Vec::<AssistantAdjustView>::new();
+    let mut suggestion_adjusts = Vec::<super::suggest::SuggestionAdjustInput>::new();
+    'adjusts: for (card_index, (finding, _, card)) in rendered_pairs.iter().enumerate() {
+        for adjust in &card.adjust {
+            if adjusts.len() >= MAX_PRESENTED_ADJUSTMENTS {
+                break 'adjusts;
+            }
+            let adjust_index = adjusts.len();
             let prefill = deterministic_prefill_values(&finding.facts, &adjust.prefill_keys);
-            AssistantAdjustView {
+            suggestion_adjusts.push(super::suggest::SuggestionAdjustInput {
+                card_index,
+                adjust_index,
+                actions: adjust.actions.clone(),
+            });
+            adjusts.push(AssistantAdjustView {
                 label: adjust_label(&adjust.target).to_string(),
                 target: adjust.target.clone(),
                 instruction: adjust.instruction.clone(),
@@ -597,9 +661,19 @@ fn render_case_view(
                 actions: adjust.actions.clone(),
                 unavailable_reason: (!super::playbooks::is_known_adjust_target(&adjust.target))
                     .then(|| format!("adjust target {:?} is not registered", adjust.target)),
-            }
-        })
-        .collect();
+            });
+        }
+    }
+    let fact_maps = rendered_pairs
+        .iter()
+        .map(|(finding, _, _)| &finding.facts)
+        .collect::<Vec<_>>();
+    let suggestions = super::suggest::suggested_next_steps(
+        &rendered,
+        &suggestion_adjusts,
+        primary.subject.kind,
+        &fact_maps,
+    );
     let mut context = finding_context(primary);
     if case.findings.len() > 1 {
         context = format!("{context} · {} related findings", case.findings.len());
@@ -626,9 +700,24 @@ fn render_case_view(
         votes.len() == case.findings.len() && votes.iter().all(|vote| vote == first_vote)
     });
     let feedback_mixed = !votes.is_empty() && unanimous_vote.is_none();
+    let mut what_saw = evidence.text;
+    if let Some(line) = suggestions.prior_decision_line.as_ref() {
+        if !what_saw.is_empty() {
+            what_saw.push('\n');
+        }
+        what_saw.push_str("• ");
+        what_saw.push_str(line);
+    }
+    let app_mute_keys = case
+        .findings
+        .iter()
+        .flat_map(super::mute::finding_app_key_candidates)
+        .collect::<BTreeSet<_>>();
     AssistantFindingView {
         stable_key: primary.stable_key().to_string(),
         finding_keys,
+        app_mute_key: super::mute::primary_app_mute_key_for_findings(&case.findings),
+        app_mute_keys,
         feedback_vote: unanimous_vote,
         feedback_mixed,
         severity_rank: severity_rank(case.severity),
@@ -640,7 +729,7 @@ fn render_case_view(
         title: first.title.clone(),
         context,
         plain_words: join_card_fields(&rendered, |card| card.meaning.as_str()),
-        what_saw: evidence.text,
+        what_saw,
         why: join_card_fields(&rendered, |card| card.why.as_str()),
         if_allowed_label: first.consequence_labels.if_allowed.to_string(),
         if_allowed: join_card_fields(&rendered, |card| card.if_allowed.as_str()),
@@ -650,6 +739,8 @@ fn render_case_view(
         if_ignored: join_card_fields(&rendered, |card| card.if_ignored.as_str()),
         steps_text: numbered_steps(&rendered),
         adjusts,
+        suggestions: suggestions.options,
+        check_details_first: suggestions.check_details_first,
     }
 }
 
@@ -856,6 +947,8 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
         signature_update_text(&mut hasher, &item.country);
         signature_update_text(&mut hasher, &item.asn);
         signature_update_text(&mut hasher, &item.service);
+        signature_update_text(&mut hasher, &item.catalog_category);
+        signature_update_json(&mut hasher, &item.catalog_protected_path);
         signature_update_json(&mut hasher, &item.first_seen);
         signature_update_json(&mut hasher, &item.last_seen);
         signature_update_json(&mut hasher, &item.result.rule_score);
@@ -973,6 +1066,7 @@ mod tests {
         let filtered = filter_findings_with_dismissals(
             vec![present.clone(), other.clone()],
             &dismissals,
+            &BTreeSet::new(),
             10_000,
         );
         assert_eq!(filtered.visible_findings, vec![other.clone()]);
@@ -992,6 +1086,7 @@ mod tests {
         let filtered = filter_findings_with_dismissals(
             vec![present.clone(), other.clone()],
             &[active_thirty_days, expired_thirty_days],
+            &BTreeSet::new(),
             10_000,
         );
         assert_eq!(filtered.visible_findings, vec![other.clone()]);
@@ -1006,10 +1101,89 @@ mod tests {
         let filtered = filter_findings_with_dismissals(
             vec![present.clone(), other],
             std::slice::from_ref(&always),
+            &BTreeSet::new(),
             10_000,
         );
         assert_eq!(filtered.visible_findings, vec![present]);
         assert_eq!(filtered.suppressed_findings, 1);
+    }
+
+    #[test]
+    fn app_mute_filters_same_app_across_destinations_and_correlated_rule_facts() {
+        let mut first = finding_for_test("unused");
+        first.subject = super::super::findings::Subject::new(
+            super::super::findings::SubjectKind::App,
+            "risky.app|bad.example",
+        )
+        .expect("valid app subject");
+        let mut second = first.clone();
+        second.subject = super::super::findings::Subject::new(
+            super::super::findings::SubjectKind::App,
+            "risky.app|other.example",
+        )
+        .expect("valid app subject");
+        let mut related_rule = finding_for_test("rule-1");
+        related_rule.facts.insert(
+            super::super::facts::FactKey::new("program").expect("valid fact key"),
+            FactValue::Text("/opt/risky/risky.app".into()),
+        );
+        let unrelated = finding_for_test("rule-2");
+        let muted = BTreeSet::from(["risky.app".to_string()]);
+        let filtered = filter_findings_with_dismissals(
+            vec![
+                first.clone(),
+                second.clone(),
+                related_rule.clone(),
+                unrelated.clone(),
+            ],
+            &[],
+            &muted,
+            10_000,
+        );
+        assert_eq!(filtered.visible_findings, vec![unrelated]);
+        assert_eq!(filtered.suppressed_findings, 3);
+        assert!(filtered.consumed_once_keys.is_empty());
+
+        let narrow = BTreeSet::from(["risky".to_string()]);
+        let filtered = filter_findings_with_dismissals(
+            vec![first, second, related_rule],
+            &[],
+            &narrow,
+            10_000,
+        );
+        assert_eq!(filtered.suppressed_findings, 0);
+        assert_eq!(filtered.visible_findings.len(), 3);
+    }
+
+    #[test]
+    fn persisted_app_mute_suppresses_related_rule_findings_in_review() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut rule = broad_allow_rule();
+        rule.program = Some("/opt/risky/risky.app".to_string());
+        rule.program_sha256 = Some("a".repeat(64));
+        let status = quiet_firewall_status(vec![rule]);
+        let baseline = run_review(&db, &manual_firewall_review_request(status.clone()));
+        assert_eq!(baseline.active_findings, 1);
+        assert_eq!(baseline.total_findings, 1);
+        assert_eq!(
+            baseline.findings[0].stable_key, "PB-R37|rule|broad-allow",
+            "the program-scoped outbound rule fixture must exercise a correlated rule finding"
+        );
+
+        store::save_app_mute(
+            &db,
+            &store::AssistantAppMute {
+                app_key: "risky.app".to_string(),
+                display: "Risky App".to_string(),
+                created: baseline.started_unix_ms / 1000,
+            },
+        )
+        .expect("app mute saves");
+        let muted = run_review(&db, &manual_firewall_review_request(status));
+        assert_eq!(muted.active_findings, 1);
+        assert_eq!(muted.total_findings, 0);
+        assert_eq!(muted.dismissed_findings, 1);
+        assert!(muted.findings.is_empty());
     }
 
     #[test]
@@ -1149,6 +1323,89 @@ mod tests {
         assert_eq!(view.what_saw, "• Rule name: Example rule\n• Days: 31 days");
         assert!(!view.plain_words.contains("Confidence:"));
         assert!(!view.why.contains("Confidence:"));
+    }
+
+    #[test]
+    fn rendered_case_carries_click_only_suggestions_prior_decision_and_safety_state() {
+        let mut finding = finding_for_test("risky.app|bad.example");
+        finding.kind = super::super::findings::FindingKind::new("PB-T01").expect("valid kind");
+        finding.subject = super::super::findings::Subject::new(
+            super::super::findings::SubjectKind::App,
+            "risky.app|bad.example",
+        )
+        .expect("valid app subject");
+        finding.playbook_id = super::super::playbooks::PlaybookReference::new("PB-T01")
+            .expect("valid playbook reference");
+        for (key, value) in [
+            ("app", FactValue::Text("risky.app".into())),
+            ("ip", FactValue::Text("192.0.2.99".into())),
+            ("list_name", FactValue::Text("test list".into())),
+            ("count", FactValue::Integer(3)),
+            ("decision", FactValue::Integer(0)),
+        ] {
+            finding.facts.insert(
+                super::super::facts::FactKey::new(key).expect("valid key"),
+                value,
+            );
+        }
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
+            &mut errors,
+        );
+        assert!(
+            errors.is_empty(),
+            "fixture facts must render PB-T01: {errors:?}"
+        );
+        assert_eq!(view.app_mute_key.as_deref(), Some("risky.app"));
+        assert!(view.app_mute_keys.contains("risky.app"));
+        assert!(view.suggestions.len() <= crate::assistant::MAX_SUGGESTED_NEXT_STEPS);
+        assert_eq!(view.suggestions[0].id, "keep_watching");
+        assert_eq!(
+            view.suggestions[0].action,
+            crate::assistant::suggest::AssistantSuggestionAction::KeepWatching
+        );
+        let mute = view
+            .suggestions
+            .iter()
+            .find(|option| option.id == "mute_app")
+            .expect("PB-T01 fallback includes the app mute within three options");
+        assert_eq!(mute.label, "Mute for this app");
+        assert!(mute.app_wide);
+        assert!(
+            view.what_saw
+                .contains("Previous decision for this app and destination: Looks fine."),
+            "prior decision is stated under What we saw: {}",
+            view.what_saw
+        );
+        assert!(
+            view.suggestions
+                .iter()
+                .all(|option| !option.consequence.is_empty()),
+            "every suggested option carries a consequence line"
+        );
+
+        let mut protected = case.findings[0].clone();
+        protected.facts.insert(
+            super::super::facts::FactKey::new("decision").expect("valid key"),
+            FactValue::Integer(1),
+        );
+        protected.facts.insert(
+            super::super::facts::FactKey::new("exe").expect("valid key"),
+            FactValue::Text("/usr/bin/risky.app".into()),
+        );
+        let protected_case = super::super::review::FindingCase::from_finding(protected);
+        let protected_view = render_case_view(
+            &protected_case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
+            &mut errors,
+        );
+        assert!(protected_view.check_details_first);
+        assert_ne!(protected_view.suggestions[0].id, "create_block_rule");
     }
 
     #[test]
@@ -1382,10 +1639,16 @@ mod tests {
         assert!(panel_source.contains("👍 Helpful"));
         assert!(panel_source.contains("👎 Not helpful"));
         assert!(panel_source.contains("Feedback is local-only"));
+        assert!(panel_source.contains("Suggested next step"));
+        assert!(panel_source.contains(super::super::suggest::CHECK_DETAILS_FIRST_TEXT));
+        assert!(panel_source.contains("suggestion_requested(index, 0)"));
         assert!(panel_source.contains("help_requested();"));
+        assert!(ui_source.contains("assistant_suggestion_requested(row, option)"));
         assert!(ui_source.contains("assistant_dismiss_requested(row, scope)"));
         assert!(ui_source.contains("assistant_feedback_requested(row, vote)"));
         assert!(ui_source.contains("assistant_help_requested();"));
+        assert!(main_source.contains("app.on_assistant_suggestion_requested({"));
+        assert!(main_source.contains("handle_assistant_suggestion_request"));
         assert!(main_source.contains("app.on_assistant_dismiss_requested({"));
         assert!(main_source.contains("app.on_assistant_feedback_requested({"));
         assert!(main_source.contains("app.on_assistant_help_requested({"));

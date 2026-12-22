@@ -165,6 +165,7 @@ mod tests {
         let sql = match table {
             "assistant_cache" => "SELECT COUNT(*) FROM assistant_cache",
             "assistant_dismissals" => "SELECT COUNT(*) FROM assistant_dismissals",
+            "assistant_app_mutes" => "SELECT COUNT(*) FROM assistant_app_mutes",
             "assistant_feedback" => "SELECT COUNT(*) FROM assistant_feedback",
             "assistant_coverage" => "SELECT COUNT(*) FROM assistant_coverage",
             "assistant_finding_state" => "SELECT COUNT(*) FROM assistant_finding_state",
@@ -185,6 +186,15 @@ mod tests {
             },
         )
         .expect("dismissal saves");
+        store::save_app_mute(
+            db,
+            &store::AssistantAppMute {
+                app_key: "risky.app".to_string(),
+                display: "Risky App".to_string(),
+                created: 10,
+            },
+        )
+        .expect("app mute saves");
         store::record_feedback(
             db,
             &AssistantFeedback {
@@ -258,6 +268,7 @@ mod tests {
         );
         assert_eq!(table_count(&db, "assistant_cache"), 0);
         assert_eq!(table_count(&db, "assistant_dismissals"), 1);
+        assert_eq!(table_count(&db, "assistant_app_mutes"), 1);
         assert_eq!(table_count(&db, "assistant_feedback"), 1);
         assert_eq!(table_count(&db, "assistant_coverage"), 1);
         assert_eq!(table_count(&db, "assistant_finding_state"), 1);

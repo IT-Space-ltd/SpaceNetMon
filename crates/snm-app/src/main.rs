@@ -2705,9 +2705,57 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                     })
                     .unwrap_or_else(|| (SharedString::default(), SharedString::default(), false))
             };
+            let suggestion = |slot: usize| {
+                finding
+                    .suggestions
+                    .get(slot)
+                    .map(|suggestion| {
+                        let enabled = match &suggestion.action {
+                            assistant::AssistantSuggestionAction::Adjust(adjust_index) => {
+                                finding.adjusts.get(*adjust_index).is_some_and(|adjust| {
+                                    assistant_adjust_runtime_unavailable(state, adjust).is_none()
+                                })
+                            }
+                            assistant::AssistantSuggestionAction::KeepWatching
+                            | assistant::AssistantSuggestionAction::MuteApp => true,
+                        };
+                        (
+                            SharedString::from(suggestion.label.as_str()),
+                            SharedString::from(suggestion.consequence_label.as_str()),
+                            SharedString::from(suggestion.consequence.as_str()),
+                            enabled,
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            SharedString::default(),
+                            SharedString::default(),
+                            SharedString::default(),
+                            false,
+                        )
+                    })
+            };
             let (adjust1_label, adjust1_instruction, adjust1_enabled) = adjust(0);
             let (adjust2_label, adjust2_instruction, adjust2_enabled) = adjust(1);
             let (adjust3_label, adjust3_instruction, adjust3_enabled) = adjust(2);
+            let (
+                suggest1_label,
+                suggest1_consequence_label,
+                suggest1_consequence,
+                suggest1_enabled,
+            ) = suggestion(0);
+            let (
+                suggest2_label,
+                suggest2_consequence_label,
+                suggest2_consequence,
+                suggest2_enabled,
+            ) = suggestion(1);
+            let (
+                suggest3_label,
+                suggest3_consequence_label,
+                suggest3_consequence,
+                suggest3_enabled,
+            ) = suggestion(2);
             AssistantFindingRow {
                 stable_key: finding.stable_key.as_str().into(),
                 severity_rank: finding.severity_rank,
@@ -2725,6 +2773,19 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
                 if_ignored_label: finding.if_ignored_label.as_str().into(),
                 if_ignored: finding.if_ignored.as_str().into(),
                 steps_text: finding.steps_text.as_str().into(),
+                suggest_check_details_first: finding.check_details_first,
+                suggest1_label,
+                suggest1_consequence_label,
+                suggest1_consequence,
+                suggest1_enabled,
+                suggest2_label,
+                suggest2_consequence_label,
+                suggest2_consequence,
+                suggest2_enabled,
+                suggest3_label,
+                suggest3_consequence_label,
+                suggest3_consequence,
+                suggest3_enabled,
                 adjust1_label,
                 adjust1_instruction,
                 adjust1_enabled,
@@ -2756,7 +2817,7 @@ fn refresh_assistant_panel(app: &AppWindow, state: &mut AppState) {
     )];
     if result.dismissed_findings > 0 {
         status_parts.push(format!(
-            "{} finding(s) hidden by local dismissals",
+            "{} finding(s) hidden by local dismissals or app mutes",
             result.dismissed_findings
         ));
     }
@@ -2801,10 +2862,11 @@ fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
         Ok(summary) => {
             app.set_assistant_data_status_text(
                 format!(
-                    "{} used of {} · dismissals: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
+                    "{} used of {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
                     assistant::settings::format_bytes(summary.logical_size_bytes),
                     assistant::settings::format_bytes(summary.size_limit_bytes),
                     summary.dismissals,
+                    summary.app_mutes,
                     summary.cache_entries,
                     summary.feedback_entries,
                     summary.coverage_entries,
@@ -2812,7 +2874,9 @@ fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
                 )
                 .into(),
             );
-            app.set_assistant_restore_dismissed_enabled(summary.dismissals > 0);
+            app.set_assistant_restore_dismissed_enabled(
+                summary.dismissals > 0 || summary.app_mutes > 0,
+            );
         }
         Err(error) => {
             app.set_assistant_data_status_text(
@@ -3325,6 +3389,231 @@ fn handle_assistant_adjust_request(app: &AppWindow, state: &mut AppState, row: i
             app.set_assistant_status_text(
                 format!("Assistant target unavailable: {error}; no change was applied.").into(),
             );
+        }
+    }
+}
+
+fn assistant_followup_review_message(
+    state: &mut AppState,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+) -> String {
+    if !state.assistant_review_enabled {
+        "Review is off, so no follow-up review was queued.".to_string()
+    } else if queue_assistant_review(
+        state,
+        tx,
+        assistant::ui_glue::AssistantReviewTrigger::Manual,
+    ) {
+        "A deterministic review is refreshing the remaining results.".to_string()
+    } else if state.assistant_throttle.in_flight() {
+        "A follow-up review is queued after the current review.".to_string()
+    } else {
+        "A follow-up review is queued behind the one-minute throttle.".to_string()
+    }
+}
+
+fn handle_assistant_dismiss_request(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    row: i32,
+    scope_index: i32,
+) {
+    let Some(finding) = state
+        .assistant_result
+        .as_ref()
+        .and_then(|result| result.findings.get(row.max(0) as usize))
+        .cloned()
+    else {
+        app.set_assistant_status_text(
+            "The finding is no longer current; no dismissal was stored.".into(),
+        );
+        return;
+    };
+    let keys = finding
+        .finding_keys
+        .iter()
+        .filter_map(|key| assistant::StableKey::from_canonical(key.clone()).ok())
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        app.set_assistant_status_text(
+            "The finding key is invalid; no dismissal was stored.".into(),
+        );
+        return;
+    }
+    let (scope, until, label) = match scope_index {
+        0 => (assistant::DismissalScope::Once, None, "this once"),
+        1 => (
+            assistant::DismissalScope::ThirtyDays,
+            Some(now_unix().saturating_add(30 * 24 * 60 * 60)),
+            "for 30 days",
+        ),
+        2 => (
+            assistant::DismissalScope::AlwaysForItem,
+            None,
+            "always for this item",
+        ),
+        _ => {
+            app.set_assistant_status_text(
+                "Unknown dismissal choice; no dismissal was stored.".into(),
+            );
+            return;
+        }
+    };
+    let dismissals = keys
+        .iter()
+        .map(|finding_key| assistant::AssistantDismissal {
+            finding_key: finding_key.clone(),
+            scope,
+            until,
+        })
+        .collect::<Vec<_>>();
+    if let Err(error) = assistant::store::save_dismissals(db, &dismissals) {
+        app.set_assistant_status_text(
+            format!("Could not store the local dismissal: {error}. Nothing was hidden.").into(),
+        );
+        return;
+    }
+    let hidden_count = dismissals.len().max(1);
+    if let Some(result) = state.assistant_result.as_mut()
+        && let Some(position) = result
+            .findings
+            .iter()
+            .position(|candidate| candidate.stable_key == finding.stable_key)
+    {
+        result.findings.remove(position);
+        result.total_findings = result.total_findings.saturating_sub(hidden_count);
+        result.total_cases = result.total_cases.saturating_sub(1);
+        result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
+    }
+    state.assistant_expanded_keys.remove(&finding.stable_key);
+    refresh_assistant_local_data_status(app, db);
+    let review_message = assistant_followup_review_message(state, tx);
+    refresh_assistant_panel(app, state);
+    app.set_assistant_status_text(
+        format!(
+            "Dismissed {hidden_count} finding(s) {label}; stored only on this device. Restore is available in Settings > Assistant. {review_message}"
+        )
+        .into(),
+    );
+}
+
+fn handle_assistant_mute_request(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    finding: &assistant::ui_glue::AssistantFindingView,
+) {
+    let Some(stored_key) = finding
+        .app_mute_key
+        .as_deref()
+        .map(assistant::canonical_app_mute_key)
+        .filter(|key| !key.is_empty())
+    else {
+        app.set_assistant_status_text(
+            "No deterministic application key is available for this case, so the app mute was not stored. Nothing was hidden."
+                .into(),
+        );
+        return;
+    };
+    let display = stored_key.clone();
+    let mute = assistant::AssistantAppMute {
+        app_key: stored_key.clone(),
+        display: display.clone(),
+        created: now_unix(),
+    };
+    if let Err(error) = assistant::store::save_app_mute(db, &mute) {
+        app.set_assistant_status_text(
+            format!("Could not store the local app mute: {error}. Nothing was hidden.").into(),
+        );
+        return;
+    }
+
+    let mut hidden_count = 0_usize;
+    let mut removed_cases = 0_usize;
+    if let Some(result) = state.assistant_result.as_mut() {
+        let matches_mute = |candidate: &assistant::ui_glue::AssistantFindingView| {
+            candidate
+                .app_mute_keys
+                .iter()
+                .any(|key| assistant::canonical_app_mute_key(key) == stored_key)
+        };
+        let removed_stable_keys = result
+            .findings
+            .iter()
+            .filter(|candidate| matches_mute(candidate))
+            .map(|candidate| candidate.stable_key.clone())
+            .collect::<Vec<_>>();
+        result.findings.retain(|candidate| {
+            let remove = matches_mute(candidate);
+            if remove {
+                hidden_count += candidate.finding_keys.len().max(1);
+                removed_cases += 1;
+            }
+            !remove
+        });
+        for stable_key in removed_stable_keys {
+            state.assistant_expanded_keys.remove(&stable_key);
+        }
+        result.total_findings = result.total_findings.saturating_sub(hidden_count);
+        result.total_cases = result.total_cases.saturating_sub(removed_cases);
+        result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
+    }
+    refresh_assistant_local_data_status(app, db);
+    let review_message = assistant_followup_review_message(state, tx);
+    refresh_assistant_panel(app, state);
+    app.set_assistant_status_text(
+        format!(
+            "Muted Assistant findings for {display} on this device. Future findings with the same normalized basename key are hidden across destinations; this is not signature-proof identity. Restore dismissed in Settings > Assistant also clears app mutes until the later muted-list surface arrives. {review_message}"
+        )
+        .into(),
+    );
+}
+
+fn handle_assistant_suggestion_request(
+    app: &AppWindow,
+    state: &mut AppState,
+    db: &Db,
+    tx: &Sender<assistant::ui_glue::AssistantReviewRequest>,
+    row: i32,
+    slot: i32,
+) {
+    let Some((finding, action, app_wide_mute)) = state
+        .assistant_result
+        .as_ref()
+        .and_then(|result| result.findings.get(row.max(0) as usize))
+        .and_then(|finding| {
+            finding
+                .suggestions
+                .get(slot.max(0) as usize)
+                .map(|suggestion| {
+                    (
+                        finding.clone(),
+                        suggestion.action.clone(),
+                        suggestion.app_wide,
+                    )
+                })
+        })
+    else {
+        app.set_assistant_status_text(
+            "That suggested next step is no longer available; nothing was changed.".into(),
+        );
+        return;
+    };
+    match action {
+        assistant::AssistantSuggestionAction::Adjust(adjust_index) => {
+            handle_assistant_adjust_request(app, state, row, adjust_index as i32);
+        }
+        assistant::AssistantSuggestionAction::KeepWatching => {
+            handle_assistant_dismiss_request(app, state, db, tx, row, 0);
+        }
+        assistant::AssistantSuggestionAction::MuteApp if app_wide_mute => {
+            handle_assistant_mute_request(app, state, db, tx, &finding);
+        }
+        assistant::AssistantSuggestionAction::MuteApp => {
+            handle_assistant_dismiss_request(app, state, db, tx, row, 2);
         }
     }
 }
@@ -7707,6 +7996,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             handle_assistant_adjust_request(&app, &mut state, row, slot);
         }
     });
+    app.on_assistant_suggestion_requested({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        let tx = assistant_tx.clone();
+        move |row, slot| {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            handle_assistant_suggestion_request(&app, &mut state, &db, &tx, row, slot);
+        }
+    });
     app.on_assistant_dismiss_requested({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -7715,97 +8015,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         move |row, scope_index| {
             let Some(app) = weak.upgrade() else { return };
             let mut state = state.borrow_mut();
-            let Some(finding) = state
-                .assistant_result
-                .as_ref()
-                .and_then(|result| result.findings.get(row.max(0) as usize))
-                .cloned()
-            else {
-                app.set_assistant_status_text(
-                    "The finding is no longer current; no dismissal was stored.".into(),
-                );
-                return;
-            };
-            let keys = finding
-                .finding_keys
-                .iter()
-                .filter_map(|key| assistant::StableKey::from_canonical(key.clone()).ok())
-                .collect::<Vec<_>>();
-            if keys.is_empty() {
-                app.set_assistant_status_text(
-                    "The finding key is invalid; no dismissal was stored.".into(),
-                );
-                return;
-            }
-            let (scope, until, label) = match scope_index {
-                0 => (assistant::DismissalScope::Once, None, "this once"),
-                1 => (
-                    assistant::DismissalScope::ThirtyDays,
-                    Some(now_unix().saturating_add(30 * 24 * 60 * 60)),
-                    "for 30 days",
-                ),
-                2 => (
-                    assistant::DismissalScope::AlwaysForItem,
-                    None,
-                    "always for this item",
-                ),
-                _ => {
-                    app.set_assistant_status_text(
-                        "Unknown dismissal choice; no dismissal was stored.".into(),
-                    );
-                    return;
-                }
-            };
-            let dismissals = keys
-                .iter()
-                .map(|finding_key| assistant::AssistantDismissal {
-                    finding_key: finding_key.clone(),
-                    scope,
-                    until,
-                })
-                .collect::<Vec<_>>();
-            if let Err(error) = assistant::store::save_dismissals(&db, &dismissals) {
-                app.set_assistant_status_text(
-                    format!("Could not store the local dismissal: {error}. Nothing was hidden.").into(),
-                );
-                return;
-            }
-            let hidden_count = dismissals.len().max(1);
-            if let Some(result) = state.assistant_result.as_mut()
-                && let Some(position) = result
-                    .findings
-                    .iter()
-                    .position(|candidate| candidate.stable_key == finding.stable_key)
-            {
-                result.findings.remove(position);
-                result.total_findings = result.total_findings.saturating_sub(hidden_count);
-                result.total_cases = result.total_cases.saturating_sub(1);
-                result.dismissed_findings = result.dismissed_findings.saturating_add(hidden_count);
-            }
-            state
-                .assistant_expanded_keys
-                .remove(&finding.stable_key);
-            refresh_assistant_local_data_status(&app, &db);
-            let review_message = if !state.assistant_review_enabled {
-                "Review is off, so no follow-up review was queued."
-            } else if queue_assistant_review(
-                &mut state,
-                &tx,
-                assistant::ui_glue::AssistantReviewTrigger::Manual,
-            ) {
-                "A deterministic review is refreshing the remaining results."
-            } else if state.assistant_throttle.in_flight() {
-                "A follow-up review is queued after the current review."
-            } else {
-                "A follow-up review is queued behind the one-minute throttle."
-            };
-            refresh_assistant_panel(&app, &mut state);
-            app.set_assistant_status_text(
-                format!(
-                    "Dismissed {hidden_count} finding(s) {label}; stored only on this device. Restore is available in Settings > Assistant. {review_message}"
-                )
-                .into(),
-            );
+            handle_assistant_dismiss_request(&app, &mut state, &db, &tx, row, scope_index);
         }
     });
     app.on_assistant_feedback_requested({
@@ -7936,7 +8146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     refresh_assistant_local_data_status(&app, &db);
                     let mut state = state.borrow_mut();
                     let message = if restored == 0 {
-                        "No dismissed findings are stored.".to_string()
+                        "No dismissed findings or app mutes are stored.".to_string()
                     } else {
                         let review_message = if !state.assistant_review_enabled {
                             "Review is off, so they can appear after Review is enabled."
@@ -7952,9 +8162,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                             "A follow-up review is queued behind the one-minute throttle."
                         };
                         let noun = if restored == 1 {
-                            "dismissal"
+                            "suppression row"
                         } else {
-                            "dismissals"
+                            "suppression rows"
                         };
                         format!("Restored {restored} {noun}. {review_message}")
                     };
@@ -7962,7 +8172,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 Err(error) => {
                     app.set_assistant_settings_status_text(
-                        format!("Could not restore dismissed findings: {error}").into(),
+                        format!("Could not restore dismissed findings and app mutes: {error}")
+                            .into(),
                     );
                 }
             }
@@ -8005,8 +8216,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
-                        "Reset assistant data: removed dismissals: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
+                        "Reset assistant data: removed dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
                         stats.dismissals,
+                        stats.app_mutes,
                         stats.cache_entries,
                         stats.feedback_entries,
                         stats.coverage_entries,
@@ -16221,13 +16433,17 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                     "An expanded finding shows the supporting evidence facts under What we saw, formatted with units, UTC times, and known port service names where available. The Low, Medium, or High chip describes only the breadth of those deterministic facts: High means agreeing facts from at least two evidence groups, Medium is one strong fact or two weak facts from one group, and Low is one weak fact. It is not a probability or verdict and never changes severity, ordering, dismissal, or approved card wording.",
                 ),
                 detail_row(
+                    "Suggested next step",
+                    "The ordered suggestions are click-only choices built from the card's adjust actions plus Keep watching and Mute. Each row shows the matching allowed or blocked consequence. Adjust choices only open existing editors; Keep watching stores a local dismiss-once row, while Mute for this app stores a separate normalized application mute key after your click; Mute this item remains exact-item dismissal. Protected system or security-sensitive apps do not offer restrictive choices first, and a prior Scorecard decision for the same app and destination is disclosed under What we saw.",
+                ),
+                detail_row(
                     "What it does not do",
                     "There is no chat, question box, language model, helper inference process, model download, cloud service, telemetry, automatic fix, blocking decision, or generated command. Embedded playbook cards supply the plain-words explanation and why-it-matters text word for word. Consequences, steps, severity, ordering, findings, and adjustments are deterministic.",
                 ),
                 detail_section("Dismiss and feedback"),
                 detail_row(
                     "Dismiss choices",
-                    "Dismiss once hides the current occurrence until a completed review no longer sees it; if the same finding later recurs it can appear again. For 30 days hides the stable finding key until that local expiry. Always for item hides that exact kind-plus-item key until restored. When several findings are merged into one visible case, the choice applies to each current key in that case. Restore dismissed findings in Settings → Assistant.",
+                    "Dismiss once hides the current occurrence until a completed review no longer sees it; if the same finding later recurs it can appear again. For 30 days hides the stable finding key until that local expiry. Always for item hides that exact kind-plus-item key until restored. When several findings are merged into one visible case, the choice applies to each current key in that case. Mute for this app is broader: it hides findings whose exact normalized application key matches across destinations and later reviews, using basename-based correlation that is not signature-proof identity. Restore dismissed findings in Settings → Assistant clears both dismissals and app mutes.",
                 ),
                 detail_row(
                     "Thumbs and coverage",
@@ -16465,15 +16681,15 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Deterministic review",
-                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts and a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording. The review uses no chat, cloud service, model, or automatic changes.",
+                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts, a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording, and click-only suggested next steps with matching consequences. The review uses no chat, cloud service, model, or automatic changes.",
                 ),
                 detail_row(
                     "Dismiss and feedback",
-                    "An expanded finding can be dismissed once, for 30 days, or always for that exact kind-plus-item key. Once covers only the current occurrence: it is consumed after a completed review no longer sees that finding, so a later recurrence can appear again. Merged cases store the choice for each current finding key. Thumbs-up/down feedback is stored locally only and never changes ordering or enforcement.",
+                    "An expanded finding can be dismissed once, for 30 days, or always for that exact kind-plus-item key. Once covers only the current occurrence: it is consumed after a completed review no longer sees that finding, so a later recurrence can appear again. Merged cases store the choice for each current finding key. The suggested Mute-for-this-app choice separately stores a normalized application key and suppresses exact-key app findings across destinations; it is basename-based local correlation, not signature-proof identity. Thumbs-up/down feedback is stored locally only and never changes ordering or enforcement.",
                 ),
                 detail_row(
                     "Assistant local data",
-                    "Settings → Assistant controls deterministic Review plus local restore/reset. Restore dismissed findings deletes stored dismissal rows, and confirmed Reset assistant data erases only assistant dismissals, any residual legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Feedback is retained at most 365 days and assistant content is bounded at 10 MiB locally; feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
+                    "Settings → Assistant controls deterministic Review plus local restore/reset. Restore dismissed findings deletes stored dismissal rows and app mutes, and confirmed Reset assistant data erases only assistant dismissals, app mutes, any residual legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Feedback is retained at most 365 days and assistant content is bounded at 10 MiB locally; feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
                 ),
             ],
         ),
@@ -16713,7 +16929,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Assistant button",
-                    "The Assistant button opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero or while Review is off. Explanations and steps come from embedded playbook cards, never from chat, free-text input, a language model, a cloud service, or automatic fixes. Expanded rows show supporting What we saw facts and a confidence label that does not affect severity or ordering. Settings → Assistant controls Review, local assistant-data restore/reset, and retention boundaries.",
+                    "The Assistant button opens the deterministic local review panel. Its badge is the number of open findings and is hidden at zero or while Review is off. Explanations and steps come from embedded playbook cards, never from chat, free-text input, a language model, a cloud service, or automatic fixes. Expanded rows show supporting What we saw facts, a confidence label that does not affect severity or ordering, and click-only suggested next steps. Settings → Assistant controls Review, local assistant-data restore/reset, and retention boundaries.",
                 ),
             ],
         ),

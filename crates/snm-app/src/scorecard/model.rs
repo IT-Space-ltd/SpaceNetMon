@@ -684,6 +684,7 @@ mod tests {
             confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".into(),
             source_label: "fixture".into(),
+            category: String::new(),
         });
         let result = crate::scorecard::score_item(&context);
         let features = preference_features(&context, &result);

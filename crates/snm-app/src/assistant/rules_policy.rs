@@ -480,6 +480,16 @@ fn rule_fact_map(rule: &CollectedRule) -> FactMap {
         "direction",
         FactValue::Text(rule.direction.clone()),
     );
+    if let Some(program) = rule.program.as_ref() {
+        put_fact(&mut facts, "program", FactValue::Text(program.clone()));
+    }
+    if let Some(program_script) = rule.program_script.as_ref() {
+        put_fact(
+            &mut facts,
+            "program_script",
+            FactValue::Text(program_script.clone()),
+        );
+    }
     facts
 }
 

@@ -375,6 +375,9 @@ struct CollectedScorecardItem {
     active_factor_ids: Vec<String>,
     inactive_factor_ids: Vec<String>,
     decision: i64,
+    exe: String,
+    catalog_category: String,
+    catalog_protected_path: bool,
 }
 
 fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardItem> {
@@ -408,6 +411,12 @@ fn collected_scorecard_items(snapshot: &FactSnapshot) -> Vec<CollectedScorecardI
                 active_factor_ids: text_list_field(&fields, "active_factor_ids"),
                 inactive_factor_ids: text_list_field(&fields, "inactive_factor_ids"),
                 decision: integer_field(&fields, "decision").unwrap_or(-1),
+                exe: text_field(&fields, "exe").unwrap_or_default().to_string(),
+                catalog_category: text_field(&fields, "catalog_category")
+                    .unwrap_or_default()
+                    .to_string(),
+                catalog_protected_path: bool_field(&fields, "catalog_protected_path")
+                    .unwrap_or(false),
             })
         })
         .collect::<Vec<_>>();
@@ -465,6 +474,17 @@ fn evaluate_low_scorecard_results(snapshot: &FactSnapshot, findings: &mut Vec<Fi
             &mut facts,
             "poor_band_mapped_to_high_attention",
             FactValue::Boolean(true),
+        );
+        put_fact(&mut facts, "exe", FactValue::Text(item.exe.clone()));
+        put_fact(
+            &mut facts,
+            "catalog_category",
+            FactValue::Text(item.catalog_category.clone()),
+        );
+        put_fact(
+            &mut facts,
+            "catalog_protected_path",
+            FactValue::Boolean(item.catalog_protected_path),
         );
         if let Some(finding) = make_finding(
             "PB-T03",
@@ -1243,6 +1263,16 @@ fn scorecard_item_fact_map(item: &CollectedScorecardItem) -> FactMap {
         ("item", FactValue::Text(item.display.clone())),
         ("item_key", FactValue::Text(item.item_key.clone())),
         ("score", FactValue::Integer(item.attention_score)),
+        ("decision", FactValue::Integer(item.decision)),
+        ("exe", FactValue::Text(item.exe.clone())),
+        (
+            "catalog_category",
+            FactValue::Text(item.catalog_category.clone()),
+        ),
+        (
+            "catalog_protected_path",
+            FactValue::Boolean(item.catalog_protected_path),
+        ),
     ])
 }
 
@@ -2499,6 +2529,8 @@ mod tests {
             country: "US".into(),
             asn: "Example ASN".into(),
             service: "https".into(),
+            catalog_category: String::new(),
+            catalog_protected_path: false,
             first_seen: NOW / 1000 - 100,
             last_seen: NOW / 1000,
             conn: crate::models::Connection::default(),
@@ -3032,6 +3064,11 @@ mod tests {
                 Some("risky.app|bad.example".into())
             );
             assert_eq!(fact_integer(factor_finding, "score"), Some(70));
+            assert_eq!(fact_integer(factor_finding, "decision"), Some(-1));
+            assert_eq!(
+                fact_text(factor_finding, "exe"),
+                Some("/opt/risky".to_string())
+            );
             assert!(
                 fact_text(factor_finding, "factor").is_some_and(|value| !value.is_empty()),
                 "factor title fallback must always be non-empty"
@@ -3053,6 +3090,22 @@ mod tests {
     }
 
     #[test]
+    fn scorecard_factor_findings_carry_suggestion_context_facts() {
+        let mut item = scored_item(ScoreBand::HighAttention, 1, vec![factor_hit("S01", 20)]);
+        item.catalog_category = "security".into();
+        item.catalog_protected_path = true;
+        let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
+        let finding = finding(&evaluation, "PB-T13").expect("active factor fires");
+        assert_eq!(fact_integer(finding, "decision"), Some(1));
+        assert_eq!(fact_text(finding, "exe"), Some("/opt/risky".to_string()));
+        assert_eq!(
+            fact_text(finding, "catalog_category"),
+            Some("security".to_string())
+        );
+        assert_eq!(fact_bool(finding, "catalog_protected_path"), Some(true));
+    }
+
+    #[test]
     fn batch2_scorecard_incomplete_and_truncation_visibility() {
         let mut inactive_hit = factor_hit("S01", 0);
         inactive_hit.inactive = true;
@@ -3061,6 +3114,7 @@ mod tests {
         let evaluation = evaluate_scorecard(std::slice::from_ref(&item));
         let incomplete = finding(&evaluation, "PB-T27").expect("inactive checks fire");
         assert_eq!(fact_integer(incomplete, "unavailable_check_count"), Some(1));
+        assert_eq!(fact_integer(incomplete, "decision"), Some(-1));
         assert_eq!(
             fact_text(incomplete, "item_key"),
             Some("risky.app|bad.example".into())

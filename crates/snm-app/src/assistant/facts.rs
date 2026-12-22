@@ -1690,6 +1690,14 @@ fn collect_scorecard_facts(
             ("country", text(item.country.clone())),
             ("asn", text(sanitize_fact_text(&item.asn))),
             ("service", text(sanitize_fact_text(&item.service))),
+            (
+                "catalog_category",
+                text(sanitize_fact_text(&item.catalog_category)),
+            ),
+            (
+                "catalog_protected_path",
+                FactValue::Boolean(item.catalog_protected_path),
+            ),
             ("first_seen", timestamp_seconds(item.first_seen)),
             ("last_seen", timestamp_seconds(item.last_seen)),
             (
@@ -2342,6 +2350,8 @@ mod tests {
             country: "US".into(),
             asn: "Example ASN".into(),
             service: "https".into(),
+            catalog_category: "security".into(),
+            catalog_protected_path: true,
             first_seen: 90,
             last_seen: 100,
             conn: crate::models::Connection::default(),
@@ -2384,6 +2394,19 @@ mod tests {
         assert_eq!(
             entity_value(&snapshot, "scorecard_item", "app|host", "decision"),
             Some(&FactValue::Integer(1))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "catalog_category"),
+            Some(&FactValue::Text("security".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_protected_path"
+            ),
+            Some(&FactValue::Boolean(true))
         );
         assert!(
             !snapshot

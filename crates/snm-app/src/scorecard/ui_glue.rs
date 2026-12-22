@@ -8,7 +8,9 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use super::context::{ConnectionObservation, ItemContext, Prefetch, build_item_contexts};
+use super::context::{
+    CatalogConfidence, ConnectionObservation, ItemContext, Prefetch, build_item_contexts,
+};
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
 };
@@ -33,6 +35,10 @@ pub struct ScoredItem {
     pub country: String,
     pub asn: String,
     pub service: String,
+    /// Offline catalog category copied as Assistant suggestion-ordering
+    /// metadata only. It is not used by scoring or enforcement.
+    pub catalog_category: String,
+    pub catalog_protected_path: bool,
     pub first_seen: i64,
     pub last_seen: i64,
     pub conn: Connection,
@@ -967,6 +973,14 @@ fn run_scoring(
                     .map(|geo| geo.asn_org.clone())
                     .unwrap_or_default(),
                 service: context.service.clone(),
+                catalog_category: context
+                    .catalog
+                    .as_ref()
+                    .map(|catalog| catalog.category.clone())
+                    .unwrap_or_default(),
+                catalog_protected_path: context.catalog.as_ref().is_some_and(|catalog| {
+                    catalog.confidence == CatalogConfidence::ProtectedExePath
+                }),
                 first_seen: context.first_seen,
                 last_seen: context.last_seen,
                 conn,
@@ -1025,6 +1039,8 @@ mod tests {
             country: "DE".into(),
             asn: "AS64500 Example".into(),
             service: "https".into(),
+            catalog_category: String::new(),
+            catalog_protected_path: false,
             first_seen: 10,
             last_seen: 20,
             conn: Connection {

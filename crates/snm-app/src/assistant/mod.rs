@@ -3,11 +3,13 @@ pub mod cleanup;
 pub mod evidence;
 pub mod facts;
 pub mod findings;
+pub mod mute;
 pub mod playbooks;
 pub mod review;
 pub mod rules_policy;
 pub mod settings;
 pub mod store;
+pub mod suggest;
 pub mod threats_dns_network_tls;
 pub mod thresholds;
 pub mod ui_glue;
@@ -25,6 +27,11 @@ pub use facts::{
     FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text, scoped_fact_key,
 };
 pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
+pub use mute::{
+    MAX_APP_MUTE_KEY_BYTES, canonical_app_mute_key, finding_app_key_candidates,
+    finding_matches_muted_app, primary_app_mute_key, primary_app_mute_key_for_findings,
+    primary_app_mute_key_from_facts,
+};
 pub use playbooks::{
     ConsequenceLabels, EMBEDDED_PLAYBOOK_COUNT, EMBEDDED_PLAYBOOK_IDS, KNOWN_ADJUST_TARGETS,
     MAX_CARD_CONFIDENCE_FACT_RULES, MAX_CARD_EVIDENCE_FACT_IDS, MAX_CARD_RELATED_IDS,
@@ -48,9 +55,15 @@ pub use rules_policy::{
 };
 pub use settings::{REVIEW_ENABLED_SETTING, format_bytes, review_enabled, set_review_enabled};
 pub use store::{
-    ASSISTANT_DATA_SIZE_LIMIT_BYTES, ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantCoverage,
-    AssistantDismissal, AssistantFeedback, AssistantFindingState, AssistantLocalDataSummary,
-    AssistantPruneStats, AssistantResetStats, DismissalScope, FeedbackVote,
+    ASSISTANT_DATA_SIZE_LIMIT_BYTES, ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantAppMute,
+    AssistantCoverage, AssistantDismissal, AssistantFeedback, AssistantFindingState,
+    AssistantLocalDataSummary, AssistantPruneStats, AssistantResetStats, DismissalScope,
+    FeedbackVote,
+};
+pub use suggest::{
+    AssistantSuggestionAction, AssistantSuggestionSet, AssistantSuggestionView,
+    CHECK_DETAILS_FIRST_TEXT, MAX_SUGGESTED_NEXT_STEPS, SuggestionAdjustInput,
+    SuggestionItemContext, enrich_finding_facts_with_suggestion_context, suggested_next_steps,
 };
 pub use threats_dns_network_tls::{
     ThreatsDnsNetworkTlsContext, ThreatsDnsNetworkTlsEvaluation,

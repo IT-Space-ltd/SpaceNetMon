@@ -185,6 +185,19 @@ if [ "$ID" = "DT06" ]; then
     run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
 fi
 
+if [ "$ID" = "DT07" ]; then
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+    run_step cargo test -p snm-app --lib assistant::suggest::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::mute::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::rendered_case_carries_click_only_suggestions_prior_decision_and_safety_state -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::app_mute_filters_same_app_across_destinations_and_correlated_rule_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::persisted_app_mute_suppresses_related_rule_findings_in_review -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::restore_dismissed_findings_removes_dismissals_and_app_mutes_only -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::cleanup::tests::first_start_cleanup_removes_only_cache_rows_and_exact_model_directory -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt07-gui" || exit 1
+fi
+
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi

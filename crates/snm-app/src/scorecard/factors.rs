@@ -689,6 +689,7 @@ mod tests {
             confidence: CatalogConfidence::ProtectedExePath,
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
+            category: String::new(),
         }
     }
 
@@ -697,6 +698,7 @@ mod tests {
             confidence: CatalogConfidence::NameOnly,
             display_name: "Firefox".to_string(),
             source_label: "test catalog".to_string(),
+            category: String::new(),
         }
     }
 

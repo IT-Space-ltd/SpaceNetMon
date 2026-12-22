@@ -1896,6 +1896,7 @@ slint::slint! {
         callback assistant_show_more();
         callback assistant_row_toggled(int);
         callback assistant_adjust_requested(int, int);
+        callback assistant_suggestion_requested(int, int);
         callback assistant_dismiss_requested(int, int);
         callback assistant_feedback_requested(int, int);
         callback assistant_help_requested();
@@ -4573,13 +4574,13 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the five assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
+                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the six assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
                                                         color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Retention is local and automatic: feedback is kept at most 365 days and assistant content is bounded at 10 MiB of logical SQLite content. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest feedback, derived coverage/first-seen state, and finally the least persistent dismissals. Feedback and coverage never leave this device.";
+                                                        text: "Retention is local and automatic: feedback is kept at most 365 days and assistant content is bounded at 10 MiB of logical SQLite content. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant feedback, coverage, dismissals, and app mutes never leave this device.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -5637,6 +5638,7 @@ slint::slint! {
             show_more_requested => { root.assistant_show_more(); }
             row_toggled(index) => { root.assistant_row_toggled(index); }
             adjust_requested(row, adjust) => { root.assistant_adjust_requested(row, adjust); }
+            suggestion_requested(row, option) => { root.assistant_suggestion_requested(row, option); }
             dismiss_requested(row, scope) => { root.assistant_dismiss_requested(row, scope); }
             feedback_requested(row, vote) => { root.assistant_feedback_requested(row, vote); }
             help_requested => { root.assistant_help_requested(); }

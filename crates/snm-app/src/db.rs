@@ -122,6 +122,10 @@ CREATE TABLE IF NOT EXISTS assistant_dismissals (
     finding_key TEXT PRIMARY KEY,
     scope TEXT NOT NULL CHECK(scope IN ('once','thirty_days','always_for_item')),
     until INTEGER);
+CREATE TABLE IF NOT EXISTS assistant_app_mutes (
+    app_key TEXT PRIMARY KEY,
+    display TEXT NOT NULL,
+    created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS assistant_cache (
     cache_key TEXT PRIMARY KEY,
     text TEXT NOT NULL,
@@ -1125,6 +1129,7 @@ mod tests {
         assert_eq!(
             tables,
             vec![
+                "assistant_app_mutes",
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",

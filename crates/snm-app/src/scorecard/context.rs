@@ -18,6 +18,9 @@ pub struct CatalogInfo {
     pub confidence: CatalogConfidence,
     pub display_name: String,
     pub source_label: String,
+    /// Offline catalog category. This is presentation/suggestion-ordering
+    /// metadata only and is not a score or enforcement input.
+    pub category: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +316,7 @@ fn catalog_identity(
                 confidence: CatalogConfidence::ProtectedExePath,
                 display_name: found.display_name,
                 source_label: found.source_label,
+                category: found.category,
             }),
         );
     }
@@ -323,6 +327,7 @@ fn catalog_identity(
                 confidence: CatalogConfidence::NameOnly,
                 display_name: found.display_name,
                 source_label: found.source_label,
+                category: found.category,
             }),
         );
     }

@@ -41,6 +41,16 @@ pub struct AssistantDismissal {
     pub until: Option<i64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantAppMute {
+    /// Canonical normalized application key. This is the Scorecard-style
+    /// basename identity, not a cryptographic application identity.
+    pub app_key: String,
+    /// Bounded display text retained for the future Settings muted-list row.
+    pub display: String,
+    pub created: i64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FeedbackVote {
@@ -96,6 +106,7 @@ pub struct AssistantPruneStats {
     pub size_evicted_coverage_entries: usize,
     pub size_evicted_finding_states: usize,
     pub size_evicted_dismissals: usize,
+    pub size_evicted_app_mutes: usize,
     pub logical_size_bytes: u64,
 }
 
@@ -106,6 +117,7 @@ pub struct AssistantResetStats {
     pub feedback_entries: usize,
     pub coverage_entries: usize,
     pub finding_states: usize,
+    pub app_mutes: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,6 +129,7 @@ pub struct AssistantLocalDataSummary {
     pub feedback_entries: usize,
     pub coverage_entries: usize,
     pub finding_states: usize,
+    pub app_mutes: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -168,6 +181,56 @@ pub fn dismissals(db: &Db) -> rusqlite::Result<Vec<AssistantDismissal>> {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+pub fn save_app_mute(db: &Db, mute: &AssistantAppMute) -> rusqlite::Result<()> {
+    let app_key = super::mute::canonical_app_mute_key(&mute.app_key);
+    if app_key.is_empty() {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let display = super::facts::sanitize_fact_text(&mute.display)
+        .chars()
+        .take(160)
+        .collect::<String>();
+    let display = if display.is_empty() {
+        app_key.clone()
+    } else {
+        display
+    };
+    db.with_connection(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO assistant_app_mutes (app_key,display,created) VALUES (?1,?2,?3)",
+            params![app_key, display, mute.created],
+        )
+        .map(|_| ())
+    })
+}
+
+pub fn app_mutes(db: &Db) -> rusqlite::Result<Vec<AssistantAppMute>> {
+    db.with_connection(|conn| {
+        let mut statement = conn
+            .prepare("SELECT app_key,display,created FROM assistant_app_mutes ORDER BY app_key")?;
+        statement
+            .query_map([], |row| {
+                Ok(AssistantAppMute {
+                    app_key: row.get(0)?,
+                    display: row.get(1)?,
+                    created: row.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+pub fn delete_app_mute(db: &Db, app_key: &str) -> rusqlite::Result<bool> {
+    let app_key = super::mute::canonical_app_mute_key(app_key);
+    db.with_connection(|conn| {
+        conn.execute(
+            "DELETE FROM assistant_app_mutes WHERE app_key=?1",
+            params![app_key],
+        )
+        .map(|count| count > 0)
     })
 }
 
@@ -325,7 +388,13 @@ pub fn coverage_entries(db: &Db) -> rusqlite::Result<Vec<AssistantCoverage>> {
 }
 
 pub fn restore_dismissed_findings(db: &Db) -> rusqlite::Result<usize> {
-    db.with_connection(|conn| conn.execute("DELETE FROM assistant_dismissals", []))
+    db.with_connection(|conn| {
+        let transaction = conn.transaction()?;
+        let restored = transaction.execute("DELETE FROM assistant_dismissals", [])?
+            + transaction.execute("DELETE FROM assistant_app_mutes", [])?;
+        transaction.commit()?;
+        Ok(restored)
+    })
 }
 
 pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
@@ -337,6 +406,7 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
             feedback_entries: transaction.execute("DELETE FROM assistant_feedback", [])?,
             coverage_entries: transaction.execute("DELETE FROM assistant_coverage", [])?,
             finding_states: transaction.execute("DELETE FROM assistant_finding_state", [])?,
+            app_mutes: transaction.execute("DELETE FROM assistant_app_mutes", [])?,
         };
         transaction.commit()?;
         Ok(stats)
@@ -346,6 +416,7 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
 fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
     let sql = match table {
         "assistant_dismissals" => "SELECT COUNT(*) FROM assistant_dismissals",
+        "assistant_app_mutes" => "SELECT COUNT(*) FROM assistant_app_mutes",
         "assistant_cache" => "SELECT COUNT(*) FROM assistant_cache",
         "assistant_feedback" => "SELECT COUNT(*) FROM assistant_feedback",
         "assistant_coverage" => "SELECT COUNT(*) FROM assistant_coverage",
@@ -366,6 +437,7 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             feedback_entries: table_count(conn, "assistant_feedback")?,
             coverage_entries: table_count(conn, "assistant_coverage")?,
             finding_states: table_count(conn, "assistant_finding_state")?,
+            app_mutes: table_count(conn, "assistant_app_mutes")?,
         })
     })
 }
@@ -517,6 +589,29 @@ fn delete_dismissal_size_excess(
     )
 }
 
+fn delete_app_mute_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    transaction.execute(
+        "WITH ordered AS (
+            SELECT app_key, row_bytes,
+                SUM(row_bytes) OVER (
+                    ORDER BY created ASC, app_key ASC ROWS UNBOUNDED PRECEDING
+                ) AS cumulative_bytes
+            FROM (
+                SELECT app_key, created,
+                    LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(display AS BLOB))+8 AS row_bytes
+                FROM assistant_app_mutes
+            )
+        )
+        DELETE FROM assistant_app_mutes WHERE app_key IN (
+            SELECT app_key FROM ordered WHERE cumulative_bytes - row_bytes < ?1
+        )",
+        params![bytes_to_free],
+    )
+}
+
 fn enforce_table_size_limit(
     transaction: &Transaction<'_>,
     logical_size_bytes: &mut u64,
@@ -570,12 +665,24 @@ fn enforce_size_limit(
         &mut logical_size_bytes,
         delete_dismissal_size_excess,
         &mut stats.size_evicted_dismissals,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
+        delete_app_mute_size_excess,
+        &mut stats.size_evicted_app_mutes,
     )
 }
 
 fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64> {
     conn.query_row(
-        "SELECT             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) +             COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) +             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
+        "SELECT
+            COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) +
+            COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(display AS BLOB))+8) FROM assistant_app_mutes),0) +
+            COALESCE((SELECT SUM(LENGTH(CAST(cache_key AS BLOB))+LENGTH(CAST(text AS BLOB))+8) FROM assistant_cache),0) +
+            COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(vote AS BLOB))+8) FROM assistant_feedback),0) +
+            COALESCE((SELECT SUM(LENGTH(CAST(finding_kind AS BLOB))+16) FROM assistant_coverage),0) +
+            COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
         [],
         |row| row.get::<_, i64>(0),
     )
@@ -661,6 +768,7 @@ mod tests {
         assert_eq!(
             tables,
             [
+                "assistant_app_mutes",
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",
@@ -683,6 +791,14 @@ mod tests {
         assert!(cache_sql.contains("created INTEGER NOT NULL"));
 
         for (table, columns) in [
+            (
+                "assistant_app_mutes",
+                [
+                    "app_key TEXT PRIMARY KEY",
+                    "display TEXT NOT NULL",
+                    "created INTEGER NOT NULL",
+                ],
+            ),
             (
                 "assistant_dismissals",
                 [
@@ -742,6 +858,21 @@ mod tests {
         };
         save_dismissal(&db, &dismissal).expect("dismissal saves");
         assert_eq!(dismissals(&db).expect("dismissals load"), vec![dismissal]);
+
+        let mute = AssistantAppMute {
+            app_key: "/opt/Risky.App".to_string(),
+            display: "Risky App".to_string(),
+            created: 1_050,
+        };
+        save_app_mute(&db, &mute).expect("app mute saves");
+        assert_eq!(
+            app_mutes(&db).expect("app mutes load"),
+            vec![AssistantAppMute {
+                app_key: "risky.app".to_string(),
+                display: "Risky App".to_string(),
+                created: 1_050,
+            }]
+        );
 
         insert_legacy_cache_row(&db, "PB-R01:summary", "Plain words", 1_000);
         assert_eq!(
@@ -892,7 +1023,7 @@ mod tests {
         assert_eq!(legacy_cache_row_text(&db, "new").as_deref(), Some("new"));
     }
     #[test]
-    fn restore_dismissed_findings_removes_only_dismissal_rows() {
+    fn restore_dismissed_findings_removes_dismissals_and_app_mutes_only() {
         let db = Db::open_in_memory().expect("in-memory database opens");
         let key = stable_key("restore-me");
         save_dismissal(
@@ -904,13 +1035,23 @@ mod tests {
             },
         )
         .expect("dismissal saves");
+        save_app_mute(
+            &db,
+            &AssistantAppMute {
+                app_key: "risky.app".to_string(),
+                display: "Risky App".to_string(),
+                created: 10,
+            },
+        )
+        .expect("app mute saves");
         insert_legacy_cache_row(&db, "restore-cache", "kept", 10);
 
         assert_eq!(
             restore_dismissed_findings(&db).expect("dismissals restore"),
-            1
+            2
         );
         assert!(dismissals(&db).expect("dismissals load").is_empty());
+        assert!(app_mutes(&db).expect("app mutes load").is_empty());
         assert_eq!(
             legacy_cache_row_text(&db, "restore-cache").as_deref(),
             Some("kept")
@@ -962,6 +1103,15 @@ mod tests {
             }],
         )
         .expect("finding state saves");
+        save_app_mute(
+            &db,
+            &AssistantAppMute {
+                app_key: "risky.app".to_string(),
+                display: "Risky App".to_string(),
+                created: 10,
+            },
+        )
+        .expect("app mute saves");
         db.set_setting("unrelated_user_setting", "keep");
 
         let stats = reset_assistant_data(&db).expect("assistant reset succeeds");
@@ -973,6 +1123,7 @@ mod tests {
                 feedback_entries: 1,
                 coverage_entries: 1,
                 finding_states: 1,
+                app_mutes: 1,
             }
         );
         let summary = assistant_local_data_summary(&db).expect("summary loads");
@@ -981,6 +1132,7 @@ mod tests {
         assert_eq!(summary.feedback_entries, 0);
         assert_eq!(summary.coverage_entries, 0);
         assert_eq!(summary.finding_states, 0);
+        assert_eq!(summary.app_mutes, 0);
         assert_eq!(summary.logical_size_bytes, 0);
         assert_eq!(db.get_setting("unrelated_user_setting", ""), "keep");
     }

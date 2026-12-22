@@ -19,6 +19,19 @@ export struct AssistantFindingRow {
     if_ignored_label: string,
     if_ignored: string,
     steps_text: string,
+    suggest_check_details_first: bool,
+    suggest1_label: string,
+    suggest1_consequence_label: string,
+    suggest1_consequence: string,
+    suggest1_enabled: bool,
+    suggest2_label: string,
+    suggest2_consequence_label: string,
+    suggest2_consequence: string,
+    suggest2_enabled: bool,
+    suggest3_label: string,
+    suggest3_consequence_label: string,
+    suggest3_consequence: string,
+    suggest3_enabled: bool,
     adjust1_label: string,
     adjust1_instruction: string,
     adjust1_enabled: bool,
@@ -87,6 +100,40 @@ component AssistantBodyText inherits Text {
     wrap: word-wrap;
 }
 
+component AssistantSuggestionRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> consequence_label;
+    in property <string> consequence;
+    in property <bool> enabled;
+    callback clicked();
+
+    spacing: 3px;
+    HorizontalLayout {
+        spacing: 7px;
+        AppButton {
+            text: root.label;
+            compact: true;
+            enabled: root.enabled;
+            clicked => { root.clicked(); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.consequence_label;
+                color: ItSpaceTheme.foreground.transparentize(0.28);
+                font-size: 10px;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            AssistantBodyText {
+                text: root.consequence;
+                font-size: 10.5px;
+            }
+        }
+    }
+}
+
 export component AssistantReviewPanel inherits Rectangle {
     in property <[AssistantFindingRow]> rows: [];
     in property <string> last_review_text: "No review yet";
@@ -101,6 +148,7 @@ export component AssistantReviewPanel inherits Rectangle {
     callback show_more_requested();
     callback row_toggled(int);
     callback adjust_requested(int, int);
+    callback suggestion_requested(int, int);
     callback dismiss_requested(int, int);
     callback feedback_requested(int, int);
     callback help_requested();
@@ -269,6 +317,42 @@ export component AssistantReviewPanel inherits Rectangle {
                                         font-size: 10px;
                                     }
                                 }
+                                if row.suggest1_label != "": VerticalLayout {
+                                    spacing: 5px;
+                                    AssistantSectionHeading { text: "Suggested next step"; }
+                                    if row.suggest_check_details_first: AssistantBodyText {
+                                        text: "Check the app's details first";
+                                        color: ItSpaceTheme.warning-text;
+                                        font-weight: 700;
+                                    }
+                                    AssistantSuggestionRow {
+                                        label: row.suggest1_label;
+                                        consequence_label: row.suggest1_consequence_label;
+                                        consequence: row.suggest1_consequence;
+                                        enabled: row.suggest1_enabled;
+                                        clicked => { root.suggestion_requested(index, 0); }
+                                    }
+                                    if row.suggest2_label != "": AssistantSuggestionRow {
+                                        label: row.suggest2_label;
+                                        consequence_label: row.suggest2_consequence_label;
+                                        consequence: row.suggest2_consequence;
+                                        enabled: row.suggest2_enabled;
+                                        clicked => { root.suggestion_requested(index, 1); }
+                                    }
+                                    if row.suggest3_label != "": AssistantSuggestionRow {
+                                        label: row.suggest3_label;
+                                        consequence_label: row.suggest3_consequence_label;
+                                        consequence: row.suggest3_consequence;
+                                        enabled: row.suggest3_enabled;
+                                        clicked => { root.suggestion_requested(index, 2); }
+                                    }
+                                    AssistantBodyText {
+                                        text: "Nothing here is applied automatically. Adjust choices open only the existing editor. Keep watching stores a local dismiss-once row. Mute for this app stores a separate local app-mute key after your click; Mute this item stores the exact always-for-item dismissal.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.45);
+                                        font-size: 10px;
+                                    }
+                                }
+
                                 AssistantSectionHeading { text: row.if_allowed_label; }
                                 AssistantBodyText { text: row.if_allowed; }
                                 AssistantSectionHeading { text: row.if_blocked_label; }
@@ -305,7 +389,7 @@ export component AssistantReviewPanel inherits Rectangle {
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                                 AssistantBodyText {
-                                    text: "Dismissal is stored only on this device and applies to every finding merged into this case. Once means the current occurrence; it can return if the finding disappears and later recurs. Restore dismissed findings in Settings → Assistant.";
+                                    text: "Dismissal is stored only on this device and applies to every finding merged into this case. Once means the current occurrence; it can return if the finding disappears and later recurs. Mute for this app instead stores the normalized application key and hides matching future app findings across destinations; this basename-based identity is not signature-proof. Mute this item remains exact-item dismissal. Restore in Settings → Assistant clears stored dismissals and app mutes.";
                                     color: ItSpaceTheme.foreground.transparentize(0.45);
                                     font-size: 10px;
                                 }
