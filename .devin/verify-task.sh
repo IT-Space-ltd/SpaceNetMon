@@ -75,6 +75,17 @@ if [ "$ID" = "QL06" ]; then
     exit 0
 fi
 
+# QL07 is likewise an unconditional final row. Its dedicated runner owns the
+# deterministic-Assistant preflight, full compile/test/release sequence,
+# quality gates, reduced-width Assistant smoke, budget harness, and the
+# QL07-FINAL.md audit evidence rather than the ordinary change-dependent subset.
+if [ "$ID" = "QL07" ]; then
+    run_step env SNM_FINAL_GATE_ROW=QL07 ./.devin/assistant-final-quality-gate.sh || exit 1
+    echo
+    echo "verification PASS for $ID: $(date -Is)"
+    exit 0
+fi
+
 code_changed=0
 if has_changed '^crates/' || has_changed '^Cargo\.toml$' || has_changed '^Cargo\.lock$'; then
     code_changed=1

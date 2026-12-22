@@ -1,6 +1,6 @@
 # Security gate
 
-Date: 2026-12-22T14:25:01Z
+Date: 2026-12-22T15:14:05Z
 
 - cargo audit with warnings denied
 - cargo deny license/advisory/ban/source checks

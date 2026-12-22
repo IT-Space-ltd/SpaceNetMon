@@ -322,8 +322,7 @@ pub fn ingest<FirstSeen, ScanMetadata>(
             } else {
                 if !ingestor.file_scans.contains_key(&exe_path)
                     && ingestor.file_scans.len() >= MAX_FILE_SCAN_CACHE_ENTRIES
-                {
-                    if let Some(oldest_key) = ingestor
+                    && let Some(oldest_key) = ingestor
                         .file_scans
                         .iter()
                         .min_by(|(left_key, left), (right_key, right)| {
@@ -332,9 +331,8 @@ pub fn ingest<FirstSeen, ScanMetadata>(
                                 .then_with(|| left_key.cmp(right_key))
                         })
                         .map(|(key, _)| key.clone())
-                    {
-                        ingestor.file_scans.remove(&oldest_key);
-                    }
+                {
+                    ingestor.file_scans.remove(&oldest_key);
                 }
                 let stamp = scan_metadata(&exe_path);
                 ingestor.file_scans.insert(
@@ -404,13 +402,12 @@ pub fn ingest<FirstSeen, ScanMetadata>(
             active.bytes_initialized = true;
             active.rx_seen = bytes.rx;
             active.tx_seen = bytes.tx;
-            if newly_initialized || rx_delta > 0 || tx_delta > 0 {
-                if let Some(pending) =
+            if (newly_initialized || rx_delta > 0 || tx_delta > 0)
+                && let Some(pending) =
                     pending_hour(&mut ingestor.pending, &active.app_key, unix_hour(ts))
-                {
-                    pending.rx_bytes = pending.rx_bytes.saturating_add(rx_delta);
-                    pending.tx_bytes = pending.tx_bytes.saturating_add(tx_delta);
-                }
+            {
+                pending.rx_bytes = pending.rx_bytes.saturating_add(rx_delta);
+                pending.tx_bytes = pending.tx_bytes.saturating_add(tx_delta);
             }
         }
     }

@@ -12,7 +12,7 @@ This closeout report is generated only from repository source data. It is a cove
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `2ecb9a7cd0cee7eb7173824a65f01a15507c819981a0e13b24850cee4e9c0e88` |
 | `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `420cded432baa606e073ee26c718bcae8e367c9068bc64da375398affd76f012` |
 | `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `62d502369ae5d522ff56e7f4d0b71333b426eb41d34579c52e7126d699a9a035` |
-| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `e71f0be94248a17b449c6ffb9426cb321b79503da60ae4acddfd19e84b762f20` |
+| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `ad9a26778e0c292d17a16475c5e5a1f0bc92233f3b5801ea36c1ccefa2c747d9` |
 
 ## Coverage summary
 
