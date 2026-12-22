@@ -2,7 +2,7 @@
 # Read-only cumulative catalog consistency gate for CB06/CB07 and later catalog
 # schema/data rows. This does not rebuild or mutate catalog data; it checks final
 # source/artifact consistency, including exact project TSV/SQLite multisets and
-# schema-4 additive fact tables, and prints stable summary lines for the
+# schema-5 additive fact tables, and prints stable summary lines for the
 # verification report.
 set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -99,6 +99,10 @@ def rows_checksum(conn):
         queries.append(
             'SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref'
         )
+    if 'port_metadata' in present_tables:
+        queries.append(
+            'SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port'
+        )
     digest = hashlib.sha256()
     for sql in queries:
         for row in conn.execute(sql):
@@ -113,6 +117,7 @@ expected_domains_header, expected_domains = read_tsv('core-expected-domains.tsv'
 location_hints_header, location_hints = read_tsv('core-location-hints.tsv')
 entry_profile_header, entry_profile = read_tsv('core-entry-profile.tsv')
 domain_tags_header, domain_tags = read_tsv('domain-purpose-tags.tsv')
+port_metadata_header, port_metadata = read_tsv('port-metadata.tsv')
 coverage_header, coverage = read_tsv('coverage-names.tsv')
 expected_headers = {
     'core-entries.tsv': (entries_header, ['kind', 'platform', 'name', 'display_name', 'summary', 'description', 'publisher', 'category', 'homepage_url', 'source_id', 'licence', 'attribution', 'icon']),
@@ -122,6 +127,7 @@ expected_headers = {
     'core-location-hints.tsv': (location_hints_header, ['entry_name', 'os', 'install_folder', 'source_type', 'source_ref']),
     'core-entry-profile.tsv': (entry_profile_header, ['entry_name', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref']),
     'domain-purpose-tags.tsv': (domain_tags_header, ['domain_suffix', 'purpose', 'source_type', 'source_ref']),
+    'port-metadata.tsv': (port_metadata_header, ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref']),
     'coverage-names.tsv': (coverage_header, ['platform', 'app_name', 'exe_name_or_bundle_id', 'expected_display_name']),
 }
 for name, (header, expected) in expected_headers.items():
@@ -190,6 +196,8 @@ domain_purposes = {'sync', 'update', 'licence', 'telemetry', 'auth', 'api', 'cdn
 location_oses = {'linux', 'macos', 'windows', 'freebsd'}
 background_classes = {'always-on', 'on-demand', 'scheduled', 'updater', 'interactive'}
 domain_tag_purposes = {'update', 'telemetry', 'crash-report', 'ads', 'cdn', 'cloud-api', 'auth', 'ocsp-crl', 'time-sync', 'captive-portal', 'push', 'package-registry', 'dns-resolver'}
+port_protocols = {'tcp', 'udp', 'tcp+udp'}
+port_purposes = {'web', 'dns', 'mail', 'file-sharing', 'remote-access', 'network-infrastructure', 'directory-auth', 'database', 'messaging', 'voice-video', 'printing', 'network-management', 'backup', 'application-service', 'proxy', 'monitoring', 'iot', 'vpn'}
 
 def normalize_fact_row(row):
     return tuple(value.strip() for value in row)
@@ -331,11 +339,55 @@ for line, row in enumerate(domain_tags, 2):
         fail(f'domain-purpose-tags.tsv line {line}: suffix {domain} exceeds four purpose tags')
     normalized_domain_tags.append((domain, purpose, source_type, source_ref))
 
+normalized_port_metadata = []
+port_metadata_ports = set()
+for line, row in enumerate(port_metadata, 2):
+    if len(row) != 8:
+        fail(f'port-metadata.tsv line {line}: {len(row)} columns')
+        continue
+    port_text, protocols, purpose, cleartext, usually_internal, note, source_type, source_ref = normalize_fact_row(row)
+    protocols = protocols.lower()
+    purpose = purpose.lower()
+    source_type = source_type.lower()
+    try:
+        port = int(port_text, 10)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        fail(f'port-metadata.tsv line {line}: invalid port {port_text!r}')
+        port = 0
+    if port in port_metadata_ports:
+        fail(f'port-metadata.tsv line {line}: duplicate port {port}')
+    port_metadata_ports.add(port)
+    if protocols not in port_protocols:
+        fail(f'port-metadata.tsv line {line}: invalid protocols {protocols}')
+    if purpose not in port_purposes:
+        fail(f'port-metadata.tsv line {line}: invalid purpose {purpose}')
+    if cleartext not in {'true', 'false'} or usually_internal not in {'true', 'false'}:
+        fail(f'port-metadata.tsv line {line}: cleartext/usually_internal must be true or false')
+    if not 1 <= len(note) <= 120 or any(ord(ch) < 32 or ord(ch) == 127 for ch in note):
+        fail(f'port-metadata.tsv line {line}: invalid factual note length or control character')
+    if source_type not in fact_source_types or not source_ref:
+        fail(f'port-metadata.tsv line {line}: unsourced or invalidly sourced fact')
+    elif source_type == 'official-doc' and not source_ref.startswith('https://'):
+        fail(f'port-metadata.tsv line {line}: official-doc source is not HTTPS')
+    elif source_type == 'real-install' and not source_ref.startswith('install:'):
+        fail(f'port-metadata.tsv line {line}: real-install source lacks install: evidence id')
+    normalized_port_metadata.append((
+        str(port), protocols, purpose,
+        '1' if cleartext == 'true' else '0',
+        '1' if usually_internal == 'true' else '0',
+        note, source_type, source_ref,
+    ))
+if len(normalized_port_metadata) > 512:
+    fail(f'port-metadata.tsv rows={len(normalized_port_metadata)}, expected at most 512')
+
 expected_additive_columns = {
     'entry_expected_domains': ['entry_id', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
     'entry_location_hints': ['entry_id', 'os', 'install_folder', 'source_type', 'source_ref'],
     'entry_profile': ['entry_id', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref'],
     'domain_purpose_tags': ['domain_suffix', 'purpose', 'source_type', 'source_ref'],
+    'port_metadata': ['port', 'protocols', 'purpose', 'cleartext', 'usually_internal', 'note', 'source_type', 'source_ref'],
 }
 
 def additive_columns_exact(conn):
@@ -362,12 +414,12 @@ if main_path.is_file():
     metadata = dict(conn.execute("SELECT key,value FROM meta"))
     main_additive_exact = additive_columns_exact(conn)
     if not main_additive_exact:
-        fail('catalog.sqlite additive schema-4 tables are missing or have unexpected columns')
+        fail('catalog.sqlite additive schema-5 tables are missing or have unexpected columns')
     checksums[str(main_path)] = rows_checksum(conn)
     if checksums[str(main_path)] != metadata.get('sha256'):
         fail('catalog.sqlite embedded content checksum does not match recomputation')
-    if metadata.get('schema_version') != '4':
-        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '4'")
+    if metadata.get('schema_version') != '5':
+        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '5'")
     if not metadata.get('catalog_version'):
         fail('catalog.sqlite lacks catalog_version metadata')
 
@@ -495,19 +547,36 @@ if main_path.is_file():
             f'tsv={sum(tsv_domain_tags.values())} sqlite={sum(db_domain_tags.values())} '
             f'tsv_only={sum((tsv_domain_tags - db_domain_tags).values())} sqlite_only={sum((db_domain_tags - tsv_domain_tags).values())}'
         )
+
+    tsv_port_metadata = Counter(normalized_port_metadata)
+    if main_additive_exact:
+        db_port_metadata = Counter(
+            tuple(str(value or '') for value in row)
+            for row in conn.execute(
+                "SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata"
+            )
+        )
+    else:
+        db_port_metadata = Counter()
+    if tsv_port_metadata != db_port_metadata:
+        fail(
+            'catalog.sqlite port-metadata multiset differs from port-metadata.tsv: '
+            f'tsv={sum(tsv_port_metadata.values())} sqlite={sum(db_port_metadata.values())} '
+            f'tsv_only={sum((tsv_port_metadata - db_port_metadata).values())} sqlite_only={sum((db_port_metadata - tsv_port_metadata).values())}'
+        )
     conn.close()
 if sa_path.is_file():
     conn = sqlite3.connect(f'file:{sa_path}?mode=ro', uri=True)
     sa_metadata = dict(conn.execute("SELECT key,value FROM meta"))
     if not additive_columns_exact(conn):
-        fail('catalog-ccbysa.sqlite additive schema-4 tables are missing or have unexpected columns')
+        fail('catalog-ccbysa.sqlite additive schema-5 tables are missing or have unexpected columns')
     sa_entries = conn.execute('SELECT COUNT(*) FROM entry').fetchone()[0]
     sa_identifiers = conn.execute('SELECT COUNT(*) FROM identifier').fetchone()[0]
     checksums[str(sa_path)] = rows_checksum(conn)
     if checksums[str(sa_path)] != sa_metadata.get('sha256'):
         fail('catalog-ccbysa.sqlite embedded content checksum does not match recomputation')
-    if sa_metadata.get('schema_version') != '4':
-        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '4'")
+    if sa_metadata.get('schema_version') != '5':
+        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '5'")
     if not sa_metadata.get('catalog_version'):
         fail('catalog-ccbysa.sqlite lacks catalog_version metadata')
     conn.close()
@@ -553,7 +622,7 @@ for doc, required in {
         'Protected-path limits',
         'Excluded credential-theft, command-and-control, and tunnelling classes',
         'Verification-source expectations',
-        'Additive schema-4 fact tables',
+        'Additive schema-5 fact tables',
         'Expected domains, install locations, and entry profiles',
     ),
     'docs/catalog-final-report.md': (
@@ -590,7 +659,7 @@ for doc, required in {
             fail(f'{doc} lacks required documentation marker {needle!r}')
 
 print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} coverage_rows={len(coverage)}')
-print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)}')
+print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)} domain_tags={len(normalized_domain_tags)} port_metadata={len(normalized_port_metadata)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
 print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')
 print(f'catalog-final: sqlite metadata schema={metadata.get("schema_version")} catalog_version={metadata.get("catalog_version")} embedded_sha256={metadata.get("sha256")}')

@@ -22,14 +22,17 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
   `value`, `protocol`, and `platform`.
 - `core-process-aliases.tsv` — bounded process aliases with `alias`,
   `entry_name`, and `platform`.
-- `core-expected-domains.tsv` — schema-3/4 additive expected-domain facts with
+- `core-expected-domains.tsv` — schema-3 additive expected-domain facts with
   `entry_name`, `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
-- `core-location-hints.tsv` — schema-3/4 additive install-location facts with
+- `core-location-hints.tsv` — schema-3 additive install-location facts with
   `entry_name`, `os`, `install_folder`, `source_type`, and `source_ref`.
-- `core-entry-profile.tsv` — schema-3/4 additive per-entry profile facts with
+- `core-entry-profile.tsv` — schema-3 additive per-entry profile facts with
   optional sourced `if_blocked`, `background_class`, and `dual_use` columns.
 - `domain-purpose-tags.tsv` — schema-4 additive global domain-purpose facts
   with `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
+- `port-metadata.tsv` — schema-5 additive global port/service facts with
+  `port`, `protocols`, `purpose`, `cleartext`, `usually_internal`, `note`,
+  `source_type`, and `source_ref`.
 - `coverage-names.tsv` — regression rows with `platform`, `app_name`,
   `exe_name_or_bundle_id`, and `expected_display_name`.
 - `source-retrieval.tsv` — retrieval/snapshot dates for pinned inputs.
@@ -52,22 +55,23 @@ punctuation, and rejection of token-matched forbidden words such as `safe`,
 `secure`, `malware`, `recommended`, `best`, `fastest`, and similar marketing or
 verdict language.
 
-## Additive schema-4 fact tables
+## Additive schema-5 fact tables
 
-Schema 4 is additive-only: it keeps the schema-2 base entry, identifier,
+Schema 5 is additive-only: it keeps the schema-2 base entry, identifier,
 related, metadata, and icon shape unchanged, retains the three schema-3
-project-curated entry fact tables, and adds one global domain-purpose tag
-table. Schema-1, schema-2, and exact-shape schema-3 catalog files remain
-readable as legacy files; they are not migrated or rewritten in place. The read
-side validates the exact version/table-shape combination and includes additive
-rows in the same embedded content checksum as the base catalog. Unknown TSV
-header fields are schema errors rather than ignored columns.
+project-curated entry fact tables and the schema-4 global domain-purpose tag
+table, and adds one global port metadata table. Schema-1, schema-2, and
+exact-shape schema-3/schema-4 catalog files remain readable as legacy files;
+they are not migrated or rewritten in place. The read side validates the exact
+version/table-shape combination and includes additive rows in the same embedded
+content checksum as the base catalog. Unknown TSV header fields are schema
+errors rather than ignored columns.
 
-These facts explain catalog entries or documented network-service suffixes for
-review and later deterministic Assistant evidence. They are not trust verdicts,
-signatures, firewall inputs, or Scorecard decision inputs. Do not wire them
-into automatic allow/block, rule enforcement, scoring, or default-decision
-logic.
+These facts explain catalog entries, documented network-service suffixes, or
+common service ports for review and later deterministic Assistant evidence.
+They are not trust verdicts, signatures, firewall inputs, or Scorecard decision
+inputs. Do not wire them into automatic allow/block, rule enforcement, scoring,
+or default-decision logic.
 
 ### Expected domains, install locations, and entry profiles
 
@@ -114,19 +118,46 @@ uses the longest matching tagged suffix. A tag therefore describes documented
 infrastructure associated with that suffix; it does not prove that the current
 process was expected to contact it.
 
+### Port metadata
+
+`port-metadata.tsv` is global rather than entry-specific. Each row covers one
+unique TCP/UDP port number from 1 through 65535. `protocols` must be `tcp`,
+`udp`, or `tcp+udp`; `purpose` must be one of `web`, `dns`, `mail`,
+`file-sharing`, `remote-access`, `network-infrastructure`, `directory-auth`,
+`database`, `messaging`, `voice-video`, `printing`, `network-management`,
+`backup`, `application-service`, `proxy`, `monitoring`, `iot`, or `vpn`.
+`cleartext` and `usually_internal` are literal `true`/`false` values. The
+`note` is one factual statement of at most 120 characters; it must not contain
+instructions, marketing, or safety verdicts.
+
+`cleartext=true` means the documented baseline protocol/service uses plaintext,
+starts plaintext before an optional upgrade, or has a documented ordinary
+plaintext listener mode. It does not prove that one observed connection is
+plaintext. `cleartext=false` means encrypted transport is intrinsic to the
+protocol or normal for that dedicated port; it is not a deployment guarantee.
+`usually_internal` records ordinary deployment locality only. Neither flag is
+an exposure verdict, a malware indicator, or a rule recommendation. This table
+must remain independent from `MALWARE_PORTS` and must never feed enforcement,
+scoring, automatic-rule, or default-decision logic.
+
+DT11 ships exactly 120 official-document-sourced rows; the bounded table may
+hold at most 512 rows. Future additions or corrections need the same source,
+count, distribution, and report evidence as other additive facts.
+
 Every populated additive fact requires `source_type` `official-doc` or
 `real-install` plus a bounded whitespace-free `source_ref`. Official documents
 use an HTTPS URL. Real-install evidence uses `install:<evidence-id>` and the
 corresponding batch report must explain the host/platform evidence. Source
 columns without their fact, facts without source columns, invalid enums,
-malformed suffixes/paths, duplicates/conflicts, and rows exceeding the table
-bounds are builder-lint failures. As with the rest of the catalog, these are
+malformed suffixes/paths/ports, duplicates/conflicts, and rows exceeding the
+table bounds are builder-lint failures. As with the rest of the catalog, these are
 CC0 project-curated facts; do not copy restricted databases or vendor prose.
 
 Each populated data batch must have a batch report with exact counts by fact
 type, purpose, and source type plus the skipped or unpopulated items. The DT09
 common-application batch report is `docs/catalog-data-batch1-report.md`; the
-DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`. Later
+DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`; the DT11
+port-metadata/schema-5 report is `docs/catalog-port-metadata-report.md`. Later
 batches must add their own reports or update the cumulative report honestly
 rather than treating missing evidence as a negative fact. The CB01j
 endpoint-security, CB01k monitoring/logging, and CB01l network/security-testing
@@ -134,7 +165,7 @@ rows are different historical evidence: they are schema-2 base identity batches
 already merged by HF102, so `docs/catalog-cb01j-reconciliation.md`,
 `docs/catalog-cb01k-reconciliation.md`, and
 `docs/catalog-cb01l-reconciliation.md` record exact row preservation and
-source/skipped-product evidence rather than new schema-3/4 additive facts.
+source/skipped-product evidence rather than new schema-3/4/5 additive facts.
 
 ## Durable security and network-tool batch rules
 
@@ -355,8 +386,8 @@ types and ownership, protected-path locations, Windows `.exe` shape, category
 and text lint, HTTPS homepages, at least one primary identifier per entry,
 bounded aliases, the existence of referenced icon ids, and the additive fact
 rules described above. It also writes schema and content checksum metadata; the
-current builder reports the additive schema transition as schema version 3 to
-schema version 4. `catalog_version` is the UTC date of the builder run, while
+current builder reports the additive schema transition as schema version 4 to
+schema version 5. `catalog_version` is the UTC date of the builder run, while
 `source-retrieval.tsv` records the pinned input dates. Commit source TSV
 changes, retrieval-date updates, and regenerated artifacts together; do not mix
 hand-edited database content with builder output.

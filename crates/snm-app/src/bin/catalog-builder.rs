@@ -86,7 +86,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "SRC-PROJECT additive domain-purpose tags: {}",
             core_stats.domain_tags
         ));
-        report.push("catalog schema version: before=3 after=4 (additive only)".to_string());
+        report.push(format!(
+            "SRC-PROJECT additive port metadata rows: {}",
+            core_stats.port_metadata
+        ));
+        report.push("catalog schema version: before=4 after=5 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
@@ -210,6 +214,16 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
            source_ref TEXT NOT NULL,
            UNIQUE(domain_suffix, purpose)
+         );
+         CREATE TABLE port_metadata (
+           port INTEGER PRIMARY KEY CHECK (port BETWEEN 1 AND 65535),
+           protocols TEXT NOT NULL CHECK (protocols IN ('tcp','udp','tcp+udp')),
+           purpose TEXT NOT NULL CHECK (purpose IN ('web','dns','mail','file-sharing','remote-access','network-infrastructure','directory-auth','database','messaging','voice-video','printing','network-management','backup','application-service','proxy','monitoring','iot','vpn')),
+           cleartext INTEGER NOT NULL CHECK (cleartext IN (0,1)),
+           usually_internal INTEGER NOT NULL CHECK (usually_internal IN (0,1)),
+           note TEXT NOT NULL CHECK (length(note) BETWEEN 1 AND 120),
+           source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
+           source_ref TEXT NOT NULL
          );
          CREATE INDEX idx_identifier_type_value ON identifier(id_type, value);
          CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
@@ -383,6 +397,7 @@ struct CoreImportStats {
     location_hints: usize,
     profiles: usize,
     domain_tags: usize,
+    port_metadata: usize,
 }
 
 struct CoreCatalog {
@@ -393,6 +408,7 @@ struct CoreCatalog {
     location_hints: Vec<CoreLocationHintSpec>,
     profiles: Vec<CoreEntryProfileSpec>,
     domain_tags: Vec<CoreDomainPurposeTagSpec>,
+    port_metadata: Vec<CorePortMetadataSpec>,
 }
 
 const EXPECTED_DOMAIN_PURPOSES: &[&str] = &[
@@ -420,6 +436,27 @@ const DOMAIN_TAG_PURPOSES: &[&str] = &[
     "package-registry",
     "dns-resolver",
 ];
+const PORT_PROTOCOLS: &[&str] = &["tcp", "udp", "tcp+udp"];
+const PORT_PURPOSES: &[&str] = &[
+    "web",
+    "dns",
+    "mail",
+    "file-sharing",
+    "remote-access",
+    "network-infrastructure",
+    "directory-auth",
+    "database",
+    "messaging",
+    "voice-video",
+    "printing",
+    "network-management",
+    "backup",
+    "application-service",
+    "proxy",
+    "monitoring",
+    "iot",
+    "vpn",
+];
 const BACKGROUND_CLASSES: &[&str] = &[
     "always-on",
     "on-demand",
@@ -435,6 +472,8 @@ const MAX_LOCATION_HINTS: usize = 1024;
 const MAX_LOCATION_HINTS_PER_ENTRY: usize = 16;
 const MAX_DOMAIN_PURPOSE_TAGS: usize = 1024;
 const MAX_DOMAIN_PURPOSE_TAGS_PER_SUFFIX: usize = 4;
+const MAX_PORT_METADATA_ROWS: usize = 512;
+const MAX_PORT_NOTE_CHARS: usize = 120;
 const MAX_FACT_SOURCE_REF_CHARS: usize = 500;
 
 #[derive(Debug)]
@@ -459,6 +498,18 @@ struct CoreLocationHintSpec {
 struct CoreDomainPurposeTagSpec {
     domain_suffix: String,
     purpose: String,
+    source_type: String,
+    source_ref: String,
+}
+
+#[derive(Debug)]
+struct CorePortMetadataSpec {
+    port: u16,
+    protocols: String,
+    purpose: String,
+    cleartext: bool,
+    usually_internal: bool,
+    note: String,
     source_type: String,
     source_ref: String,
 }
@@ -1518,6 +1569,171 @@ fn parse_core_aliases(
     Ok(aliases)
 }
 
+fn validate_port_note(file: &str, line_number: usize, text: &str) -> Result<(), Box<dyn Error>> {
+    if text.is_empty()
+        || text.chars().count() > MAX_PORT_NOTE_CHARS
+        || text.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{file} line {line_number}: note must be 1-{MAX_PORT_NOTE_CHARS} characters without control characters"
+        )
+        .into());
+    }
+    for word in FORBIDDEN_CORE_TEXT_WORDS {
+        if contains_forbidden_core_word(text, word) {
+            return Err(format!(
+                "{file} line {line_number}: note contains forbidden verdict/marketing word {word}"
+            )
+            .into());
+        }
+    }
+    let lower = text.to_lowercase();
+    for phrase in [
+        "you should",
+        "you can",
+        "you may",
+        "if you want",
+        "make sure",
+        "be sure",
+        "it is recommended",
+        "we recommend",
+    ] {
+        if lower.contains(phrase) {
+            return Err(
+                format!("{file} line {line_number}: note must be factual, not advice").into(),
+            );
+        }
+    }
+    let first_word = lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .find(|part| !part.is_empty())
+        .unwrap_or_default();
+    if matches!(
+        first_word,
+        "use"
+            | "enable"
+            | "disable"
+            | "allow"
+            | "block"
+            | "review"
+            | "check"
+            | "try"
+            | "avoid"
+            | "consider"
+            | "choose"
+            | "add"
+            | "remove"
+            | "turn"
+    ) {
+        return Err(format!("{file} line {line_number}: note must be factual, not advice").into());
+    }
+    Ok(())
+}
+
+fn parse_port_bool(
+    file: &str,
+    line_number: usize,
+    field: &str,
+    value: &str,
+) -> Result<bool, Box<dyn Error>> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("{file} line {line_number}: {field} must be true or false").into()),
+    }
+}
+
+fn parse_port_metadata(text: &str) -> Result<Vec<CorePortMetadataSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "port-metadata.tsv",
+        text,
+        &[
+            "port",
+            "protocols",
+            "purpose",
+            "cleartext",
+            "usually_internal",
+            "note",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    if rows.len() > MAX_PORT_METADATA_ROWS {
+        return Err(
+            format!("port-metadata.tsv exceeds the {MAX_PORT_METADATA_ROWS}-row bound").into(),
+        );
+    }
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_number, columns) in rows {
+        let port = columns[0].trim().parse::<u16>().map_err(|_| {
+            format!(
+                "port-metadata.tsv line {line_number}: port must be an integer from 1 through 65535"
+            )
+        })?;
+        if port == 0 {
+            return Err(format!(
+                "port-metadata.tsv line {line_number}: port must be an integer from 1 through 65535"
+            )
+            .into());
+        }
+        let protocols = columns[1].trim().to_lowercase();
+        if !PORT_PROTOCOLS.contains(&protocols.as_str()) {
+            return Err(format!(
+                "port-metadata.tsv line {line_number}: invalid protocols enum {protocols}"
+            )
+            .into());
+        }
+        let purpose = columns[2].trim().to_lowercase();
+        if !PORT_PURPOSES.contains(&purpose.as_str()) {
+            return Err(format!(
+                "port-metadata.tsv line {line_number}: invalid purpose enum {purpose}"
+            )
+            .into());
+        }
+        let cleartext = parse_port_bool(
+            "port-metadata.tsv",
+            line_number,
+            "cleartext",
+            columns[3].trim(),
+        )?;
+        let usually_internal = parse_port_bool(
+            "port-metadata.tsv",
+            line_number,
+            "usually_internal",
+            columns[4].trim(),
+        )?;
+        let note = columns[5].trim().to_string();
+        validate_port_note("port-metadata.tsv", line_number, &note)?;
+        let source_type = columns[6].trim().to_lowercase();
+        let source_ref = columns[7].trim().to_string();
+        validate_fact_source(
+            "port-metadata.tsv",
+            line_number,
+            "port-metadata",
+            &source_type,
+            &source_ref,
+        )?;
+        if !seen.insert(port) {
+            return Err(format!(
+                "port-metadata.tsv line {line_number}: duplicate port metadata row for port {port}"
+            )
+            .into());
+        }
+        output.push(CorePortMetadataSpec {
+            port,
+            protocols,
+            purpose,
+            cleartext,
+            usually_internal,
+            note,
+            source_type,
+            source_ref,
+        });
+    }
+    Ok(output)
+}
+
 fn load_core_catalog(
     sources: &Path,
     pack_icon_ids: &HashSet<String>,
@@ -1529,6 +1745,7 @@ fn load_core_catalog(
     let location_hints_text = fs::read_to_string(sources.join("core-location-hints.tsv"))?;
     let profiles_text = fs::read_to_string(sources.join("core-entry-profile.tsv"))?;
     let domain_tags_text = fs::read_to_string(sources.join("domain-purpose-tags.tsv"))?;
+    let port_metadata_text = fs::read_to_string(sources.join("port-metadata.tsv"))?;
     let (entries, names) =
         parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
     validate_entry_icons(&entries, pack_icon_ids)?;
@@ -1538,6 +1755,7 @@ fn load_core_catalog(
     let location_hints = parse_core_location_hints(&location_hints_text, &names)?;
     let profiles = parse_core_entry_profiles(&profiles_text, &names)?;
     let domain_tags = parse_domain_purpose_tags(&domain_tags_text)?;
+    let port_metadata = parse_port_metadata(&port_metadata_text)?;
     validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
@@ -1547,6 +1765,7 @@ fn load_core_catalog(
         location_hints,
         profiles,
         domain_tags,
+        port_metadata,
     })
 }
 
@@ -1568,6 +1787,7 @@ fn import_core_entries(
         location_hints: catalog.location_hints.len(),
         profiles: catalog.profiles.len(),
         domain_tags: catalog.domain_tags.len(),
+        port_metadata: catalog.port_metadata.len(),
     };
     let mut entry_ids = HashMap::new();
     for entry in &catalog.entries {
@@ -1665,6 +1885,21 @@ fn import_core_entries(
                 tag.purpose,
                 tag.source_type,
                 tag.source_ref
+            ],
+        )?;
+    }
+    for port in catalog.port_metadata {
+        conn.execute(
+            "INSERT INTO port_metadata (port,protocols,purpose,cleartext,usually_internal,note,source_type,source_ref) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                port.port,
+                port.protocols,
+                port.purpose,
+                if port.cleartext { 1 } else { 0 },
+                if port.usually_internal { 1 } else { 0 },
+                port.note,
+                port.source_type,
+                port.source_ref
             ],
         )?;
     }
@@ -2198,11 +2433,12 @@ fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
         // Schema 2 added entry.icon. Schema 3 added sourced expected-domain,
         // location-hint, and entry-profile fact tables. Schema 4 is another
         // additive-only step: the base table shape stays unchanged and the
-        // sourced global domain-purpose tag table is added. Schema-1/2/3
-        // catalogs remain readable as legacy assets without rewriting them;
-        // see snm-app::catalog for the read-side compatibility views and
+        // sourced global domain-purpose tag table is added. Schema 5 adds
+        // the sourced global port metadata table. Schema-1/2/3/4 catalogs
+        // remain readable as legacy assets without rewriting them; see
+        // snm-app::catalog for the read-side compatibility views and
         // checksum rules.
-        ("schema_version", "4".to_string()),
+        ("schema_version", "5".to_string()),
         (
             "catalog_version",
             time::OffsetDateTime::now_utc().date().to_string(),
@@ -2249,6 +2485,11 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
     if catalog_table_exists(conn, "domain_purpose_tags")? {
         queries.push(
             "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref",
+        );
+    }
+    if catalog_table_exists(conn, "port_metadata")? {
+        queries.push(
+            "SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port",
         );
     }
     let mut hasher = Sha256::new();
@@ -2511,10 +2752,12 @@ fn quality_report(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         conn.query_row("SELECT COUNT(*) FROM domain_purpose_tags", [], |row| {
             row.get(0)
         })?;
+    let port_metadata: i64 =
+        conn.query_row("SELECT COUNT(*) FROM port_metadata", [], |row| row.get(0))?;
     Ok(vec![
         format!("build report: {entries} entries, {identifiers} identifiers"),
         format!(
-            "build report: {expected_domains} expected-domain facts, {location_hints} location hints, {profiles} entry profiles, {domain_tags} domain-purpose tags"
+            "build report: {expected_domains} expected-domain facts, {location_hints} location hints, {profiles} entry profiles, {domain_tags} domain-purpose tags, {port_metadata} port metadata rows"
         ),
         format!(
             "build report: {missing_descriptions} non-port entries without bundled descriptions"
@@ -2842,6 +3085,17 @@ mod tests {
         "domain_suffix\tpurpose\tsource_type\tsource_ref\n"
     }
 
+    fn port_metadata_header() -> &'static str {
+        "port\tprotocols\tpurpose\tcleartext\tusually_internal\tnote\tsource_type\tsource_ref\n"
+    }
+
+    fn valid_port_metadata_text() -> String {
+        format!(
+            "{}443\tTCP+UDP\tWEB\tfalse\tfalse\tHTTPS uses encrypted transport for web traffic.\tofficial-doc\thttps://example.com/docs\n",
+            port_metadata_header()
+        )
+    }
+
     fn valid_domain_tags_text() -> String {
         format!(
             "{}Example.COM.\tcloud-api\tofficial-doc\thttps://example.com/docs\n",
@@ -2893,6 +3147,11 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert!(
+            parse_port_metadata(port_metadata_header())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2935,6 +3194,13 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].domain_suffix, "example.com");
         assert_eq!(tags[0].purpose, "cloud-api");
+        let ports = parse_port_metadata(&valid_port_metadata_text()).unwrap();
+        assert_eq!(ports.len(), 1);
+        assert_eq!(ports[0].port, 443);
+        assert_eq!(ports[0].protocols, "tcp+udp");
+        assert_eq!(ports[0].purpose, "web");
+        assert!(!ports[0].cleartext);
+        assert!(!ports[0].usually_internal);
     }
 
     #[test]
@@ -2964,6 +3230,13 @@ mod tests {
             error.contains("unsourced domain-purpose-tag fact"),
             "{error}"
         );
+
+        let text = format!(
+            "{}443\ttcp\tweb\tfalse\tfalse\tHTTPS uses encrypted transport.\t\t\n",
+            port_metadata_header()
+        );
+        let error = parse_port_metadata(&text).unwrap_err().to_string();
+        assert!(error.contains("unsourced port-metadata fact"), "{error}");
     }
 
     #[test]
@@ -3011,6 +3284,25 @@ mod tests {
         );
         let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
         assert!(error.contains("invalid purpose enum"), "{error}");
+
+        for (columns, expected) in [
+            (
+                "443\tsctp\tweb\tfalse\tfalse\tHTTPS uses encrypted transport.\tofficial-doc\thttps://example.com/docs\n",
+                "invalid protocols enum",
+            ),
+            (
+                "443\ttcp\tgaming\tfalse\tfalse\tHTTPS uses encrypted transport.\tofficial-doc\thttps://example.com/docs\n",
+                "invalid purpose enum",
+            ),
+            (
+                "443\ttcp\tweb\tfalse\tfalse\tHTTPS uses encrypted transport.\tblog\thttps://example.com/docs\n",
+                "invalid source_type enum",
+            ),
+        ] {
+            let text = format!("{}{}", port_metadata_header(), columns);
+            let error = parse_port_metadata(&text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
     }
 
     #[test]
@@ -3145,13 +3437,148 @@ mod tests {
     }
 
     #[test]
-    fn schema_four_builder_tables_and_metadata_are_created() {
+    fn port_metadata_lint_rejects_bad_types_duplicates_and_advice() {
+        for (port, expected) in [
+            ("0", "integer from 1 through 65535"),
+            ("65536", "integer from 1 through 65535"),
+            ("https", "integer from 1 through 65535"),
+        ] {
+            let text = format!(
+                "{}{port}\ttcp\tweb\tfalse\tfalse\tHTTPS uses encrypted transport.\tofficial-doc\thttps://example.com/docs\n",
+                port_metadata_header()
+            );
+            let error = parse_port_metadata(&text).unwrap_err().to_string();
+            assert!(error.contains(expected), "{port}: {error}");
+        }
+        for (field, value) in [("cleartext", "yes"), ("usually_internal", "1")] {
+            let cleartext = if field == "cleartext" { value } else { "false" };
+            let internal = if field == "usually_internal" {
+                value
+            } else {
+                "false"
+            };
+            let text = format!(
+                "{}443\ttcp\tweb\t{cleartext}\t{internal}\tHTTPS uses encrypted transport.\tofficial-doc\thttps://example.com/docs\n",
+                port_metadata_header()
+            );
+            let error = parse_port_metadata(&text).unwrap_err().to_string();
+            assert!(error.contains("must be true or false"), "{field}: {error}");
+        }
+        let row = "443\ttcp\tweb\tfalse\tfalse\tHTTPS uses encrypted transport.\tofficial-doc\thttps://example.com/docs\n";
+        let text = format!("{}{}{}", port_metadata_header(), row, row);
+        let error = parse_port_metadata(&text).unwrap_err().to_string();
+        assert!(error.contains("duplicate port metadata row"), "{error}");
+
+        let long_note = "x".repeat(121);
+        for note in [
+            "Use TLS for this service.",
+            "This port is safe.",
+            long_note.as_str(),
+        ] {
+            let text = format!(
+                "{}443\ttcp\tweb\tfalse\tfalse\t{note}\tofficial-doc\thttps://example.com/docs\n",
+                port_metadata_header()
+            );
+            let error = parse_port_metadata(&text).unwrap_err().to_string();
+            assert!(
+                error.contains("not advice")
+                    || error.contains("forbidden verdict/marketing word")
+                    || error.contains("1-120 characters"),
+                "{note}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn production_port_metadata_has_exact_count_sources_and_flag_consistency() {
+        let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("workspace root");
+        let text =
+            std::fs::read_to_string(workspace_root.join("catalog-sources/port-metadata.tsv"))
+                .expect("production port metadata input");
+        let rows = parse_port_metadata(&text).expect("production port metadata parses");
+        assert_eq!(rows.len(), 120);
+        assert_eq!(
+            rows.iter().filter(|row| row.cleartext).count(),
+            87,
+            "cleartext baseline row count"
+        );
+        assert_eq!(
+            rows.iter().filter(|row| row.usually_internal).count(),
+            71,
+            "usually-internal row count"
+        );
+        assert!(
+            rows.iter()
+                .all(|row| row.source_type == "official-doc"
+                    && row.source_ref.starts_with("https://")),
+            "every production row must be HTTPS official-doc sourced"
+        );
+        let by_port = rows
+            .iter()
+            .map(|row| (row.port, row))
+            .collect::<HashMap<_, _>>();
+        for (clear_port, encrypted_port) in [
+            (20, 989),
+            (21, 990),
+            (53, 853),
+            (80, 443),
+            (110, 995),
+            (143, 993),
+            (389, 636),
+            (587, 465),
+            (1883, 8883),
+            (2375, 2376),
+            (3268, 3269),
+            (5060, 5061),
+            (5672, 5671),
+            (5985, 5986),
+            (6667, 6697),
+        ] {
+            let clear = by_port.get(&clear_port).expect("cleartext counterpart row");
+            let encrypted = by_port
+                .get(&encrypted_port)
+                .expect("encrypted counterpart row");
+            assert!(
+                clear.cleartext,
+                "port {clear_port} cleartext baseline drifted"
+            );
+            assert!(
+                !encrypted.cleartext,
+                "port {encrypted_port} encrypted-transport flag drifted"
+            );
+        }
+        for port in [67, 135, 445, 2049, 2375, 3389, 5432, 5986, 6443, 9100] {
+            assert!(
+                by_port
+                    .get(&port)
+                    .expect("internal boundary row")
+                    .usually_internal,
+                "port {port} usually-internal boundary drifted"
+            );
+        }
+        for port in [20, 25, 53, 80, 123, 443, 6881, 9418, 51820] {
+            assert!(
+                !by_port
+                    .get(&port)
+                    .expect("external boundary row")
+                    .usually_internal,
+                "port {port} usually-internal boundary drifted"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_five_builder_tables_and_metadata_are_created() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         assert!(catalog_table_exists(&conn, "entry_expected_domains").unwrap());
         assert!(catalog_table_exists(&conn, "entry_location_hints").unwrap());
         assert!(catalog_table_exists(&conn, "entry_profile").unwrap());
         assert!(catalog_table_exists(&conn, "domain_purpose_tags").unwrap());
+        assert!(catalog_table_exists(&conn, "port_metadata").unwrap());
         write_meta(&conn).expect("metadata");
         let schema: String = conn
             .query_row(
@@ -3160,7 +3587,30 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(schema, "4");
+        assert_eq!(schema, "5");
+    }
+
+    #[test]
+    fn schema_five_port_metadata_constraints_and_checksum_are_active() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let empty_checksum = catalog_content_checksum(&conn).expect("empty checksum");
+        conn.execute(
+            "INSERT INTO port_metadata VALUES (443,'tcp','web',0,0,'HTTPS uses encrypted transport.','official-doc','https://example.com/docs')",
+            [],
+        )
+        .expect("valid port metadata row");
+        let with_port_checksum = catalog_content_checksum(&conn).expect("port checksum");
+        assert_ne!(empty_checksum, with_port_checksum);
+        for sql in [
+            "INSERT INTO port_metadata VALUES (444,'sctp','web',0,0,'A factual note.','official-doc','https://example.com/docs')",
+            "INSERT INTO port_metadata VALUES (445,'tcp','gaming',0,0,'A factual note.','official-doc','https://example.com/docs')",
+            "INSERT INTO port_metadata VALUES (446,'tcp','web',2,0,'A factual note.','official-doc','https://example.com/docs')",
+            "INSERT INTO port_metadata VALUES (447,'tcp','web',0,2,'A factual note.','official-doc','https://example.com/docs')",
+            "INSERT INTO port_metadata VALUES (443,'tcp','web',0,0,'A factual note.','official-doc','https://example.com/docs')",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "constraint accepted: {sql}");
+        }
     }
 
     fn additive_import_source_dir() -> PathBuf {
@@ -3196,11 +3646,12 @@ mod tests {
             valid_domain_tags_text(),
         )
         .unwrap();
+        std::fs::write(dir.join("port-metadata.tsv"), valid_port_metadata_text()).unwrap();
         dir
     }
 
     #[test]
-    fn additive_rows_import_into_schema_four_tables() {
+    fn additive_rows_import_into_schema_five_tables() {
         let dir = additive_import_source_dir();
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
@@ -3210,6 +3661,7 @@ mod tests {
         assert_eq!(stats.location_hints, 1);
         assert_eq!(stats.profiles, 1);
         assert_eq!(stats.domain_tags, 1);
+        assert_eq!(stats.port_metadata, 1);
         let domain: (String, String, String) = conn
             .query_row(
                 "SELECT domain_suffix,purpose,source_ref FROM entry_expected_domains",
@@ -3252,6 +3704,33 @@ mod tests {
             (
                 "example.com".to_string(),
                 "cloud-api".to_string(),
+                "https://example.com/docs".to_string()
+            )
+        );
+        let port: (i64, String, String, i64, i64, String) = conn
+            .query_row(
+                "SELECT port,protocols,purpose,cleartext,usually_internal,source_ref FROM port_metadata",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            port,
+            (
+                443,
+                "tcp+udp".to_string(),
+                "web".to_string(),
+                0,
+                0,
                 "https://example.com/docs".to_string()
             )
         );

@@ -44,7 +44,7 @@ ENTRY_COLUMNS = (
     "attribution",
     "icon",
 )
-SNAPSHOT_FORMAT = 2
+SNAPSHOT_FORMAT = 3
 
 
 def canonical_cell(value):
@@ -81,6 +81,7 @@ def canonical_database(path: Path) -> dict:
             entry_id = row[0]
             entries[entry_id] = tuple(canonical_cell(value) for value in row[1:])
 
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         children = defaultdict(lambda: defaultdict(list))
         for entry_id, id_type, value, protocol, platform in conn.execute(
             "SELECT entry_id,id_type,value,protocol,platform FROM identifier"
@@ -95,31 +96,40 @@ def canonical_database(path: Path) -> dict:
             if related_key is None:
                 raise RuntimeError(f"{path}: related row references missing entry {related_entry_id}")
             children[entry_id]["related"].append((related_key, canonical_cell(relation)))
-        for entry_id, domain, purpose, source_type, source_ref in conn.execute(
-            "SELECT entry_id,domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains"
-        ):
-            children[entry_id]["expected_domains"].append(
-                (canonical_cell(domain), canonical_cell(purpose), canonical_cell(source_type), canonical_cell(source_ref))
-            )
-        for entry_id, os_name, folder, source_type, source_ref in conn.execute(
-            "SELECT entry_id,os,install_folder,source_type,source_ref FROM entry_location_hints"
-        ):
-            children[entry_id]["location_hints"].append(
-                (canonical_cell(os_name), canonical_cell(folder), canonical_cell(source_type), canonical_cell(source_ref))
-            )
-        for row in conn.execute(
-            "SELECT entry_id,if_blocked,if_blocked_source_type,if_blocked_source_ref,"
-            "background_class,background_class_source_type,background_class_source_ref,"
-            "dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile"
-        ):
-            entry_id = row[0]
-            children[entry_id]["profile"].append(tuple(canonical_cell(value) for value in row[1:]))
+        if 'entry_expected_domains' in tables:
+            for entry_id, domain, purpose, source_type, source_ref in conn.execute(
+                "SELECT entry_id,domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains"
+            ):
+                children[entry_id]["expected_domains"].append(
+                    (canonical_cell(domain), canonical_cell(purpose), canonical_cell(source_type), canonical_cell(source_ref))
+                )
+        if 'entry_location_hints' in tables:
+            for entry_id, os_name, folder, source_type, source_ref in conn.execute(
+                "SELECT entry_id,os,install_folder,source_type,source_ref FROM entry_location_hints"
+            ):
+                children[entry_id]["location_hints"].append(
+                    (canonical_cell(os_name), canonical_cell(folder), canonical_cell(source_type), canonical_cell(source_ref))
+                )
+        if 'entry_profile' in tables:
+            for row in conn.execute(
+                "SELECT entry_id,if_blocked,if_blocked_source_type,if_blocked_source_ref,"
+                "background_class,background_class_source_type,background_class_source_ref,"
+                "dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile"
+            ):
+                entry_id = row[0]
+                children[entry_id]["profile"].append(tuple(canonical_cell(value) for value in row[1:]))
 
         domain_tags = rows_as_tuples(
             conn.execute(
                 "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags"
             )
-        )
+        ) if 'domain_purpose_tags' in tables else ()
+        port_metadata = rows_as_tuples(
+            conn.execute(
+                "SELECT port,protocols,purpose,cleartext,usually_internal,note,source_type,source_ref "
+                "FROM port_metadata ORDER BY port"
+            )
+        ) if 'port_metadata' in tables else ()
         metadata = dict(conn.execute("SELECT key,value FROM meta"))
 
         records = []
@@ -149,6 +159,8 @@ def canonical_database(path: Path) -> dict:
             "entries": records,
             "domain_purpose_tags": sorted(domain_tags),
         }
+        if "port_metadata" in tables:
+            semantic_payload["port_metadata"] = sorted(port_metadata)
         encoded = json.dumps(
             semantic_payload,
             ensure_ascii=True,
@@ -169,6 +181,7 @@ def canonical_database(path: Path) -> dict:
             "location_hint_count": sum(len(record[4]) for record in records),
             "profile_count": sum(1 for record in records if record[5]),
             "domain_tag_count": len(domain_tags),
+            "port_metadata_count": len(port_metadata),
             "file_size": len(file_bytes),
             "file_sha256": hashlib.sha256(file_bytes).hexdigest(),
         }
@@ -189,8 +202,8 @@ def print_summary(data: dict, prefix: str) -> None:
             f"{prefix}: {item['path']} semantic_sha256={item['semantic_sha256']} "
             f"entries={item['entry_count']} identifiers={item['identifier_count']} "
             f"related={item['related_count']} additive={item['expected_domain_count']}/"
-            f"{item['location_hint_count']}/{item['profile_count']}/{item['domain_tag_count']} "
-            f"schema={item['schema_version']} catalog_version={item['catalog_version']} "
+            f"{item['location_hint_count']}/{item['profile_count']}/{item['domain_tag_count']}/"
+            f"{item['port_metadata_count']} schema={item['schema_version']} catalog_version={item['catalog_version']} "
             f"file_size={item['file_size']} file_sha256={item['file_sha256']}"
         )
 
@@ -235,6 +248,7 @@ def compare(directory: Path) -> int:
             "location_hint_count",
             "profile_count",
             "domain_tag_count",
+            "port_metadata_count",
         )
         for key in count_keys:
             if old[key] != new[key]:

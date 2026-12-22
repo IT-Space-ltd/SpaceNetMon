@@ -8,17 +8,17 @@ are informational only and never drive automatic allow/block/trust decisions.
 
 ## Feature/2.0.0 CB07 reconciliation closeout
 
-The current feature/2.0.0 CB07 row is a schema-4 reconciliation and audit
+The completed feature/2.0.0 CB07 row was a schema-4 reconciliation and audit
 closeout, not a repeat of the historical 1.0.2 CB07 release-quality gate. Its
-consolidated current evidence, semantic reproducibility contract, license and
+consolidated schema-4 evidence, semantic reproducibility contract, license and
 packaging audit, exact duplicate/conflict accounting, consolidated skipped-item
 list, and threat-feed consistency audit are in
 `docs/catalog-cb07-closeout.md`. The rest of this report intentionally preserves
-historical schema-2 1.0.2 measurements plus later schema-3/4 context; schema-2
-artifact hashes and byte counts below must not be read as current schema-4
+historical schema-2 1.0.2 measurements plus later schema-3/4/5 context; schema-2
+artifact hashes and byte counts below must not be read as current schema-5
 artifact measurements.
 
-## DT08/DT09/DT10 additive-schema and catalog-data note
+## DT08/DT09/DT10/DT11 additive-schema and catalog-data note
 
 The batch measurements in this report remain the historical CB07/schema-2
 catalog evidence. DT08 subsequently changed the catalog schema, builder, lint,
@@ -37,11 +37,11 @@ are recorded in `docs/catalog-data-batch1-report.md`; the historical CB07
 evidence below remains the base-corpus baseline rather than the current
 additive-data count.
 
-Schema-3/4 additive facts are CC0 project-curated explanatory metadata with
+Schema-3/4/5 additive facts are CC0 project-curated explanatory metadata with
 official-document or real-install sources. They are not signatures, trust
 verdicts, firewall inputs, or Scorecard decision inputs. Schema-1/schema-2
 catalogs remain readable through compatibility views without being migrated in
-place; schema-3/4 additive rows are covered by the same embedded content
+place; schema-3/4/5 additive rows are covered by the same embedded content
 checksum validation as the base catalog.
 
 DT10 subsequently raised the current builder output additively to schema 4 by
@@ -56,6 +56,22 @@ whose version label and additive table shape disagree is rejected. Domain tags
 describe documented infrastructure purposes only; advertising, telemetry, and
 crash-report tags are not block recommendations, and update, authentication,
 CDN, or cloud-API tags are not allow recommendations.
+
+DT11 subsequently raised the current builder output additively to schema 5 by
+adding the global `port_metadata` table while keeping the schema-2 base shape,
+exact schema-3 entry fact tables, and schema-4 domain-purpose table unchanged.
+The initial curated table contains exactly 120 unique sourced ports: 87 rows
+marked cleartext and 33 encrypted, 71 usually-internal and 49 not usually
+internal, with 78 TCP, 24 UDP, and 18 TCP+UDP rows. Every row uses an HTTPS
+official-document source. Exact flag definitions, purpose/source distributions,
+counterpart consistency rows, selected port list, and non-selected candidate
+dispositions are recorded in `docs/catalog-port-metadata-report.md`. Exact
+schema-4 files remain readable as legacy catalogs, but schema 4 and schema 5
+are not interchangeable: a file whose version label and additive table shape
+disagree is rejected. Port metadata is explanatory service evidence only;
+cleartext/internal flags do not prove one connection's transport, create
+exposure verdicts, identify malware, or feed firewall, Scorecard,
+automatic-rule, or default-decision logic.
 
 ## Historical schema-2 catalog state after CB01l
 
@@ -221,9 +237,9 @@ could pass.
 Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
 into the current branch. The later CB01j row therefore adds no duplicate catalog
 rows; `docs/catalog-cb01j-reconciliation.md` preserves the exhaustive evidence,
-exact frozen row manifest, current schema-4 context, remaining platform gaps,
+exact frozen row manifest, schema-4 reconciliation context, remaining platform gaps,
 and the row-specific audit contract. The measurements above remain historical
-schema-2 1.0.2 artifact evidence rather than current schema-4 artifact hashes.
+schema-2 1.0.2 artifact evidence rather than later schema-4/5 artifact hashes.
 
 ## CB01k closeout: defender-side monitoring and logging tools
 
@@ -299,7 +315,7 @@ normalization, but real unit instantiation was not runtime-tested.
 Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
 into the current branch. The later CB01k row therefore adds no duplicate catalog
 rows; `docs/catalog-cb01k-reconciliation.md` preserves the exhaustive evidence,
-exact frozen row manifest, current schema-4 context, the deliberate
+exact frozen row manifest, schema-4 reconciliation context, the deliberate
 case-sensitive `Splunkd.service`/`splunkd.service` boundary, the overlapping
 bundle/launchd regression boundary, remaining platform gaps, and the
 row-specific audit contract. Feature/2.0.0 external verification passed at
@@ -308,7 +324,7 @@ consistency gate, row gate, production coverage lookup, focused catalog and
 identify tests, and warnings-denied clippy all passing; full workspace tests
 and the release build were skipped by the harness because no Rust/Cargo source
 changed. The measurements above remain historical schema-2 1.0.2 artifact
-evidence rather than current schema-4 artifact hashes.
+evidence rather than later schema-4/5 artifact hashes.
 
 ## CB01l closeout: network and security-testing tools
 
@@ -388,7 +404,7 @@ checksums and corrected stale implementation-phase artifact measurements.
 Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
 into the current branch. The later CB01l row therefore adds no duplicate catalog
 rows; `docs/catalog-cb01l-reconciliation.md` preserves the exhaustive evidence,
-exact frozen row manifest, current schema-4 context, script/Java/generic-name
+exact frozen row manifest, schema-4 reconciliation context, script/Java/generic-name
 boundaries, the generated-ngrok structural limitation, remaining platform gaps,
 and the row-specific audit contract. Feature/2.0.0 external verification passed
 at `2026-12-22T08:11:09+01:00` with the schema-4 catalog rebuild, cumulative
@@ -396,7 +412,7 @@ consistency gate, row gate, production coverage lookup, focused catalog and
 identify tests, and warnings-denied clippy all passing; full workspace tests
 and the release build were skipped by the harness because no Rust/Cargo source
 changed. The measurements above remain historical schema-2 1.0.2 artifact
-evidence rather than current schema-4 artifact hashes.
+evidence rather than later schema-4/5 artifact hashes.
 
 ## Decision-input and behavior boundary confirmation
 
@@ -713,10 +729,12 @@ filtered across 24 test-target summaries**. The base curated-core portion of
 the current catalog static consistency evidence is exact TSV/SQLite multisets,
 zero normalized duplicate core identifiers, matching recomputed content
 checksums, 751 core entries, 2,290 non-alias identifiers, 112 aliases, and
-1,131 coverage rows. In the current schema-4 branch those base checks are
+1,131 coverage rows. At the schema-4 DT10/CB07 state those base checks were
 accompanied by exactly 235 expected-domain, 49 install-location, 300
-entry-profile, and 300 domain-purpose rows; the consolidated current closeout
-is `docs/catalog-cb07-closeout.md`.
+entry-profile, and 300 domain-purpose rows; the consolidated schema-4 closeout
+is `docs/catalog-cb07-closeout.md`. DT11's current schema-5 catalog additionally
+carries exactly 120 global port-metadata rows documented in
+`docs/catalog-port-metadata-report.md`.
 
 The first CB06 verification attempts exposed real gate failures rather than
 being hidden: Rust 1.99 clippy rejected several pre-existing/newly touched lint

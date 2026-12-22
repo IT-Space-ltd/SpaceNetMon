@@ -794,7 +794,7 @@ mod tests {
 
     #[test]
     fn catalog_additive_facts_have_no_scorecard_decision_input() {
-        // DT08/DT10 regression boundary: schema-3/4 explanatory facts
+        // DT08/DT10/DT11 regression boundary: schema-3/4/5 explanatory facts
         // intentionally have no representation anywhere in the pure scorecard
         // context or factor evaluator. Keep the spellings split here so this regression
         // test can scan its own source without matching the test itself.
@@ -807,6 +807,9 @@ mod tests {
                 concat!("location", "_hints"),
                 concat!("domain", "_purpose_tags"),
                 concat!("domain", "_suffix"),
+                concat!("port", "_metadata"),
+                concat!("usually", "_internal"),
+                concat!("clear", "text"),
             ] {
                 assert!(
                     !source.contains(forbidden),

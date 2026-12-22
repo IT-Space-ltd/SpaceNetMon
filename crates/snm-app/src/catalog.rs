@@ -58,6 +58,85 @@ pub struct CatalogDomainPurposeTag {
     pub source_ref: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogPortMetadata {
+    pub port: u16,
+    pub protocols: String,
+    pub purpose: String,
+    pub cleartext: bool,
+    pub usually_internal: bool,
+    pub note: String,
+    pub source_type: String,
+    pub source_ref: String,
+}
+
+impl CatalogPortMetadata {
+    fn supports_protocol(&self, protocol: &str) -> bool {
+        match self.protocols.as_str() {
+            "tcp+udp" => matches!(protocol, "tcp" | "udp"),
+            exact => exact == protocol,
+        }
+    }
+
+    fn all_protocols_label(&self) -> &'static str {
+        match self.protocols.as_str() {
+            "tcp" => "TCP",
+            "udp" => "UDP",
+            "tcp+udp" => "TCP+UDP",
+            _ => "unknown transport",
+        }
+    }
+
+    fn purpose_label(&self) -> String {
+        match self.purpose.as_str() {
+            "dns" => "DNS".into(),
+            "iot" => "IoT".into(),
+            "vpn" => "VPN".into(),
+            other => other.replace('-', " "),
+        }
+    }
+
+    /// Format the explanatory port fact in the stable plain-text shape used by
+    /// later Assistant evidence blocks. This is display-only metadata and does
+    /// not include advice or an enforcement/scoring judgement.
+    pub fn evidence_display(&self) -> String {
+        self.evidence_display_for_protocol(None)
+    }
+
+    /// Format the same fact with an observed TCP/UDP transport when that
+    /// transport belongs to the curated port row; otherwise retain the row's
+    /// complete transport label so evidence never overstates protocol support.
+    pub fn evidence_display_for_protocol(&self, protocol: Option<&str>) -> String {
+        let protocol = protocol
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .filter(|protocol| self.supports_protocol(protocol));
+        let transport = protocol
+            .as_deref()
+            .map(str::to_uppercase)
+            .unwrap_or_else(|| self.all_protocols_label().to_string());
+        let encryption = if self.cleartext {
+            "cleartext baseline"
+        } else {
+            "encrypted transport"
+        };
+        let locality = if self.usually_internal {
+            "usually internal"
+        } else {
+            "not usually internal"
+        };
+        format!(
+            "port {} ({}, {}): {}; {}; {}",
+            self.port,
+            transport,
+            self.purpose_label(),
+            encryption,
+            locality,
+            self.note
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CatalogMatch {
     pub kind: String,
@@ -515,7 +594,7 @@ impl Catalog {
         entries
     }
 
-    /// Return the schema-3/4 additive project-curated facts for an entry.
+    /// Return the schema-3/4/5 additive project-curated facts for an entry.
     ///
     /// These facts are explanatory review metadata only. They are deliberately
     /// outside `CatalogMatch`'s existing identity path so they cannot become a
@@ -538,6 +617,38 @@ impl Catalog {
                 .flatten();
             if let Some(entry_id) = entry_id {
                 return Some(load_additive_facts(conn, entry_id));
+            }
+        }
+        None
+    }
+
+    /// Return sourced explanatory metadata for one port. Legacy schema-1/2/3/4
+    /// catalogs expose an empty compatibility view and therefore return no row.
+    /// The fact is display/review metadata only, never an enforcement or
+    /// Scorecard decision input.
+    pub fn port_metadata_for_port(&self, port: u16) -> Option<CatalogPortMetadata> {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT port,protocols,purpose,cleartext,usually_internal,note,source_type,source_ref FROM port_metadata_compat WHERE port=?1",
+            ) && let Ok(Some(row)) = stmt
+                .query_row([port], |row| {
+                    Ok(CatalogPortMetadata {
+                        port: row.get::<_, u16>(0)?,
+                        protocols: row.get(1)?,
+                        purpose: row.get(2)?,
+                        cleartext: row.get::<_, i64>(3)? != 0,
+                        usually_internal: row.get::<_, i64>(4)? != 0,
+                        note: row.get(5)?,
+                        source_type: row.get(6)?,
+                        source_ref: row.get(7)?,
+                    })
+                })
+                .optional()
+            {
+                return Some(row);
             }
         }
         None
@@ -1112,7 +1223,7 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
     let additive_shape = additive_table_shape(conn).ok()?;
     if matches!(
         additive_shape,
-        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4
+        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
     ) {
         queries.extend([
             "SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref",
@@ -1120,9 +1231,17 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
             "SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id",
         ]);
     }
-    if matches!(additive_shape, AdditiveTableShape::ExactV4) {
+    if matches!(
+        additive_shape,
+        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+    ) {
         queries.push(
             "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref",
+        );
+    }
+    if matches!(additive_shape, AdditiveTableShape::ExactV5) {
+        queries.push(
+            "SELECT CAST(port AS TEXT),protocols,purpose,CAST(cleartext AS TEXT),CAST(usually_internal AS TEXT),note,source_type,source_ref FROM port_metadata ORDER BY port",
         );
     }
     let mut hasher = Sha256::new();
@@ -1243,6 +1362,7 @@ enum AdditiveTableShape {
     Absent,
     ExactV3,
     ExactV4,
+    ExactV5,
     Invalid,
 }
 
@@ -1311,12 +1431,30 @@ fn additive_table_shape(conn: &Connection) -> rusqlite::Result<AdditiveTableShap
         "domain_purpose_tags",
         &["domain_suffix", "purpose", "source_type", "source_ref"],
     )?;
-    Ok(if present == 0 && domain_absent {
+    let port_columns = table_column_names(conn, "port_metadata")?;
+    let port_absent = port_columns.is_empty();
+    let port_exact = table_columns_match(
+        conn,
+        "port_metadata",
+        &[
+            "port",
+            "protocols",
+            "purpose",
+            "cleartext",
+            "usually_internal",
+            "note",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    Ok(if present == 0 && domain_absent && port_absent {
         AdditiveTableShape::Absent
-    } else if v3_exact && domain_absent {
+    } else if v3_exact && domain_absent && port_absent {
         AdditiveTableShape::ExactV3
-    } else if v3_exact && domain_exact {
+    } else if v3_exact && domain_exact && port_absent {
         AdditiveTableShape::ExactV4
+    } else if v3_exact && domain_exact && port_exact {
+        AdditiveTableShape::ExactV5
     } else {
         AdditiveTableShape::Invalid
     })
@@ -1329,21 +1467,23 @@ fn catalog_shape_supported(conn: &Connection, schema: &str) -> rusqlite::Result<
     }
     let additive = additive_table_shape(conn)?;
     Ok(match (schema, has_icon, additive) {
-        // Schema 1/2 remain readable unchanged. Schema 3/4 are additive-only:
+        // Schema 1/2 remain readable unchanged. Schema 3/4/5 are additive-only:
         // the base tables keep the schema-2 shape, schema 3 has exactly the
-        // three entry fact tables, and schema 4 additionally has the exact
-        // global domain-purpose tag table.
+        // three entry fact tables, schema 4 additionally has the exact global
+        // domain-purpose tag table, and schema 5 additionally has the exact
+        // global port metadata table.
         ("1", false, AdditiveTableShape::Absent) => true,
         ("2", true, AdditiveTableShape::Absent) => true,
         ("3", true, AdditiveTableShape::ExactV3) => true,
         ("4", true, AdditiveTableShape::ExactV4) => true,
+        ("5", true, AdditiveTableShape::ExactV5) => true,
         _ => false,
     })
 }
 
 fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
     // All read queries use this compatibility view. Schema 1 catalogs get an
-    // empty icon column while schema 2/3/4 exposes the curated brand mapping.
+    // empty icon column while schema 2/3/4/5 exposes the curated brand mapping.
     // The view is temporary and therefore works for read-only catalog files.
     let sql = if entry_table_has_icon(conn)? {
         "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
@@ -1359,7 +1499,7 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
     let shape = additive_table_shape(conn)?;
     if matches!(
         shape,
-        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4
+        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
     ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
@@ -1371,7 +1511,7 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     } else {
         // Schema 1/2 catalogs are never migrated in place. These empty
-        // temporary views give schema-3 fact readers one stable query shape
+        // temporary views give schema-3+ fact readers one stable query shape
         // while returning no additive facts for legacy files.
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
@@ -1382,7 +1522,10 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
              SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS if_blocked, CAST(NULL AS TEXT) AS if_blocked_source_type, CAST(NULL AS TEXT) AS if_blocked_source_ref, CAST(NULL AS TEXT) AS background_class, CAST(NULL AS TEXT) AS background_class_source_type, CAST(NULL AS TEXT) AS background_class_source_ref, CAST(NULL AS INTEGER) AS dual_use, CAST(NULL AS TEXT) AS dual_use_source_type, CAST(NULL AS TEXT) AS dual_use_source_ref WHERE 0",
         )?;
     }
-    if matches!(shape, AdditiveTableShape::ExactV4) {
+    if matches!(
+        shape,
+        AdditiveTableShape::ExactV4 | AdditiveTableShape::ExactV5
+    ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS domain_purpose_tags_compat AS
              SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags",
@@ -1391,6 +1534,17 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS domain_purpose_tags_compat AS
              SELECT CAST(NULL AS TEXT) AS domain_suffix, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
+        )
+    }?;
+    if matches!(shape, AdditiveTableShape::ExactV5) {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS port_metadata_compat AS
+             SELECT port,protocols,purpose,cleartext,usually_internal,note,source_type,source_ref FROM port_metadata",
+        )
+    } else {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS port_metadata_compat AS
+             SELECT CAST(NULL AS INTEGER) AS port, CAST(NULL AS TEXT) AS protocols, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS INTEGER) AS cleartext, CAST(NULL AS INTEGER) AS usually_internal, CAST(NULL AS TEXT) AS note, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
         )
     }
 }
@@ -2714,6 +2868,40 @@ mod tests {
             .unwrap();
     }
 
+    fn create_port_metadata_test_table(conn: &Connection) {
+        conn.execute_batch(
+            "CREATE TABLE port_metadata (
+               port INTEGER PRIMARY KEY,
+               protocols TEXT NOT NULL,
+               purpose TEXT NOT NULL,
+               cleartext INTEGER NOT NULL,
+               usually_internal INTEGER NOT NULL,
+               note TEXT NOT NULL,
+               source_type TEXT NOT NULL,
+               source_ref TEXT NOT NULL
+             );",
+        )
+        .expect("schema 5 port metadata test table");
+    }
+
+    fn write_schema_five_test_catalog(path: &Path, include_port_metadata: bool) {
+        write_schema_test_catalog(path, "5", true);
+        let conn = Connection::open(path).expect("open schema 5 compatibility catalog");
+        create_schema_three_test_tables(&conn);
+        create_domain_purpose_test_table(&conn);
+        create_port_metadata_test_table(&conn);
+        if include_port_metadata {
+            conn.execute(
+                "INSERT INTO port_metadata VALUES (443,'tcp+udp','web',0,0,'HTTPS uses encrypted transport for web traffic.','official-doc','https://example.com/docs')",
+                [],
+            )
+            .unwrap();
+        }
+        let checksum = catalog_content_checksum(&conn).expect("schema 5 checksum");
+        conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+            .unwrap();
+    }
+
     fn schema_test_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "spacenetmon-catalog-schema-test-{}-{}-{label}.sqlite",
@@ -2860,6 +3048,128 @@ mod tests {
     }
 
     #[test]
+    fn schema_five_catalogs_expose_port_metadata_and_checksum_it() {
+        let path = schema_test_path("schema5-port-metadata");
+        write_schema_five_test_catalog(&path, true);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 5 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        let metadata = catalog
+            .port_metadata_for_port(443)
+            .expect("schema 5 port metadata");
+        assert_eq!(metadata.port, 443);
+        assert_eq!(metadata.protocols, "tcp+udp");
+        assert_eq!(metadata.purpose, "web");
+        assert!(!metadata.cleartext);
+        assert!(!metadata.usually_internal);
+        assert_eq!(
+            metadata.note,
+            "HTTPS uses encrypted transport for web traffic."
+        );
+        assert_eq!(metadata.source_type, "official-doc");
+        assert!(catalog.port_metadata_for_port(80).is_none());
+        drop(catalog);
+
+        let conn = Connection::open(&path).expect("reopen schema 5 catalog");
+        conn.execute("UPDATE port_metadata SET note='changed' WHERE port=443", [])
+            .unwrap();
+        assert!(validate_catalog_file(&path).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn port_metadata_evidence_display_is_stable_and_protocol_aware() {
+        let metadata = CatalogPortMetadata {
+            port: 443,
+            protocols: "tcp+udp".into(),
+            purpose: "web".into(),
+            cleartext: false,
+            usually_internal: false,
+            note: "HTTPS uses encrypted transport for web traffic.".into(),
+            source_type: "official-doc".into(),
+            source_ref: "https://example.com/docs".into(),
+        };
+        assert_eq!(
+            metadata.evidence_display(),
+            "port 443 (TCP+UDP, web): encrypted transport; not usually internal; HTTPS uses encrypted transport for web traffic."
+        );
+        assert_eq!(
+            metadata.evidence_display_for_protocol(Some("tcp")),
+            "port 443 (TCP, web): encrypted transport; not usually internal; HTTPS uses encrypted transport for web traffic."
+        );
+        assert_eq!(
+            metadata.evidence_display_for_protocol(Some("sctp")),
+            metadata.evidence_display()
+        );
+        let dns = CatalogPortMetadata {
+            port: 53,
+            protocols: "udp".into(),
+            purpose: "dns".into(),
+            cleartext: true,
+            usually_internal: false,
+            note: "DNS queries use cleartext UDP transport on this port.".into(),
+            source_type: "official-doc".into(),
+            source_ref: "https://example.com/dns".into(),
+        };
+        assert_eq!(
+            dns.evidence_display_for_protocol(Some("udp")),
+            "port 53 (UDP, DNS): cleartext baseline; not usually internal; DNS queries use cleartext UDP transport on this port."
+        );
+    }
+
+    #[test]
+    fn schema_four_catalogs_return_no_port_metadata() {
+        let path = schema_test_path("schema4-empty-port-metadata");
+        write_schema_four_test_catalog(&path, false);
+        let conn = open_valid_catalog(&path).expect("schema 4 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        assert!(catalog.port_metadata_for_port(443).is_none());
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_five_shape_and_schema_four_boundary_are_exact() {
+        let path = schema_test_path("schema5-missing-port-metadata");
+        write_schema_four_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open schema-shaped catalog");
+        conn.execute("UPDATE meta SET value='5' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        // Schema 4 remains readable, but must not silently acquire the newer
+        // global port metadata table without the schema-5 version label.
+        let path = schema_test_path("schema4-with-port-metadata");
+        write_schema_five_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open relabelled schema 5 catalog");
+        conn.execute("UPDATE meta SET value='4' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        let path = schema_test_path("schema5-shape-extra");
+        write_schema_five_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open exact schema 5 catalog");
+        conn.execute("ALTER TABLE port_metadata ADD COLUMN unexpected TEXT", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn schema_four_shape_and_schema_three_boundary_are_exact() {
         let path = schema_test_path("schema4-missing-domain-tags");
         write_schema_three_test_catalog(&path, false);
@@ -2929,7 +3239,13 @@ mod tests {
 
     #[test]
     fn schema_shape_and_version_must_agree() {
-        for (schema, include_icon) in [("1", true), ("2", false), ("3", true), ("4", true)] {
+        for (schema, include_icon) in [
+            ("1", true),
+            ("2", false),
+            ("3", true),
+            ("4", true),
+            ("5", true),
+        ] {
             let path = schema_test_path("shape");
             write_schema_test_catalog(&path, schema, include_icon);
             assert!(validate_catalog_file(&path).is_err());

@@ -3,7 +3,14 @@
 This document is the feature/2.0.0 closeout audit for the CB01j endpoint-security,
 CB01k monitoring/logging, and CB01l network/security-testing catalog batches.
 It preserves the 1.0.2 evidence instead of treating that work as missing, then
-closes the remaining cross-batch audit gaps in the current schema-4 branch.
+closes the remaining cross-batch audit gaps in what was then the current
+schema-4 branch.
+
+**Later schema note:** DT11 subsequently raised generated catalogs
+additively to schema 5 and added global port metadata. This document remains
+frozen CB07/schema-4 closeout evidence; current schema-5 counts and artifact
+fingerprints are in `docs/catalog-port-metadata-report.md` and
+`docs/catalog-final-report.md`.
 
 **Boundary:** No trust verdicts or enforcement-input expansion. Catalog rows are
 factual explanatory identity metadata. They do not prove signatures, safety, or
@@ -37,12 +44,12 @@ verification work and are not claimed as implementation-agent results here.
 The exact final curated source corpus is **751 / 2,290 / 112 / 1,131**
 (entries / non-alias identifiers / bounded process aliases / coverage rows).
 The generated main SQLite artifact has **14,464 / 64,144** entries/identifiers;
-the separate CC BY-SA artifact has 36 entries and 36 identifiers. The current
-schema-4 additive source and database counts are **235 / 49 / 300 / 300**
-(expected-domain rows / install-location rows / entry-profile rows / global
-domain-purpose rows).
+the separate CC BY-SA artifact has 36 entries and 36 identifiers. At this
+schema-4 closeout, the additive source and database counts are
+**235 / 49 / 300 / 300** (expected-domain rows / install-location rows /
+entry-profile rows / global domain-purpose rows).
 
-Current schema-4 artifact metadata after the final external verification rebuild:
+Schema-4 artifact metadata after the final CB07 external verification rebuild:
 
 | Artifact | Entries | Identifiers | Size | Embedded content SHA-256 | Semantic SHA-256 |
 |---|---:|---:|---:|---|---|
@@ -58,11 +65,11 @@ rebuild changed its size and embedded checksum while preserving the exact
 semantic multiset. The CC BY-SA artifact stayed 114,688 bytes and retained the
 same embedded checksum, although its file bytes also changed. The historical
 schema-2 artifact hashes in `docs/catalog-final-report.md` remain 1.0.2 evidence
-and are not current schema-4 artifact hashes.
+and are not the schema-4 closeout artifact hashes.
 
 The historical schema-2 security-batch byte growth remains exactly 8,192 bytes
 for CB01j, 90,112 bytes for CB01k, and 28,672 bytes for CB01l: 126,976 bytes
-total, with each batch below its 150 KiB budget. The current schema-4 main
+total, with each batch below its 150 KiB budget. The schema-4 closeout main
 artifact is 315,392 bytes larger than the pre-CB01j schema-2 artifact because
 that comparison also includes DT08-DT10 schema/additive growth; it must not be
 misread as security-batch-only growth. Cumulative current growth is 684,032

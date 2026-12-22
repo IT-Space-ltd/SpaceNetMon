@@ -298,6 +298,17 @@ if [ "$ID" = "DT10" ]; then
     run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "DT11" ]; then
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-dt11-port-metadata.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::evidence::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "CB01j" ]; then
     run_step cargo run -p snm-app --bin catalog-builder || exit 1
     run_step ./.devin/check-catalog-final.sh || exit 1
