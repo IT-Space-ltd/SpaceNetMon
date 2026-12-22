@@ -1,6 +1,6 @@
 # Assistant fact availability report
 
-> Later scope note: this report covers only the original 44-card starting set. It is retained as the authoritative inventory for those 24 original deferred cards. The separately owner-approved batch-2 matrix and merged candidate live in `.devin/task-inputs/assistant/batch2-review/`; the batch-2 cards are implemented from existing typed collectors and are not additional deferrals from this report.
+> Later scope note: this report covers only the original 44-card starting set. It is retained as the authoritative inventory for those 24 original deferred cards. The separately owner-approved batch-2 matrix and merged candidate live in `.devin/task-inputs/assistant/batch2-review/`; the batch-2 cards are implemented from existing typed collectors and are not additional deferrals from this report. The later DT14 catalog/protocol/baseline/purpose/hygiene series is not part of this inventory; its dedup, owner-wording templates, and fact audit live in `.devin/task-inputs/assistant/dt14-review/` and do not approve or implement those cards.
 
 ## Scope and evidence rules
 

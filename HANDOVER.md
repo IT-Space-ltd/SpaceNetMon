@@ -52,7 +52,17 @@ Windows-target `cargo check -p snm-fw -p snm-core --target x86_64-pc-windows-gnu
 
 ## Working-tree boundary
 
-- None currently; the previously uncommitted DT05 owner-approval material and implementation files are finalized as one coherent DT05 row.
+- DT14 is documentation/task-state only; no Rust source, embedded playbook, or existing golden-render file belongs to that row.
+
+## Current manual blocker
+
+### New Assistant card wording batches and owner approval (DT14)
+
+- DT14 is intentionally `blocked-manual`: no complete owner-written/owner-approved wording batch for the new PB-C/PB-P/PB-B/PB-U/PB-S series exists in the repository. The implementation agent prepared no card prose and did not touch `crates/snm-app/src/assistant/playbooks/cards.json` or the existing `golden-renders.txt`.
+- The exact owner-review package lives in `.devin/task-inputs/assistant/dt14-review/`: generated inventory of all 50 existing PB-R and 30 existing PB-D card titles/firing conditions, a dedup report, a fact-availability report, and blank owner-wording templates for the retained candidates. `docs/assistant-fact-report.md` now points readers to that separate later-series audit without changing its original 44-card scope.
+- Deduplication removes PB-P03 as a narrower overlapping subset of existing deferred PB-D04 (DNS bypass) and PB-S03 as overlapping existing deferred PB-R09 (temporary-rule expiry), unless the owner explicitly defines distinct boundaries and suppression precedence. After dedup, 13 candidates remain. The review files are family-preserving short batches of 7 and 6 only as a packaging proposal; the owner must explicitly accept short batches, choose another split, or supply additional complete requirements because the implementation agent cannot invent filler cards.
+- Fact audit bottom line: PB-P02 cannot prove “no preceding DNS lookup” from current negative evidence; PB-P05 lacks exact rolling per-minute refused-connection counters because blocked history is throttled/aggregated over unknown windows; PB-S01 lacks historical per-app daily prompt-created evidence; PB-S03 lacks exact expired-rule lifecycle evidence and is deduplicated. Catalog/baseline/purpose cards have varying underlying data but still need DT15/DT16/DT17 typed fact plumbing and owner-approved wording. New family consequence labels for PB-C/P/B/U/S also require owner wording.
+- Lightweight validation only in this phase: the review artifact consistency check passed (80 inventory rows, expected retained/removed card headings, intentionally blank prose fields), `git diff --check` passed, and `cargo fmt --check` passed inside `.devin/run-capped.sh`. No heavyweight compile/test/build verification is applicable because no Rust/Cargo source changed.
 
 ## Recently completed work
 
