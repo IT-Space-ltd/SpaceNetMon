@@ -1,3 +1,4 @@
+use super::evidence::{evidence_lines_for_card, present_evidence};
 use super::facts::{
     FactCollectorInput, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
 };
@@ -85,9 +86,11 @@ pub struct AssistantFindingView {
     pub feedback_mixed: bool,
     pub severity_rank: i32,
     pub severity_label: String,
+    pub confidence_label: String,
     pub title: String,
     pub context: String,
     pub plain_words: String,
+    pub what_saw: String,
     pub why: String,
     pub if_allowed_label: String,
     pub if_allowed: String,
@@ -466,9 +469,11 @@ fn unrendered_finding_view(finding: &Finding) -> AssistantFindingView {
         feedback_mixed: false,
         severity_rank: severity_rank(finding.severity),
         severity_label: severity_label(finding.severity).to_string(),
+        confidence_label: String::new(),
         title: finding.kind.as_str().to_string(),
         context: finding_context(finding),
         plain_words: "The deterministic explanation for this finding could not be rendered. The finding is still shown rather than hidden.".to_string(),
+        what_saw: String::new(),
         why: "The playbook text is unavailable, so review the affected item manually before changing it.".to_string(),
         if_allowed_label: "If allowed".to_string(),
         if_allowed: String::new(),
@@ -531,9 +536,11 @@ fn render_case_view(
             feedback_mixed: false,
             severity_rank: 0,
             severity_label: "Low".to_string(),
+            confidence_label: String::new(),
             title: "Empty finding".to_string(),
             context: String::new(),
             plain_words: String::new(),
+            what_saw: String::new(),
             why: String::new(),
             if_allowed_label: "If allowed".to_string(),
             if_allowed: String::new(),
@@ -545,7 +552,11 @@ fn render_case_view(
             adjusts: Vec::new(),
         };
     };
-    let mut rendered_pairs: Vec<(&Finding, RenderedPlaybookCard)> = Vec::new();
+    let mut rendered_pairs: Vec<(
+        &Finding,
+        &super::playbooks::PlaybookCard,
+        RenderedPlaybookCard,
+    )> = Vec::new();
     for finding in &case.findings {
         let Some(card) = playbooks.get(finding.playbook_id.as_str()) else {
             errors.push(format!(
@@ -556,7 +567,7 @@ fn render_case_view(
             continue;
         };
         match render_playbook_card(card, &finding.facts) {
-            Ok(card) => rendered_pairs.push((finding, card)),
+            Ok(rendered_card) => rendered_pairs.push((finding, card, rendered_card)),
             Err(error) => errors.push(format!(
                 "could not render playbook {} for {}: {error}",
                 finding.playbook_id,
@@ -569,12 +580,12 @@ fn render_case_view(
     }
     let rendered = rendered_pairs
         .iter()
-        .map(|(_, card)| card.clone())
+        .map(|(_, _, card)| card.clone())
         .collect::<Vec<_>>();
     let first = &rendered[0];
     let adjusts = rendered_pairs
         .iter()
-        .flat_map(|(finding, card)| card.adjust.iter().map(move |adjust| ((*finding), adjust)))
+        .flat_map(|(finding, _, card)| card.adjust.iter().map(move |adjust| ((*finding), adjust)))
         .take(MAX_PRESENTED_ADJUSTMENTS)
         .map(|(finding, adjust)| {
             let prefill = deterministic_prefill_values(&finding.facts, &adjust.prefill_keys);
@@ -593,6 +604,14 @@ fn render_case_view(
     if case.findings.len() > 1 {
         context = format!("{context} · {} related findings", case.findings.len());
     }
+    let evidence = present_evidence(
+        rendered_pairs
+            .iter()
+            .flat_map(|(finding, playbook_card, _)| {
+                evidence_lines_for_card(playbook_card, &finding.facts)
+            })
+            .collect(),
+    );
     let finding_keys = case
         .findings
         .iter()
@@ -614,9 +633,14 @@ fn render_case_view(
         feedback_mixed,
         severity_rank: severity_rank(case.severity),
         severity_label: severity_label(case.severity).to_string(),
+        confidence_label: evidence
+            .confidence
+            .map(|confidence| confidence.label().to_string())
+            .unwrap_or_default(),
         title: first.title.clone(),
         context,
         plain_words: join_card_fields(&rendered, |card| card.meaning.as_str()),
+        what_saw: evidence.text,
         why: join_card_fields(&rendered, |card| card.why.as_str()),
         if_allowed_label: first.consequence_labels.if_allowed.to_string(),
         if_allowed: join_card_fields(&rendered, |card| card.if_allowed.as_str()),
@@ -1095,6 +1119,36 @@ mod tests {
                 .is_empty(),
             "the first completed review without that stable key consumes the once dismissal"
         );
+    }
+
+    #[test]
+    fn rendered_case_carries_evidence_and_confidence_without_changing_case_summary() {
+        let mut finding = finding_for_test("evidence-rule");
+        finding.facts.insert(
+            super::super::facts::FactKey::new("rule_name").expect("valid key"),
+            FactValue::Text("Example rule".into()),
+        );
+        finding.facts.insert(
+            super::super::facts::FactKey::new("days").expect("valid key"),
+            FactValue::Integer(31),
+        );
+        let case = super::super::review::FindingCase::from_finding(finding);
+        let mut errors = Vec::new();
+        let view = render_case_view(
+            &case,
+            embedded_playbooks().expect("embedded playbooks"),
+            &BTreeMap::new(),
+            &mut errors,
+        );
+        assert!(
+            errors.is_empty(),
+            "fixture facts must render the embedded card: {errors:?}"
+        );
+        assert_eq!(view.severity_label, "Low");
+        assert_eq!(view.confidence_label, "High");
+        assert_eq!(view.what_saw, "• Rule name: Example rule\n• Days: 31 days");
+        assert!(!view.plain_words.contains("Confidence:"));
+        assert!(!view.why.contains("Confidence:"));
     }
 
     #[test]

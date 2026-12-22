@@ -384,6 +384,7 @@ pub struct PlaybookConfidenceFactRule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaybookCard {
+    pub schema_version: u32,
     pub id: String,
     pub title: String,
     pub severity_hint: Severity,
@@ -802,6 +803,7 @@ fn validate_document(document: RawPlaybookDocument) -> Result<PlaybookSet, Playb
         }
 
         let card = PlaybookCard {
+            schema_version: schema_version.unwrap_or(MIN_SUPPORTED_PLAYBOOK_SCHEMA_VERSION),
             id: raw.id.clone().unwrap_or_default(),
             title: raw.title.clone().unwrap_or_default(),
             severity_hint,
@@ -1973,6 +1975,7 @@ mod tests {
         assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
         for id in EMBEDDED_PLAYBOOK_IDS {
             let card = set.get(id).expect("embedded card");
+            assert_eq!(card.schema_version, 1);
             assert!(card.evidence.is_empty());
             assert!(card.confidence_rule.is_empty());
             assert!(card.related.is_empty());
@@ -2153,6 +2156,7 @@ mod tests {
         let set = load_playbook_cards_json(include_str!("testdata/schema-v1-valid.json"))
             .expect("schema v1 fixture loads");
         let card = set.get("PB-T99").expect("fixture card");
+        assert_eq!(card.schema_version, 1);
         assert!(card.evidence.is_empty());
         assert!(card.confidence_rule.is_empty());
         assert!(card.related.is_empty());
@@ -2165,6 +2169,7 @@ mod tests {
         let set = load_playbook_cards_json(include_str!("testdata/schema-v2-valid.json"))
             .expect("schema v2 fixture loads");
         let card = set.get("PB-T98").expect("schema v2 card");
+        assert_eq!(card.schema_version, 2);
         assert_eq!(
             card.evidence,
             vec!["name".to_owned(), "hit_count".to_owned()]

@@ -1,5 +1,6 @@
 pub mod adjust;
 pub mod cleanup;
+pub mod evidence;
 pub mod facts;
 pub mod findings;
 pub mod playbooks;
@@ -14,6 +15,11 @@ pub mod ui_glue;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+pub use evidence::{
+    EvidenceConfidence, EvidenceFactLine, EvidencePresentation, confidence_for_lines,
+    declared_evidence_ids, evidence_lines_for_card, format_duration_ms, format_fact_value,
+    format_port_list, infer_legacy_confidence_rule, present_evidence,
+};
 pub use facts::{
     DAEMON_AUDIT_IPC_AVAILABLE, Fact, FactCollectorInput, FactKey, FactMap, FactSnapshot,
     FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text, scoped_fact_key,

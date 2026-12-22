@@ -6,9 +6,11 @@ export struct AssistantFindingRow {
     stable_key: string,
     severity_rank: int,
     severity_label: string,
+    confidence_label: string,
     title: string,
     context: string,
     plain_words: string,
+    what_saw: string,
     why: string,
     if_allowed_label: string,
     if_allowed: string,
@@ -46,6 +48,26 @@ component AssistantSeverityChip inherits Rectangle {
         text: root.label;
         color: root.severity == 2 ? ItSpaceTheme.danger : root.severity == 1 ? ItSpaceTheme.warning-text : ItSpaceTheme.success;
         font-size: 10.5px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component AssistantConfidenceChip inherits Rectangle {
+    in property <string> label;
+    width: 106px;
+    height: 24px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: ItSpaceTheme.accent.transparentize(0.42);
+    background: ItSpaceTheme.accent.transparentize(0.9);
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: "Confidence: " + root.label;
+        color: ItSpaceTheme.accent;
+        font-size: 9.5px;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -226,6 +248,27 @@ export component AssistantReviewPanel inherits Rectangle {
                                 AssistantBodyText { text: row.plain_words; }
                                 AssistantSectionHeading { text: "Why it matters"; }
                                 AssistantBodyText { text: row.why; }
+                                if row.what_saw != "": VerticalLayout {
+                                    spacing: 4px;
+                                    HorizontalLayout {
+                                        height: 24px;
+                                        spacing: 7px;
+                                        AssistantSectionHeading {
+                                            text: "What we saw";
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        if row.confidence_label != "": AssistantConfidenceChip {
+                                            label: row.confidence_label;
+                                        }
+                                    }
+                                    AssistantBodyText { text: row.what_saw; }
+                                    AssistantBodyText {
+                                        text: "Confidence describes the breadth of displayed deterministic evidence. It does not change severity, ordering, dismissal, or the approved explanation.";
+                                        color: ItSpaceTheme.foreground.transparentize(0.45);
+                                        font-size: 10px;
+                                    }
+                                }
                                 AssistantSectionHeading { text: row.if_allowed_label; }
                                 AssistantBodyText { text: row.if_allowed; }
                                 AssistantSectionHeading { text: row.if_blocked_label; }
