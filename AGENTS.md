@@ -56,7 +56,7 @@
 - `crates/snm-app/src/tray.rs` — cross-platform tray backend abstraction (`ksni` on modern Linux, native `tray-icon` on Windows/macOS)
 - `crates/snm-app/src/tray_x11.rs` — Linux-only legacy X11/XEmbed tray icon, dynamic X11 image updates, click forwarding, and raw input dismissal tracking
 - `crates/snm-app/src/services.rs` — curated service/malware-port metadata
-- `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, exact schema-1/2/3 shape and checksum validation, matching, source metadata, schema-3 additive explanatory facts (never firewall/scorecard decision inputs), manual catalog import, and executable-relative packaged-catalog lookup before the compile-time source-tree fallback
+- `crates/snm-app/src/catalog.rs` — read-only offline catalog loading, exact schema-1/2/3/4 shape and checksum validation, matching, source metadata, schema-3/4 additive explanatory facts (never firewall/scorecard decision inputs), manual catalog import, and executable-relative packaged-catalog lookup before the compile-time source-tree fallback
 - `crates/snm-app/src/catalog_report.rs` — local-only catalog coverage TSV generation, sorting, path omission/home redaction, display-only metadata columns, and focused report tests
 - `crates/snm-app/src/app_metadata.rs` — bounded local application metadata fallback readers/cache/worker for uncatalogued executables; metadata is sanitized display-only evidence and must never become scorecard, firewall, rule-suggestion, auto-allow, or default-decision input
 - `crates/snm-app/src/userdb.rs` — local user notes/overrides/custom entries/cache schema and JSON import/export

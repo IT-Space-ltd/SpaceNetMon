@@ -1,6 +1,7 @@
 entry_name	os	install_folder	source_type	source_ref
 1password	macos	/Applications/1Password.app	official-doc	https://support.1password.com/deploy-1password/
 7zip	windows	%ProgramFiles%\7-Zip	official-doc	https://www.7-zip.org/faq.html
+ccleaner	windows	%ProgramFiles%\CCleaner	official-doc	https://www.ccleaner.com/knowledge/answered-31-popular-online-questions-about-ccleaner
 code	macos	/Applications/Visual Studio Code.app	official-doc	https://code.visualstudio.com/docs/setup/mac
 code	windows	%LocalAppData%\Programs\Microsoft VS Code	official-doc	https://code.visualstudio.com/docs/setup/windows
 code	windows	%ProgramFiles%\Microsoft VS Code	official-doc	https://code.visualstudio.com/docs/setup/windows
@@ -8,6 +9,7 @@ docker-desktop	linux	/opt/docker-desktop	official-doc	https://docs.docker.com/de
 docker-desktop	macos	/Applications/Docker.app	official-doc	https://docs.docker.com/desktop/setup/install/mac-install
 docker-desktop	windows	%LocalAppData%\Programs\DockerDesktop	official-doc	https://docs.docker.com/desktop/setup/install/windows-install/
 docker-desktop	windows	%ProgramFiles%\Docker\Docker	official-doc	https://docs.docker.com/desktop/setup/install/windows-install/
+everything	windows	%ProgramFiles%\Everything	official-doc	https://www.voidtools.com/support/everything/installing_everything/
 figma	macos	/Applications/Figma.app	official-doc	https://help.figma.com/hc/en-us/articles/1500012289622-Deploy-Figma-on-macOS
 figma	macos	~/Applications/Figma.app	official-doc	https://help.figma.com/hc/en-us/articles/1500012289622-Deploy-Figma-on-macOS
 firefox	macos	/Applications/Firefox.app	official-doc	https://support.mozilla.org/en-US/kb/how-download-and-install-firefox-mac
@@ -16,9 +18,20 @@ git-scm	windows	%ProgramFiles%\Git	official-doc	https://gitforwindows.org/git-wr
 github-desktop	windows	%LocalAppData%\GitHubDesktop	official-doc	https://github.com/desktop/desktop/blob/master/docs/installation.md
 google-chrome	macos	/Applications/Google Chrome.app	official-doc	https://support.google.com/chrome/answer/95346?co=GENIE.Platform%3DDesktop&hl=en
 google-chrome	windows	%ProgramFiles%\Google\Chrome\Application	official-doc	https://support.google.com/chrome/a/answer/7650247?hl=en
+google-chrome-browser	macos	/Applications/Google Chrome.app	official-doc	https://support.google.com/chrome/answer/95346?co=GENIE.Platform%3DDesktop&hl=en
+google-chrome-browser	windows	%ProgramFiles%\Google\Chrome\Application	official-doc	https://support.google.com/chrome/a/answer/7650247?hl=en
 homebrew	linux	/home/linuxbrew/.linuxbrew	official-doc	https://docs.brew.sh/Installation
 homebrew	macos	/opt/homebrew	official-doc	https://docs.brew.sh/Installation
 homebrew	macos	/usr/local	official-doc	https://docs.brew.sh/Installation
+keepass	windows	%ProgramFiles%\KeePass Password Safe 2	official-doc	https://keepass.info/help/base/configuration.html
+multipass	macos	/Library/Application Support/com.canonical.multipass/bin	official-doc	https://canonical.com/multipass/docs/stable/how-to-guides/troubleshoot/troubleshoot-launch-start-issues/
+multipass	windows	%ProgramFiles%\Multipass\bin	official-doc	https://canonical.com/multipass/docs/stable/how-to-guides/troubleshoot/troubleshoot-launch-start-issues/
+plex-media-server	macos	/Applications/Plex Media Server.app	official-doc	https://support.plex.tv/articles/200288586-installation/
+plex-media-server	windows	%ProgramFiles%\Plex\Plex Media Server	official-doc	https://support.plex.tv/articles/200288586-installation/
+plex-media-server	windows	%ProgramFiles(x86)%\Plex\Plex Media Server	official-doc	https://support.plex.tv/articles/200288586-installation/
+powershell	linux	/opt/microsoft/powershell/7	official-doc	https://learn.microsoft.com/en-us/previous-versions/powershell/scripting/whats-new/what-s-new-in-powershell-70?view=powershell-7.1&viewFallbackFrom=powershell-7.3
+powershell	macos	/usr/local/microsoft/powershell/7	official-doc	https://learn.microsoft.com/en-us/previous-versions/powershell/scripting/whats-new/what-s-new-in-powershell-70?view=powershell-7.1&viewFallbackFrom=powershell-7.3
+powershell	windows	%ProgramFiles%\PowerShell\7	official-doc	https://learn.microsoft.com/en-us/previous-versions/powershell/scripting/whats-new/what-s-new-in-powershell-70?view=powershell-7.1&viewFallbackFrom=powershell-7.3
 proton-mail-bridge	windows	%ProgramFiles%\Proton AG\Proton Mail Bridge	official-doc	https://proton.me/support/how-to-resolve-connection-issues-in-bridge
 signal-desktop	macos	/Applications/Signal.app	official-doc	https://support.signal.org/hc/en-us/articles/9045714156314-Can-t-Open-Signal
 signal-desktop	macos	~/Applications/Signal.app	official-doc	https://support.signal.org/hc/en-us/articles/9045714156314-Can-t-Open-Signal
@@ -26,6 +39,7 @@ signal-desktop	windows	%LocalAppData%\Programs\signal-desktop	official-doc	https
 slack-app	macos	/Applications/Slack.app	official-doc	https://slack.com/help/articles/360035635174-Deploy-Slack-for-macOS
 steam-client	macos	/Applications/Steam.app	official-doc	https://help.steampowered.com/en/faqs/view/30EB-87BF-531F-512D
 steam-client	windows	%ProgramFiles(x86)%\Steam	official-doc	https://help.steampowered.com/en/faqs/view/4BD4-4528-6B2E-8327
+treesize-free	windows	%ProgramFiles(x86)%\JAM Software\TreeSize Free	official-doc	https://knowledgebase.jam-software.com/7161
 virtualbox	macos	/Applications/VirtualBox.app	official-doc	https://www.virtualbox.org/manual/topics/installation.html
 virtualbox	windows	%ProgramFiles%\Oracle\VirtualBox	official-doc	https://www.virtualbox.org/manual/topics/installation.html
 vlc-media-player	macos	/Applications/VLC.app	official-doc	https://wiki.videolan.org/Template:Path_to_VLC/

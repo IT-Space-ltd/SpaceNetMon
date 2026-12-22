@@ -50,6 +50,14 @@ pub struct CatalogLocationHintFact {
     pub source_ref: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CatalogDomainPurposeTag {
+    pub domain_suffix: String,
+    pub purpose: String,
+    pub source_type: String,
+    pub source_ref: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct CatalogMatch {
     pub kind: String,
@@ -507,7 +515,7 @@ impl Catalog {
         entries
     }
 
-    /// Return the schema-3 additive project-curated facts for an entry.
+    /// Return the schema-3/4 additive project-curated facts for an entry.
     ///
     /// These facts are explanatory review metadata only. They are deliberately
     /// outside `CatalogMatch`'s existing identity path so they cannot become a
@@ -533,6 +541,54 @@ impl Catalog {
             }
         }
         None
+    }
+
+    /// Return sourced global purpose tags for the longest matching domain
+    /// suffix. Legacy schema-1/2/3 catalogs expose an empty compatibility
+    /// view and therefore return no tags. These tags are explanatory review
+    /// metadata only; they are not enforcement, firewall, or Scorecard inputs.
+    pub fn domain_purpose_tags_for_domain(&self, domain: &str) -> Vec<CatalogDomainPurposeTag> {
+        let domain = domain.trim().trim_end_matches('.').to_lowercase();
+        if domain.is_empty() {
+            return Vec::new();
+        }
+        let labels = domain
+            .split('.')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>();
+        for start in 0..labels.len() {
+            let candidate = labels[start..].join(".");
+            let mut tags = Vec::new();
+            for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if let Ok(mut stmt) = conn.prepare(
+                    "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags_compat WHERE domain_suffix=?1 ORDER BY purpose,source_type,source_ref",
+                ) && let Ok(rows) = stmt.query_map([candidate.as_str()], |row| {
+                    Ok(CatalogDomainPurposeTag {
+                        domain_suffix: row.get(0)?,
+                        purpose: row.get(1)?,
+                        source_type: row.get(2)?,
+                        source_ref: row.get(3)?,
+                    })
+                }) {
+                    tags.extend(rows.flatten());
+                }
+            }
+            tags.sort_by(|left, right| {
+                (&left.purpose, &left.source_type, &left.source_ref).cmp(&(
+                    &right.purpose,
+                    &right.source_type,
+                    &right.source_ref,
+                ))
+            });
+            tags.dedup();
+            if !tags.is_empty() {
+                return tags;
+            }
+        }
+        Vec::new()
     }
 
     pub fn lookup_domain(&self, domain: &str) -> Option<CatalogMatch> {
@@ -1059,12 +1115,21 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
     ];
-    if matches!(additive_table_shape(conn).ok()?, AdditiveTableShape::Exact) {
+    let additive_shape = additive_table_shape(conn).ok()?;
+    if matches!(
+        additive_shape,
+        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4
+    ) {
         queries.extend([
             "SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref",
             "SELECT CAST(entry_id AS TEXT),os,install_folder,source_type,source_ref FROM entry_location_hints ORDER BY entry_id,os,install_folder,source_type,source_ref",
             "SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id",
         ]);
+    }
+    if matches!(additive_shape, AdditiveTableShape::ExactV4) {
+        queries.push(
+            "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref",
+        );
     }
     let mut hasher = Sha256::new();
     for sql in queries {
@@ -1182,7 +1247,8 @@ fn base_catalog_shape_valid(conn: &Connection, has_icon: bool) -> rusqlite::Resu
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AdditiveTableShape {
     Absent,
-    Exact,
+    ExactV3,
+    ExactV4,
     Invalid,
 }
 
@@ -1243,10 +1309,20 @@ fn additive_table_shape(conn: &Connection) -> rusqlite::Result<AdditiveTableShap
             exact = false;
         }
     }
-    Ok(if present == 0 {
+    let v3_exact = present == expected_tables.len() && exact;
+    let domain_columns = table_column_names(conn, "domain_purpose_tags")?;
+    let domain_absent = domain_columns.is_empty();
+    let domain_exact = table_columns_match(
+        conn,
+        "domain_purpose_tags",
+        &["domain_suffix", "purpose", "source_type", "source_ref"],
+    )?;
+    Ok(if present == 0 && domain_absent {
         AdditiveTableShape::Absent
-    } else if present == expected_tables.len() && exact {
-        AdditiveTableShape::Exact
+    } else if v3_exact && domain_absent {
+        AdditiveTableShape::ExactV3
+    } else if v3_exact && domain_exact {
+        AdditiveTableShape::ExactV4
     } else {
         AdditiveTableShape::Invalid
     })
@@ -1259,19 +1335,21 @@ fn catalog_shape_supported(conn: &Connection, schema: &str) -> rusqlite::Result<
     }
     let additive = additive_table_shape(conn)?;
     Ok(match (schema, has_icon, additive) {
-        // Schema 1/2 remain readable unchanged. Schema 3 is additive only:
-        // the base tables keep the schema-2 shape and all three fact tables
-        // must exist with their exact column sets.
+        // Schema 1/2 remain readable unchanged. Schema 3/4 are additive-only:
+        // the base tables keep the schema-2 shape, schema 3 has exactly the
+        // three entry fact tables, and schema 4 additionally has the exact
+        // global domain-purpose tag table.
         ("1", false, AdditiveTableShape::Absent) => true,
         ("2", true, AdditiveTableShape::Absent) => true,
-        ("3", true, AdditiveTableShape::Exact) => true,
+        ("3", true, AdditiveTableShape::ExactV3) => true,
+        ("4", true, AdditiveTableShape::ExactV4) => true,
         _ => false,
     })
 }
 
 fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
     // All read queries use this compatibility view. Schema 1 catalogs get an
-    // empty icon column while schema 2/3 exposes the curated brand mapping.
+    // empty icon column while schema 2/3/4 exposes the curated brand mapping.
     // The view is temporary and therefore works for read-only catalog files.
     let sql = if entry_table_has_icon(conn)? {
         "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
@@ -1284,7 +1362,11 @@ fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
-    if matches!(additive_table_shape(conn)?, AdditiveTableShape::Exact) {
+    let shape = additive_table_shape(conn)?;
+    if matches!(
+        shape,
+        AdditiveTableShape::ExactV3 | AdditiveTableShape::ExactV4
+    ) {
         conn.execute_batch(
             "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
              SELECT entry_id,domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains;
@@ -1292,7 +1374,7 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
              SELECT entry_id,os,install_folder,source_type,source_ref FROM entry_location_hints;
              CREATE TEMP VIEW IF NOT EXISTS entry_profile_compat AS
              SELECT entry_id,if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile",
-        )
+        )?;
     } else {
         // Schema 1/2 catalogs are never migrated in place. These empty
         // temporary views give schema-3 fact readers one stable query shape
@@ -1304,6 +1386,17 @@ fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
              SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS os, CAST(NULL AS TEXT) AS install_folder, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0;
              CREATE TEMP VIEW IF NOT EXISTS entry_profile_compat AS
              SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS if_blocked, CAST(NULL AS TEXT) AS if_blocked_source_type, CAST(NULL AS TEXT) AS if_blocked_source_ref, CAST(NULL AS TEXT) AS background_class, CAST(NULL AS TEXT) AS background_class_source_type, CAST(NULL AS TEXT) AS background_class_source_ref, CAST(NULL AS INTEGER) AS dual_use, CAST(NULL AS TEXT) AS dual_use_source_type, CAST(NULL AS TEXT) AS dual_use_source_ref WHERE 0",
+        )?;
+    }
+    if matches!(shape, AdditiveTableShape::ExactV4) {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS domain_purpose_tags_compat AS
+             SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags",
+        )
+    } else {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS domain_purpose_tags_compat AS
+             SELECT CAST(NULL AS TEXT) AS domain_suffix, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0",
         )
     }
 }
@@ -2587,6 +2680,46 @@ mod tests {
             .unwrap();
     }
 
+    fn create_domain_purpose_test_table(conn: &Connection) {
+        conn.execute_batch(
+            "CREATE TABLE domain_purpose_tags (
+               domain_suffix TEXT NOT NULL,
+               purpose TEXT NOT NULL,
+               source_type TEXT NOT NULL,
+               source_ref TEXT NOT NULL,
+               UNIQUE(domain_suffix, purpose)
+             );",
+        )
+        .expect("schema 4 domain-purpose test table");
+    }
+
+    fn write_schema_four_test_catalog(path: &Path, include_tags: bool) {
+        write_schema_test_catalog(path, "4", true);
+        let conn = Connection::open(path).expect("open schema 4 compatibility catalog");
+        create_schema_three_test_tables(&conn);
+        create_domain_purpose_test_table(&conn);
+        if include_tags {
+            conn.execute(
+                "INSERT INTO domain_purpose_tags VALUES ('example.com','cloud-api','official-doc','https://example.com/docs')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO domain_purpose_tags VALUES ('example.com','cdn','official-doc','https://example.com/docs')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO domain_purpose_tags VALUES ('update.example.com','update','official-doc','https://example.com/update-docs')",
+                [],
+            )
+            .unwrap();
+        }
+        let checksum = catalog_content_checksum(&conn).expect("schema 4 checksum");
+        conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+            .unwrap();
+    }
+
     fn schema_test_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "spacenetmon-catalog-schema-test-{}-{}-{label}.sqlite",
@@ -2687,6 +2820,94 @@ mod tests {
     }
 
     #[test]
+    fn schema_four_catalogs_expose_domain_purpose_tags_with_longest_suffix_match() {
+        let path = schema_test_path("schema4-tags");
+        write_schema_four_test_catalog(&path, true);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 4 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        let parent_tags = catalog.domain_purpose_tags_for_domain("API.Example.COM.");
+        assert_eq!(parent_tags.len(), 2);
+        assert_eq!(parent_tags[0].purpose, "cdn");
+        assert_eq!(parent_tags[1].purpose, "cloud-api");
+        assert_eq!(parent_tags[0].domain_suffix, "example.com");
+        let update_tags = catalog.domain_purpose_tags_for_domain("update.example.com");
+        assert_eq!(update_tags.len(), 1);
+        assert_eq!(update_tags[0].purpose, "update");
+        assert_eq!(update_tags[0].domain_suffix, "update.example.com");
+        let nested_update_tags = catalog.domain_purpose_tags_for_domain("host.update.example.com");
+        assert_eq!(nested_update_tags.len(), 1);
+        assert_eq!(nested_update_tags[0].purpose, "update");
+        assert!(
+            catalog
+                .domain_purpose_tags_for_domain("notexample.com")
+                .is_empty()
+        );
+        assert!(
+            catalog
+                .domain_purpose_tags_for_domain("unrelated.test")
+                .is_empty()
+        );
+        drop(catalog);
+
+        let conn = Connection::open(&path).expect("reopen schema 4 catalog");
+        conn.execute(
+            "UPDATE domain_purpose_tags SET purpose='telemetry' WHERE domain_suffix='example.com' AND purpose='cdn'",
+            [],
+        )
+        .unwrap();
+        assert!(validate_catalog_file(&path).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_four_shape_and_schema_three_boundary_are_exact() {
+        let path = schema_test_path("schema4-missing-domain-tags");
+        write_schema_three_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open schema-shaped catalog");
+        conn.execute("UPDATE meta SET value='4' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        // Schema 3 remains readable, but must not silently acquire the newer
+        // global tag table without the schema-4 version label.
+        let path = schema_test_path("schema3-with-domain-tags");
+        write_schema_four_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open relabelled schema 4 catalog");
+        conn.execute("UPDATE meta SET value='3' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_three_catalogs_return_no_domain_purpose_tags() {
+        let path = schema_test_path("schema3-empty-domain-tags");
+        write_schema_three_test_catalog(&path, false);
+        let conn = open_valid_catalog(&path).expect("schema 3 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        assert!(
+            catalog
+                .domain_purpose_tags_for_domain("example.com")
+                .is_empty()
+        );
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn schema_three_shape_and_legacy_boundaries_are_exact() {
         let path = schema_test_path("schema3-shape-extra");
         write_schema_three_test_catalog(&path, false);
@@ -2714,7 +2935,7 @@ mod tests {
 
     #[test]
     fn schema_shape_and_version_must_agree() {
-        for (schema, include_icon) in [("1", true), ("2", false), ("3", true)] {
+        for (schema, include_icon) in [("1", true), ("2", false), ("3", true), ("4", true)] {
             let path = schema_test_path("shape");
             write_schema_test_catalog(&path, schema, include_icon);
             assert!(validate_catalog_file(&path).is_err());

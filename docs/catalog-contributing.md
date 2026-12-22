@@ -22,12 +22,14 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
   `value`, `protocol`, and `platform`.
 - `core-process-aliases.tsv` — bounded process aliases with `alias`,
   `entry_name`, and `platform`.
-- `core-expected-domains.tsv` — schema-3 additive expected-domain facts with
+- `core-expected-domains.tsv` — schema-3/4 additive expected-domain facts with
   `entry_name`, `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
-- `core-location-hints.tsv` — schema-3 additive install-location facts with
+- `core-location-hints.tsv` — schema-3/4 additive install-location facts with
   `entry_name`, `os`, `install_folder`, `source_type`, and `source_ref`.
-- `core-entry-profile.tsv` — schema-3 additive per-entry profile facts with
+- `core-entry-profile.tsv` — schema-3/4 additive per-entry profile facts with
   optional sourced `if_blocked`, `background_class`, and `dual_use` columns.
+- `domain-purpose-tags.tsv` — schema-4 additive global domain-purpose facts
+  with `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
 - `coverage-names.tsv` — regression rows with `platform`, `app_name`,
   `exe_name_or_bundle_id`, and `expected_display_name`.
 - `source-retrieval.tsv` — retrieval/snapshot dates for pinned inputs.
@@ -50,20 +52,22 @@ punctuation, and rejection of token-matched forbidden words such as `safe`,
 `secure`, `malware`, `recommended`, `best`, `fastest`, and similar marketing or
 verdict language.
 
-## Additive schema-3 fact tables
+## Additive schema-4 fact tables
 
-Schema 3 is additive-only: it keeps the schema-2 base entry, identifier,
-related, metadata, and icon shape unchanged and adds three project-curated fact
-tables. Schema-1 and schema-2 catalog files remain readable as legacy files;
-they are not migrated or rewritten in place. The read side validates the exact
-table shape and includes additive rows in the same embedded content checksum as
-the base catalog. Unknown TSV header fields are schema errors rather than
-ignored columns.
+Schema 4 is additive-only: it keeps the schema-2 base entry, identifier,
+related, metadata, and icon shape unchanged, retains the three schema-3
+project-curated entry fact tables, and adds one global domain-purpose tag
+table. Schema-1, schema-2, and exact-shape schema-3 catalog files remain
+readable as legacy files; they are not migrated or rewritten in place. The read
+side validates the exact version/table-shape combination and includes additive
+rows in the same embedded content checksum as the base catalog. Unknown TSV
+header fields are schema errors rather than ignored columns.
 
-These facts explain catalog entries for review and later deterministic
-Assistant evidence. They are not trust verdicts, signatures, firewall inputs,
-or Scorecard decision inputs. Do not wire them into automatic allow/block,
-rule enforcement, scoring, or default-decision logic.
+These facts explain catalog entries or documented network-service suffixes for
+review and later deterministic Assistant evidence. They are not trust verdicts,
+signatures, firewall inputs, or Scorecard decision inputs. Do not wire them
+into automatic allow/block, rule enforcement, scoring, or default-decision
+logic.
 
 ### Expected domains, install locations, and entry profiles
 
@@ -93,6 +97,23 @@ is `true` or `false` when a sourced factual dual-use statement exists; leaving
 the value and its source columns empty means there is no curated dual-use fact.
 Rows that contain no fact at all are rejected.
 
+`domain-purpose-tags.tsv` is global rather than entry-specific. It records
+well-known infrastructure suffixes with purposes from `update`, `telemetry`,
+`crash-report`, `ads`, `cdn`, `cloud-api`, `auth`, `ocsp-crl`, `time-sync`,
+`captive-portal`, `push`, `package-registry`, or `dns-resolver`. This enum is
+intentionally different from entry expected-domain purposes: entry rows may use
+`api`, `sync`, or `licence`, while global tags use `cloud-api` and do not use
+`api`, `sync`, or `licence`. A `(suffix, purpose)` pair may appear once, a
+suffix may carry at most four sourced purposes, and the bounded table may hold
+at most 1,024 rows. Tags describe documented service infrastructure only. An
+`ads`, `telemetry`, or `crash-report` tag is not a block recommendation, and an
+`update`, `auth`, or `cloud-api` tag is not an allow recommendation.
+
+Runtime lookup lowercases one queried host, removes trailing root-dot characters, and
+uses the longest matching tagged suffix. A tag therefore describes documented
+infrastructure associated with that suffix; it does not prove that the current
+process was expected to contact it.
+
 Every populated additive fact requires `source_type` `official-doc` or
 `real-install` plus a bounded whitespace-free `source_ref`. Official documents
 use an HTTPS URL. Real-install evidence uses `install:<evidence-id>` and the
@@ -104,7 +125,8 @@ CC0 project-curated facts; do not copy restricted databases or vendor prose.
 
 Each populated data batch must have a batch report with exact counts by fact
 type, purpose, and source type plus the skipped or unpopulated items. The DT09
-common-application batch report is `docs/catalog-data-batch1-report.md`; later
+common-application batch report is `docs/catalog-data-batch1-report.md`; the
+DT10 batch/schema-4 report is `docs/catalog-data-batch2-report.md`. Later
 batches must add their own reports or update the cumulative report honestly
 rather than treating missing evidence as a negative fact.
 
@@ -327,8 +349,8 @@ types and ownership, protected-path locations, Windows `.exe` shape, category
 and text lint, HTTPS homepages, at least one primary identifier per entry,
 bounded aliases, the existence of referenced icon ids, and the additive fact
 rules described above. It also writes schema and content checksum metadata; the
-current builder reports the additive schema transition as schema version 2 to
-schema version 3. `catalog_version` is the UTC date of the builder run, while
+current builder reports the additive schema transition as schema version 3 to
+schema version 4. `catalog_version` is the UTC date of the builder run, while
 `source-retrieval.tsv` records the pinned input dates. Commit source TSV
 changes, retrieval-date updates, and regenerated artifacts together; do not mix
 hand-edited database content with builder output.

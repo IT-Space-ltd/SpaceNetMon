@@ -82,7 +82,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "SRC-PROJECT additive entry profiles: {}",
             core_stats.profiles
         ));
-        report.push("catalog schema version: before=2 after=3 (additive only)".to_string());
+        report.push(format!(
+            "SRC-PROJECT additive domain-purpose tags: {}",
+            core_stats.domain_tags
+        ));
+        report.push("catalog schema version: before=3 after=4 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
@@ -200,12 +204,20 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            CHECK ((background_class='' AND background_class_source_type='' AND background_class_source_ref='') OR (background_class!='' AND background_class_source_type!='' AND background_class_source_ref!='')),
            CHECK ((dual_use=0 AND dual_use_source_type='' AND dual_use_source_ref='') OR (dual_use_source_type!='' AND dual_use_source_ref!=''))
          );
+         CREATE TABLE domain_purpose_tags (
+           domain_suffix TEXT NOT NULL,
+           purpose TEXT NOT NULL CHECK (purpose IN ('update','telemetry','crash-report','ads','cdn','cloud-api','auth','ocsp-crl','time-sync','captive-portal','push','package-registry','dns-resolver')),
+           source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
+           source_ref TEXT NOT NULL,
+           UNIQUE(domain_suffix, purpose)
+         );
          CREATE INDEX idx_identifier_type_value ON identifier(id_type, value);
          CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
          CREATE INDEX idx_entry_name ON entry(name);
          CREATE INDEX idx_related ON related(entry_id, relation);
          CREATE INDEX idx_expected_domains_entry ON entry_expected_domains(entry_id);
-         CREATE INDEX idx_location_hints_entry ON entry_location_hints(entry_id);",
+         CREATE INDEX idx_location_hints_entry ON entry_location_hints(entry_id);
+         CREATE INDEX idx_domain_purpose_suffix ON domain_purpose_tags(domain_suffix);",
     )
 }
 
@@ -370,6 +382,7 @@ struct CoreImportStats {
     expected_domains: usize,
     location_hints: usize,
     profiles: usize,
+    domain_tags: usize,
 }
 
 struct CoreCatalog {
@@ -379,6 +392,7 @@ struct CoreCatalog {
     expected_domains: Vec<CoreExpectedDomainSpec>,
     location_hints: Vec<CoreLocationHintSpec>,
     profiles: Vec<CoreEntryProfileSpec>,
+    domain_tags: Vec<CoreDomainPurposeTagSpec>,
 }
 
 const EXPECTED_DOMAIN_PURPOSES: &[&str] = &[
@@ -390,6 +404,21 @@ const EXPECTED_DOMAIN_PURPOSES: &[&str] = &[
     "api",
     "cdn",
     "crash-report",
+];
+const DOMAIN_TAG_PURPOSES: &[&str] = &[
+    "update",
+    "telemetry",
+    "crash-report",
+    "ads",
+    "cdn",
+    "cloud-api",
+    "auth",
+    "ocsp-crl",
+    "time-sync",
+    "captive-portal",
+    "push",
+    "package-registry",
+    "dns-resolver",
 ];
 const BACKGROUND_CLASSES: &[&str] = &[
     "always-on",
@@ -404,6 +433,8 @@ const MAX_EXPECTED_DOMAIN_FACTS: usize = 4096;
 const MAX_EXPECTED_DOMAIN_FACTS_PER_ENTRY: usize = 64;
 const MAX_LOCATION_HINTS: usize = 1024;
 const MAX_LOCATION_HINTS_PER_ENTRY: usize = 16;
+const MAX_DOMAIN_PURPOSE_TAGS: usize = 1024;
+const MAX_DOMAIN_PURPOSE_TAGS_PER_SUFFIX: usize = 4;
 const MAX_FACT_SOURCE_REF_CHARS: usize = 500;
 
 #[derive(Debug)]
@@ -420,6 +451,14 @@ struct CoreLocationHintSpec {
     entry_name: String,
     os: String,
     install_folder: String,
+    source_type: String,
+    source_ref: String,
+}
+
+#[derive(Debug)]
+struct CoreDomainPurposeTagSpec {
+    domain_suffix: String,
+    purpose: String,
     source_type: String,
     source_ref: String,
 }
@@ -1084,6 +1123,70 @@ fn parse_core_expected_domains(
     Ok(output)
 }
 
+fn parse_domain_purpose_tags(text: &str) -> Result<Vec<CoreDomainPurposeTagSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "domain-purpose-tags.tsv",
+        text,
+        &["domain_suffix", "purpose", "source_type", "source_ref"],
+    )?;
+    if rows.len() > MAX_DOMAIN_PURPOSE_TAGS {
+        return Err(format!(
+            "domain-purpose-tags.tsv exceeds the {MAX_DOMAIN_PURPOSE_TAGS}-row bound"
+        )
+        .into());
+    }
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    let mut per_suffix: HashMap<String, usize> = HashMap::new();
+    for (line_number, columns) in rows {
+        let domain_suffix = columns[0].trim().trim_end_matches('.').to_lowercase();
+        let purpose = columns[1].trim().to_lowercase();
+        let source_type = columns[2].trim().to_lowercase();
+        let source_ref = columns[3].trim().to_string();
+        if !valid_expected_domain_suffix(&domain_suffix) {
+            return Err(format!(
+                "domain-purpose-tags.tsv line {line_number}: malformed domain suffix {domain_suffix}"
+            )
+            .into());
+        }
+        if !DOMAIN_TAG_PURPOSES.contains(&purpose.as_str()) {
+            return Err(format!(
+                "domain-purpose-tags.tsv line {line_number}: invalid purpose enum {purpose}"
+            )
+            .into());
+        }
+        validate_fact_source(
+            "domain-purpose-tags.tsv",
+            line_number,
+            "domain-purpose-tag",
+            &source_type,
+            &source_ref,
+        )?;
+        let count = per_suffix.entry(domain_suffix.clone()).or_default();
+        *count += 1;
+        if *count > MAX_DOMAIN_PURPOSE_TAGS_PER_SUFFIX {
+            return Err(format!(
+                "domain-purpose-tags.tsv line {line_number}: suffix {domain_suffix} exceeds the {MAX_DOMAIN_PURPOSE_TAGS_PER_SUFFIX}-tag-per-suffix bound"
+            )
+            .into());
+        }
+        let key = (domain_suffix.clone(), purpose.clone());
+        if !seen.insert(key) {
+            return Err(format!(
+                "domain-purpose-tags.tsv line {line_number}: duplicate domain-purpose tag {domain_suffix}/{purpose}"
+            )
+            .into());
+        }
+        output.push(CoreDomainPurposeTagSpec {
+            domain_suffix,
+            purpose,
+            source_type,
+            source_ref,
+        });
+    }
+    Ok(output)
+}
+
 fn parse_core_location_hints(
     text: &str,
     entry_names: &HashSet<String>,
@@ -1425,6 +1528,7 @@ fn load_core_catalog(
     let expected_domains_text = fs::read_to_string(sources.join("core-expected-domains.tsv"))?;
     let location_hints_text = fs::read_to_string(sources.join("core-location-hints.tsv"))?;
     let profiles_text = fs::read_to_string(sources.join("core-entry-profile.tsv"))?;
+    let domain_tags_text = fs::read_to_string(sources.join("domain-purpose-tags.tsv"))?;
     let (entries, names) =
         parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
     validate_entry_icons(&entries, pack_icon_ids)?;
@@ -1433,6 +1537,7 @@ fn load_core_catalog(
     let expected_domains = parse_core_expected_domains(&expected_domains_text, &names)?;
     let location_hints = parse_core_location_hints(&location_hints_text, &names)?;
     let profiles = parse_core_entry_profiles(&profiles_text, &names)?;
+    let domain_tags = parse_domain_purpose_tags(&domain_tags_text)?;
     validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
@@ -1441,6 +1546,7 @@ fn load_core_catalog(
         expected_domains,
         location_hints,
         profiles,
+        domain_tags,
     })
 }
 
@@ -1461,6 +1567,7 @@ fn import_core_entries(
         expected_domains: catalog.expected_domains.len(),
         location_hints: catalog.location_hints.len(),
         profiles: catalog.profiles.len(),
+        domain_tags: catalog.domain_tags.len(),
     };
     let mut entry_ids = HashMap::new();
     for entry in &catalog.entries {
@@ -1547,6 +1654,17 @@ fn import_core_entries(
                 if profile.dual_use { 1 } else { 0 },
                 profile.dual_use_source_type,
                 profile.dual_use_source_ref
+            ],
+        )?;
+    }
+    for tag in catalog.domain_tags {
+        conn.execute(
+            "INSERT INTO domain_purpose_tags (domain_suffix,purpose,source_type,source_ref) VALUES (?1,?2,?3,?4)",
+            params![
+                tag.domain_suffix,
+                tag.purpose,
+                tag.source_type,
+                tag.source_ref
             ],
         )?;
     }
@@ -2077,13 +2195,14 @@ fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
 fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
     let checksum = catalog_content_checksum(conn)?;
     for (key, value) in [
-        // Schema 2 added entry.icon. Schema 3 is additive-only: it keeps the
-        // schema-2 base table shape and adds sourced expected-domain,
-        // location-hint, and entry-profile fact tables. Schema-1/2 catalogs
-        // remain readable as legacy assets without rewriting them; see
-        // snm-app::catalog for the read-side compatibility views and checksum
-        // rules.
-        ("schema_version", "3".to_string()),
+        // Schema 2 added entry.icon. Schema 3 added sourced expected-domain,
+        // location-hint, and entry-profile fact tables. Schema 4 is another
+        // additive-only step: the base table shape stays unchanged and the
+        // sourced global domain-purpose tag table is added. Schema-1/2/3
+        // catalogs remain readable as legacy assets without rewriting them;
+        // see snm-app::catalog for the read-side compatibility views and
+        // checksum rules.
+        ("schema_version", "4".to_string()),
         (
             "catalog_version",
             time::OffsetDateTime::now_utc().date().to_string(),
@@ -2126,6 +2245,11 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
             "SELECT CAST(entry_id AS TEXT),os,install_folder,source_type,source_ref FROM entry_location_hints ORDER BY entry_id,os,install_folder,source_type,source_ref",
             "SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id",
         ]);
+    }
+    if catalog_table_exists(conn, "domain_purpose_tags")? {
+        queries.push(
+            "SELECT domain_suffix,purpose,source_type,source_ref FROM domain_purpose_tags ORDER BY domain_suffix,purpose,source_type,source_ref",
+        );
     }
     let mut hasher = Sha256::new();
     for sql in queries {
@@ -2383,10 +2507,14 @@ fn quality_report(conn: &Connection) -> rusqlite::Result<Vec<String>> {
         })?;
     let profiles: i64 =
         conn.query_row("SELECT COUNT(*) FROM entry_profile", [], |row| row.get(0))?;
+    let domain_tags: i64 =
+        conn.query_row("SELECT COUNT(*) FROM domain_purpose_tags", [], |row| {
+            row.get(0)
+        })?;
     Ok(vec![
         format!("build report: {entries} entries, {identifiers} identifiers"),
         format!(
-            "build report: {expected_domains} expected-domain facts, {location_hints} location hints, {profiles} entry profiles"
+            "build report: {expected_domains} expected-domain facts, {location_hints} location hints, {profiles} entry profiles, {domain_tags} domain-purpose tags"
         ),
         format!(
             "build report: {missing_descriptions} non-port entries without bundled descriptions"
@@ -2710,6 +2838,17 @@ mod tests {
         "entry_name\tif_blocked\tif_blocked_source_type\tif_blocked_source_ref\tbackground_class\tbackground_class_source_type\tbackground_class_source_ref\tdual_use\tdual_use_source_type\tdual_use_source_ref\n"
     }
 
+    fn domain_tags_header() -> &'static str {
+        "domain_suffix\tpurpose\tsource_type\tsource_ref\n"
+    }
+
+    fn valid_domain_tags_text() -> String {
+        format!(
+            "{}Example.COM.\tcloud-api\tofficial-doc\thttps://example.com/docs\n",
+            domain_tags_header()
+        )
+    }
+
     fn valid_expected_domains_text() -> String {
         format!(
             "{}test-app\tExample.COM.\tsync\tofficial-doc\thttps://example.com/docs\n",
@@ -2746,6 +2885,11 @@ mod tests {
         );
         assert!(
             parse_core_entry_profiles(profile_header(), &names)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            parse_domain_purpose_tags(domain_tags_header())
                 .unwrap()
                 .is_empty()
         );
@@ -2787,6 +2931,10 @@ mod tests {
         assert_eq!(profiles[0].if_blocked, "Synchronization stops.");
         assert_eq!(profiles[0].background_class, "on-demand");
         assert!(profiles[0].dual_use);
+        let tags = parse_domain_purpose_tags(&valid_domain_tags_text()).unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].domain_suffix, "example.com");
+        assert_eq!(tags[0].purpose, "cloud-api");
     }
 
     #[test]
@@ -2809,6 +2957,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("unsourced if_blocked fact"), "{error}");
+
+        let text = format!("{}example.com\tcloud-api\t\t\n", domain_tags_header());
+        let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
+        assert!(
+            error.contains("unsourced domain-purpose-tag fact"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -2849,6 +3004,13 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("invalid background_class enum"), "{error}");
+
+        let text = format!(
+            "{}example.com\tapi\tofficial-doc\thttps://example.com/docs\n",
+            domain_tags_header()
+        );
+        let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
+        assert!(error.contains("invalid purpose enum"), "{error}");
     }
 
     #[test]
@@ -2872,6 +3034,15 @@ mod tests {
             assert!(
                 error.contains("malformed domain suffix"),
                 "{domain}: {error}"
+            );
+            let text = format!(
+                "{}{domain}\tcloud-api\tofficial-doc\thttps://example.com/docs\n",
+                domain_tags_header()
+            );
+            let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
+            assert!(
+                error.contains("malformed domain suffix"),
+                "tag {domain}: {error}"
             );
         }
         for (os, path_value) in [
@@ -2930,6 +3101,21 @@ mod tests {
             error.contains("duplicate/conflicting profile facts"),
             "{error}"
         );
+
+        let tag = "example.com\tcloud-api\tofficial-doc\thttps://example.com/docs\n";
+        let text = format!("{}{}{}", domain_tags_header(), tag, tag);
+        let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
+        assert!(error.contains("duplicate domain-purpose tag"), "{error}");
+
+        let rows = ["update", "cdn", "auth", "telemetry", "package-registry"]
+            .into_iter()
+            .map(|purpose| {
+                format!("example.com\t{purpose}\tofficial-doc\thttps://example.com/docs\n")
+            })
+            .collect::<String>();
+        let text = format!("{}{}", domain_tags_header(), rows);
+        let error = parse_domain_purpose_tags(&text).unwrap_err().to_string();
+        assert!(error.contains("4-tag-per-suffix bound"), "{error}");
     }
 
     #[test]
@@ -2959,12 +3145,13 @@ mod tests {
     }
 
     #[test]
-    fn schema_three_builder_tables_and_metadata_are_created() {
+    fn schema_four_builder_tables_and_metadata_are_created() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         assert!(catalog_table_exists(&conn, "entry_expected_domains").unwrap());
         assert!(catalog_table_exists(&conn, "entry_location_hints").unwrap());
         assert!(catalog_table_exists(&conn, "entry_profile").unwrap());
+        assert!(catalog_table_exists(&conn, "domain_purpose_tags").unwrap());
         write_meta(&conn).expect("metadata");
         let schema: String = conn
             .query_row(
@@ -2973,7 +3160,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(schema, "3");
+        assert_eq!(schema, "4");
     }
 
     fn additive_import_source_dir() -> PathBuf {
@@ -3004,11 +3191,16 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join("core-entry-profile.tsv"), valid_profile_text()).unwrap();
+        std::fs::write(
+            dir.join("domain-purpose-tags.tsv"),
+            valid_domain_tags_text(),
+        )
+        .unwrap();
         dir
     }
 
     #[test]
-    fn additive_rows_import_into_schema_three_tables() {
+    fn additive_rows_import_into_schema_four_tables() {
         let dir = additive_import_source_dir();
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
@@ -3017,6 +3209,7 @@ mod tests {
         assert_eq!(stats.expected_domains, 1);
         assert_eq!(stats.location_hints, 1);
         assert_eq!(stats.profiles, 1);
+        assert_eq!(stats.domain_tags, 1);
         let domain: (String, String, String) = conn
             .query_row(
                 "SELECT domain_suffix,purpose,source_ref FROM entry_expected_domains",
@@ -3045,6 +3238,21 @@ mod tests {
                 "Synchronization stops.".to_string(),
                 "on-demand".to_string(),
                 1
+            )
+        );
+        let tag: (String, String, String) = conn
+            .query_row(
+                "SELECT domain_suffix,purpose,source_ref FROM domain_purpose_tags",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            tag,
+            (
+                "example.com".to_string(),
+                "cloud-api".to_string(),
+                "https://example.com/docs".to_string()
             )
         );
         drop(conn);

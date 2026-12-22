@@ -6,7 +6,7 @@ by CB07. It is a local/offline catalog evidence report, not a claim that
 cataloged software is trustworthy. Catalog and application-supplied metadata
 are informational only and never drive automatic allow/block/trust decisions.
 
-## DT08/DT09 schema-3 additive-support and batch-1 note
+## DT08/DT09/DT10 additive-schema and catalog-data note
 
 The batch measurements in this report remain the historical CB07/schema-2
 catalog evidence. DT08 subsequently changed the catalog schema, builder, lint,
@@ -25,12 +25,25 @@ are recorded in `docs/catalog-data-batch1-report.md`; the historical CB07
 evidence below remains the base-corpus baseline rather than the current
 additive-data count.
 
-Schema-3 additive facts are CC0 project-curated explanatory metadata with
+Schema-3/4 additive facts are CC0 project-curated explanatory metadata with
 official-document or real-install sources. They are not signatures, trust
 verdicts, firewall inputs, or Scorecard decision inputs. Schema-1/schema-2
 catalogs remain readable through compatibility views without being migrated in
-place; schema-3 additive rows are covered by the same embedded content
+place; schema-3/4 additive rows are covered by the same embedded content
 checksum validation as the base catalog.
+
+DT10 subsequently raised the current builder output additively to schema 4 by
+adding the global `domain_purpose_tags` table while keeping the schema-2 base
+shape and exact schema-3 entry fact tables unchanged. It populated catalog data
+batch 2 for another 150 pre-existing entries and added 300 sourced global
+well-known-domain purpose rows across 298 suffixes. The exact batch-2 counts,
+source coverage, skipped/unpopulated items, and boundary language are recorded
+in `docs/catalog-data-batch2-report.md`. Exact schema-3 files remain readable
+as legacy catalogs, but schema 3 and schema 4 are not interchangeable: a file
+whose version label and additive table shape disagree is rejected. Domain tags
+describe documented infrastructure purposes only; advertising, telemetry, and
+crash-report tags are not block recommendations, and update, authentication,
+CDN, or cloud-API tags are not allow recommendations.
 
 ## Final catalog state after CB01l
 
