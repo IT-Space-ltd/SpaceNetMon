@@ -111,10 +111,22 @@ Rules for the agent working this file:
 | DT11 | Port metadata table extension | done | 2 | Done: additive schema-5 port_metadata extension completed with strict builder schema/import/lint, exact read-side shape validation and schema-1/2/3/4 compatibility views, checksum coverage, read-only port accessor, stable protocol-aware evidence display formatting, exactly 120 unique HTTPS official-doc ports (87/33 cleartext, 71/49 usually-internal, 78 TCP/24 UDP/18 TCP+UDP, 15 counterpart pairs), unchanged MALWARE_PORTS, no enforcement/scoring use, row/cumulative gates, semantic-hash support, regenerated artifacts, docs/report/HANDOVER updates, and frozen-CB07 schema-4 documentation clarification. Final external verification PASS 2026-12-22T09:30:54+01:00: cargo fmt --check; cargo check --workspace 5.53s; workspace tests aggregate 969 passed/0 failed/8 ignored plus 95 filtered across 25 targets; release build 5m48s; catalog-builder licence check ok schema before=4 after=5 with 14,464 entries/64,144 identifiers, 112 aliases, additive counts 235/49/300/300/120; catalog-final exact checksums/multisets/zero duplicates PASS schema 5 main artifact 14,172,160 bytes embedded sha256 b91af79e7c0bcc01dcbd3f326d8621a740f4629b5ac5c07fc8ac0206c107bbe5; DT11 gate PASS with official-doc 120/120, real-install 0, unsourced selected skips 0, empty CC BY-SA port rows, and zero enforcement/scoring references; 30 builder tests passed, catalog tests 38 passed plus 1 pre-existing benchmark ignored, evidence tests 8/8, both Scorecard boundary tests passed; Windows snm-fw correctly skipped because firewall/core/daemon unchanged; cgroup peak exactly 4096MiB. Finalize did not rerun compilation/tests/quality gates; it corrected stale pre-verification/report display wording, marked CB07 closeout and its gate docs as frozen schema-4 evidence, then passed shell/Python syntax checks, git diff --check, and read-only DT11 plus catalog-final gates. Read-only semantic fingerprints: main fc1175ae7757846056205023de7d483fc242ab09e13dc9860299607b75c3b4d7, CC BY-SA 98f8cb643150bc3e1a0ba870b1a1543868e543988d976bfe5c0dd41fd56ce814. Caveats: no UI/help/status or Assistant evaluator consumer yet because later DT rows own use; structural lint/gates cannot prove semantic accuracy of every vendor-document interpretation; byte-for-byte builder reproducibility is not claimed because SQLite row ids/layout/build metadata differ; Linux compile/unit/builder evidence only, no Windows/macOS runtime validation, although data/schema are platform-independent. |
 | DT12 | Assistant local baseline store, learning switch, and clear control | done | 2 | Done: additive assistant baseline schema/store plus Settings controls completed — per-app first/last-seen and connection counts, bounded executable path and file size/mtime metadata, maximum 200 destination rows with counts/last-seen, hourly rx/tx/connection rows, exact 7-day plus 200-connection maturity helper, 30-day destination and 336-hour retention, event/maintenance-batch ingestion without new polling or hashing, default-on Learn switch, confirmed clear control, reset/status/logical-size/eviction integration, focused tests, docs/help/HANDOVER, and DT12 verification hook. Final external verification PASS 2026-12-22T10:46:32+01:00: cargo fmt --check; cargo check --workspace 32.62s; workspace tests aggregate 980 passed/0 failed/8 ignored plus 95 filtered across 25 targets; release build 6m49s; DT12 source/privacy gate PASS; focused baseline 8/8, store 9/9, settings 4/4, legacy migration 1/1, settings UI glue 1/1; Windows snm-fw correctly skipped because firewall/core/daemon unchanged; cgroup peak exactly 4096MiB. Finalize did not rerun compilation/tests/quality gates. Caveats: Linux compile/unit evidence only, no GUI visual smoke or Windows/macOS runtime validation; learning observes only the desktop application maintenance stream while it runs, byte totals depend on optional capture evidence, and future baseline finding evaluators/maturity consumption remain DT16. |
 | DT13 | Expected-destination suppression for existing threat cards | done | 2 | Done: evaluator-only expected-destination suppression implemented for known catalog applications. Lightweight catalog identity now carries canonical entry key; after score_item completes, the scorecard worker resolves/caches schema-3/4/5 expected-domain suffixes through the read-only additive accessor and copies them onto ScoredItem only as Assistant metadata, absent from ItemContext/pure factors and with no firewall/scorecard/catalog/automatic-rule/default-decision effect. Fact collection exposes normalized/deduplicated entry/list facts; the evaluator suppresses PB-T08/T16/T17/T18 only for exact or dot-boundary subdomain host matches with case/trailing-dot normalization, while unknown/listless apps, bad string suffixes, other parents, network prefixes, and nonmatches still evaluate. Added positive/negative evaluator tests, fact pass-through coverage, docs/assistant.md, README, REQUIREMENTS, Assistant/Settings help, HANDOVER, WORKLOG, and the DT13 verify hook; no playbook/golden changes. External verification PASS 2026-12-22T11:25:22+01:00: cargo fmt --check; cargo check --workspace 3.87s; workspace tests aggregate 983 passed/0 failed/8 ignored across 25 targets including 95 namespace-enabled snm-fw tests; cargo build --release 7m28s; focused expected evaluator tests 3/3, fact pass-through 1/1, pure-scorecard additive boundary 1/1; Windows snm-fw correctly skipped because firewall/core/daemon unchanged; cgroup peak exactly 4096MiB. Finalize did not rerun compilation/tests/quality gates; lightweight git diff --check and bash -n verify/taskfile PASS. Caveats: Linux compile/unit evidence only, no Windows/macOS runtime validation or GUI smoke; expected lists are minimum documented destinations not exhaustive predictions; missing hostname/direct-IP network-prefix destinations fail open to normal review; PB-T08 remains deferred for unrelated missing evidence. |
-| DT14 | New Assistant card wording batches and owner approval | blocked-manual | 1 | Blocked-manual: complete owner-written or owner-approved wording for the new card series is not supplied. Exact review material is committed in .devin/task-inputs/assistant/dt14-review/: generated inventory of all 50 existing PB-R and 30 existing PB-D titles/firing conditions, dedup report, fact-availability report, and blank owner-wording templates. Dedup removes PB-P03 as a narrower overlapping subset of existing deferred PB-D04 and PB-S03 as overlapping existing deferred PB-R09 unless the owner explicitly defines separate boundaries and suppression precedence; 13 candidates remain. Batch packaging is family-preserving short batches of 7 catalog/protocol and 6 baseline/purpose/hygiene cards only as review material; the owner must explicitly accept short batches, choose another split, or supply complete additional requirements because no filler wording/scope was invented. Fact verdicts: PB-P02 cannot prove no preceding DNS lookup from current negative evidence; PB-P05 lacks exact rolling per-minute refused-connection counters because blocked history is throttled and aggregated over unknown windows; PB-S01 lacks historical per-app daily prompt-created evidence; PB-S03 lacks exact expired-rule lifecycle evidence. New PB-C/P/B/U/S family consequence labels also require owner wording. Existing cards.json and golden-renders.txt untouched; no card prose invented or shipped. Lightweight validation only: artifact consistency check PASS, git diff --check PASS, cargo fmt --check PASS under run-capped; no heavyweight verification applicable because no Rust/Cargo source changed. |
-| DT15 | Assistant evaluators and cards for catalog and protocol groups | blocked | 1 | Blocked: DT15 is explicitly conditioned on DT14 owner approval, but DT14 remains blocked-manual and no owner-written or owner-approved verbatim wording exists for the PB-C/PB-P batch. The dt14-review batch template is blank, shared PB-C/PB-P consequence-label text is blank, and owner decisions are still missing for short-batch acceptance, PB-C01/PB-C06 precedence, PB-P03 dedup/scope, and handling of fact-gap cards PB-P02/PB-P05. Current fact audit also says exact DNS-before-connect and rolling refused-connection facts are unavailable, so those cards cannot be implemented from absence or throttled aggregate evidence. No source, playbook, golden-render, or documentation behavior change was made; implementing evaluators/cards now would require inventing unapproved wording or behavior. |
-| DT16 | Assistant evaluators and cards for baseline and purpose groups | blocked | 1 | Blocked: DT16 is explicitly conditioned on DT14 owner approval, but DT14 remains blocked-manual and the repository contains no owner-written or owner-approved verbatim wording for PB-B03, PB-B04, PB-U01, PB-U02, or PB-U03. The batch-02 baseline/purpose template is still blank for every required card field and for the shared PB-B/PB-U consequence labels, and the owner has not accepted the short-batch split or supplied final verbatim review. Although the DT14 fact audit says DT12 baseline rows and catalog purpose-tag rows contain useful underlying data, implementing evaluators/cards now would require inventing unapproved user-facing prose, visibility/severity choices, consequence labels, and machine-card semantics. No source, playbook, golden-render, evaluator, documentation-behavior, or fact-collection change was made. |
-| DT17 | Assistant evaluators and cards for hygiene group | blocked | 1 | Blocked: DT17 is explicitly conditioned on DT14 owner approval, but DT14 remains blocked-manual and no owner-written or owner-approved verbatim wording or PB-S consequence labels exist for PB-S01. The DT14 dedup review removes PB-S03 as overlapping deferred PB-R09 unless the owner defines a distinct active-application boundary and suppression precedence, and batch-02 deliberately has no PB-S03 wording slot. Fact verification remains adverse: PB-S01 has only live pending prompts plus overflow/runtime decision evidence, not exact historical per-app daily prompt-created counts; PB-S03 expiry evidence lacks rule identity/action/application/destination/transition time and daemon audit is not IPC-readable. Implementing now would require inventing unapproved card prose or scope and an unjustified fact contract, so no source, playbook, golden-render, evaluator, documentation-behavior, or fact-collection change was made. |
+| DT14 | New Assistant card wording batches and owner approval | done | 1 | Done: owner approval recorded 2026-12-22. Exact approved wording files exist in dt14-review: batch-01 sha256 e6d61777829eb09f381efab5cf2545fe237dcc61f89e9c40fbd62ae45ee2a194 and batch-02 sha256 9b78f2e1cb4ea5a16743955a8e5b65e7d476cabd653e7d8b4e87165114d37b12. Two short batches of five accepted; PB-C06 suppresses PB-C01; PB-P03/PB-S03 removed; PB-P02/PB-P05/PB-S01 deferred; DT17 closed deferred. Documentation-only closeout, no product source/card/golden change. |
+| DT15 | Assistant evaluators and cards for catalog and protocol groups | pending | 1 | Pending owner-approved implementation input: implement only PB-C01/PB-C03/PB-C04/PB-C05/PB-C06 from batch-01-catalog-approved.json using exact approved prose/labels. PB-P02/PB-P05 deferred and PB-P03 removed. Respect display-only post-scoring catalog facts, PB-C06-over-PB-C01 precedence, fixed-Low informational visibility, separate golden file, and existing 150-card byte lock. |
+| DT16 | Assistant evaluators and cards for baseline and purpose groups | pending | 1 | Pending owner-approved implementation input: implement only PB-B03/PB-B04/PB-U01/PB-U02/PB-U03 from batch-02-baseline-purpose-approved.json using exact approved prose/labels. Respect baseline-ready/learning-on gates, fixed-Low PB-U visibility, display-only post-scoring facts, separate golden file, and existing 150-card byte lock. |
+| SX01 | Scorecard zero-point context lines | pending | 0 |  |
+| SX02 | Scorecard 30-day score history | pending | 0 |  |
+| SX03 | Scorecard application roll-up sorting and filters | pending | 0 |  |
+| SX04 | Scoped scorecard marks | pending | 0 |  |
+| SX05 | Scorecard unusualness breakdown | pending | 0 |  |
+| SX06 | Assistant and Scorecard cross-links | pending | 0 |  |
+| SX07 | Scorecard CSV export | pending | 0 |  |
+| NGX01 | Network graph hover badges edge styles and legend | pending | 0 |  |
+| NGX02 | Network graph filters search and list view | pending | 0 |  |
+| NGX03 | Network device details panel sections | pending | 0 |  |
+| NGX04 | Expandable Internet node | pending | 0 |  |
+| QL08 | Final Scorecard and network graph quality gate | pending | 0 |  |
+| DT17 | Assistant evaluators and cards for hygiene group | done | 1 | Done as deferred by owner decision 2026-12-22: PB-S01 deferred because exact historical prompt-count facts are unavailable; PB-S03 stays removed as a duplicate of existing deferred PB-R09. No card/evaluator/daemon/schema/fact-collection change is implemented or authorized. |
 | DT18 | Assistant settings additions and threshold controls | done | 3 | Done: Settings→Assistant adds persisted Low/Normal/High sensitivity (missing or invalid values migrate/fail to Normal), ten default-on finding-group checkboxes, and a bounded Muted applications list (200 visible rows plus honest overflow) with per-key Unmute while keeping restore/reset/learn/clear controls. thresholds.rs centralizes the DET-21 defaults (unusual-hour no-traffic window 14 days, refused connections 20/minute, prompt fatigue 5/day) and scale_direct/scale_inverse; fire-when-high thresholds scale Low x2/Normal x1/High x0.5, inverse-direction confidence/renewal/recency thresholds scale oppositely, and card-wording evidence windows/sample-size/parser-shape limits remain fixed. Evaluator contexts receive sensitivity; group/Low-informational filtering happens before first-seen and coverage persistence; facts collection, ordering, enforcement, playbooks, and golden renders are unchanged. External verification PASS 2026-12-22T14:10:03+01:00: cargo fmt --check, workspace check 5.31s, workspace tests aggregate 1000 passed/0 failed/8 ignored across 25 result targets including the 95 namespace-enabled snm-fw tests, release build 7m31s, DT18 gate PASS, focused tests settings 10/10 + thresholds 3/3 + ui_glue 20/20 + rules 21/21 + threats/DNS/network/TLS 34/34 + store 9/9, playbook lint 150 cards and glossary lint 44 terms, Xvfb GUI smoke PASS (wide open 0.8861, Escape 0.0000, reduced review 0.8699, settings category diff 0.2048), Windows snm-fw cross-check correctly skipped, cgroup peak exactly 4096 MiB. Finalize did not rerun heavyweight verification; wording-only muted-cap, inverse-scaling, deferred-informational, and fact-collection corrections passed cargo fmt --check, git diff --check, and the read-only DT18 gate. Caveats: Linux compile/unit/Xvfb evidence only, no Windows/macOS runtime validation, Xvfb has no real tray host, smoke coordinates/pixel heuristics are not interactive correctness proof, the forced 700px settings capture is below the compiled 1280px minimum width and clips horizontally so it is abnormal-resize evidence only, muted rows beyond 200 require broad Restore dismissed rather than individual Unmute, Catalog/Protocol/Baseline/Purpose/Hygiene remain honest no-ops until blocked DT15-DT17 ship, and the direct/inverse/fixed threshold classification is documented implementation judgment rather than owner-verbatim wording. |
 | AI16 | Deterministic assistant coverage report, budgets, dependency documentation, and final docs | done | 2 | Done: deterministic Assistant closeout completed. Added source-derived coverage generator/report recording input hashes, exactly 150 embedded owner-approved cards, 126 implemented kinds, 24 original deferred cards with exact missing facts, family totals, and the local kind/count/last_seen runtime coverage boundary; offline cargo-metadata target-aware dependency/license generator/report with Linux 483/35, Windows 378/35, macOS Intel+ARM 397/36, FreeBSD 463/34 closure counts plus Slint/MPL exceptions and removed-model absence evidence; read-only closeout gate; Linux Xvfb budget harness and committed docs/assistant-budgets.md original+final measurements; full eviction-order regression test; verify-task AI16 block; Help/docs/README/REQUIREMENTS/HANDOVER updates. External verification PASS 2026-12-22T15:25:01+01:00: fmt, workspace check 33.37s, tests aggregate 1001 passed/0 failed/8 ignored/95 filtered across 25 targets, release build 6m55s, closeout PASS, playbook lint 150 cards, cards/golden byte-identity diff, eviction test 1/1, Xvfb budget PASS, security gate PASS, cgroup peak exactly 4096MiB. Final budget confirmation: first populated panel 62.053ms/content 57.620ms, repeat opens 59.594/62.103ms, review write 0.288s/UI 0.299s, paused closed 0.399%/7.94events/s vs open 0.349%/6.74events/s, logical assistant content 275817 bytes, physical SQLite 1849920 bytes, 178 coverage observations across 14 kinds. Finalize updated budget/HANDOVER closeout state and gate expectation only; lightweight validation PASS for git diff --check, Python/shell syntax, assistant-closeout. Caveats: Linux/Xvfb evidence only; whole-process CPU/RSS is not Assistant-only and short CPU measurements have quantization/attribution limits; 24 original cards remain deferred; Catalog/Protocol/Baseline/Purpose/Hygiene groups remain no-op pending owner-approved DT14 wording; Slint GPL/royalty-free route remains unresolved; the external GitHub model release/tag was not deleted because destructive remote cleanup requires separate confirmation/execution; raw Xvfb screenshots are not committed. |
 | QL07 | Final assistant quality gate | done | 4 | Done: final deterministic Assistant quality gate implemented and externally verified. Added unconditional .devin/assistant-final-quality-gate.sh selected by verify-task.sh plus read-only check-assistant-final.py; the gate sequences runnable-row/no-model/documentation preflight, fmt/workspace check/tests, playbook lint and approved byte identity, focused Assistant tests, AI16 closeout/catalog consistency, available Windows/macOS compile checks, TLS feature on/off checks, release build, installer/payload audit, staged Linux catalog lookup, all quality gates, reduced-width Assistant GUI smoke, Linux Xvfb budget harness, exact counts/sizes/hashes, owner decisions, terminal gaps, cross-compile skips, and committed QL07-FINAL.md. External repair history: the first full gate found two baseline collapsible_if clippy errors; the equivalent nested conditions were collapsed with let-chains without behavior change and the coverage report source hash regenerated, then the complete gate was rerun. Final external verification PASS 2026-12-22T16:16:32+01:00: preflight PASS; fmt PASS; workspace check PASS; workspace tests aggregate 1001 passed/0 failed/8 ignored/95 filtered across 25 targets; focused Assistant corpus 192 passed/0 failed; playbook lint 150 cards and glossary lint 44 terms; closeout/catalog consistency PASS; Windows and macOS snm-fw compile checks PASS; TLS feature-on/off checks/tests PASS; release build PASS in 352 s; packaging audit and staged Linux executable-relative catalog lookup PASS; static clippy, Valgrind leak, CPU, and security gates PASS; reduced-width Assistant release GUI smoke PASS; Linux Xvfb budget harness PASS; cgroup memory peak exactly 4096 MiB. Exact final artifacts: spacenetmon 50573048 bytes sha256 ff9d1c181fc66c44337fe082bdfec15d83886ac151586dd45c17cc832bd44bf5; spacenetmond 6617704 bytes sha256 a865f863691284e80c9998f3c926a26cdadd2e7c2ff54117e9822f854f32e8cf; catalog.sqlite 14172160 bytes sha256 916b0f704031fb0d7b26fa4a4ac927e75caa2645c434de229acdcc7a4d52dcc5; catalog-ccbysa.sqlite 118784 bytes sha256 9a9c6eeb142148ae64cc32a5249cbfa5e4974439514a5e1acf08596d3c49790d; icons.pack 2431055 bytes sha256 a31004b594964964660beb5e02a970bc6056d83e09c59b79af4d0bbb2d51dfbc. Resource/UI evidence: CPU average 2.97 percent, growth 0.07 points, peak RSS 179352 KiB, RSS growth 0.05 percent; GUI panel ratios 0.8861 open, 0.0000 after Escape, 0.8700 forced reduced width, Settings Assistant diff 0.2084; first populated panel visible 63.947 ms/content 59.447 ms, manual review write 0.291 s/UI 0.303 s, logical Assistant content 276007 of 10485760 bytes, physical SQLite 1858160 bytes, 182 coverage observations across 14 kinds. Finalize visually reviewed retained screenshots and updated only docs/notes/worklog plus whitespace cleanup; lightweight validation after edits passed shell/Python syntax, read-only preflight, and git diff --check; no heavyweight verification was rerun. Caveats: Linux compile/unit/Xvfb evidence only; Xvfb lacks a real tray/window manager and smoke pixel heuristics are not full interactive proof; forced 700 px width is below the compiled 1280 px minimum and is abnormal-resize robustness evidence only; full Windows daemon/app compile evidence is explicitly unavailable because no MinGW C compiler exists and full macOS daemon/app compile evidence is explicitly unavailable because no Darwin cross C/SDK driver exists, so those skips are not passes or runtime validation; packaging evidence is static plus staged Linux lookup, not locally built Windows/macOS installers; DT14 remains blocked-manual and DT15-DT17 blocked as terminal owner-wording gaps, 24 original cards remain deferred with exact missing facts, Catalog/Protocol/Baseline/Purpose/Hygiene groups remain no-op settings, Hungarian text is out of scope, historical FLAN-T5 evidence is archive-only, and external GitHub model release/tag cleanup is not claimed. |
@@ -1537,6 +1549,17 @@ Before review material, list existing R and D card titles and remove any propose
 
 Only after explicit owner approval may later rows embed the approved text. Existing `golden-renders.txt` remains untouched; new-card golden renders go in a separate file.
 
+Owner approval and rescope recorded 2026-12-22:
+
+Owner approved 2026-12-22 verbatim: PB-C01, C03, C04, C05, C06 and PB-B03, B04, U01, U02, U03; shared labels If you allow it / If you block it / If you ignore this for PB-C, PB-B, PB-U; PB-C06 suppresses PB-C01 for the same security-category row; two short batches of five accepted; PB-P03 and PB-S03 stay removed; PB-P02, PB-P05, PB-S01 deferred (facts unavailable).
+
+The exact approved wording now exists as files:
+
+- `.devin/task-inputs/assistant/dt14-review/batch-01-catalog-approved.json` SHA-256 `e6d61777829eb09f381efab5cf2545fe237dcc61f89e9c40fbd62ae45ee2a194`
+- `.devin/task-inputs/assistant/dt14-review/batch-02-baseline-purpose-approved.json` SHA-256 `9b78f2e1cb4ea5a16743955a8e5b65e7d476cabd653e7d8b4e87165114d37b12`
+
+Validation of the approval input passed before queueing: JSON syntax valid, five cards per batch in the required order, required prose fields present, no forbidden judgmental words, prose fields within the 80-word maximum, and placeholders consistent with the placeholder inventory. This row is documentation/approval bookkeeping only: no product source, embedded playbook, or golden render changed here.
+
 ### DT15
 
 
@@ -1551,6 +1574,14 @@ First verify required facts: DNS-before-connect, encrypted-DNS ownership, refuse
 
 Informational C04/C05 have severity Low and are hidden when Sensitivity is Low. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
 
+Owner rescope recorded 2026-12-22:
+
+Implement only the owner-approved catalog batch from `.devin/task-inputs/assistant/dt14-review/batch-01-catalog-approved.json`: PB-C01, PB-C03, PB-C04, PB-C05 and PB-C06. PB-P02 and PB-P05 are deferred because facts are unavailable; PB-P03 stays removed as a duplicate. Do not implement protocol-group cards in this row.
+
+Use the exact approved prose bytes and shared PB-C consequence labels `If you allow it`, `If you block it`, `If you ignore this`. PB-C06 suppresses PB-C01 for the same security-category row. Catalog facts are display-only post-scoring metadata on `ScoredItem` or a sibling struct; they must never enter `ItemContext`, preference features, score weights, or firewall decisions. Host matching must use one shared exact-or-dot-boundary function. PB-C04 and PB-C05 are fixed Low and hidden when Sensitivity is Low.
+
+Where `adjust_spec` only names targets, use only existing approved target/instruction wording or report the exact missing prose; do not invent additional user-visible text. Each implemented card needs positive, negative and not-when fixtures plus renders in a separate new golden file. Existing `cards.json` prose and `golden-renders.txt` for the original 150 cards remain byte-locked.
+
 ### DT16
 
 
@@ -1563,6 +1594,14 @@ Implement evaluators and embed owner-approved cards for groups B and U only afte
 
 Use the DT12 baseline store and DT10/DT15 domain purpose tags. U cards are informational severity Low and hidden when Sensitivity is Low. Enforce baseline minimums/retention exactly. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
 
+Owner rescope recorded 2026-12-22:
+
+Implement only the owner-approved baseline/purpose batch from `.devin/task-inputs/assistant/dt14-review/batch-02-baseline-purpose-approved.json`: PB-B03, PB-B04, PB-U01, PB-U02 and PB-U03.
+
+Use the exact approved prose bytes and shared PB-B/PB-U consequence labels `If you allow it`, `If you block it`, `If you ignore this`. Baseline and catalog facts are display-only post-scoring metadata on `ScoredItem` or a sibling struct; they must never enter `ItemContext`, preference features, score weights, or firewall decisions. PB-B03 and PB-B04 fire only when learning is on and the app's baseline is ready. PB-U01, PB-U02 and PB-U03 are fixed Low and hidden when Sensitivity is Low. Host/purpose matching must use the shared exact-or-dot-boundary host function where applicable.
+
+Where `adjust_spec` only names targets, use only existing approved target/instruction wording or report the exact missing prose; do not invent additional user-visible text. Each implemented card needs positive, negative and not-when fixtures plus renders in a separate new golden file. Existing `cards.json` prose and `golden-renders.txt` for the original 150 cards remain byte-locked.
+
 ### DT17
 
 
@@ -1571,6 +1610,10 @@ Source: `.devin/task-inputs/assistant/03-DETERMINISTIC-ASSISTANT-REQUIREMENTS.md
 Implement evaluators and embed owner-approved cards for group S only after DT14 owner approval covers them: PB-S01 and PB-S03.
 
 First verify whether prompt counts and temporary-rule expiry/activity facts already exist. If absent, implement the minimal deterministic counters/fact source without new continuous polling. Every card needs fires/does-not-fire/not-when fixtures and separate golden renders. Do not touch existing goldens/approved text.
+
+Owner closeout recorded 2026-12-22:
+
+DT17 is closed as deferred. PB-S01 is deferred because exact historical prompt-count facts are unavailable. PB-S03 stays removed as a duplicate of existing deferred PB-R09. No owner wording is required now, no evaluator or card is implemented, and no daemon/schema/fact-collection change is authorized by this closeout.
 
 ### DT18
 
@@ -1586,3 +1629,131 @@ Settings → Assistant additions:
 - Muted list with Unmute.
 
 Threshold numbers live only in `thresholds.rs`. Normal defaults for new rules: unusual hour 14 days with no traffic, refused connections 20 per minute, prompt fatigue 5 per day. Group visibility must not change facts, severity ordering, enforcement, or approved card wording; it only filters display/evaluator emission as documented. Add settings persistence, migration, sensitivity multiplier, group filtering, mute/unmute, and reduced-width UI tests.
+
+### SX01
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX01. Depends on completed DT15/DT16 fact plumbing.
+
+Implement zero-point Scorecard context lines in new `scorecard/context_lines.rs`: `ContextLine { id, label, value }` and `context_lines(item, facts) -> Vec<ContextLine>`. The facts struct is display-only, filled after scoring; it must never enter `ItemContext`, preference features, weights, firewall decisions, or `factors.rs`/`score.rs`/`model.rs`.
+
+Implement the exact ordered lines and destination-purpose tag mapping from the requirements: expected destinations, destination purpose, program type, install folder, program file. Omit unknown facts. Details panel section `Context (not scored)` shows at most five lines plus exact note `Information only. These lines do not change the score.` Hide when empty.
+
+Tests required: every line appears/disappears with facts; `score_item` output identical with/without lines; source scan proves scoring modules do not reference context lines; tag table covers every catalog tag id.
+
+### SX02
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX02.
+
+First verify what PB-T12 already stores and record that finding before designing storage. Implement additive table `scorecard_history(item_key, day, score, band, PRIMARY KEY(item_key, day))`. Write at most once per item per day from the run-result handler using in-memory `last_written_day` and `INSERT OR REPLACE`; only when learning is on. Prune beyond 30 days in maintain. Clear learned data and reset remove the table contents. Add exact approved disclosure text `a daily attention score per item` to `LEARNING_STORAGE_DISCLOSURE`.
+
+Implement `load_history(db, item_key)` and pure `trend_summary(points) -> { first, last, band_since_day }`. Details section `Last 30 days` shows up to 30 small bars, height by score and colour by band with band also in text, plus `Score {first} to {last}. {Band} since {date}.`; fewer than three points show `Not enough history yet.`
+
+Tests: one write/day, prune edge, clear, band-since rising/falling/flat, learning off writes nothing. No daemon change, polling, timer, or network access.
+
+### SX03
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX03.
+
+First inspect and record in row notes exactly what `PresentationMode::Applications` and `app_score_rows` already show; add only missing behavior.
+
+Implement new `scorecard/rollup.rs` with `AppRollup { app_key, app_name, items, review_count, high_count, max_score, newest_first_seen, last_seen }`. Applications mode shows highest band, `{n} to review`, and `New` when `newest_first_seen` is within `NEW_ITEM_DAYS = 7`.
+
+Add `ScoreSort::Newest` (first seen newest-first, tie-break item key) and filter `New this week`. Keep sorting deterministic and avoid touching weights, bands, preference features, or firewall decisions.
+
+Tests: rollup counts, exact 7-day edge, sort determinism, filter combinations, 1000-row check.
+
+### SX04
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX04.
+
+First verify how `save_decision` feeds the preference model and record it. Implement additive table `scorecard_marks(scope, key, decision, expires_at, created_at, PRIMARY KEY(scope, key))` with scopes app (`app_key`) and destination (`host_key`). Item marks remain in the existing feedback table.
+
+`resolve_feedback` precedence is item, then app, then destination, ignoring expired marks. Compute per item when building `Prefetch.feedback` so `ItemContext.feedback` and factors R02/R03 remain unchanged. An app/destination looks-fine mark must not apply when S01 or S02 is active; panel text exactly `Your mark is not applied because: {factor title}.`
+
+Expiry choices: 30 days, 1 year, never. Prune in maintain. Clear learned/reset removes rows. Preference-model training remains item-level only; catalog is not involved. UI: Looks fine offers `This item`, `This app`, `This destination` plus expiry choice; Marks list shows scope, name, decision, expires, Remove.
+
+Tests: precedence, expiry edge, S01/S02 exclusion, removal, clear learned, training samples unchanged.
+
+### SX05
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX05.
+
+Extend `model.rs` `Unusualness` with components `Vec<{ id, label, surprise, share_percent }>`. Preserve exactly: host 0.4, port 0.2, ASN 0.2, hour 0.2 weights; ASN-missing renormalization; unusualness value; bonus. Do not touch `WEIGHTS`, band thresholds, preference features, or firewall decisions.
+
+Use labels `Destination`, `Port`, `Network owner`, `Hour of day`. Shares use largest-remainder rounding and add to 100. Details line exact form: `Mostly from: Destination {x}%, Hour of day {y}%, Port {z}%.` Show only components above 10%.
+
+Tests: shares sum to 100, ASN-missing case, value and bonus unchanged against golden numbers.
+
+### SX06
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX06.
+
+Implement read-only `findings_for_item(item_key) -> { count, max_severity, first_case_id }` in `assistant/review.rs`, using the latest completed review only and returning nothing when no review exists or Assistant is off.
+
+Scorecard row badge exact form `{n} findings`, with highest severity text and hidden at zero. Details button `Open in Assistant` uses a new `assistant_open_case(case_id)` callback. The existing Adjust link back to Scorecard remains. Keep this as thin glue; no daemon/polling/network/timer and no scoring/firewall effect.
+
+Tests: counts/severity match, no badge when empty or disabled, button targets the right case.
+
+### SX07
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 6 SX07.
+
+First verify which save-file dialog pattern the app already uses and record it. Implement new `scorecard/export.rs` with `to_csv(items, learning) -> String`.
+
+Exact columns: app, destination, remote_ip, ports, protocol, country, network_owner, band, score, main_reason, first_seen_utc, last_seen_utc, decision, factor_ids, catalog_entry.
+
+Use RFC 4180 quoting. A cell starting with `=`, `+`, `-`, `@`, tab or CR gets a leading apostrophe. ISO 8601 UTC times. Semicolon-separated factor ids. At most `MAX_SCORECARD_ROWS`; honor current filters and sort. Use the existing save-file dialog pattern. Cancel writes nothing. Button text `Export CSV`.
+
+Tests: quoting, spreadsheet-formula guard, ISO times, empty list gives header only, cancel path.
+
+### NGX01
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 7 NGX01.
+
+First verify existing graph hover/legend/filter/search capabilities and data available for dashed edges/threat badge; record findings. Implement new `network/graph_info.rs` with `node_badges(device, ctx)` and `hover_text(device, ctx)`.
+
+Badge rules: open Assistant findings/severity using logic behind `network_graph_assistant_highlights`; threat from device threat-indicator hits; `is_new` within `NEW_DEVICE_HOURS = 24` in `thresholds.rs`; unmanaged forwarded device without device rules; services open-port count. Extend `NetworkGraphNodeRow` with badge fields. Every badge needs number/short word, not colour alone.
+
+Hover callback `node_hover_changed(string, bool)` and `hover_card_text`; build hover text only in callback, never per-second rebuild. Max 6 lines/240 chars with exact required sparse/full content. Edges get solid/dashed style and `upload_dominant`; dashed only when existing blocked-history/prompt data supports it. Legend exact strings are in the requirements.
+
+Tests: badge rules, full/sparse hover, callback-only construction, layout signature unchanged, GUI smoke.
+
+### NGX02
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 7 NGX02.
+
+Implement new `network/graph_filter.rs` with `GraphFilter { kinds, online_only, has_findings, new_only, cluster, query }` and deterministic `matches`. Query is case-insensitive substring over name, IPs, hostname, vendor and MAC; MAC comparison ignores separators so `aa:bb`, `AA-BB`, `aabb` match.
+
+Non-matching nodes draw at 25% opacity and keep positions. No layout recompute on filter change. Show `{m} of {n} devices match`. Controls: search box, type dropdown, `Online only`, `Has findings`, `New`, cluster dropdown, `Clear filters`.
+
+Add list view with header switch `Graph | List` (requirement text; avoid pipe in row title only). Columns: Name, IP, MAC, Vendor, Type, Status, Last seen, Findings, Traffic (1 h). Header-click sort, ties by device id, same filters, max 500 rows. Row/node selection syncs both ways.
+
+Tests: every filter, MAC forms, sort determinism, selection sync, `should_request_layout` false after filter change, 500-row check.
+
+### NGX03
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 7 NGX03.
+
+First verify what forwarded-device traffic rows contain and record findings. Implement new `network/device_sections.rs`, rendered by `show_network_device_details` after identity and before actions.
+
+Sections: Traffic (24 hours) top five applications/destinations for connections between this computer and device, using forwarded talker rows for forwarded devices; exact note `Connections seen by this computer.` and empty text `No connections seen in the last 24 hours.` Services: open ports with port-table names, mDNS services, SSDP server/type. History: first seen, last seen, online/offline since; no address history because that needs new storage. Findings: open Assistant cases for device with `Open in Assistant`. Keep existing forwarded-device rules section.
+
+Each list max five lines with `Show more`. Sanitize device/app/host strings with existing sanitizers. Tests: empty states, ordering, truncation, sanitization.
+
+### NGX04
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 7 NGX04. Depends on NGX01-NGX03.
+
+Implement `network_graph_internet_expanded` and `expanded_app`. Internet details gets `Show applications`; collapsing restores exact earlier layout. Expanded state shows up to 12 deterministic application nodes prefixed `app:` around Internet, from live connections by connection count/bytes, with app icon/name and existing Scorecard band colour only when a result already exists. Clicking app shows up to 15 destination nodes prefixed `dest:` grouped by network owner/country (`unknown network` when geo missing). Clicking destination opens Scorecard tab on that item.
+
+Cap 40 virtual nodes plus `+{n} more`. Virtual nodes are never saved as positions. Extend `GraphLayoutRequest` so worker placement is deterministic. Do not start a Scorecard run. Exact panel note: `Shows connections this computer made. It does not show other devices' traffic unless forwarding is on.`
+
+Tests: layout determinism, caps, collapse restores layout, click mapping, no work when tab hidden.
+
+### QL08
+
+Source: `.devin/task-inputs/assistant/04-AGREED-AFTER-MODEL-DECISION.md` section 8. Final gate after SX01-SX07 and NGX01-NGX04.
+
+Run or orchestrate: `cargo fmt --check`, `cargo check --workspace`, `cargo test --workspace --no-fail-fast`, playbook-lint, `.devin/check-static.sh`, `.devin/check-leaks.sh`, `.devin/check-cpu.sh`, `.devin/check-security.sh`, release build, and Scorecard plus Network graph GUI smoke checks. Use the external verification phase for heavyweight commands.
+
+Report Scorecard with 1000 rows (render time, memory), graph with 500 nodes (time per update, memory), and added database size. Update docs, README, REQUIREMENTS, help text, CHANGELOG and learning storage disclosure. Confirm no card text, golden file, weight, or band threshold changed outside DT15/DT16 additions. Document Linux/platform evidence boundaries honestly.

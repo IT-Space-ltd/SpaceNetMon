@@ -1,0 +1,136 @@
+{
+  "owner_approval_date": "2026-12-22",
+  "approval_record": "Owner approved 2026-12-22 verbatim: PB-C01, C03, C04, C05, C06 and PB-B03, B04, U01, U02, U03; shared labels If you allow it / If you block it / If you ignore this for PB-C, PB-B, PB-U; PB-C06 suppresses PB-C01 for the same security-category row; two short batches of five accepted; PB-P03 and PB-S03 stay removed; PB-P02, PB-P05, PB-S01 deferred (facts unavailable).",
+  "wording_status": "approved verbatim; implementation must not rewrite user-visible prose",
+  "schema_note": "owner-approved prose input only; implementation-only machine fields are derived later without changing approved prose bytes",
+  "batch": "batch-01-catalog",
+  "shared_labels": {
+    "PB-C": {
+      "if_allowed_label": "If you allow it",
+      "if_blocked_label": "If you block it",
+      "if_ignored_label": "If you ignore this"
+    }
+  },
+  "cards": [
+    {
+      "id": "PB-C01",
+      "title": "Known app, destination not on its expected list",
+      "severity_hint": "Low",
+      "fires_when": "A program matched to a catalog entry connects to a destination that is not on that entry's list of expected domains. The entry lists at least one expected domain.",
+      "not_when": "The entry has no expected domains; the destination matches an expected domain; the entry is in the security category and is shown under PB-C06; you marked the item looks fine.",
+      "meaning": "{app} matches the catalog entry {entry}. It is connecting to {destination}, which is not on that entry's list of expected domains.",
+      "why": "The expected list is short and incomplete. Programs also use cloud and content providers that it does not name. The mismatch alone does not show a problem.",
+      "if_allowed": "The connection continues under your existing rules.",
+      "if_blocked": "{app} cannot reach {destination}. Features that depend on it may stop working.",
+      "if_ignored": "The connection continues and the finding stays on the list.",
+      "steps": [
+        "Check whether {destination} belongs to the company that makes {app}.",
+        "Open the Scorecard details and compare the other active factors.",
+        "Add a rule only if the combined evidence supports it."
+      ],
+      "false_positive": "Programs often use cloud and content providers that the catalog does not list.",
+      "adjust_spec": "Scorecard details, \"Open Scorecard details for {app} and review the active factor evidence.\"; rule editor, \"Open rule editor for {app}; prefill {destination}.\"",
+      "placeholder_inventory": [
+        "app",
+        "entry",
+        "destination"
+      ]
+    },
+    {
+      "id": "PB-C03",
+      "title": "Name matches a known program, but not its usual folder",
+      "severity_hint": "Medium",
+      "fires_when": "The program file name matches a catalog entry that lists usual install folders, and the file is in a folder that is not on that list.",
+      "not_when": "The entry lists no install folders for this system; the file is in a listed folder; the program matches a protected system path; you marked the item looks fine.",
+      "meaning": "{app} has the same file name as the catalog entry {entry}, but it runs from {folder}, which is not one of that program's usual install folders.",
+      "why": "A file name does not show who made the file, and this check is not a signature check. Portable copies and per-user installs also run from other folders.",
+      "if_allowed": "The connection continues under your existing rules.",
+      "if_blocked": "{app} cannot connect from this file. If it is a portable copy you use, it will not reach the network.",
+      "if_ignored": "The finding stays on the list. Nothing else changes.",
+      "steps": [
+        "Check how the file got to {folder} and whether you put it there.",
+        "Compare it with the program you expect, for example by its install source.",
+        "Block it only if you cannot explain where it came from."
+      ],
+      "false_positive": "Portable and per-user installs run from folders the catalog does not list.",
+      "adjust_spec": "Scorecard details, same instruction as C01.",
+      "placeholder_inventory": [
+        "app",
+        "entry",
+        "folder"
+      ]
+    },
+    {
+      "id": "PB-C04",
+      "title": "A tool used by administrators and attackers is connecting",
+      "severity_hint": "Low",
+      "fires_when": "A program matched to a catalog entry marked dual-use makes an outbound connection.",
+      "not_when": "The connection stays on this computer; you marked the item looks fine.",
+      "meaning": "{app} matches {entry}, a tool used by administrators and security testers. It is also used by attackers. It connected to {destination}.",
+      "why": "The catalog flag describes the tool, not the person using it. Seeing the tool does not show why it is running.",
+      "if_allowed": "The connection continues under your existing rules.",
+      "if_blocked": "{app} cannot reach {destination}. Work that depends on the tool may fail.",
+      "if_ignored": "The finding stays on the list.",
+      "steps": [
+        "Check whether you or someone you work with started {app}.",
+        "Look at the destination and the other factors in the Scorecard details.",
+        "Block the tool if you do not recognize its use."
+      ],
+      "false_positive": "Administrators and students run these tools on their own networks.",
+      "adjust_spec": "Scorecard details; rule editor.",
+      "placeholder_inventory": [
+        "app",
+        "entry",
+        "destination"
+      ]
+    },
+    {
+      "id": "PB-C05",
+      "title": "A remote access program is connected",
+      "severity_hint": "Low",
+      "fires_when": "A program matched to a catalog entry in the remote-access category has a current connection.",
+      "not_when": "The connection stays on this computer; you marked the item looks fine.",
+      "meaning": "{app} matches {entry}, a remote access program. It has a connection to {destination} now.",
+      "why": "Remote access programs let another person see or control a computer. They are normal for support and home use. The category describes the program, not how it is being used.",
+      "if_allowed": "The connection continues under your existing rules. Remote sessions can continue.",
+      "if_blocked": "{app} cannot connect to {destination}. Remote sessions end or cannot start.",
+      "if_ignored": "The finding stays on the list.",
+      "steps": [
+        "Check whether you or an administrator started a remote session.",
+        "Look at the destination in the Scorecard details.",
+        "Block the program if you do not use remote access."
+      ],
+      "false_positive": "Support staff and family members use these tools by agreement.",
+      "adjust_spec": "Scorecard details; rule editor.",
+      "placeholder_inventory": [
+        "app",
+        "entry",
+        "destination"
+      ]
+    },
+    {
+      "id": "PB-C06",
+      "title": "Security program connecting outside its expected list",
+      "severity_hint": "Medium",
+      "fires_when": "A program matched to a security-category catalog entry connects to a destination that is not on that entry's list of expected domains. The entry lists at least one expected domain.",
+      "not_when": "The destination is on the entry's expected list; the entry has no expected domains; you marked the item looks fine.",
+      "meaning": "{app} matches the security program {entry}. It is connecting to {destination}, which is not on that program's list of expected domains.",
+      "why": "Security programs contact update and cloud services that the catalog may not list. A program with this much access deserves a second look when its destination is new to the list. The name match is not a signature check.",
+      "if_allowed": "The connection continues. Protection that needs {destination} keeps working.",
+      "if_blocked": "{app} cannot reach {destination}. Updates or cloud checks may stop, and protection can weaken.",
+      "if_ignored": "The finding stays on the list.",
+      "steps": [
+        "Look up the company that owns {destination}.",
+        "Check the program's own settings or documentation for the services it uses.",
+        "Create a rule only after you confirm the destination."
+      ],
+      "false_positive": "Security programs use update and cloud services the catalog does not list.",
+      "adjust_spec": "Scorecard details; rule editor.",
+      "placeholder_inventory": [
+        "app",
+        "entry",
+        "destination"
+      ]
+    }
+  ]
+}
