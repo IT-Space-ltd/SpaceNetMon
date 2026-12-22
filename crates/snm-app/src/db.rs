@@ -134,7 +134,12 @@ CREATE TABLE IF NOT EXISTS assistant_baseline_apps (
     exe_path TEXT NOT NULL DEFAULT '',
     file_size INTEGER,
     file_modified_ns INTEGER,
-    file_observed INTEGER);
+    file_observed INTEGER,
+    file_change_conn_key TEXT NOT NULL DEFAULT '',
+    file_change_item_key TEXT NOT NULL DEFAULT '',
+    file_change_previous_size INTEGER,
+    file_change_previous_modified_ns INTEGER,
+    file_change_detected INTEGER);
 CREATE INDEX IF NOT EXISTS idx_assistant_baseline_apps_seen ON assistant_baseline_apps(last_seen);
 CREATE TABLE IF NOT EXISTS assistant_baseline_destinations (
     app_key TEXT NOT NULL,
@@ -184,6 +189,26 @@ fn now() -> i64 {
 
 pub const BLACKLIST_SCAN_BATCH_ROWS: usize = 8192;
 
+fn apply_additive_migrations(conn: &Connection) {
+    let _ = conn.execute(
+        "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0",
+        [],
+    );
+    for migration in [
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_conn_key TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_item_key TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_previous_size INTEGER",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_previous_modified_ns INTEGER",
+        "ALTER TABLE assistant_baseline_apps ADD COLUMN file_change_detected INTEGER",
+    ] {
+        let _ = conn.execute(migration, []);
+    }
+}
+
 impl Db {
     pub fn open() -> rusqlite::Result<Self> {
         let path = db_path();
@@ -195,14 +220,7 @@ impl Db {
         conn.pragma_update(None, "cache_size", -512)?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        let _ = conn.execute(
-            "ALTER TABLE blacklists ADD COLUMN usage_count INTEGER DEFAULT 0",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE blacklists ADD COLUMN last_used INTEGER DEFAULT 0",
-            [],
-        );
+        apply_additive_migrations(&conn);
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -1165,6 +1183,61 @@ mod tests {
                 "assistant_finding_state"
             ]
         );
+    }
+
+    #[test]
+    fn legacy_baseline_schema_gains_file_change_columns_additively() {
+        let conn = Connection::open_in_memory().expect("legacy in-memory database opens");
+        conn.execute_batch(
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+             CREATE TABLE assistant_baseline_apps (
+                app_key TEXT PRIMARY KEY,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                total_connections INTEGER NOT NULL DEFAULT 0,
+                exe_path TEXT NOT NULL DEFAULT '',
+                file_size INTEGER,
+                file_modified_ns INTEGER,
+                file_observed INTEGER);",
+        )
+        .expect("legacy baseline schema is created");
+        conn.execute_batch(SCHEMA)
+            .expect("current additive schema applies");
+        apply_additive_migrations(&conn);
+
+        let mut statement = conn
+            .prepare("PRAGMA table_info(assistant_baseline_apps)")
+            .expect("baseline table info prepares");
+        let columns = statement
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("baseline table info reads")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("baseline table info collects");
+        for column in [
+            "file_change_conn_key",
+            "file_change_item_key",
+            "file_change_previous_size",
+            "file_change_previous_modified_ns",
+            "file_change_detected",
+        ] {
+            assert!(
+                columns.iter().any(|existing| existing == column),
+                "missing migrated column {column}: {columns:?}"
+            );
+        }
+        conn.execute(
+            "INSERT INTO assistant_baseline_apps (app_key,first_seen,last_seen) VALUES ('app',1,2)",
+            [],
+        )
+        .expect("legacy-shaped row inserts after migration");
+        let keys = conn
+            .query_row(
+                "SELECT file_change_conn_key,file_change_item_key FROM assistant_baseline_apps WHERE app_key='app'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .expect("migrated file-change keys read");
+        assert_eq!(keys, (String::new(), String::new()));
     }
 
     #[test]

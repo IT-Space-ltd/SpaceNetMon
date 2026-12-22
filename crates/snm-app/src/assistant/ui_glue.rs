@@ -1,3 +1,4 @@
+use super::baseline_purpose::{BaselinePurposeEvalContext, evaluate_baseline_purpose};
 use super::catalog::{CatalogEvalContext, evaluate_catalog};
 use super::evidence::{evidence_lines_for_card, present_evidence};
 use super::facts::{
@@ -328,6 +329,53 @@ pub fn start_review_worker(
 pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewResult {
     let started_unix_ms = now_unix_millis();
     let collected_at = UnixMillis(started_unix_ms);
+    let mut errors = Vec::new();
+    let learning_enabled = super::settings::learn_normal_enabled(db);
+    let scorecard_items = request.scorecard_items.as_deref().unwrap_or(&[]);
+    let baseline_app_keys = scorecard_items
+        .iter()
+        .map(|item| item.app_key.clone())
+        .filter(|key| !key.is_empty())
+        .collect::<BTreeSet<_>>();
+    let baseline_apps = if learning_enabled && !baseline_app_keys.is_empty() {
+        match super::baseline::baseline_apps_for_keys(db, &baseline_app_keys) {
+            Ok(rows) => Some(rows),
+            Err(error) => {
+                errors.push(format!(
+                    "could not load assistant baseline applications: {error}"
+                ));
+                None
+            }
+        }
+    } else {
+        Some(std::collections::HashMap::new())
+    };
+    let interactive_baseline_app_keys = scorecard_items
+        .iter()
+        .filter(|item| {
+            item.catalog_background_class
+                .eq_ignore_ascii_case("interactive")
+        })
+        .map(|item| item.app_key.clone())
+        .filter(|key| !key.is_empty())
+        .collect::<BTreeSet<_>>();
+    let baseline_hours = if learning_enabled && !interactive_baseline_app_keys.is_empty() {
+        match super::baseline::baseline_hours_for_apps(
+            db,
+            &interactive_baseline_app_keys,
+            started_unix_ms / 1000,
+        ) {
+            Ok(rows) => Some(rows),
+            Err(error) => {
+                errors.push(format!(
+                    "could not load assistant baseline hourly rows: {error}"
+                ));
+                None
+            }
+        }
+    } else {
+        Some(std::collections::HashMap::new())
+    };
     let snapshot = collect_facts(
         FactCollectorInput {
             firewall_status: request.firewall_status.as_ref(),
@@ -335,11 +383,11 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             daemon_status: request.daemon_status.as_ref(),
             tls_status: request.tls_status.as_ref(),
             scorecard_items: request.scorecard_items.as_deref(),
+            baseline_apps: baseline_apps.as_ref(),
             network_inventory: request.network_inventory.as_ref(),
         },
         collected_at,
     );
-    let mut errors = Vec::new();
     let prior_first_seen = match store::finding_first_seen_map(db) {
         Ok(map) => map,
         Err(error) => {
@@ -376,9 +424,18 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             prior_first_seen: Some(&prior_first_seen),
         },
     );
+    let baseline_purpose = evaluate_baseline_purpose(
+        &snapshot,
+        BaselinePurposeEvalContext {
+            prior_first_seen: Some(&prior_first_seen),
+            learning_enabled,
+            baseline_hours: baseline_hours.as_ref(),
+        },
+    );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
     findings.extend(catalog.findings);
+    findings.extend(baseline_purpose.findings);
     // Finding-group checkboxes and the Low-sensitivity informational rule
     // filter evaluator emission only. Filtered kinds are not emitted at all:
     // they persist no first-seen state and record no coverage, exactly as if
@@ -542,6 +599,8 @@ fn user_visible_source_label(source: FactSource) -> Option<&'static str> {
         FactSource::Scorecard => Some("scorecard"),
         FactSource::ThreatIndicatorHits => Some("threat indicator hits"),
         FactSource::NetworkInventory => Some("network inventory"),
+        FactSource::Baseline => Some("local baseline"),
+        FactSource::CatalogPurpose => Some("domain-purpose catalog"),
         FactSource::TlsInspectionStatus | FactSource::DaemonStatus | FactSource::DaemonAudit => {
             None
         }
@@ -1072,6 +1131,14 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
         signature_update_json(&mut hasher, &item.catalog_install_folders);
         signature_update_json(&mut hasher, &item.catalog_location_hint_count);
         signature_update_json(&mut hasher, &item.catalog_unresolved_location_hint_count);
+        signature_update_text(&mut hasher, &item.catalog_background_class);
+        signature_update_json(&mut hasher, &item.catalog_domain_purpose_tags.len());
+        for tag in &item.catalog_domain_purpose_tags {
+            signature_update_text(&mut hasher, &tag.domain_suffix);
+            signature_update_text(&mut hasher, &tag.purpose);
+            signature_update_text(&mut hasher, &tag.source_type);
+            signature_update_text(&mut hasher, &tag.source_ref);
+        }
         signature_update_json(&mut hasher, &item.active_now);
         signature_update_json(&mut hasher, &item.active_leaves_computer);
         signature_update_json(&mut hasher, &item.active_outbound_initiation_observed);
@@ -1194,6 +1261,8 @@ mod tests {
             catalog_install_folders: vec!["/opt/example".into()],
             catalog_location_hint_count: 1,
             catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: String::new(),
+            catalog_domain_purpose_tags: Vec::new(),
             active_now: true,
             active_leaves_computer: true,
             active_outbound_initiation_observed: true,
@@ -2227,6 +2296,174 @@ mod tests {
             &disabled_db,
             &manual_catalog_review_request(informational_catalog_item()),
         );
+        assert_eq!(disabled.active_findings, 0);
+        assert!(
+            store::coverage_entries(&disabled_db)
+                .expect("coverage loads")
+                .is_empty()
+        );
+        assert!(
+            store::finding_first_seen_map(&disabled_db)
+                .expect("first-seen state loads")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn baseline_file_change_card_uses_persisted_ready_baseline_and_group_before_persistence() {
+        fn purposeless_item() -> ScoredItem {
+            let mut item = informational_catalog_item();
+            item.item_key = "example|update.example.com".into();
+            item.host_key = "update.example.com".into();
+            item.destination = "update.example.com".into();
+            item.catalog_category = "productivity".into();
+            item.catalog_entry_name = String::new();
+            item.catalog_expected_domain_suffixes = Vec::new();
+            item.catalog_dual_use = false;
+            item.catalog_install_folders = Vec::new();
+            item.catalog_location_hint_count = 0;
+            item.active_now = false;
+            item.active_leaves_computer = false;
+            item.active_outbound_initiation_observed = false;
+            item
+        }
+
+        fn seed_file_change_baseline(db: &Db) {
+            let now = now_unix_millis() / 1000;
+            db.with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO assistant_baseline_apps
+                     (app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed,file_change_conn_key,file_change_item_key,file_change_previous_size,file_change_previous_modified_ns,file_change_detected)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                    rusqlite::params![
+                        "example",
+                        now - 8 * 24 * 3600,
+                        now,
+                        200_i64,
+                        "/opt/example/bin/example",
+                        101_i64,
+                        2_000_i64,
+                        now,
+                        "proving-connection",
+                        "example|update.example.com",
+                        100_i64,
+                        1_000_i64,
+                        now - 10,
+                    ],
+                )
+            })
+            .expect("baseline row inserts");
+        }
+
+        let normal_db = Db::open_in_memory().expect("in-memory database opens");
+        seed_file_change_baseline(&normal_db);
+        let normal = run_review(
+            &normal_db,
+            &manual_catalog_review_request(purposeless_item()),
+        );
+        assert_eq!(normal.active_findings, 1);
+        assert!(
+            store::finding_first_seen_map(&normal_db)
+                .expect("first-seen state loads")
+                .keys()
+                .any(|key| key.as_str().starts_with("PB-B04|")),
+            "PB-B04 is emitted for the exact proving scorecard item"
+        );
+
+        for (learning_enabled, baseline_group_enabled, label) in [
+            (false, true, "learning off"),
+            (true, false, "baseline group disabled"),
+        ] {
+            let db = Db::open_in_memory().expect("in-memory database opens");
+            seed_file_change_baseline(&db);
+            if !learning_enabled {
+                super::super::settings::set_learn_normal_enabled(&db, false);
+            }
+            if !baseline_group_enabled {
+                super::super::settings::set_finding_group_enabled(
+                    &db,
+                    super::super::settings::AssistantFindingGroup::Baseline,
+                    false,
+                );
+            }
+            let review = run_review(&db, &manual_catalog_review_request(purposeless_item()));
+            assert_eq!(review.active_findings, 0, "PB-B04 suppressed when {label}");
+            assert!(
+                store::coverage_entries(&db)
+                    .expect("coverage loads")
+                    .is_empty(),
+                "suppressed PB-B04 records no coverage when {label}"
+            );
+            assert!(
+                store::finding_first_seen_map(&db)
+                    .expect("first-seen state loads")
+                    .is_empty(),
+                "suppressed PB-B04 persists no first-seen state when {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn purpose_informational_cards_obey_sensitivity_and_group_before_persistence() {
+        let mut item = informational_catalog_item();
+        item.item_key = "example|update.example.com".into();
+        item.host_key = "update.example.com".into();
+        item.destination = "update.example.com".into();
+        item.catalog_category = "productivity".into();
+        item.catalog_entry_name = String::new();
+        item.catalog_expected_domain_suffixes = Vec::new();
+        item.catalog_dual_use = false;
+        item.catalog_install_folders = Vec::new();
+        item.catalog_location_hint_count = 0;
+        item.active_now = false;
+        item.active_leaves_computer = false;
+        item.active_outbound_initiation_observed = false;
+        item.catalog_domain_purpose_tags = vec![crate::catalog::CatalogDomainPurposeTag {
+            domain_suffix: "example.com".into(),
+            purpose: "update".into(),
+            source_type: "test".into(),
+            source_ref: "fixture".into(),
+        }];
+
+        let normal_db = Db::open_in_memory().expect("in-memory database opens");
+        let normal = run_review(&normal_db, &manual_catalog_review_request(item.clone()));
+        assert_eq!(normal.active_findings, 1);
+        assert!(
+            store::finding_first_seen_map(&normal_db)
+                .expect("first-seen state loads")
+                .keys()
+                .any(|key| key.as_str().starts_with("PB-U01|")),
+            "PB-U01 is emitted at Normal sensitivity"
+        );
+
+        let low_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_sensitivity(
+            &low_db,
+            super::super::settings::AssistantSensitivity::Low,
+        );
+        let low = run_review(&low_db, &manual_catalog_review_request(item.clone()));
+        assert_eq!(
+            low.active_findings, 0,
+            "PB-U cards are fixed informational cards hidden at Low sensitivity"
+        );
+        assert!(
+            store::coverage_entries(&low_db)
+                .expect("coverage loads")
+                .is_empty()
+        );
+        assert!(
+            store::finding_first_seen_map(&low_db)
+                .expect("first-seen state loads")
+                .is_empty()
+        );
+
+        let disabled_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &disabled_db,
+            super::super::settings::AssistantFindingGroup::Purpose,
+            false,
+        );
+        let disabled = run_review(&disabled_db, &manual_catalog_review_request(item));
         assert_eq!(disabled.active_findings, 0);
         assert!(
             store::coverage_entries(&disabled_db)

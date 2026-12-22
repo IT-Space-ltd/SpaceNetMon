@@ -900,6 +900,11 @@ mod tests {
                     "file_size INTEGER",
                     "file_modified_ns INTEGER",
                     "file_observed INTEGER",
+                    "file_change_conn_key TEXT NOT NULL",
+                    "file_change_item_key TEXT NOT NULL",
+                    "file_change_previous_size INTEGER",
+                    "file_change_previous_modified_ns INTEGER",
+                    "file_change_detected INTEGER",
                 ][..],
             ),
             (

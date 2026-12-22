@@ -4590,7 +4590,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards stay hidden: this is active for the dual-use/remote-access catalog cards and will apply unchanged when the still-pending purpose series ships. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
+                                                        text: "Sensitivity scales the centralized detection thresholds in thresholds.rs only: direct count, age, duration, share, and port-span thresholds double at Low and halve at High; inverse-direction confidence, renewal-warning, and recency windows scale oppositely. It never changes fact collection, severity ordering, enforcement, or card wording. At Low, the purely informational cards stay hidden: this is active for the dual-use/remote-access catalog cards and the purpose series. Evidence windows written into card text, sample-size minimums, and list-parser shape limits are fixed and never scale.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
@@ -4618,7 +4618,7 @@ slint::slint! {
                                                         }
                                                     }
                                                     Text {
-                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog is active. Protocol, Baseline, Purpose, and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred.";
+                                                        text: "An unchecked group is not emitted at all: its findings are filtered before first-seen state and coverage are stored, exactly as if the evaluator had not produced them. Catalog, Baseline, and Purpose are active. Protocol and Hygiene are honest no-ops in this build because their evaluators or required fact plumbing are not implemented, or their rows are explicitly deferred.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;

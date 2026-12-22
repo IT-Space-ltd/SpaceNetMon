@@ -47,11 +47,11 @@ pub fn evaluate_catalog(
     }
 }
 
-fn key(name: &str) -> Option<FactKey> {
+pub(crate) fn key(name: &str) -> Option<FactKey> {
     FactKey::new(name).ok()
 }
 
-fn put_fact(facts: &mut FactMap, name: &str, value: FactValue) {
+pub(crate) fn put_fact(facts: &mut FactMap, name: &str, value: FactValue) {
     if let Some(key) = key(name) {
         facts.insert(key, value);
     }
@@ -264,9 +264,9 @@ fn evaluate_remote_access(
     }
 }
 
-type ScopedFields<'a> = BTreeMap<&'a str, &'a FactValue>;
+pub(crate) type ScopedFields<'a> = BTreeMap<&'a str, &'a FactValue>;
 
-fn scoped_rows<'a>(
+pub(crate) fn scoped_rows<'a>(
     snapshot: &'a FactSnapshot,
     collection: &str,
 ) -> BTreeMap<&'a str, ScopedFields<'a>> {
@@ -297,28 +297,28 @@ fn scoped_rows<'a>(
     rows
 }
 
-fn text_field<'a>(fields: &ScopedFields<'a>, name: &str) -> Option<&'a str> {
+pub(crate) fn text_field<'a>(fields: &ScopedFields<'a>, name: &str) -> Option<&'a str> {
     match fields.get(name) {
         Some(FactValue::Text(value)) => Some(value.as_str()),
         _ => None,
     }
 }
 
-fn bool_field(fields: &ScopedFields<'_>, name: &str) -> Option<bool> {
+pub(crate) fn bool_field(fields: &ScopedFields<'_>, name: &str) -> Option<bool> {
     match fields.get(name) {
         Some(FactValue::Boolean(value)) => Some(*value),
         _ => None,
     }
 }
 
-fn integer_field(fields: &ScopedFields<'_>, name: &str) -> Option<i64> {
+pub(crate) fn integer_field(fields: &ScopedFields<'_>, name: &str) -> Option<i64> {
     match fields.get(name) {
         Some(FactValue::Integer(value) | FactValue::TimestampUnixMs(value)) => Some(*value),
         _ => None,
     }
 }
 
-fn text_list_field(fields: &ScopedFields<'_>, name: &str) -> Vec<String> {
+pub(crate) fn text_list_field(fields: &ScopedFields<'_>, name: &str) -> Vec<String> {
     match fields.get(name) {
         Some(FactValue::TextList(values)) => values.clone(),
         _ => Vec::new(),
@@ -447,6 +447,8 @@ mod tests {
             catalog_install_folders: vec!["/opt/example".into()],
             catalog_location_hint_count: 1,
             catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: String::new(),
+            catalog_domain_purpose_tags: Vec::new(),
             active_now: true,
             active_leaves_computer: true,
             active_outbound_initiation_observed: true,
@@ -809,6 +811,8 @@ mod tests {
             "catalog_install_folders",
             "catalog_location_hint_count",
             "catalog_unresolved_location_hint_count",
+            "catalog_background_class",
+            "catalog_domain_purpose_tags",
             "active_now",
             "active_leaves_computer",
             "active_outbound_initiation_observed",

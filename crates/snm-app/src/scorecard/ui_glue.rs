@@ -60,6 +60,14 @@ pub struct ScoredItem {
     pub catalog_install_folders: Vec<String>,
     pub catalog_location_hint_count: usize,
     pub catalog_unresolved_location_hint_count: usize,
+    /// Schema-controlled background/interaction class copied after scoring as
+    /// Assistant/display metadata only. Empty means no sourced fact exists.
+    pub catalog_background_class: String,
+    /// Domain-purpose tags copied after scoring from the read-only offline
+    /// catalog for this item's destination. They are Assistant/display metadata
+    /// only and must never enter ItemContext, preference features, weights,
+    /// firewall decisions, automatic rules, or default decisions.
+    pub catalog_domain_purpose_tags: Vec<crate::catalog::CatalogDomainPurposeTag>,
     /// Whether at least one row for this scorecard item was present in the
     /// live socket-table snapshot submitted to the worker. This is copied
     /// after scoring as Assistant review metadata only.
@@ -1027,6 +1035,8 @@ fn run_scoring(
     let mut additive_fact_cache =
         HashMap::<String, Option<crate::catalog::CatalogEntryAdditiveFacts>>::new();
     let mut file_name_match_cache = HashMap::<(String, String), bool>::new();
+    let mut domain_purpose_cache =
+        HashMap::<String, Vec<crate::catalog::CatalogDomainPurposeTag>>::new();
     let catalog_os = current_catalog_os();
     let home = std::env::var("HOME").ok();
     let mut items = contexts
@@ -1121,6 +1131,14 @@ fn run_scoring(
                     )
                 })
                 .unwrap_or_default();
+            let catalog_domain_purpose_tags = domain_purpose_cache
+                .entry(context.host_key.clone())
+                .or_insert_with(|| {
+                    resources
+                        .catalog
+                        .domain_purpose_tags_for_domain(&context.host_key)
+                })
+                .clone();
             ScoredItem {
                 item_key: context.item_key.clone(),
                 app_key: context.app_key.clone(),
@@ -1160,6 +1178,11 @@ fn run_scoring(
                 catalog_location_hint_count: prepared_install_folders.current_os_hint_count,
                 catalog_unresolved_location_hint_count: prepared_install_folders
                     .unresolved_hint_count,
+                catalog_background_class: catalog_additive_facts
+                    .as_ref()
+                    .map(|facts| facts.background_class.clone())
+                    .unwrap_or_default(),
+                catalog_domain_purpose_tags,
                 active_now: active_item_keys.contains(&context.item_key),
                 active_leaves_computer: active_leaves_computer_keys.contains(&context.item_key),
                 active_outbound_initiation_observed: active_outbound_initiation_keys
@@ -1232,6 +1255,8 @@ mod tests {
             catalog_install_folders: Vec::new(),
             catalog_location_hint_count: 0,
             catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: String::new(),
+            catalog_domain_purpose_tags: Vec::new(),
             active_now: false,
             active_leaves_computer: false,
             active_outbound_initiation_observed: false,

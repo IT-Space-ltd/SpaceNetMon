@@ -44,9 +44,10 @@ pub const TLS_CERTIFICATE_ERRORS_THRESHOLD: i64 = 5;
 pub const TLS_CERTIFICATE_ERRORS_WINDOW_MS: i64 = 60 * 60 * 1000;
 pub const INBOUND_LISTED_ATTEMPTS_THRESHOLD: i64 = 3;
 
-// DET-21 defaults for the owner-approved new-rule cards. The evaluators for
-// these cards are blocked behind DT14 owner wording approval, but the numbers
-// live here and only here so no evaluator can hard-code them later.
+// DET-21 defaults for the owner-approved new-rule cards. The numbers live
+// here and only here so no evaluator can hard-code them later. PB-B03 uses
+// the unusual-hour value as a fixed evidence window because its approved
+// wording says exactly 14 days.
 pub const UNUSUAL_HOUR_NO_TRAFFIC_WINDOW_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const REFUSED_CONNECTIONS_PER_MINUTE_THRESHOLD: i64 = 20;
 pub const PROMPT_FATIGUE_PER_DAY_THRESHOLD: i64 = 5;

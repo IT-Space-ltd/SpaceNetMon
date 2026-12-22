@@ -17,9 +17,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/cards.json"
 CATALOG_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/catalog-cards.json"
+BASELINE_PURPOSE_CARDS_PATH = ROOT / "crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json"
 RULES_PATH = ROOT / "crates/snm-app/src/assistant/rules_policy.rs"
 THREATS_PATH = ROOT / "crates/snm-app/src/assistant/threats_dns_network_tls.rs"
 CATALOG_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/catalog.rs"
+BASELINE_PURPOSE_EVALUATOR_PATH = ROOT / "crates/snm-app/src/assistant/baseline_purpose.rs"
 STORE_PATH = ROOT / "crates/snm-app/src/assistant/store.rs"
 BASELINE_PATH = ROOT / "crates/snm-app/src/assistant/baseline.rs"
 REPORT_PATH = ROOT / "docs/assistant-coverage-report.md"
@@ -40,6 +42,7 @@ GROUPS = {
 ORIGINAL_MAXIMUM = {"R": 16, "T": 12, "D": 8, "N": 5, "L": 3}
 EXPECTED_MAXIMUM = {"R": 50, "T": 32, "D": 30, "N": 25, "L": 13}
 EXPECTED_CATALOG_IDS = ["PB-C01", "PB-C03", "PB-C04", "PB-C05", "PB-C06"]
+EXPECTED_BASELINE_PURPOSE_IDS = ["PB-B03", "PB-B04", "PB-U01", "PB-U02", "PB-U03"]
 
 EXPECTED_DEFERRED = {
     "PB-R07",
@@ -138,19 +141,22 @@ def load_cards(path: Path, name: str) -> list[dict]:
     return cards
 
 
-def load_inputs() -> tuple[list[dict], list[dict], dict[str, list[str]], str, str, str, str]:
+def load_inputs() -> tuple[list[dict], list[dict], list[dict], dict[str, list[str]], str, str, str, str, str]:
     cards = load_cards(CARDS_PATH, "cards.json")
     catalog_cards = load_cards(CATALOG_CARDS_PATH, "catalog-cards.json")
+    baseline_purpose_cards = load_cards(BASELINE_PURPOSE_CARDS_PATH, "baseline-purpose-cards.json")
     deferred = {}
     deferred.update(deferred_inventory(RULES_PATH))
     deferred.update(deferred_inventory(THREATS_PATH))
     return (
         cards,
         catalog_cards,
+        baseline_purpose_cards,
         deferred,
         production_source(RULES_PATH),
         production_source(THREATS_PATH),
         production_source(CATALOG_EVALUATOR_PATH),
+        production_source(BASELINE_PURPOSE_EVALUATOR_PATH),
         STORE_PATH.read_text(encoding="utf-8") + BASELINE_PATH.read_text(encoding="utf-8"),
     )
 
@@ -158,6 +164,7 @@ def load_inputs() -> tuple[list[dict], list[dict], dict[str, list[str]], str, st
 def validate(
     cards: list[dict],
     catalog_cards: list[dict],
+    baseline_purpose_cards: list[dict],
     deferred: dict[str, list[str]],
     production: str,
 ) -> None:
@@ -180,9 +187,12 @@ def validate(
     catalog_ids = [card.get("id") for card in catalog_cards]
     if catalog_ids != EXPECTED_CATALOG_IDS:
         raise ValueError(f"catalog card inventory mismatch: {catalog_ids}")
-    all_ids = ids + catalog_ids
-    if len(all_ids) != 155 or len(set(all_ids)) != 155:
-        raise ValueError("combined embedded inventory must contain exactly 155 unique cards")
+    baseline_purpose_ids = [card.get("id") for card in baseline_purpose_cards]
+    if baseline_purpose_ids != EXPECTED_BASELINE_PURPOSE_IDS:
+        raise ValueError(f"baseline/purpose card inventory mismatch: {baseline_purpose_ids}")
+    all_ids = ids + catalog_ids + baseline_purpose_ids
+    if len(all_ids) != 160 or len(set(all_ids)) != 160:
+        raise ValueError("combined embedded inventory must contain exactly 160 unique cards")
 
     if set(deferred) != EXPECTED_DEFERRED:
         missing = sorted(EXPECTED_DEFERRED - set(deferred))
@@ -207,14 +217,24 @@ def generate() -> str:
     (
         cards,
         catalog_cards,
+        baseline_purpose_cards,
         deferred,
         rules_production,
         threats_production,
         catalog_production,
+        baseline_purpose_production,
         bounded_source,
     ) = load_inputs()
-    production = rules_production + "\n" + threats_production + "\n" + catalog_production
-    validate(cards, catalog_cards, deferred, production)
+    production = (
+        rules_production
+        + "\n"
+        + threats_production
+        + "\n"
+        + catalog_production
+        + "\n"
+        + baseline_purpose_production
+    )
+    validate(cards, catalog_cards, baseline_purpose_cards, deferred, production)
 
     baseline_destinations = usize_constant(
         BASELINE_PATH.read_text(encoding="utf-8"), "BASELINE_MAX_DESTINATIONS_PER_APP"
@@ -253,7 +273,7 @@ def generate() -> str:
     counts = Counter()
     group_counts: dict[str, Counter] = defaultdict(Counter)
     rows = []
-    for card in cards + catalog_cards:
+    for card in cards + catalog_cards + baseline_purpose_cards:
         card_id = card["id"]
         letter = card_id[3]
         group = GROUPS[letter]
@@ -263,6 +283,8 @@ def generate() -> str:
         group_counts[group][status] += 1
         if letter == "C":
             series = "catalog batch"
+        elif letter in {"B", "U"}:
+            series = "baseline/purpose batch"
         elif int(card_id[4:]) <= ORIGINAL_MAXIMUM[letter]:
             series = "original 44"
         else:
@@ -280,16 +302,18 @@ def generate() -> str:
 
     implemented = counts["implemented"]
     deferred_count = counts["deferred"]
-    total_cards = len(cards) + len(catalog_cards)
-    if (implemented, deferred_count, total_cards) != (131, 24, 155):
+    total_cards = len(cards) + len(catalog_cards) + len(baseline_purpose_cards)
+    if (implemented, deferred_count, total_cards) != (136, 24, 160):
         raise ValueError(f"unexpected coverage count {implemented}/{deferred_count}/{total_cards}")
 
     input_hashes = [
         (CARDS_PATH, "original embedded playbook cards"),
         (CATALOG_CARDS_PATH, "catalog embedded playbook cards"),
+        (BASELINE_PURPOSE_CARDS_PATH, "baseline/purpose embedded playbook cards"),
         (RULES_PATH, "rules/policy evaluator and deferred inventory"),
         (THREATS_PATH, "threats/DNS/network/TLS evaluator and deferred inventory"),
         (CATALOG_EVALUATOR_PATH, "catalog evaluator"),
+        (BASELINE_PURPOSE_EVALUATOR_PATH, "baseline/purpose evaluator"),
         (STORE_PATH, "local coverage/store bound"),
         (BASELINE_PATH, "normal-behaviour baseline bound"),
     ]
@@ -327,7 +351,7 @@ def generate() -> str:
             "|---|---:|---:|---:|",
         ]
     )
-    for group in ("Rules", "Threats", "DNS", "Network", "TLS", "Catalog"):
+    for group in ("Rules", "Threats", "DNS", "Network", "TLS", "Catalog", "Baseline", "Purpose"):
         values = group_counts[group]
         total = values["implemented"] + values["deferred"]
         lines.append(f"| {group} | {values['implemented']} | {values['deferred']} | {total} |")
@@ -335,7 +359,7 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "The Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows in this table. The baseline/purpose cards in DT16 are owner-approved but remain pending implementation in their own task row; the hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. They are not silently counted as either implemented or deferred playbook coverage. Their Settings checkboxes are honest no-ops until owner-approved cards and evaluators ship. The Catalog group now contains the five owner-approved DT15 cards; PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.",
+            "The Protocol and Hygiene groups intentionally have zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. Protocol and Hygiene are not silently counted as either implemented or deferred playbook coverage, and their Settings checkboxes remain honest no-ops until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.",
             "",
             "## Deferred cards and exact missing facts",
             "",
@@ -354,11 +378,11 @@ def generate() -> str:
     lines.extend(
         [
             "",
-            "These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
+            "These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.",
             "",
             "## Runtime coverage data boundary",
             "",
-            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 155 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
+            "Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.",
             "",
             "Normal-behaviour baseline bounds used by the same local store are:",
             "",

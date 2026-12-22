@@ -2,8 +2,10 @@ use super::settings::learn_normal_enabled;
 use crate::capture::ByteCounts;
 use crate::db::Db;
 use crate::models::Connection;
-use rusqlite::{Connection as SqliteConnection, OptionalExtension, Transaction, params};
-use std::collections::{HashMap, HashSet};
+use rusqlite::{
+    Connection as SqliteConnection, OptionalExtension, Row, Transaction, params, params_from_iter,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -17,6 +19,7 @@ const MAX_PENDING_APPS: usize = 4096;
 const MAX_PENDING_DESTINATIONS: usize = 8192;
 const MAX_PENDING_HOURS: usize = 4096;
 const MAX_FILE_SCAN_CACHE_ENTRIES: usize = 512;
+const MAX_FILE_CHANGE_CONNECTION_KEY_BYTES: usize = 256;
 const FILE_SCAN_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -36,6 +39,18 @@ pub struct AssistantBaselineApp {
     pub file_size: Option<u64>,
     pub file_modified_unix_ns: Option<i64>,
     pub file_observed: Option<i64>,
+    /// Exact connection key whose event-driven metadata scan first proved a
+    /// size/mtime change from the previously stored stamp. Empty means no
+    /// event-scoped comparison is available. This is not continuous polling
+    /// state and is never used as a network or enforcement input.
+    pub file_change_conn_key: String,
+    /// Scorecard item identity for the same proving connection, when the
+    /// connection shape has one. This correlation key is separate because raw
+    /// socket keys contain ephemeral pid/port facts and cannot be reversed.
+    pub file_change_item_key: String,
+    pub file_change_previous_size: Option<u64>,
+    pub file_change_previous_modified_unix_ns: Option<i64>,
+    pub file_change_detected: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +86,8 @@ struct PendingApp {
     file_size: Option<u64>,
     file_modified_unix_ns: Option<i64>,
     file_observed: Option<i64>,
+    file_scan_conn_key: String,
+    file_scan_item_key: String,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -107,10 +124,12 @@ struct ActiveBaselineConnection {
     tx_seen: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct FileScanCacheEntry {
     scanned_at: Instant,
     stamp: Option<BaselineFileStamp>,
+    conn_key: String,
+    item_key: String,
 }
 
 pub struct AssistantBaselineIngestor {
@@ -197,6 +216,14 @@ fn sanitize_path(value: &str) -> String {
     sanitize_limited(value, 1024)
 }
 
+fn bounded_exact_key(value: &str, max_bytes: usize) -> String {
+    if value.len() <= max_bytes && !value.chars().any(char::is_control) {
+        value.to_string()
+    } else {
+        String::new()
+    }
+}
+
 fn preferred_exe_path(current: &str, candidate: &str) -> String {
     let candidate = sanitize_path(candidate);
     if candidate.is_empty() {
@@ -214,6 +241,8 @@ fn pending_app<'a>(
     app_key: &str,
     exe_path: &str,
     stamp: Option<BaselineFileStamp>,
+    scan_conn_key: &str,
+    scan_item_key: &str,
     first_seen: i64,
     ts: i64,
 ) -> Option<&'a mut PendingApp> {
@@ -243,6 +272,10 @@ fn pending_app<'a>(
             app.file_size = Some(stamp.size);
             app.file_modified_unix_ns = Some(stamp.modified_unix_ns);
             app.file_observed = Some(ts);
+            app.file_scan_conn_key =
+                bounded_exact_key(scan_conn_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
+            app.file_scan_item_key =
+                bounded_exact_key(scan_item_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
         }
     }
     Some(app)
@@ -315,10 +348,12 @@ pub fn ingest<FirstSeen, ScanMetadata>(
         {
             continue;
         }
-        let stamp = if is_new_connection && !exe_path.is_empty() {
+        let current_item_key = crate::scorecard::item_key_for_connection(conn).unwrap_or_default();
+        let (stamp, scan_conn_key, scan_item_key) = if is_new_connection && !exe_path.is_empty() {
             let cached = ingestor.file_scans.get(&exe_path);
             if cached.is_some_and(|entry| entry.scanned_at.elapsed() < FILE_SCAN_REFRESH_INTERVAL) {
-                cached.and_then(|entry| entry.stamp)
+                let entry = cached.expect("cache entry checked above");
+                (entry.stamp, entry.conn_key.clone(), entry.item_key.clone())
             } else {
                 if !ingestor.file_scans.contains_key(&exe_path)
                     && ingestor.file_scans.len() >= MAX_FILE_SCAN_CACHE_ENTRIES
@@ -335,23 +370,30 @@ pub fn ingest<FirstSeen, ScanMetadata>(
                     ingestor.file_scans.remove(&oldest_key);
                 }
                 let stamp = scan_metadata(&exe_path);
+                let conn_key = bounded_exact_key(&conn.key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
+                let item_key =
+                    bounded_exact_key(&current_item_key, MAX_FILE_CHANGE_CONNECTION_KEY_BYTES);
                 ingestor.file_scans.insert(
                     exe_path.clone(),
                     FileScanCacheEntry {
                         scanned_at: Instant::now(),
                         stamp,
+                        conn_key: conn_key.clone(),
+                        item_key: item_key.clone(),
                     },
                 );
-                stamp
+                (stamp, conn_key, item_key)
             }
         } else {
-            None
+            (None, String::new(), String::new())
         };
         let Some(app) = pending_app(
             &mut ingestor.pending,
             &app_key,
             &exe_path,
             stamp,
+            &scan_conn_key,
+            &scan_item_key,
             first_seen,
             ts,
         ) else {
@@ -448,10 +490,53 @@ fn flush_transaction(
     app_keys.sort();
     for app_key in app_keys {
         let values = &pending.apps[app_key];
+        let existing = tx
+            .query_row(
+                "SELECT file_size,file_modified_ns,file_change_conn_key,file_change_item_key,file_change_previous_size,file_change_previous_modified_ns,file_change_detected
+                 FROM assistant_baseline_apps WHERE app_key=?1",
+                params![app_key],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let scan_size = values.file_size.map(sql_u64);
+        let scan_modified = values.file_modified_unix_ns;
+        let mut file_change_conn_key = existing
+            .as_ref()
+            .map(|row| row.2.clone())
+            .unwrap_or_default();
+        let mut file_change_item_key = existing
+            .as_ref()
+            .map(|row| row.3.clone())
+            .unwrap_or_default();
+        let mut file_change_previous_size = existing.as_ref().and_then(|row| row.4);
+        let mut file_change_previous_modified_ns = existing.as_ref().and_then(|row| row.5);
+        let mut file_change_detected = existing.as_ref().and_then(|row| row.6);
+        if let (Some(existing_row), Some(new_size), Some(new_modified)) =
+            (existing.as_ref(), scan_size, scan_modified)
+            && let (Some(old_size), Some(old_modified)) = (existing_row.0, existing_row.1)
+            && (old_size != new_size || old_modified != new_modified)
+            && !values.file_scan_conn_key.is_empty()
+        {
+            file_change_conn_key = values.file_scan_conn_key.clone();
+            file_change_item_key = values.file_scan_item_key.clone();
+            file_change_previous_size = Some(old_size);
+            file_change_previous_modified_ns = Some(old_modified);
+            file_change_detected = values.file_observed;
+        }
         tx.execute(
             "INSERT INTO assistant_baseline_apps
-             (app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             (app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed,file_change_conn_key,file_change_item_key,file_change_previous_size,file_change_previous_modified_ns,file_change_detected)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
              ON CONFLICT(app_key) DO UPDATE SET
                first_seen=min(assistant_baseline_apps.first_seen,excluded.first_seen),
                last_seen=max(assistant_baseline_apps.last_seen,excluded.last_seen),
@@ -459,16 +544,26 @@ fn flush_transaction(
                exe_path=CASE WHEN excluded.exe_path<>'' THEN excluded.exe_path ELSE assistant_baseline_apps.exe_path END,
                file_size=COALESCE(excluded.file_size,assistant_baseline_apps.file_size),
                file_modified_ns=COALESCE(excluded.file_modified_ns,assistant_baseline_apps.file_modified_ns),
-               file_observed=COALESCE(excluded.file_observed,assistant_baseline_apps.file_observed)",
+               file_observed=COALESCE(excluded.file_observed,assistant_baseline_apps.file_observed),
+               file_change_conn_key=excluded.file_change_conn_key,
+               file_change_item_key=excluded.file_change_item_key,
+               file_change_previous_size=excluded.file_change_previous_size,
+               file_change_previous_modified_ns=excluded.file_change_previous_modified_ns,
+               file_change_detected=excluded.file_change_detected",
             params![
                 app_key,
                 values.first_seen,
                 values.last_seen,
                 sql_u64(values.connections),
                 values.exe_path,
-                values.file_size.map(sql_u64),
-                values.file_modified_unix_ns,
+                scan_size,
+                scan_modified,
                 values.file_observed,
+                file_change_conn_key,
+                file_change_item_key,
+                file_change_previous_size,
+                file_change_previous_modified_ns,
+                file_change_detected,
             ],
         )?;
     }
@@ -569,26 +664,71 @@ pub fn clear_learned_data(db: &Db) -> rusqlite::Result<AssistantBaselineClearSta
     })
 }
 
+const BASELINE_APP_COLUMNS: &str = "app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed,file_change_conn_key,file_change_item_key,file_change_previous_size,file_change_previous_modified_ns,file_change_detected";
+
+fn baseline_app_from_row(row: &Row<'_>) -> rusqlite::Result<AssistantBaselineApp> {
+    Ok(AssistantBaselineApp {
+        app_key: row.get(0)?,
+        first_seen: row.get(1)?,
+        last_seen: row.get(2)?,
+        total_connections: row.get::<_, i64>(3)?.max(0) as u64,
+        exe_path: row.get(4)?,
+        file_size: row
+            .get::<_, Option<i64>>(5)?
+            .map(|value| value.max(0) as u64),
+        file_modified_unix_ns: row.get(6)?,
+        file_observed: row.get(7)?,
+        file_change_conn_key: row.get(8)?,
+        file_change_item_key: row.get(9)?,
+        file_change_previous_size: row
+            .get::<_, Option<i64>>(10)?
+            .map(|value| value.max(0) as u64),
+        file_change_previous_modified_unix_ns: row.get(11)?,
+        file_change_detected: row.get(12)?,
+    })
+}
+
 pub fn baseline_app(db: &Db, app_key: &str) -> rusqlite::Result<Option<AssistantBaselineApp>> {
     db.with_connection(|conn| {
         conn.query_row(
-            "SELECT app_key,first_seen,last_seen,total_connections,exe_path,file_size,file_modified_ns,file_observed
-             FROM assistant_baseline_apps WHERE app_key=?1",
+            &format!("SELECT {BASELINE_APP_COLUMNS} FROM assistant_baseline_apps WHERE app_key=?1"),
             params![app_key],
-            |row| {
-                Ok(AssistantBaselineApp {
-                    app_key: row.get(0)?,
-                    first_seen: row.get(1)?,
-                    last_seen: row.get(2)?,
-                    total_connections: row.get::<_, i64>(3)?.max(0) as u64,
-                    exe_path: row.get(4)?,
-                    file_size: row.get::<_, Option<i64>>(5)?.map(|value| value.max(0) as u64),
-                    file_modified_unix_ns: row.get(6)?,
-                    file_observed: row.get(7)?,
-                })
-            },
+            baseline_app_from_row,
         )
         .optional()
+    })
+}
+
+/// Load baseline application rows for the bounded set of applications already
+/// present in one review/scorecard batch. Lookup keys are parameterized and
+/// chunking keeps the generated `IN` list small; this helper performs no new
+/// polling or filesystem access.
+pub fn baseline_apps_for_keys(
+    db: &Db,
+    app_keys: &BTreeSet<String>,
+) -> rusqlite::Result<HashMap<String, AssistantBaselineApp>> {
+    db.with_connection(|conn| {
+        let mut rows = HashMap::new();
+        let keys = app_keys.iter().collect::<Vec<_>>();
+        for chunk in keys.chunks(200) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT {BASELINE_APP_COLUMNS} FROM assistant_baseline_apps WHERE app_key IN ({placeholders})"
+            );
+            let mut statement = conn.prepare(&sql)?;
+            let mut rows_iter = statement.query_map(
+                params_from_iter(chunk.iter().map(|key| key.as_str())),
+                baseline_app_from_row,
+            )?;
+            while let Some(row) = rows_iter.next() {
+                let row = row?;
+                rows.insert(row.app_key.clone(), row);
+            }
+        }
+        Ok(rows)
     })
 }
 
@@ -614,6 +754,16 @@ pub fn baseline_destinations(
     })
 }
 
+fn baseline_hour_from_row(row: &Row<'_>) -> rusqlite::Result<AssistantBaselineHour> {
+    Ok(AssistantBaselineHour {
+        app_key: row.get(0)?,
+        hour: row.get(1)?,
+        rx_bytes: row.get::<_, i64>(2)?.max(0) as u64,
+        tx_bytes: row.get::<_, i64>(3)?.max(0) as u64,
+        conn_count: row.get::<_, i64>(4)?.max(0) as u64,
+    })
+}
+
 pub fn baseline_hours(db: &Db, app_key: &str) -> rusqlite::Result<Vec<AssistantBaselineHour>> {
     db.with_connection(|conn| {
         let mut statement = conn.prepare(
@@ -621,16 +771,47 @@ pub fn baseline_hours(db: &Db, app_key: &str) -> rusqlite::Result<Vec<AssistantB
              WHERE app_key=?1 ORDER BY hour",
         )?;
         statement
-            .query_map(params![app_key], |row| {
-                Ok(AssistantBaselineHour {
-                    app_key: row.get(0)?,
-                    hour: row.get(1)?,
-                    rx_bytes: row.get::<_, i64>(2)?.max(0) as u64,
-                    tx_bytes: row.get::<_, i64>(3)?.max(0) as u64,
-                    conn_count: row.get::<_, i64>(4)?.max(0) as u64,
-                })
-            })?
+            .query_map(params![app_key], baseline_hour_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()
+    })
+}
+
+/// Load retained hourly rows for a bounded batch of application keys, grouped
+/// by application and ordered within each group by hour. The retention cutoff
+/// is applied in SQL so stale rows cannot become an unbounded review batch
+/// merely because maintenance has not run yet.
+pub fn baseline_hours_for_apps(
+    db: &Db,
+    app_keys: &BTreeSet<String>,
+    now: i64,
+) -> rusqlite::Result<HashMap<String, Vec<AssistantBaselineHour>>> {
+    let oldest_retained_hour = unix_hour(now).saturating_sub(
+        BASELINE_HOURLY_RETENTION_SECS
+            .div_euclid(3600)
+            .saturating_sub(1),
+    );
+    db.with_connection(|conn| {
+        let mut grouped = HashMap::<String, Vec<AssistantBaselineHour>>::new();
+        let keys = app_keys.iter().collect::<Vec<_>>();
+        for chunk in keys.chunks(200) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT app_key,hour,rx_bytes,tx_bytes,conn_count FROM assistant_baseline_hourly WHERE hour >= {oldest_retained_hour} AND app_key IN ({placeholders}) ORDER BY app_key,hour"
+            );
+            let mut statement = conn.prepare(&sql)?;
+            let mut rows = statement.query_map(
+                params_from_iter(chunk.iter().map(|key| key.as_str())),
+                baseline_hour_from_row,
+            )?;
+            while let Some(row) = rows.next() {
+                let row = row?;
+                grouped.entry(row.app_key.clone()).or_default().push(row);
+            }
+        }
+        Ok(grouped)
     })
 }
 
@@ -663,7 +844,11 @@ pub(crate) fn baseline_logical_size_bytes_conn(conn: &SqliteConnection) -> rusql
             COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(exe_path AS BLOB))+24+
                 (CASE WHEN file_size IS NULL THEN 0 ELSE 8 END)+
                 (CASE WHEN file_modified_ns IS NULL THEN 0 ELSE 8 END)+
-                (CASE WHEN file_observed IS NULL THEN 0 ELSE 8 END)) FROM assistant_baseline_apps),0) +
+                (CASE WHEN file_observed IS NULL THEN 0 ELSE 8 END)+
+                LENGTH(CAST(file_change_conn_key AS BLOB))+LENGTH(CAST(file_change_item_key AS BLOB))+
+                (CASE WHEN file_change_previous_size IS NULL THEN 0 ELSE 8 END)+
+                (CASE WHEN file_change_previous_modified_ns IS NULL THEN 0 ELSE 8 END)+
+                (CASE WHEN file_change_detected IS NULL THEN 0 ELSE 8 END)) FROM assistant_baseline_apps),0) +
             COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(destination AS BLOB))+16) FROM assistant_baseline_destinations),0) +
             COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+40) FROM assistant_baseline_hourly),0)",
         [],
@@ -692,7 +877,11 @@ pub(crate) fn delete_baseline_size_excess(
                   LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(exe_path AS BLOB))+24+
                     (CASE WHEN file_size IS NULL THEN 0 ELSE 8 END)+
                     (CASE WHEN file_modified_ns IS NULL THEN 0 ELSE 8 END)+
-                    (CASE WHEN file_observed IS NULL THEN 0 ELSE 8 END) AS row_bytes,
+                    (CASE WHEN file_observed IS NULL THEN 0 ELSE 8 END)+
+                    LENGTH(CAST(file_change_conn_key AS BLOB))+LENGTH(CAST(file_change_item_key AS BLOB))+
+                    (CASE WHEN file_change_previous_size IS NULL THEN 0 ELSE 8 END)+
+                    (CASE WHEN file_change_previous_modified_ns IS NULL THEN 0 ELSE 8 END)+
+                    (CASE WHEN file_change_detected IS NULL THEN 0 ELSE 8 END) AS row_bytes,
                   '' AS tie
                 FROM assistant_baseline_apps
             ), ordered AS (
@@ -757,6 +946,7 @@ pub(crate) fn delete_baseline_size_excess(
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::collections::BTreeSet;
     use std::collections::HashMap;
     use std::io::Write;
     use std::time::Duration;
@@ -976,6 +1166,166 @@ mod tests {
             .expect("baseline app exists");
         assert_eq!(app.file_size, Some(123));
         assert_eq!(app.file_modified_unix_ns, Some(456));
+    }
+
+    #[test]
+    fn executable_change_event_preserves_new_values_and_exact_proving_keys() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut ingestor = AssistantBaselineIngestor::new();
+        let stamp = Cell::new(BaselineFileStamp {
+            size: 100,
+            modified_unix_ns: 1_000,
+        });
+        let scan = |_: &str| Some(stamp.get());
+        let first = connection("c1", "example.com", "203.0.113.10", 443);
+        ingest(
+            &mut ingestor,
+            &db,
+            std::slice::from_ref(&first),
+            |_| Some(TS),
+            None,
+            &scan,
+            TS,
+        );
+        flush_now(&mut ingestor, &db);
+        let initial = baseline_app(&db, "example-app")
+            .expect("baseline app loads")
+            .expect("baseline app exists");
+        assert_eq!(initial.file_size, Some(100));
+        assert!(initial.file_change_conn_key.is_empty());
+        assert!(initial.file_change_item_key.is_empty());
+        assert_eq!(initial.file_change_previous_size, None);
+
+        let expire_scan_cache = |ingestor: &mut AssistantBaselineIngestor| {
+            let entry = ingestor
+                .file_scans
+                .get_mut("/usr/bin/example-app")
+                .expect("file scan cache entry exists");
+            entry.scanned_at = Instant::now()
+                .checked_sub(FILE_SCAN_REFRESH_INTERVAL + Duration::from_millis(1))
+                .expect("test instant can move backwards");
+        };
+        stamp.set(BaselineFileStamp {
+            size: 101,
+            modified_unix_ns: 2_000,
+        });
+        expire_scan_cache(&mut ingestor);
+        let second = connection("c2", "example.com", "203.0.113.10", 443);
+        ingest(
+            &mut ingestor,
+            &db,
+            std::slice::from_ref(&second),
+            |_| Some(TS + 20),
+            None,
+            &scan,
+            TS + 20,
+        );
+        flush_now(&mut ingestor, &db);
+        let changed = baseline_app(&db, "example-app")
+            .expect("baseline app loads")
+            .expect("baseline app exists");
+        assert_eq!(changed.file_size, Some(101));
+        assert_eq!(changed.file_modified_unix_ns, Some(2_000));
+        assert_eq!(changed.file_change_conn_key, "c2");
+        assert_eq!(changed.file_change_item_key, "example-app|example.com");
+        assert_eq!(changed.file_change_previous_size, Some(100));
+        assert_eq!(changed.file_change_previous_modified_unix_ns, Some(1_000));
+        assert_eq!(changed.file_change_detected, Some(TS + 20));
+
+        expire_scan_cache(&mut ingestor);
+        let third = connection("c3", "example.com", "203.0.113.10", 443);
+        ingest(
+            &mut ingestor,
+            &db,
+            std::slice::from_ref(&third),
+            |_| Some(TS + 40),
+            None,
+            &scan,
+            TS + 40,
+        );
+        flush_now(&mut ingestor, &db);
+        let unchanged = baseline_app(&db, "example-app")
+            .expect("baseline app loads")
+            .expect("baseline app exists");
+        assert_eq!(unchanged.file_change_conn_key, "c2");
+        assert_eq!(unchanged.file_change_item_key, "example-app|example.com");
+        assert_eq!(unchanged.file_change_previous_size, Some(100));
+        assert_eq!(unchanged.file_change_detected, Some(TS + 20));
+
+        let keys = BTreeSet::from(["example-app".to_string()]);
+        let batch = baseline_apps_for_keys(&db, &keys).expect("batched apps load");
+        assert_eq!(
+            batch.get("example-app"),
+            Some(&unchanged),
+            "batched app rows preserve file-change provenance"
+        );
+        let hours = baseline_hours_for_apps(&db, &keys, TS + 40).expect("batched hours load");
+        assert!(
+            hours
+                .get("example-app")
+                .is_some_and(|rows| !rows.is_empty()),
+            "batched hour rows are grouped by application"
+        );
+        let expired = baseline_hours_for_apps(&db, &keys, TS + 15 * 24 * 3600)
+            .expect("expired batched hours load");
+        assert!(
+            expired.get("example-app").is_none_or(Vec::is_empty),
+            "the batched reader applies the 14-day retention cutoff in SQL"
+        );
+    }
+
+    #[test]
+    fn overlong_file_change_provenance_keys_fail_closed_instead_of_truncating() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let mut ingestor = AssistantBaselineIngestor::new();
+        let stamp = Cell::new(BaselineFileStamp {
+            size: 100,
+            modified_unix_ns: 1_000,
+        });
+        let scan = |_: &str| Some(stamp.get());
+        let mut first = connection("c1", "example.com", "203.0.113.10", 443);
+        first.key = "c".repeat(MAX_FILE_CHANGE_CONNECTION_KEY_BYTES + 1);
+        ingest(
+            &mut ingestor,
+            &db,
+            std::slice::from_ref(&first),
+            |_| Some(TS),
+            None,
+            &scan,
+            TS,
+        );
+        flush_now(&mut ingestor, &db);
+        stamp.set(BaselineFileStamp {
+            size: 101,
+            modified_unix_ns: 2_000,
+        });
+        let entry = ingestor
+            .file_scans
+            .get_mut("/usr/bin/example-app")
+            .expect("file scan cache entry exists");
+        entry.scanned_at = Instant::now()
+            .checked_sub(FILE_SCAN_REFRESH_INTERVAL + Duration::from_millis(1))
+            .expect("test instant can move backwards");
+        let mut second = connection("c2", "example.com", "203.0.113.10", 443);
+        second.key = "d".repeat(MAX_FILE_CHANGE_CONNECTION_KEY_BYTES + 1);
+        ingest(
+            &mut ingestor,
+            &db,
+            std::slice::from_ref(&second),
+            |_| Some(TS + 20),
+            None,
+            &scan,
+            TS + 20,
+        );
+        flush_now(&mut ingestor, &db);
+        let changed = baseline_app(&db, "example-app")
+            .expect("baseline app loads")
+            .expect("baseline app exists");
+        assert_eq!(changed.file_size, Some(101));
+        assert!(changed.file_change_conn_key.is_empty());
+        assert!(changed.file_change_item_key.is_empty());
+        assert_eq!(changed.file_change_previous_size, None);
+        assert_eq!(changed.file_change_detected, None);
     }
 
     #[test]

@@ -2639,6 +2639,8 @@ mod tests {
             catalog_install_folders: Vec::new(),
             catalog_location_hint_count: 0,
             catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: String::new(),
+            catalog_domain_purpose_tags: Vec::new(),
             active_now: false,
             active_leaves_computer: false,
             active_outbound_initiation_observed: false,

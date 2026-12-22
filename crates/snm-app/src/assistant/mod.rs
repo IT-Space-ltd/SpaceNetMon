@@ -1,5 +1,6 @@
 pub mod adjust;
 pub mod baseline;
+pub mod baseline_purpose;
 pub mod catalog;
 pub mod cleanup;
 pub mod evidence;
@@ -25,8 +26,12 @@ pub use baseline::{
     AssistantBaselineApp, AssistantBaselineClearStats, AssistantBaselineDestination,
     AssistantBaselineHour, AssistantBaselineIngestor, BASELINE_DESTINATION_RETENTION_SECS,
     BASELINE_HOURLY_RETENTION_SECS, BASELINE_MAX_DESTINATIONS_PER_APP, BASELINE_MIN_AGE_SECS,
-    BASELINE_MIN_CONNECTIONS, BaselineFileStamp, baseline_app, baseline_destinations,
-    baseline_hours, baseline_ready, clear_learned_data, executable_file_stamp,
+    BASELINE_MIN_CONNECTIONS, BaselineFileStamp, baseline_app, baseline_apps_for_keys,
+    baseline_destinations, baseline_hours, baseline_hours_for_apps, baseline_ready,
+    clear_learned_data, executable_file_stamp,
+};
+pub use baseline_purpose::{
+    BaselinePurposeEvalContext, BaselinePurposeEvaluation, evaluate_baseline_purpose,
 };
 pub use catalog::{CatalogEvalContext, CatalogEvaluation, evaluate_catalog};
 pub use evidence::{

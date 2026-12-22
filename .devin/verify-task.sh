@@ -381,6 +381,40 @@ if [ "$ID" = "DT15" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt15-gui" || exit 1
 fi
 
+if [ "$ID" = "DT16" ]; then
+    run_step ./.devin/check-dt16-baseline-purpose.sh || exit 1
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+
+    echo
+    echo "==> DT16 owner-approved baseline/purpose input keeps its approved bytes"
+    approved_hash=$(sha256sum .devin/task-inputs/assistant/dt14-review/batch-02-baseline-purpose-approved.json | awk '{print $1}')
+    echo "batch-02-baseline-purpose-approved.json sha256: $approved_hash"
+    if [ "$approved_hash" != "9b78f2e1cb4ea5a16743955a8e5b65e7d476cabd653e7d8b4e87165114d37b12" ]; then
+        echo "<== FAIL: DT16 owner-approved baseline/purpose input hash mismatch"
+        exit 1
+    fi
+    echo "<== PASS: DT16 owner-approved baseline/purpose input keeps its approved bytes"
+
+    run_step cargo test -p snm-app --lib assistant::baseline_purpose::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::baseline::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_baseline_and_domain_purpose_post_scoring_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::empty_input_marks_every_fact_source_unavailable -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::baseline_purpose_cards_preserve_owner_approved_prose_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::baseline_purpose_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::original_embedded_cards_keep_byte_locked_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::purpose_informational_cards_obey_sensitivity_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::baseline_file_change_card_uses_persisted_ready_baseline_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::catalog::tests::additive_catalog_facts_have_not_entered_item_context_or_preference_features -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::host_match::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::store::tests::assistant_schema_tables_and_columns_are_created_additively -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib db::tests::legacy_baseline_schema_gains_file_change_columns_additively -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt16-gui" || exit 1
+fi
+
 if [ "$ID" = "DT18" ]; then
     run_step ./.devin/check-dt18-assistant-settings.sh || exit 1
     run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1

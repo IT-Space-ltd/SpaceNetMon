@@ -10,20 +10,22 @@ This closeout report is generated only from repository source data. It is a cove
 |---|---|---|
 | `crates/snm-app/src/assistant/playbooks/cards.json` | original embedded playbook cards | `9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf` |
 | `crates/snm-app/src/assistant/playbooks/catalog-cards.json` | catalog embedded playbook cards | `be8070ad3ff4f177e81ff3f075db5e8bb4ce38b9e80cce8f51f479a195f8135e` |
+| `crates/snm-app/src/assistant/playbooks/baseline-purpose-cards.json` | baseline/purpose embedded playbook cards | `892fd4e141153e4d227e7d93ebe7e666a976fb6e9ae6a634ce54f2c6262e3fd3` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `2ecb9a7cd0cee7eb7173824a65f01a15507c819981a0e13b24850cee4e9c0e88` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `f4410272fafdf007574c2eb5810347300c627e6c04f2bb79c5e884fa9254d253` |
-| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `dbf515fe14744720007ef3f2be54f0832c42ddc04b1817e4950c89284b952e97` |
-| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `62d502369ae5d522ff56e7f4d0b71333b426eb41d34579c52e7126d699a9a035` |
-| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `ad9a26778e0c292d17a16475c5e5a1f0bc92233f3b5801ea36c1ccefa2c747d9` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `8637c51f544df814ea2e382f02443da2c5a048b0d28938c0af58712508e2efc9` |
+| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `1dcf7cf2fda24b0b0dba0726475e9bb68f921dff361a0d3a683c60dd697890a7` |
+| `crates/snm-app/src/assistant/baseline_purpose.rs` | baseline/purpose evaluator | `3b01dc9094d435f417967d50cc792869cf7e2cac7e1f8878de663988c75ab407` |
+| `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `3f895226c4f1298799ef1e1169d7b611e61303ca8e4993107e94a077948e0b94` |
+| `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `a839965df3d922596b6ee2542f232d069b883e2d2233f960d2fa8925cff1096b` |
 
 ## Coverage summary
 
 | Result | Count |
 |---|---:|
-| Embedded owner-approved cards | 155 |
-| Implemented deterministic evaluator kinds | 131 |
+| Embedded owner-approved cards | 160 |
+| Implemented deterministic evaluator kinds | 136 |
 | Deferred cards with exact missing facts | 24 |
-| Implemented-card coverage of the embedded inventory | 84.5% |
+| Implemented-card coverage of the embedded inventory | 85.0% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
@@ -35,8 +37,10 @@ Implemented means the card id is present in production evaluator source outside 
 | Network | 25 | 0 | 25 |
 | TLS | 10 | 3 | 13 |
 | Catalog | 5 | 0 | 5 |
+| Baseline | 2 | 0 | 2 |
+| Purpose | 3 | 0 | 3 |
 
-The Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows in this table. The baseline/purpose cards in DT16 are owner-approved but remain pending implementation in their own task row; the hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. They are not silently counted as either implemented or deferred playbook coverage. Their Settings checkboxes are honest no-ops until owner-approved cards and evaluators ship. The Catalog group now contains the five owner-approved DT15 cards; PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.
+The Protocol and Hygiene groups intentionally have zero rows in this table. hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. Protocol and Hygiene are not silently counted as either implemented or deferred playbook coverage, and their Settings checkboxes remain honest no-ops until owner-approved cards and evaluators ship. The Catalog group contains the five owner-approved DT15 cards. The Baseline group contains PB-B03/PB-B04 and the Purpose group contains PB-U01/PB-U02/PB-U03 from DT16; PB-B01/PB-B02 were never approved as card ids. PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.
 
 ## Deferred cards and exact missing facts
 
@@ -67,11 +71,11 @@ The Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
+These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards and five baseline/purpose-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
 
 ## Runtime coverage data boundary
 
-Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 155 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
+Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 160 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
 
 Normal-behaviour baseline bounds used by the same local store are:
 
@@ -245,6 +249,11 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-C04 | Catalog | catalog batch | A tool used by administrators and attackers is connecting | implemented | — |
 | PB-C05 | Catalog | catalog batch | A remote access program is connected | implemented | — |
 | PB-C06 | Catalog | catalog batch | Security program connecting outside its expected list | implemented | — |
+| PB-B03 | Baseline | baseline/purpose batch | Interactive app active at an unusual hour | implemented | — |
+| PB-B04 | Baseline | baseline/purpose batch | Program file changed since it last connected | implemented | — |
+| PB-U01 | Purpose | baseline/purpose batch | Update service | implemented | — |
+| PB-U02 | Purpose | baseline/purpose batch | Telemetry or crash-report service | implemented | — |
+| PB-U03 | Purpose | baseline/purpose batch | Time, certificate-check or sign-in service | implemented | — |
 
 ## Interpretation limits
 

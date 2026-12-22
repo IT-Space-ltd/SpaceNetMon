@@ -6,7 +6,7 @@ use snm_core::{
     ForwardedDeviceRuleExpiry, RuleAction, RuleDirection, RuleLifetime, RulePriority,
     TlsInspectionAction, TlsInspectionScopeKind, TlsInspectionStatus,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Display, Formatter, Write as _};
 
 pub type FactMap = BTreeMap<FactKey, FactValue>;
@@ -72,6 +72,12 @@ pub enum FactSource {
     ThreatIndicatorHits,
     NetworkInventory,
     DaemonAudit,
+    /// Local normal-behaviour baseline rows loaded by the caller before fact
+    /// collection. The collector itself never opens the database or files.
+    Baseline,
+    /// Read-only offline catalog domain-purpose tags copied onto scorecard
+    /// items after scoring.
+    CatalogPurpose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,6 +381,10 @@ pub struct FactCollectorInput<'a> {
     pub daemon_status: Option<&'a DaemonStatus>,
     pub tls_status: Option<&'a TlsInspectionStatus>,
     pub scorecard_items: Option<&'a [crate::scorecard::ScoredItem]>,
+    /// Baseline rows preloaded by the caller in bounded batches for exactly
+    /// the application keys present in the scorecard batch. This reference is
+    /// sibling post-scoring metadata; it is not copied into ItemContext.
+    pub baseline_apps: Option<&'a HashMap<String, super::baseline::AssistantBaselineApp>>,
     pub network_inventory: Option<&'a crate::network::NetworkInventory>,
 }
 
@@ -385,6 +395,7 @@ impl FactCollectorInput<'_> {
             && self.daemon_status.is_none()
             && self.tls_status.is_none()
             && self.scorecard_items.is_none()
+            && self.baseline_apps.is_none()
             && self.network_inventory.is_none()
     }
 }
@@ -428,9 +439,16 @@ pub fn collect_facts(input: FactCollectorInput<'_>, collected_at: UnixMillis) ->
     }
 
     if let Some(items) = input.scorecard_items {
-        collect_scorecard_facts(items, collected_at, &mut facts);
+        collect_scorecard_facts(items, input.baseline_apps, collected_at, &mut facts);
+        if input.baseline_apps.is_none() {
+            unavailable_sources.push(FactSource::Baseline);
+        }
     } else {
-        unavailable_sources.push(FactSource::Scorecard);
+        unavailable_sources.extend([
+            FactSource::Scorecard,
+            FactSource::Baseline,
+            FactSource::CatalogPurpose,
+        ]);
     }
 
     if let Some(inventory) = input.network_inventory {
@@ -1644,6 +1662,7 @@ fn collect_tls_facts(status: &TlsInspectionStatus, observed_at: UnixMillis, fact
 
 fn collect_scorecard_facts(
     items: &[crate::scorecard::ScoredItem],
+    baseline_apps: Option<&HashMap<String, super::baseline::AssistantBaselineApp>>,
     observed_at: UnixMillis,
     facts: &mut Vec<Fact>,
 ) {
@@ -1755,6 +1774,10 @@ fn collect_scorecard_facts(
                 "catalog_unresolved_location_hint_count",
                 integer_usize(item.catalog_unresolved_location_hint_count),
             ),
+            (
+                "catalog_background_class",
+                text(sanitize_fact_text(&item.catalog_background_class)),
+            ),
             ("active_now", FactValue::Boolean(item.active_now)),
             (
                 "active_leaves_computer",
@@ -1817,6 +1840,59 @@ fn collect_scorecard_facts(
                 FactSource::Scorecard,
                 observed_at,
             );
+        }
+        push_scoped(
+            facts,
+            "scorecard_item",
+            &item.item_key,
+            "catalog_domain_purpose_tags",
+            FactValue::TextList(sanitize_list(
+                item.catalog_domain_purpose_tags
+                    .iter()
+                    .map(|tag| format!("{}@{}", tag.purpose, tag.domain_suffix)),
+            )),
+            FactSource::CatalogPurpose,
+            observed_at,
+        );
+        if let Some(baseline) = baseline_apps.and_then(|apps| apps.get(&item.app_key)) {
+            push_scoped(
+                facts,
+                "scorecard_item",
+                &item.item_key,
+                "baseline_ready",
+                FactValue::Boolean(super::baseline::baseline_ready(
+                    baseline.first_seen,
+                    baseline.total_connections,
+                    observed_at.0.div_euclid(1000),
+                )),
+                FactSource::Baseline,
+                observed_at,
+            );
+            if !baseline.file_change_conn_key.is_empty()
+                && let Some(detected) = baseline.file_change_detected
+            {
+                for (field, value) in [
+                    (
+                        "baseline_file_change_conn_key",
+                        text(sanitize_fact_text(&baseline.file_change_conn_key)),
+                    ),
+                    (
+                        "baseline_file_change_item_key",
+                        text(sanitize_fact_text(&baseline.file_change_item_key)),
+                    ),
+                    ("baseline_file_change_detected", timestamp_seconds(detected)),
+                ] {
+                    push_scoped(
+                        facts,
+                        "scorecard_item",
+                        &item.item_key,
+                        field,
+                        value,
+                        FactSource::Baseline,
+                        observed_at,
+                    );
+                }
+            }
         }
     }
 }
@@ -1926,6 +2002,7 @@ fn feature_state_detail(state: &FeatureState) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn typed_fact_map_serializes_deterministically() {
@@ -2045,6 +2122,8 @@ mod tests {
                 FactSource::ThreatIndicatorHits,
                 FactSource::NetworkInventory,
                 FactSource::DaemonAudit,
+                FactSource::Baseline,
+                FactSource::CatalogPurpose,
             ]
         );
         const {
@@ -2426,6 +2505,8 @@ mod tests {
             catalog_install_folders: vec!["/opt/example".into()],
             catalog_location_hint_count: 1,
             catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: String::new(),
+            catalog_domain_purpose_tags: Vec::new(),
             active_now: true,
             active_leaves_computer: true,
             active_outbound_initiation_observed: true,
@@ -2576,5 +2657,163 @@ mod tests {
                 .unavailable_sources
                 .contains(&FactSource::Scorecard)
         );
+    }
+
+    #[test]
+    fn scorecard_items_expose_baseline_and_domain_purpose_post_scoring_facts() {
+        let mut item = crate::scorecard::ScoredItem {
+            item_key: "app|update.example.com".into(),
+            app_key: "app".into(),
+            host_key: "update.example.com".into(),
+            app_name: "Example App".into(),
+            exe: "/opt/example".into(),
+            destination: "update.example.com".into(),
+            remote_ip: "192.0.2.10".into(),
+            proto: "tcp".into(),
+            ports: vec![443],
+            country: String::new(),
+            asn: String::new(),
+            service: "https".into(),
+            catalog_category: String::new(),
+            catalog_entry_name: String::new(),
+            catalog_expected_domain_suffixes: Vec::new(),
+            catalog_protected_path: false,
+            catalog_file_name_match: false,
+            catalog_dual_use: false,
+            catalog_install_folders: Vec::new(),
+            catalog_location_hint_count: 0,
+            catalog_unresolved_location_hint_count: 0,
+            catalog_background_class: "interactive".into(),
+            catalog_domain_purpose_tags: vec![
+                crate::catalog::CatalogDomainPurposeTag {
+                    domain_suffix: "example.com".into(),
+                    purpose: "update".into(),
+                    source_type: "test".into(),
+                    source_ref: "fixture".into(),
+                },
+                crate::catalog::CatalogDomainPurposeTag {
+                    domain_suffix: "example.com".into(),
+                    purpose: "update".into(),
+                    source_type: "test".into(),
+                    source_ref: "fixture".into(),
+                },
+            ],
+            active_now: false,
+            active_leaves_computer: false,
+            active_outbound_initiation_observed: false,
+            is_local: false,
+            first_seen: 90,
+            last_seen: 100,
+            conn: crate::models::Connection::default(),
+            result: crate::scorecard::ScoreResult {
+                rule_score: 0,
+                attention_score: 0,
+                band: crate::scorecard::ScoreBand::Low,
+                hits: Vec::new(),
+                not_checked: Vec::new(),
+                unusualness: None,
+            },
+            learning_status: "ready".into(),
+            decision: -1,
+            suggestion: String::new(),
+            features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+        };
+        item.catalog_domain_purpose_tags[1].source_ref = "duplicate-fixture".into();
+        let items = [item];
+        let baseline = crate::assistant::baseline::AssistantBaselineApp {
+            app_key: "app".into(),
+            first_seen: 0,
+            last_seen: 100,
+            total_connections: 200,
+            exe_path: "/opt/example".into(),
+            file_size: Some(101),
+            file_modified_unix_ns: Some(2_000),
+            file_observed: Some(100),
+            file_change_conn_key: "proving-connection".into(),
+            file_change_item_key: "app|update.example.com".into(),
+            file_change_previous_size: Some(100),
+            file_change_previous_modified_unix_ns: Some(1_000),
+            file_change_detected: Some(90),
+        };
+        let baselines = HashMap::from([("app".to_string(), baseline)]);
+        let snapshot = collect_facts(
+            FactCollectorInput {
+                scorecard_items: Some(&items),
+                baseline_apps: Some(&baselines),
+                ..FactCollectorInput::default()
+            },
+            UnixMillis(700_000_000),
+        );
+
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "catalog_background_class"
+            ),
+            Some(&FactValue::Text("interactive".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "catalog_domain_purpose_tags"
+            ),
+            Some(&FactValue::TextList(vec!["update@example.com".into()]))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "baseline_ready"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "baseline_file_change_conn_key"
+            ),
+            Some(&FactValue::Text("proving-connection".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "baseline_file_change_item_key"
+            ),
+            Some(&FactValue::Text("app|update.example.com".into()))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|update.example.com",
+                "baseline_file_change_detected"
+            ),
+            Some(&FactValue::TimestampUnixMs(90_000))
+        );
+        for (field, source) in [
+            ("catalog_domain_purpose_tags", FactSource::CatalogPurpose),
+            ("baseline_ready", FactSource::Baseline),
+        ] {
+            let key = scoped_fact_key("scorecard_item", "app|update.example.com", field)
+                .expect("valid scoped key");
+            assert_eq!(
+                snapshot
+                    .facts
+                    .iter()
+                    .find(|fact| fact.key == key)
+                    .map(|fact| fact.source),
+                Some(source)
+            );
+        }
+        assert!(!snapshot.unavailable_sources.contains(&FactSource::Baseline));
     }
 }
