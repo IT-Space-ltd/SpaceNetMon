@@ -21,6 +21,7 @@ pub use model::{
 };
 pub use score::{ScoreBand, ScoreResult, band, score_item};
 pub use store::app_key;
+pub(crate) use store::destination_key;
 pub use store::{
     ClearLearnedMode, PreferenceModelState, ScorecardIngestor, clear_learned, delete_decision,
     flush_if_due, flush_on_exit, ingest, learning_enabled, load_baselines,

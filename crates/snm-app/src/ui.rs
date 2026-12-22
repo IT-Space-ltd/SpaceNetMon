@@ -1312,10 +1312,12 @@ slint::slint! {
         in-out property <bool> assistant_show_more_visible: false;
         in-out property <string> assistant_show_more_text: "Show more";
         in-out property <bool> assistant_review_enabled: true;
+        in-out property <bool> assistant_learn_enabled: true;
         in-out property <string> assistant_settings_status_text: "";
         in-out property <string> assistant_data_status_text: "Assistant local data has not been measured yet";
         in-out property <bool> assistant_restore_dismissed_enabled: false;
         in-out property <bool> assistant_reset_confirm: false;
+        in-out property <bool> assistant_clear_learned_confirm: false;
         in-out property <string> details_item_key: "";
         in-out property <string> details_kind: "";
         in-out property <string> details_platform: "";
@@ -1901,6 +1903,8 @@ slint::slint! {
         callback assistant_feedback_requested(int, int);
         callback assistant_help_requested();
         callback assistant_review_changed(bool);
+        callback assistant_learn_changed(bool);
+        callback assistant_clear_learned();
         callback assistant_restore_dismissed();
         callback assistant_reset_data();
         callback settings_category_changed(int);
@@ -4515,7 +4519,7 @@ slint::slint! {
                                         if root.settings_category_safe == 7: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 218px;
+                                                height: 282px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4525,8 +4529,13 @@ slint::slint! {
                                                         checked: root.assistant_review_enabled;
                                                         toggled(value) => { root.assistant_review_enabled = value; root.assistant_review_changed(value); }
                                                     }
+                                                    NotificationSwitch {
+                                                        text: "Learn normal behaviour";
+                                                        checked: root.assistant_learn_enabled;
+                                                        toggled(value) => { root.assistant_learn_enabled = value; root.assistant_learn_changed(value); }
+                                                    }
                                                     Text {
-                                                        text: "Review is on by default. It uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application; it is deterministic, local, and never uploads network data. Turning it off stops new reviews and hides stale results.";
+                                                        text: "Review and learning are on by default. Review uses firewall, adblock, scorecard, TLS, and network-inventory facts already held by this application; it is deterministic, local, and never uploads network data. Turning Review off stops new reviews and hides stale results. Learning records normal application destinations, connection counts, hourly byte totals when capture evidence exists, and file size/modified time locally; turning it off stops new learning but keeps existing rows until cleared.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.18);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
@@ -4548,7 +4557,7 @@ slint::slint! {
                                             }
 
                                             Panel {
-                                                height: 346px;
+                                                height: 382px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -4571,16 +4580,21 @@ slint::slint! {
                                                             destructive: true;
                                                             clicked => { root.assistant_reset_data(); }
                                                         }
+                                                        AppButton {
+                                                            text: root.assistant_clear_learned_confirm ? "Confirm clear" : "Clear learned data";
+                                                            destructive: true;
+                                                            clicked => { root.assistant_clear_learned(); }
+                                                        }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases only the six assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data.";
-                                                        color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
+                                                        text: root.assistant_reset_confirm ? "Click Confirm reset again within a few seconds to erase assistant dismissals, app mutes, learned baseline rows, any residual legacy cached rows, feedback, coverage, and first-seen state on this computer. Settings and unrelated user data are kept." : root.assistant_clear_learned_confirm ? "Click Confirm clear again within a few seconds to erase only learned normal-behaviour baseline rows on this computer. Review dismissals, feedback, coverage, settings, and unrelated user data are kept." : "Restore dismissed removes every stored finding dismissal and app mute so suppressed findings can appear again after the next review. Reset asks for confirmation and erases assistant-local tables; it does not remove settings, history, firewall rules, scorecard data, or other user data. Clear learned data asks for confirmation and removes only the normal-behaviour baseline.";
+                                                        color: root.assistant_reset_confirm ? ItSpaceTheme.warning-text : root.assistant_clear_learned_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11px;
                                                         wrap: word-wrap;
                                                     }
                                                     Text {
-                                                        text: "Retention is local and automatic: feedback is kept at most 365 days and assistant content is bounded at 10 MiB of logical SQLite content. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant feedback, coverage, dismissals, and app mutes never leave this device.";
+                                                        text: "Retention is local and automatic: learned destinations are kept at most 30 days, hourly baseline totals at most 14 days, feedback at most 365 days, and assistant content is bounded at 10 MiB of logical SQLite content. Historical generated-text cache rows are deleted by the one-time deterministic-Assistant startup cleanup. If that bound is reached, any residual regenerable legacy cache rows are evicted first, then oldest learned-baseline rows, oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Assistant baselines, feedback, coverage, dismissals, and app mutes never leave this device.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.36);
                                                         font-size: 11px;
                                                         wrap: word-wrap;

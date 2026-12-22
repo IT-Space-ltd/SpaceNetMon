@@ -1,4 +1,5 @@
 pub mod adjust;
+pub mod baseline;
 pub mod cleanup;
 pub mod evidence;
 pub mod facts;
@@ -17,6 +18,13 @@ pub mod ui_glue;
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
+pub use baseline::{
+    AssistantBaselineApp, AssistantBaselineClearStats, AssistantBaselineDestination,
+    AssistantBaselineHour, AssistantBaselineIngestor, BASELINE_DESTINATION_RETENTION_SECS,
+    BASELINE_HOURLY_RETENTION_SECS, BASELINE_MAX_DESTINATIONS_PER_APP, BASELINE_MIN_AGE_SECS,
+    BASELINE_MIN_CONNECTIONS, BaselineFileStamp, baseline_app, baseline_destinations,
+    baseline_hours, baseline_ready, clear_learned_data, executable_file_stamp,
+};
 pub use evidence::{
     EvidenceConfidence, EvidenceFactLine, EvidencePresentation, confidence_for_lines,
     declared_evidence_ids, evidence_lines_for_card, format_duration_ms, format_fact_value,
@@ -53,7 +61,10 @@ pub use rules_policy::{
     DeferredPolicyCard, RulesPolicyContext, RulesPolicyEvaluation, deferred_rules_policy_cards,
     evaluate_rules_policy,
 };
-pub use settings::{REVIEW_ENABLED_SETTING, format_bytes, review_enabled, set_review_enabled};
+pub use settings::{
+    LEARN_NORMAL_SETTING, REVIEW_ENABLED_SETTING, format_bytes, learn_normal_enabled,
+    review_enabled, set_learn_normal_enabled, set_review_enabled,
+};
 pub use store::{
     ASSISTANT_DATA_SIZE_LIMIT_BYTES, ASSISTANT_FEEDBACK_RETENTION_SECS, AssistantAppMute,
     AssistantCoverage, AssistantDismissal, AssistantFeedback, AssistantFindingState,

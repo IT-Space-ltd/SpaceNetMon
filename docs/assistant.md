@@ -14,6 +14,8 @@ The **Assistant** button opens a review panel with findings derived from facts a
 
 Collection runs on a worker thread. It does not add daemon polling, read raw packet data, contact a network service, or block the UI thread. Reviews run on application start, manual **Re-run**, and firewall/adblock/Scorecard state changes, throttled to at most one per minute. Findings are deterministic: the same facts produce the same findings. They are ordered by severity, then age; findings about the same subject can merge into one case. At most 200 findings are retained and at most 50 cases are presented, initially 10 with **Show more** steps.
 
+Normal-behaviour learning is separate from review evaluation. It is aggregated only inside the existing local maintenance/history batch from connection events and optional capture byte counters the application already processes. It does not add network polling, daemon polling, continuous filesystem scanning, or executable hashing. Executable file size and modification time are sampled only when a newly observed connection event makes that application evidence necessary.
+
 Each finding has a stable key made from its finding kind plus subject kind and subject identifier. Subject text is sanitized before display. Missing evidence is explicit; it is not treated as safe.
 
 ## What it does not do
@@ -83,13 +85,19 @@ When several findings are merged into one visible case, the chosen scope is stor
 
 Dismissed or app-muted rows are hidden from open-finding counts and the badge. **Settings → Assistant → Restore dismissed** deletes all stored dismissal rows and app-mute rows; the next review can show the findings again. Reset assistant data also removes them together with the other assistant-local tables, while preserving unrelated settings, history, firewall, Scorecard, and user-catalog data.
 
-## Feedback and coverage
+## Feedback, coverage, and normal-behaviour baseline
 
 The thumbs-up and thumbs-down controls store one local vote per stable finding key in `assistant_feedback`. For a merged case, the chosen vote is applied to every current key in that visible case. Feedback never leaves the device and does not change finding order, enforcement, firewall rules, or whether a finding fires. Feedback rows are retained for at most 365 days and are included in the assistant-local 10 MiB logical-content bound.
 
 Coverage is a local quality metric in `assistant_coverage`. A completed review increments the count for each finding occurrence of a playbook kind observed in that review and updates the kind's last-seen time. It is an observation count, not a count of unique rules, applications, devices, or domains; repeated reviews of a persistent finding can increase it. Coverage rows contain only the playbook kind, count, and timestamp — no subject, hostname, application, device, or rule identity.
 
-Assistant feedback, coverage, first-seen state, dismissal content, app-mute rows, and any residual legacy cached rows share the 10 MiB logical SQLite-content bound. Historical generated-text cache rows are deleted by first-start cleanup and new reviews never write them. If eviction is necessary, any residual regenerable legacy cached rows are removed first, then oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes.
+**Learn normal behaviour** is on by default in Settings → Assistant. While enabled, the local baseline stores per application: first-seen and last-seen times, total observed connection count, a bounded executable-path display value, file size and modification time when readable, up to 200 destination keys with per-destination count/last-seen, and hourly receive/transmit byte totals plus connection counts when the already enabled capture evidence supplies byte counters. Destination keys are hostnames when passively known, otherwise bounded local network-prefix keys; they are not uploaded or resolved through a new service. The store is evidence for later deterministic baseline findings, not a trust decision or enforcement input by itself.
+
+Baseline maturity is deliberately conservative: baseline findings must not use an application baseline until it covers at least seven days and 200 connections for that application. Baseline destination rows are retained for at most 30 days after their last observation. Hourly byte rows retain exactly the current hourly slot plus the preceding 335 hourly slots (14 days total). The per-application destination cap retains the 200 most recently seen rows deterministically.
+
+Turning **Learn normal behaviour** off takes effect immediately for new learning and discards unflushed in-memory observations; already written rows remain until they age out or the user clears them. **Clear learned data** is a confirmed Settings control that deletes only `assistant_baseline_apps`, `assistant_baseline_destinations`, and `assistant_baseline_hourly`. It does not delete dismissals, app mutes, feedback, coverage, first-seen finding state, ordinary traffic history, Scorecard learning, settings, firewall data, or user-catalog data. Reset assistant data includes those baseline tables in its broader assistant-only reset.
+
+Assistant baselines, feedback, coverage, first-seen state, dismissal content, app-mute rows, and any residual legacy cached rows share the 10 MiB logical SQLite-content bound. Historical generated-text cache rows are deleted by first-start cleanup and new reviews never write them. If eviction is necessary, any residual regenerable legacy cached rows are removed first, then oldest baseline rows, oldest feedback, derived coverage/first-seen state, the least persistent dismissals, and finally the oldest app mutes. Deleting a baseline application row also removes its child destination and hourly rows so no orphan baseline evidence is kept merely to satisfy the size bound.
 
 ## First-start deterministic cleanup
 
@@ -99,7 +107,7 @@ The cleanup is recorded in a dedicated local setting so it does not run again. V
 
 ## Privacy boundary
 
-All Assistant state is stored in the application's local SQLite database. There is no telemetry or upload channel. Threat-feed refresh, GeoIP import/update, or other unrelated application network features are not Assistant data paths. The Assistant itself has no model download or inference network path.
+All Assistant state, including the normal-behaviour baseline, is stored in the application's local SQLite database. There is no telemetry or upload channel. Threat-feed refresh, GeoIP import/update, or other unrelated application network features are not Assistant data paths. The Assistant itself has no model download or inference network path. Baseline learning does not perform network lookups, executable hashes, cloud reputation checks, or continuous filesystem polling.
 
 ## Adjust safety
 

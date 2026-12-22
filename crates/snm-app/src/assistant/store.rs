@@ -101,7 +101,10 @@ pub struct AssistantPruneStats {
     pub expired_dismissals: usize,
     pub expired_cache_entries: usize,
     pub expired_feedback_entries: usize,
+    pub expired_baseline_destination_rows: usize,
+    pub expired_baseline_hourly_rows: usize,
     pub size_evicted_cache_entries: usize,
+    pub size_evicted_baseline_rows: usize,
     pub size_evicted_feedback_entries: usize,
     pub size_evicted_coverage_entries: usize,
     pub size_evicted_finding_states: usize,
@@ -118,6 +121,9 @@ pub struct AssistantResetStats {
     pub coverage_entries: usize,
     pub finding_states: usize,
     pub app_mutes: usize,
+    pub baseline_apps: usize,
+    pub baseline_destinations: usize,
+    pub baseline_hourly_rows: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +136,9 @@ pub struct AssistantLocalDataSummary {
     pub coverage_entries: usize,
     pub finding_states: usize,
     pub app_mutes: usize,
+    pub baseline_apps: usize,
+    pub baseline_destinations: usize,
+    pub baseline_hourly_rows: usize,
 }
 
 pub fn save_dismissal(db: &Db, dismissal: &AssistantDismissal) -> rusqlite::Result<()> {
@@ -400,6 +409,7 @@ pub fn restore_dismissed_findings(db: &Db) -> rusqlite::Result<usize> {
 pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
     db.with_connection(|conn| {
         let transaction = conn.transaction()?;
+        let baseline = super::baseline::clear_learned_data_transaction(&transaction)?;
         let stats = AssistantResetStats {
             dismissals: transaction.execute("DELETE FROM assistant_dismissals", [])?,
             cache_entries: transaction.execute("DELETE FROM assistant_cache", [])?,
@@ -407,6 +417,9 @@ pub fn reset_assistant_data(db: &Db) -> rusqlite::Result<AssistantResetStats> {
             coverage_entries: transaction.execute("DELETE FROM assistant_coverage", [])?,
             finding_states: transaction.execute("DELETE FROM assistant_finding_state", [])?,
             app_mutes: transaction.execute("DELETE FROM assistant_app_mutes", [])?,
+            baseline_apps: baseline.apps,
+            baseline_destinations: baseline.destinations,
+            baseline_hourly_rows: baseline.hourly_rows,
         };
         transaction.commit()?;
         Ok(stats)
@@ -417,6 +430,9 @@ fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
     let sql = match table {
         "assistant_dismissals" => "SELECT COUNT(*) FROM assistant_dismissals",
         "assistant_app_mutes" => "SELECT COUNT(*) FROM assistant_app_mutes",
+        "assistant_baseline_apps" => "SELECT COUNT(*) FROM assistant_baseline_apps",
+        "assistant_baseline_destinations" => "SELECT COUNT(*) FROM assistant_baseline_destinations",
+        "assistant_baseline_hourly" => "SELECT COUNT(*) FROM assistant_baseline_hourly",
         "assistant_cache" => "SELECT COUNT(*) FROM assistant_cache",
         "assistant_feedback" => "SELECT COUNT(*) FROM assistant_feedback",
         "assistant_coverage" => "SELECT COUNT(*) FROM assistant_coverage",
@@ -429,6 +445,8 @@ fn table_count(conn: &Connection, table: &str) -> rusqlite::Result<usize> {
 
 pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalDataSummary> {
     db.with_connection(|conn| {
+        let (baseline_apps, baseline_destinations, baseline_hourly_rows) =
+            super::baseline::baseline_table_counts(conn)?;
         Ok(AssistantLocalDataSummary {
             logical_size_bytes: assistant_logical_size_bytes_conn(conn)?,
             size_limit_bytes: ASSISTANT_DATA_SIZE_LIMIT_BYTES,
@@ -438,6 +456,9 @@ pub fn assistant_local_data_summary(db: &Db) -> rusqlite::Result<AssistantLocalD
             coverage_entries: table_count(conn, "assistant_coverage")?,
             finding_states: table_count(conn, "assistant_finding_state")?,
             app_mutes: table_count(conn, "assistant_app_mutes")?,
+            baseline_apps,
+            baseline_destinations,
+            baseline_hourly_rows,
         })
     })
 }
@@ -464,6 +485,10 @@ pub fn maintain_local_data(db: &Db, now: i64) -> rusqlite::Result<AssistantPrune
             )?,
             ..AssistantPruneStats::default()
         };
+        let (expired_destinations, expired_hourly) =
+            super::baseline::prune_baseline_retention(&transaction, now)?;
+        stats.expired_baseline_destination_rows = expired_destinations;
+        stats.expired_baseline_hourly_rows = expired_hourly;
         enforce_size_limit(&transaction, &mut stats)?;
         stats.logical_size_bytes = assistant_logical_size_bytes_conn(&transaction)?;
         transaction.commit()?;
@@ -492,6 +517,13 @@ fn delete_cache_size_excess(
         )",
         params![bytes_to_free],
     )
+}
+
+fn delete_baseline_rows_size_excess(
+    transaction: &Transaction<'_>,
+    bytes_to_free: i64,
+) -> rusqlite::Result<usize> {
+    super::baseline::delete_baseline_size_excess(transaction, bytes_to_free)
 }
 
 fn delete_feedback_size_excess(
@@ -645,6 +677,12 @@ fn enforce_size_limit(
     enforce_table_size_limit(
         transaction,
         &mut logical_size_bytes,
+        delete_baseline_rows_size_excess,
+        &mut stats.size_evicted_baseline_rows,
+    )?;
+    enforce_table_size_limit(
+        transaction,
+        &mut logical_size_bytes,
         delete_feedback_size_excess,
         &mut stats.size_evicted_feedback_entries,
     )?;
@@ -675,7 +713,7 @@ fn enforce_size_limit(
 }
 
 fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64> {
-    conn.query_row(
+    let assistant_bytes = conn.query_row(
         "SELECT
             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+LENGTH(CAST(scope AS BLOB))+(CASE WHEN until IS NULL THEN 0 ELSE 8 END)) FROM assistant_dismissals),0) +
             COALESCE((SELECT SUM(LENGTH(CAST(app_key AS BLOB))+LENGTH(CAST(display AS BLOB))+8) FROM assistant_app_mutes),0) +
@@ -685,8 +723,8 @@ fn assistant_logical_size_bytes_conn(conn: &Connection) -> rusqlite::Result<u64>
             COALESCE((SELECT SUM(LENGTH(CAST(finding_key AS BLOB))+16) FROM assistant_finding_state),0)",
         [],
         |row| row.get::<_, i64>(0),
-    )
-    .map(|size| size.max(0) as u64)
+    )?;
+    Ok((assistant_bytes + super::baseline::baseline_logical_size_bytes_conn(conn)?).max(0) as u64)
 }
 
 pub fn assistant_logical_size_bytes(db: &Db) -> rusqlite::Result<u64> {
@@ -700,6 +738,7 @@ fn invalid_text_column(column: usize, value: &str) -> rusqlite::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::baseline;
     use crate::assistant::facts::FactMap;
     use crate::assistant::facts::UnixMillis;
     use crate::assistant::findings::{Finding, Severity};
@@ -769,6 +808,9 @@ mod tests {
             tables,
             [
                 "assistant_app_mutes",
+                "assistant_baseline_apps",
+                "assistant_baseline_destinations",
+                "assistant_baseline_hourly",
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",
@@ -841,6 +883,54 @@ mod tests {
                     )
                 })
                 .expect("assistant table schema exists");
+            for column in columns {
+                assert!(sql.contains(column), "{table} missing {column}: {sql}");
+            }
+        }
+
+        for (table, columns) in [
+            (
+                "assistant_baseline_apps",
+                &[
+                    "app_key TEXT PRIMARY KEY",
+                    "first_seen INTEGER NOT NULL",
+                    "last_seen INTEGER NOT NULL",
+                    "total_connections INTEGER NOT NULL",
+                    "exe_path TEXT NOT NULL",
+                    "file_size INTEGER",
+                    "file_modified_ns INTEGER",
+                    "file_observed INTEGER",
+                ][..],
+            ),
+            (
+                "assistant_baseline_destinations",
+                &[
+                    "app_key TEXT NOT NULL",
+                    "destination TEXT NOT NULL",
+                    "count INTEGER NOT NULL",
+                    "last_seen INTEGER NOT NULL",
+                ][..],
+            ),
+            (
+                "assistant_baseline_hourly",
+                &[
+                    "app_key TEXT NOT NULL",
+                    "hour INTEGER NOT NULL",
+                    "rx_bytes INTEGER NOT NULL",
+                    "tx_bytes INTEGER NOT NULL",
+                    "conn_count INTEGER NOT NULL",
+                ][..],
+            ),
+        ] {
+            let sql = db
+                .with_connection(|conn| {
+                    conn.query_row(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?1",
+                        params![table],
+                        |row| row.get::<_, String>(0),
+                    )
+                })
+                .expect("assistant baseline table schema exists");
             for column in columns {
                 assert!(sql.contains(column), "{table} missing {column}: {sql}");
             }
@@ -991,6 +1081,12 @@ mod tests {
         assert_eq!(ASSISTANT_CACHE_RETENTION_SECS, 90 * 24 * 60 * 60);
         assert_eq!(ASSISTANT_FEEDBACK_RETENTION_SECS, 365 * 24 * 60 * 60);
         assert_eq!(ASSISTANT_DATA_SIZE_LIMIT_BYTES, 10 * 1024 * 1024);
+        assert_eq!(
+            baseline::BASELINE_DESTINATION_RETENTION_SECS,
+            30 * 24 * 60 * 60
+        );
+        assert_eq!(baseline::BASELINE_HOURLY_RETENTION_SECS, 14 * 24 * 60 * 60);
+        assert_eq!(baseline::BASELINE_MAX_DESTINATIONS_PER_APP, 200);
 
         let db = Db::open_in_memory().expect("in-memory database opens");
         let key = stable_key("rule-1");
@@ -1124,6 +1220,9 @@ mod tests {
                 coverage_entries: 1,
                 finding_states: 1,
                 app_mutes: 1,
+                baseline_apps: 0,
+                baseline_destinations: 0,
+                baseline_hourly_rows: 0,
             }
         );
         let summary = assistant_local_data_summary(&db).expect("summary loads");
@@ -1204,5 +1303,101 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn insert_baseline_destination(db: &Db, app: &str, destination: &str, last_seen: i64) {
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO assistant_baseline_apps
+                 (app_key,first_seen,last_seen,total_connections,exe_path)
+                 VALUES (?1,?2,?2,1,'/usr/bin/example')",
+                params![app, last_seen],
+            )
+            .expect("baseline app inserts");
+            conn.execute(
+                "INSERT OR REPLACE INTO assistant_baseline_destinations
+                 (app_key,destination,count,last_seen) VALUES (?1,?2,1,?3)",
+                params![app, destination, last_seen],
+            )
+            .expect("baseline destination inserts");
+        });
+    }
+
+    #[test]
+    fn baseline_retention_keeps_exact_thirty_day_and_fourteen_day_boundaries() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let now = 1_800_000_000_i64;
+        let destination_cutoff = now - baseline::BASELINE_DESTINATION_RETENTION_SECS;
+        insert_baseline_destination(&db, "example-app", "old.example", destination_cutoff - 1);
+        insert_baseline_destination(&db, "example-app", "boundary.example", destination_cutoff);
+        let current_hour = now.div_euclid(3600);
+        let oldest_hour = current_hour - (baseline::BASELINE_HOURLY_RETENTION_SECS / 3600 - 1);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_baseline_hourly (app_key,hour,rx_bytes,tx_bytes,conn_count)
+                 VALUES ('example-app',?1,1,1,1),('example-app',?2,1,1,1)",
+                params![oldest_hour - 1, oldest_hour],
+            )
+        })
+        .expect("baseline hours insert");
+
+        let stats = maintain_local_data(&db, now).expect("baseline maintenance succeeds");
+        assert_eq!(stats.expired_baseline_destination_rows, 1);
+        assert_eq!(stats.expired_baseline_hourly_rows, 1);
+        let destinations = baseline::baseline_destinations(&db, "example-app")
+            .expect("baseline destinations load");
+        assert_eq!(destinations.len(), 1);
+        assert_eq!(destinations[0].destination, "boundary.example");
+        let hours = baseline::baseline_hours(&db, "example-app").expect("baseline hours load");
+        assert_eq!(hours.len(), 1);
+        assert_eq!(hours[0].hour, oldest_hour);
+    }
+
+    #[test]
+    fn size_eviction_order_is_cache_then_oldest_baseline_then_feedback() {
+        let db = Db::open_in_memory().expect("in-memory database opens");
+        let one_mib = "x".repeat(1024 * 1024);
+        insert_legacy_cache_row(&db, "cache-first", &one_mib, 0);
+        insert_baseline_destination(&db, "example-app", "small.example", 10_000);
+        db.with_connection(|conn| {
+            conn.execute(
+                "INSERT INTO assistant_baseline_hourly (app_key,hour,rx_bytes,tx_bytes,conn_count)
+                 VALUES ('example-app',1,1,1,1)",
+                [],
+            )
+            .expect("baseline hour inserts");
+            for index in 0..10 {
+                conn.execute(
+                    "INSERT INTO assistant_baseline_destinations
+                     (app_key,destination,count,last_seen) VALUES ('example-app',?1,1,?2)",
+                    params![format!("large-{index}-{}", one_mib), 10_000 + index],
+                )
+                .expect("large baseline destination inserts");
+            }
+        });
+        let key = stable_key("feedback-survives-baseline-eviction");
+        record_feedback(
+            &db,
+            &AssistantFeedback {
+                finding_key: key,
+                vote: FeedbackVote::Up,
+                created: 10_000,
+            },
+        )
+        .expect("feedback saves");
+        assert!(
+            assistant_logical_size_bytes(&db).expect("size loads")
+                > ASSISTANT_DATA_SIZE_LIMIT_BYTES
+        );
+
+        let stats = maintain_local_data(&db, 20_000).expect("size maintenance succeeds");
+        assert_eq!(stats.size_evicted_cache_entries, 1);
+        assert!(stats.size_evicted_baseline_rows > 0);
+        assert_eq!(stats.size_evicted_feedback_entries, 0);
+        assert!(stats.logical_size_bytes <= ASSISTANT_DATA_SIZE_LIMIT_BYTES);
+        assert_eq!(feedback_entries(&db).expect("feedback loads").len(), 1);
+        assert!(!legacy_cache_row_exists(&db, "cache-first"));
+        let summary = assistant_local_data_summary(&db).expect("summary loads");
+        assert!(summary.baseline_destinations < 11);
     }
 }

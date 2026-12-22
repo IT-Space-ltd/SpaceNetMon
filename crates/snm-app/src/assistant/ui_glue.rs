@@ -1676,6 +1676,10 @@ mod tests {
         assert!(ui_source.contains("Deterministic local review"));
         assert!(ui_source.contains("if root.settings_category_safe == 7: VerticalLayout"));
         assert!(ui_source.contains("root.assistant_review_changed(value)"));
+        assert!(ui_source.contains("text: \"Learn normal behaviour\";"));
+        assert!(ui_source.contains("root.assistant_learn_changed(value)"));
+        assert!(ui_source.contains("root.assistant_clear_learned()"));
+        assert!(ui_source.contains("\"Clear learned data\""));
         assert!(ui_source.contains("root.assistant_restore_dismissed()"));
         assert!(ui_source.contains("root.assistant_reset_data()"));
         assert!(!ui_source.contains("text: \"Download model\";"));
@@ -1694,7 +1698,16 @@ mod tests {
         assert!(!main_source.contains("app.on_assistant_idle_unload_changed({"));
         assert!(main_source.contains("app.on_assistant_restore_dismissed({"));
         assert!(main_source.contains("app.on_assistant_reset_data({"));
+        assert!(main_source.contains("app.on_assistant_learn_changed({"));
+        assert!(main_source.contains("app.on_assistant_clear_learned({"));
         assert!(main_source.contains("assistant::settings::set_review_enabled(&db, enabled)"));
+        assert!(
+            main_source.contains("assistant::settings::set_learn_normal_enabled(&db, enabled)")
+        );
+        assert!(main_source.contains("assistant::baseline::ingest("));
+        assert!(main_source.contains("assistant::baseline::flush_if_due(baseline_ingestor, db)"));
+        assert!(main_source.contains("assistant::baseline::flush_on_exit("));
+        assert!(main_source.contains("assistant::baseline::clear_learned_data(&db)"));
         assert!(!main_source.contains("assistant::settings::set_model_enabled"));
         assert!(main_source.contains("assistant::store::restore_dismissed_findings(&db)"));
         assert!(main_source.contains("assistant::store::reset_assistant_data(&db)"));

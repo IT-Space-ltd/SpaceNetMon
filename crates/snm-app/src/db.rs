@@ -126,6 +126,31 @@ CREATE TABLE IF NOT EXISTS assistant_app_mutes (
     app_key TEXT PRIMARY KEY,
     display TEXT NOT NULL,
     created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_baseline_apps (
+    app_key TEXT PRIMARY KEY,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    total_connections INTEGER NOT NULL DEFAULT 0,
+    exe_path TEXT NOT NULL DEFAULT '',
+    file_size INTEGER,
+    file_modified_ns INTEGER,
+    file_observed INTEGER);
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_apps_seen ON assistant_baseline_apps(last_seen);
+CREATE TABLE IF NOT EXISTS assistant_baseline_destinations (
+    app_key TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY(app_key, destination));
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_destinations_seen ON assistant_baseline_destinations(last_seen);
+CREATE TABLE IF NOT EXISTS assistant_baseline_hourly (
+    app_key TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    rx_bytes INTEGER NOT NULL DEFAULT 0,
+    tx_bytes INTEGER NOT NULL DEFAULT 0,
+    conn_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(app_key, hour));
+CREATE INDEX IF NOT EXISTS idx_assistant_baseline_hourly_hour ON assistant_baseline_hourly(hour);
 CREATE TABLE IF NOT EXISTS assistant_cache (
     cache_key TEXT PRIMARY KEY,
     text TEXT NOT NULL,
@@ -1130,6 +1155,9 @@ mod tests {
             tables,
             vec![
                 "assistant_app_mutes",
+                "assistant_baseline_apps",
+                "assistant_baseline_destinations",
+                "assistant_baseline_hourly",
                 "assistant_cache",
                 "assistant_coverage",
                 "assistant_dismissals",

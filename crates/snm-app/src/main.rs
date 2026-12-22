@@ -2300,7 +2300,10 @@ struct AppState {
     assistant_adblock_state_known: bool,
     assistant_adblock_status_available: bool,
     assistant_review_enabled: bool,
+    assistant_learn_enabled: bool,
+    assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor,
     assistant_reset_clicked_at: Option<std::time::Instant>,
+    assistant_clear_learned_clicked_at: Option<std::time::Instant>,
     assistant_maintain_day: i64,
     history_index: i32,
     map_points: Vec<MapPointInfo>,
@@ -2424,7 +2427,10 @@ impl AppState {
             assistant_adblock_state_known: false,
             assistant_adblock_status_available: false,
             assistant_review_enabled: true,
+            assistant_learn_enabled: true,
+            assistant_baseline_ingest: assistant::baseline::AssistantBaselineIngestor::new(),
             assistant_reset_clicked_at: None,
+            assistant_clear_learned_clicked_at: None,
             assistant_maintain_day: 0,
             history_index: 0,
             map_points: Vec::new(),
@@ -2862,9 +2868,12 @@ fn refresh_assistant_local_data_status(app: &AppWindow, db: &Db) {
         Ok(summary) => {
             app.set_assistant_data_status_text(
                 format!(
-                    "{} used of {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
+                    "{} used of {} · baseline apps: {} · baseline destinations: {} · baseline hours: {} · dismissals: {} · app mutes: {} · legacy cache rows: {} · feedback rows: {} · coverage rows: {} · first-seen rows: {}",
                     assistant::settings::format_bytes(summary.logical_size_bytes),
                     assistant::settings::format_bytes(summary.size_limit_bytes),
+                    summary.baseline_apps,
+                    summary.baseline_destinations,
+                    summary.baseline_hourly_rows,
                     summary.dismissals,
                     summary.app_mutes,
                     summary.cache_entries,
@@ -4051,9 +4060,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.set_scorecard_tray(db.get_setting("scorecard_tray", "1") != "0");
     app.set_scorecard_notify(db.get_setting("scorecard_notify", "0") == "1");
     let initial_assistant_review_enabled = assistant::settings::review_enabled(&db);
+    let initial_assistant_learn_enabled = assistant::settings::learn_normal_enabled(&db);
     app.set_assistant_review_enabled(initial_assistant_review_enabled);
+    app.set_assistant_learn_enabled(initial_assistant_learn_enabled);
     app.set_assistant_settings_status_text("".into());
     app.set_assistant_reset_confirm(false);
+    app.set_assistant_clear_learned_confirm(false);
     refresh_assistant_local_data_status(&app, &db);
     let initial_icon_preferences = icon_preferences_from_db(&db);
     app.set_prefer_builtin_icons(initial_icon_preferences.prefer_builtin);
@@ -4246,6 +4258,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state.scorecard_tray_enabled = db.get_setting("scorecard_tray", "1") != "0";
         state.scorecard_notifications_enabled = db.get_setting("scorecard_notify", "0") == "1";
         state.assistant_review_enabled = initial_assistant_review_enabled;
+        state.assistant_learn_enabled = initial_assistant_learn_enabled;
         state.icon_preferences = initial_icon_preferences;
         state.network_graph_manual_positions = network::graph::decode_positions(
             &db.get_setting(network::graph::GRAPH_POSITIONS_SETTING, "{}"),
@@ -8134,6 +8147,28 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_assistant_settings_status_text(message.into());
         }
     });
+    app.on_assistant_learn_changed({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move |enabled| {
+            let Some(app) = weak.upgrade() else { return };
+            assistant::settings::set_learn_normal_enabled(&db, enabled);
+            let mut state = state.borrow_mut();
+            state.assistant_learn_enabled = enabled;
+            if !enabled {
+                state.assistant_baseline_ingest.discard_pending();
+            }
+            app.set_assistant_settings_status_text(
+                if enabled {
+                    "Learning normal behaviour is on. Observations stay local and no new network polling or hashing was added."
+                } else {
+                    "Learning normal behaviour is off. Pending observations were discarded; existing learned rows remain until cleared or they age out."
+                }
+                .into(),
+            );
+        }
+    });
     app.on_assistant_restore_dismissed({
         let weak = app.as_weak();
         let state = Rc::clone(&state);
@@ -8210,13 +8245,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             match assistant::store::reset_assistant_data(&db) {
                 Ok(stats) => {
+                    state.assistant_baseline_ingest.discard_pending();
                     state.assistant_reset_clicked_at = None;
                     app.set_assistant_reset_confirm(false);
                     state.assistant_result = None;
                     state.assistant_expanded_keys.clear();
                     state.assistant_visible_rows = assistant::ui_glue::INITIAL_PRESENTED_CASES;
                     let message = format!(
-                        "Reset assistant data: removed dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
+                        "Reset assistant data: removed baseline apps: {}, baseline destinations: {}, baseline hours: {}, dismissals: {}, app mutes: {}, legacy cache rows: {}, feedback rows: {}, coverage rows: {}, first-seen rows: {}. Settings and unrelated user data were kept.",
+                        stats.baseline_apps,
+                        stats.baseline_destinations,
+                        stats.baseline_hourly_rows,
                         stats.dismissals,
                         stats.app_mutes,
                         stats.cache_entries,
@@ -8248,6 +8287,54 @@ fn main() -> Result<(), Box<dyn Error>> {
                     app.set_assistant_settings_status_text(
                         format!("Could not reset assistant data: {error}. No unrelated user data was changed.")
                             .into(),
+                    );
+                }
+            }
+        }
+    });
+
+    app.on_assistant_clear_learned({
+        let weak = app.as_weak();
+        let state = Rc::clone(&state);
+        let db = Arc::clone(&db);
+        move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut state = state.borrow_mut();
+            let now = std::time::Instant::now();
+            let armed = app.get_assistant_clear_learned_confirm()
+                && state
+                    .assistant_clear_learned_clicked_at
+                    .is_some_and(|at| now.duration_since(at) <= Duration::from_secs(6));
+            if !armed {
+                state.assistant_clear_learned_clicked_at = Some(now);
+                app.set_assistant_clear_learned_confirm(true);
+                app.set_assistant_settings_status_text(
+                    "Click Confirm clear again within six seconds to erase only learned normal-behaviour baseline rows."
+                        .into(),
+                );
+                return;
+            }
+            match assistant::baseline::clear_learned_data(&db) {
+                Ok(stats) => {
+                    state.assistant_baseline_ingest.discard_pending();
+                    state.assistant_clear_learned_clicked_at = None;
+                    app.set_assistant_clear_learned_confirm(false);
+                    let message = format!(
+                        "Cleared learned normal-behaviour baseline data: removed baseline apps: {}, destinations: {}, hourly rows: {}. Review dismissals, feedback, coverage, settings, and unrelated user data were kept.",
+                        stats.apps, stats.destinations, stats.hourly_rows
+                    );
+                    db.log_event("assistant", &message);
+                    refresh_assistant_local_data_status(&app, &db);
+                    app.set_assistant_settings_status_text(message.into());
+                }
+                Err(error) => {
+                    state.assistant_clear_learned_clicked_at = None;
+                    app.set_assistant_clear_learned_confirm(false);
+                    app.set_assistant_settings_status_text(
+                        format!(
+                            "Could not clear learned normal-behaviour data: {error}. No unrelated user data was changed."
+                        )
+                        .into(),
                     );
                 }
             }
@@ -10847,6 +10934,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "Assistant reset confirmation expired; no assistant data was erased.".into(),
                 );
             }
+            let assistant_clear_expired = {
+                let state = state.borrow();
+                app.get_assistant_clear_learned_confirm()
+                    && state.assistant_clear_learned_clicked_at.is_some_and(|at| {
+                        std::time::Instant::now().duration_since(at) > Duration::from_secs(6)
+                    })
+            };
+            if assistant_clear_expired {
+                let mut state = state.borrow_mut();
+                state.assistant_clear_learned_clicked_at = None;
+                app.set_assistant_clear_learned_confirm(false);
+                app.set_assistant_settings_status_text(
+                    "Clear learned-data confirmation expired; no assistant data was erased.".into(),
+                );
+            }
             let assistant_maintenance_day = now_unix().div_euclid(86_400);
             let assistant_maintenance_due = {
                 let state = state.borrow();
@@ -10931,6 +11033,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         let mut state = state.borrow_mut();
         scorecard::flush_on_exit(&mut state.scorecard_ingest, &db);
+        assistant::baseline::flush_on_exit(&mut state.assistant_baseline_ingest, &db);
     }
     Ok(())
 }
@@ -12150,6 +12253,8 @@ fn load_persisted_history(state: &mut AppState, db: &Db) {
 }
 
 fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Connection], ts: i64) {
+    state.assistant_learn_enabled = assistant::settings::learn_normal_enabled(db);
+    let assistant_learn_enabled = state.assistant_learn_enabled;
     let activity = &state.activity;
     let geo = &state.geo;
     let capture_state = &state.capture_state;
@@ -12185,6 +12290,26 @@ fn ingest_scorecard_activity(state: &mut AppState, db: &Db, connections: &[Conne
         ts,
     );
     scorecard::flush_if_due(ingestor, db);
+
+    let baseline_ingestor = &mut state.assistant_baseline_ingest;
+    if assistant_learn_enabled {
+        assistant::baseline::ingest(
+            baseline_ingestor,
+            db,
+            connections,
+            |key| {
+                activity
+                    .peek(key)
+                    .map(|item| instant_to_unix(item.first_seen))
+            },
+            Some(&capture_bytes),
+            assistant::baseline::executable_file_stamp,
+            ts,
+        );
+        assistant::baseline::flush_if_due(baseline_ingestor, db);
+    } else {
+        baseline_ingestor.discard_pending();
+    }
 }
 
 fn persist_history_if_due(state: &mut AppState, db: &Db) {
@@ -16456,7 +16581,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Local-only boundary",
-                    "Review uses facts already held by this application and embedded playbook text. It does not start a model helper, infer with a language model, download model files, use a network service, or send finding data anywhere. Local dismissals, feedback, coverage, and first-seen state remain bounded in the application database and can be reset in Settings → Assistant. On the first startup of the deterministic Assistant, obsolete generated-text cache rows are removed and only the exact app-owned FLAN-T5 package directory is deleted if it exists.",
+                    "Review uses facts already held by this application and embedded playbook text. It does not start a model helper, infer with a language model, download model files, use a network service, or send finding data anywhere. Learn normal behaviour is on by default and records, locally, each application's first-seen time, up to 200 host or network-prefix destination keys with counts and last-seen time, hourly byte totals only when the already enabled capture evidence supplies them, and executable file size plus modification time. It does not add network polling or executable hashing. Destinations age out after 30 days and hourly totals after 14 days; a baseline is treated as mature only after at least seven days and 200 connections. Local baselines, dismissals, feedback, coverage, and first-seen state remain bounded in the application database and can be reset in Settings → Assistant. On the first startup of the deterministic Assistant, obsolete generated-text cache rows are removed and only the exact app-owned FLAN-T5 package directory is deleted if it exists.",
                 ),
                 detail_row(
                     "Deferred cards",
@@ -16689,7 +16814,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 ),
                 detail_row(
                     "Assistant local data",
-                    "Settings → Assistant controls deterministic Review plus local restore/reset. Restore dismissed findings deletes stored dismissal rows and app mutes, and confirmed Reset assistant data erases only assistant dismissals, app mutes, any residual legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Feedback is retained at most 365 days and assistant content is bounded at 10 MiB locally; feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
+                    "Settings → Assistant controls deterministic Review, learning, and local restore/reset. Learn normal behaviour is on by default. It stores first-seen application rows, up to 200 host or network-prefix destination keys per application with counts/last-seen, hourly byte totals when capture evidence already exists, and executable file size/modification time; it adds no network polling or hashing. Baseline destinations are retained 30 days, hourly rows 14 days, feedback 365 days, and assistant content is bounded at 10 MiB locally. Restore dismissed findings deletes stored dismissal rows and app mutes. Confirmed Clear learned data erases only baseline rows. Confirmed Reset assistant data erases baselines plus assistant dismissals, app mutes, any residual legacy cached rows, feedback, coverage, and first-seen rows while preserving settings and unrelated user data. Baselines, feedback, coverage, and other local review state never leave this device. There is no model preference, model package, helper process, or inference setting in this build.",
                 ),
             ],
         ),
