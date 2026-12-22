@@ -2275,6 +2275,7 @@ struct AppState {
     sort_index: i32,
     last_history_persist: std::time::Instant,
     scorecard_ingest: scorecard::ScorecardIngestor,
+    scorecard_history_writer: scorecard::ScorecardHistoryWriter,
     scorecard_maintain_day: i64,
     scorecard_items: Vec<scorecard::ScoredItem>,
     scorecard_display_keys: Vec<String>,
@@ -2403,6 +2404,7 @@ impl AppState {
                 .checked_sub(Duration::from_secs(60))
                 .unwrap_or_else(std::time::Instant::now),
             scorecard_ingest: scorecard::ScorecardIngestor::new(),
+            scorecard_history_writer: scorecard::ScorecardHistoryWriter::default(),
             scorecard_maintain_day: now_unix().div_euclid(86_400),
             scorecard_items: Vec::new(),
             scorecard_display_keys: Vec::new(),
@@ -6189,9 +6191,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             scorecard::clear_learned(&db, scorecard::ClearLearnedMode::IncludeFeedback);
             state.scorecard_ingest.discard_pending();
+            state.scorecard_history_writer.clear();
             for item in &mut state.scorecard_items {
                 item.decision = -1;
                 item.suggestion = "-".into();
+                item.history.clear();
             }
             app.set_details_score_decision(-1);
             state.scorecard_clear_clicked_at = None;
@@ -6218,12 +6222,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             scorecard::reset_suggestions(&db);
             if let Some(app) = weak.upgrade() {
                 let mut state = state.borrow_mut();
+                state.scorecard_history_writer.clear();
                 for item in &mut state.scorecard_items {
                     item.suggestion = "-".into();
+                    item.history.clear();
                 }
                 refresh_scorecard_table(&app, &mut state);
                 app.set_status_text(
-                    "Reset learned scorecard suggestions; decisions were kept".into(),
+                    "Reset learned scorecard suggestions and score history; decisions were kept"
+                        .into(),
                 );
                 submit_scorecard_run_if_possible(
                     &mut state,
@@ -9727,12 +9734,51 @@ fn main() -> Result<(), Box<dyn Error>> {
             while let Ok(result) = scorecard_rx.try_recv() {
                 scorecard_results.push(result);
             }
-            for result in scorecard_results {
+            for mut result in scorecard_results {
                 let mut state = state.borrow_mut();
                 if scorecard::is_stale_run(result.run_id, state.scorecard_run_counter) {
                     continue;
                 }
                 state.scorecard_in_flight = false;
+                let history_rows = result
+                    .items
+                    .iter()
+                    .map(|item| {
+                        (
+                            item.item_key.as_str(),
+                            item.result.attention_score,
+                            item.result.band,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                match state.scorecard_history_writer.write_run(
+                    &db,
+                    result.generated_at,
+                    history_rows,
+                ) {
+                    Ok(written_keys) => {
+                        if !written_keys.is_empty() {
+                            let written_keys = written_keys.into_iter().collect::<HashSet<_>>();
+                            let day = result.generated_at.div_euclid(86_400);
+                            for item in &mut result.items {
+                                if written_keys.contains(&item.item_key) {
+                                    scorecard::upsert_history_point(
+                                        &mut item.history,
+                                        scorecard::ScoreHistoryPoint {
+                                            day,
+                                            score: item.result.attention_score,
+                                            band: item.result.band,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => db.log_event(
+                        "scorecard",
+                        &format!("Could not store daily scorecard history: {err}"),
+                    ),
+                }
                 let previous_bands = state
                     .scorecard_items
                     .iter()
@@ -11768,11 +11814,31 @@ fn submit_scorecard_run_if_possible(
 fn detail_rows_from_score(rows: Vec<scorecard::ScoreDetailRow>) -> Vec<DetailRow> {
     rows.into_iter()
         .map(|row| {
-            if row.is_section {
+            let mut detail = if row.is_section {
                 detail_section(&row.label)
             } else {
                 detail_row(&row.label, &row.value)
+            };
+            if !row.history.is_empty() {
+                let skip = row
+                    .history
+                    .len()
+                    .saturating_sub(scorecard::SCORECARD_HISTORY_DAYS as usize);
+                let points = row.history.iter().skip(skip).collect::<Vec<_>>();
+                detail.history_heights = ModelRc::new(VecModel::from(
+                    points
+                        .iter()
+                        .map(|point| 3 + (point.score.clamp(0, 100) * 29 + 50) / 100)
+                        .collect::<Vec<_>>(),
+                ));
+                detail.history_bands = ModelRc::new(VecModel::from(
+                    points
+                        .iter()
+                        .map(|point| scorecard::band_index(point.band))
+                        .collect::<Vec<_>>(),
+                ));
             }
+            detail
         })
         .collect()
 }
@@ -19627,6 +19693,8 @@ fn detail_section(label: &str) -> DetailRow {
         lines: 1,
         action_url: "".into(),
         action_label: "open".into(),
+        history_heights: ModelRc::default(),
+        history_bands: ModelRc::default(),
     }
 }
 
@@ -19645,6 +19713,8 @@ fn detail_row(label: &str, value: &str) -> DetailRow {
         lines,
         action_url: "".into(),
         action_label: "open".into(),
+        history_heights: ModelRc::default(),
+        history_bands: ModelRc::default(),
     }
 }
 
@@ -21032,6 +21102,35 @@ mod tests {
         assert_eq!(rule.program.as_deref(), Some("/usr/bin/example"));
         assert!(rule.program_script.is_none());
     }
+    #[test]
+    fn score_detail_history_models_cap_at_thirty_and_scale_heights() {
+        let mut history = (0..30)
+            .map(|day| scorecard::ScoreHistoryPoint {
+                day,
+                score: 0,
+                band: scorecard::ScoreBand::Low,
+            })
+            .collect::<Vec<_>>();
+        history.push(scorecard::ScoreHistoryPoint {
+            day: 30,
+            score: 100,
+            band: scorecard::ScoreBand::HighAttention,
+        });
+        let rows = detail_rows_from_score(vec![scorecard::ScoreDetailRow {
+            is_section: false,
+            label: "Trend".into(),
+            value: "Score 0 to 100. High attention since 2025-12-20.".into(),
+            history,
+        }]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].history_heights.row_count(), 30);
+        assert_eq!(rows[0].history_bands.row_count(), 30);
+        assert_eq!(rows[0].history_heights.row_data(0), Some(3));
+        assert_eq!(rows[0].history_heights.row_data(29), Some(32));
+        assert_eq!(rows[0].history_bands.row_data(0), Some(0));
+        assert_eq!(rows[0].history_bands.row_data(29), Some(2));
+    }
+
     #[test]
     fn blacklist_snapshot_compile_produces_matcher_stats_and_hit_index() {
         let db = Db::open_in_memory().expect("in-memory database opens");

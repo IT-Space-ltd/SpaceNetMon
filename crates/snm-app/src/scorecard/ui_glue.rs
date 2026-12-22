@@ -16,6 +16,7 @@ use super::context_lines::{
     CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, context_lines,
     expected_destination_fact, install_folder_fact, program_file_changed_fact,
 };
+use super::history::{ScoreHistoryPoint, history_day_label, load_history, trend_summary};
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
 };
@@ -105,6 +106,7 @@ pub struct ScoredItem {
     /// part of the score result and is never fed back into scoring,
     /// preference features, firewall decisions, automatic rules, or defaults.
     pub context_facts: ContextFacts,
+    pub history: Vec<ScoreHistoryPoint>,
 }
 
 impl ScoredItem {
@@ -187,6 +189,7 @@ pub struct ScoreDetailRow {
     pub is_section: bool,
     pub label: String,
     pub value: String,
+    pub history: Vec<ScoreHistoryPoint>,
 }
 
 pub fn band_index(band: ScoreBand) -> i32 {
@@ -427,6 +430,7 @@ fn detail_row(label: &str, value: impl Into<String>) -> ScoreDetailRow {
         is_section: false,
         label: label.into(),
         value: value.into(),
+        history: Vec::new(),
     }
 }
 
@@ -435,6 +439,7 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
         is_section: true,
         label: "Why this score".into(),
         value: String::new(),
+        history: Vec::new(),
     }];
     let Some(item) = item else {
         rows.push(detail_row("Score", "Score not calculated yet"));
@@ -519,12 +524,45 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
                 .join("\n"),
         ));
     }
+    rows.push(ScoreDetailRow {
+        is_section: true,
+        label: "Last 30 days".into(),
+        value: String::new(),
+        history: Vec::new(),
+    });
+    let mut history = item.history.clone();
+    history.sort_by_key(|point| point.day);
+    if history.len() > crate::scorecard::SCORECARD_HISTORY_DAYS as usize {
+        let excess = history.len() - crate::scorecard::SCORECARD_HISTORY_DAYS as usize;
+        history.drain(..excess);
+    }
+    if history.len() < 3 {
+        rows.push(detail_row("History", "Not enough history yet."));
+    } else if let Some(summary) = trend_summary(&history) {
+        let band = history
+            .last()
+            .map(|point| point.band)
+            .unwrap_or(item.result.band);
+        let mut row = detail_row(
+            "Trend",
+            format!(
+                "Score {} to {}. {} since {}.",
+                summary.first,
+                summary.last,
+                band.label(),
+                history_day_label(summary.band_since_day)
+            ),
+        );
+        row.history = history;
+        rows.push(row);
+    }
     let context_rows = context_lines(item, &item.context_facts);
     if !context_rows.is_empty() {
         rows.push(ScoreDetailRow {
             is_section: true,
             label: CONTEXT_SECTION_TITLE.into(),
             value: String::new(),
+            history: Vec::new(),
         });
         for line in context_rows.iter().take(5) {
             rows.push(detail_row(line.label, line.value.clone()));
@@ -544,6 +582,7 @@ pub fn app_score_rows(app_items: &[&ScoredItem], learning_enabled: bool) -> Vec<
         is_section: true,
         label: "Why this score".into(),
         value: String::new(),
+        history: Vec::new(),
     }];
     if app_items.is_empty() {
         rows.push(detail_row("Score", "Score not calculated yet"));
@@ -678,6 +717,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             is_section: true,
             label: "What the score means".into(),
             value: String::new(),
+            history: Vec::new(),
         },
         detail_row(
             "Advice only",
@@ -691,12 +731,17 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             is_section: true,
             label: "Local learning".into(),
             value: String::new(),
+            history: Vec::new(),
         },
         detail_row(
             "Learning off by default",
             "When learning is off, Space Net Monitor does not write behavior baseline rows and the table explicitly uses rules-only scoring.",
         ),
         detail_row("What is stored when on", text::LEARNING_STORAGE_DISCLOSURE),
+        detail_row(
+            "30-day history",
+            "When learning is on, a completed scoring run stores at most one attention score per item per UTC day on this computer. Item details show up to 30 days as small bars plus text. Clear learned data or Reset suggestions removes that local history.",
+        ),
         detail_row(
             "Learning state",
             "Baseline factors and unusualness need at least 7 days and 50 learned connections for the same application. Until then those factors are listed as not checked instead of being hidden. Unusualness compares destination, port, network owner, and connection start hour using only local history. Novelty comparisons use completed prior UTC days, so a first contact today does not erase its own novelty when the ingest batch flushes.",
@@ -705,6 +750,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
             is_section: true,
             label: "Decisions and suggestions".into(),
             value: String::new(),
+            history: Vec::new(),
         },
         detail_row(
             "Your decisions",
@@ -712,12 +758,13 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Suggestion model",
-            "After at least 30 decisions with at least 8 of each label, a small deterministic logistic-regression model trained only on this computer can say whether an item is similar to items you marked fine or suspicious. The suggestion is separate advice and never changes the score or band. Reset learned suggestions removes the model while keeping decisions; Clear learned data removes both.",
+            "After at least 30 decisions with at least 8 of each label, a small deterministic logistic-regression model trained only on this computer can say whether an item is similar to items you marked fine or suspicious. The suggestion is separate advice and never changes the score or band. Reset learned suggestions removes the model and daily score history while keeping decisions; Clear learned data removes learned behavior rows, decisions, the model, and history.",
         ),
         ScoreDetailRow {
             is_section: true,
             label: "Controls".into(),
             value: String::new(),
+            history: Vec::new(),
         },
         detail_row(
             "Filter tokens",
@@ -733,7 +780,7 @@ pub fn scorecard_help_rows() -> Vec<ScoreDetailRow> {
         ),
         detail_row(
             "Clear learned data",
-            "Settings → Scorecard can clear local learned rows. The control requires a second click so a single accidental click cannot erase them.",
+            "Settings → Scorecard can clear local learned rows, feedback, model state, and daily score history. The control requires a second click so a single accidental click cannot erase them. Reset suggestions also removes the daily score history while keeping feedback decisions.",
         ),
     ]
 }
@@ -1272,9 +1319,13 @@ fn run_scoring(
                 suggestion,
                 features,
                 context_facts,
+                history: Vec::new(),
             }
         })
         .collect::<Vec<_>>();
+    for item in &mut items {
+        item.history = load_history(db, &item.item_key).unwrap_or_default();
+    }
     items = sorted_items(items, ScoreSort::Score);
     let low_count = items
         .iter()
@@ -1374,6 +1425,7 @@ mod tests {
             suggestion: "-".into(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
             context_facts: crate::scorecard::ContextFacts::default(),
+            history: Vec::new(),
         }
     }
 
@@ -1608,6 +1660,76 @@ mod tests {
         );
         assert!(scored.iter().any(|row| row.value.contains("60 of 100")));
         assert!(scored.iter().any(|row| row.value.contains("not a verdict")));
+    }
+
+    #[test]
+    fn details_history_section_shows_exact_trend_text_and_points() {
+        let mut scored = item("app|host", "App", "host.example", 80);
+        scored.history = vec![
+            ScoreHistoryPoint {
+                day: 20_440,
+                score: 10,
+                band: ScoreBand::Low,
+            },
+            ScoreHistoryPoint {
+                day: 20_441,
+                score: 40,
+                band: ScoreBand::Review,
+            },
+            ScoreHistoryPoint {
+                day: 20_442,
+                score: 70,
+                band: ScoreBand::HighAttention,
+            },
+            ScoreHistoryPoint {
+                day: 20_443,
+                score: 80,
+                band: ScoreBand::HighAttention,
+            },
+        ];
+        let rows = score_detail_rows(Some(&scored), true);
+        assert!(
+            rows.iter()
+                .any(|row| row.is_section && row.label == "Last 30 days")
+        );
+        let trend = rows
+            .iter()
+            .find(|row| row.label == "Trend")
+            .expect("trend row is visible");
+        assert_eq!(
+            trend.value,
+            "Score 10 to 80. High attention since 2025-12-20."
+        );
+        assert_eq!(trend.history.len(), 4);
+        assert_eq!(trend.history[0].score, 10);
+        assert_eq!(trend.history[3].score, 80);
+    }
+
+    #[test]
+    fn details_history_section_shows_not_enough_history_below_three_points() {
+        let mut scored = item("app|host", "App", "host.example", 30);
+        scored.history = vec![
+            ScoreHistoryPoint {
+                day: 20_440,
+                score: 10,
+                band: ScoreBand::Low,
+            },
+            ScoreHistoryPoint {
+                day: 20_441,
+                score: 30,
+                band: ScoreBand::Review,
+            },
+        ];
+        let rows = score_detail_rows(Some(&scored), true);
+        assert!(
+            rows.iter()
+                .any(|row| row.is_section && row.label == "Last 30 days")
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.value == "Not enough history yet.")
+        );
+        assert!(rows.iter().all(|row| row.history.is_empty()));
     }
 
     #[test]

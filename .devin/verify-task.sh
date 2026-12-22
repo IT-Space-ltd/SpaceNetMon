@@ -434,6 +434,13 @@ if [ "$ID" = "SX01" ]; then
     run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx01-gui" || exit 1
 fi
 
+if [ "$ID" = "SX02" ]; then
+    run_step cargo test -p snm-app --lib scorecard::history::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::details_history -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --bin spacenetmon score_detail_history_models_cap_at_thirty_and_scale_heights -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-scorecard.sh "$ROOT/.devin/verification/sx02-gui" || exit 1
+fi
+
 if [ "$ID" = "DT13" ]; then
     run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_ -- --test-threads=1 || exit 1
     run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1

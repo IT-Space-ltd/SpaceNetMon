@@ -2,6 +2,7 @@ mod baseline;
 mod context;
 mod context_lines;
 mod factors;
+mod history;
 mod model;
 mod score;
 mod store;
@@ -17,6 +18,10 @@ pub use context_lines::{
     CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, ContextLine, context_lines,
 };
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
+pub use history::{
+    SCORECARD_HISTORY_DAYS, ScoreHistoryPoint, ScorecardHistoryWriter, TrendSummary,
+    history_day_label, load_history, trend_summary, upsert_history_point,
+};
 pub use model::{
     PREFERENCE_FEATURE_COUNT, PREFERENCE_FEATURE_NAMES, PreferenceFeatures, PreferenceModel,
     PreferenceSample, UNUSUALNESS_FACTOR_ID, Unusualness, insufficient_suggestion,

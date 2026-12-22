@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS score_feedback (
     label    INTEGER NOT NULL,
     features TEXT NOT NULL,
     ts       INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scorecard_history (
+    item_key TEXT NOT NULL,
+    day      INTEGER NOT NULL,
+    score    INTEGER NOT NULL,
+    band     INTEGER NOT NULL,
+    PRIMARY KEY (item_key, day));
 CREATE TABLE IF NOT EXISTS flow_records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts INTEGER NOT NULL,

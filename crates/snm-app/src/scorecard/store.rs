@@ -1,4 +1,5 @@
 use super::baseline::Baseline;
+use super::history::SCORECARD_HISTORY_DAYS;
 use super::model::{
     PreferenceFeatures, PreferenceModel, PreferenceSample, preference_samples_fingerprint,
     train_preference_model,
@@ -389,6 +390,7 @@ fn maintain_transaction(
     enabled: bool,
 ) -> rusqlite::Result<()> {
     let today = unix_day(ts);
+    prune_history(conn, ts)?;
     if learned_store_empty(conn)? {
         if enabled {
             conn.execute(
@@ -427,6 +429,14 @@ fn learned_store_empty(conn: &SqliteConnection) -> rusqlite::Result<bool> {
         |row| row.get::<_, i64>(0),
     )
     .map(|count| count == 0)
+}
+
+fn prune_history(conn: &SqliteConnection, ts: i64) -> rusqlite::Result<usize> {
+    let cutoff_day = unix_day(ts).saturating_sub(SCORECARD_HISTORY_DAYS.saturating_sub(1));
+    conn.execute(
+        "DELETE FROM scorecard_history WHERE day < ?1",
+        params![cutoff_day],
+    )
 }
 
 fn prune_tables(tx: &Transaction<'_>, ts: i64, retention: i64) -> rusqlite::Result<()> {
@@ -789,6 +799,7 @@ pub fn load_feedback(db: &Db) -> HashMap<String, i32> {
 }
 
 pub fn reset_suggestions(db: &Db) {
+    let _ = db.with_connection(|conn| conn.execute("DELETE FROM scorecard_history", []));
     let fingerprint = preference_samples_fingerprint(&load_feedback_samples(db));
     db.set_setting(SETTING_MODEL_RESET_FINGERPRINT, &fingerprint);
     delete_model(db);
@@ -800,6 +811,7 @@ pub fn clear_learned(db: &Db, mode: ClearLearnedMode) {
         tx.execute("DELETE FROM behaviour_daily", [])?;
         tx.execute("DELETE FROM behaviour_app_hour", [])?;
         tx.execute("DELETE FROM behaviour_starts", [])?;
+        tx.execute("DELETE FROM scorecard_history", [])?;
         if mode == ClearLearnedMode::IncludeFeedback {
             tx.execute("DELETE FROM score_feedback", [])?;
         }
@@ -1082,6 +1094,7 @@ mod tests {
             "remote port and protocol",
             "country and ASN organisation",
             "connection counts",
+            "a daily attention score per item",
             "first/last times",
             "recent start times",
             "hourly use counts",
@@ -1569,13 +1582,14 @@ mod tests {
     }
 
     #[test]
-    fn schema_contains_the_four_scorecard_tables() {
+    fn schema_contains_the_scorecard_tables() {
         let db = Db::open_in_memory().unwrap();
         for table in [
             "behaviour_daily",
             "behaviour_app_hour",
             "behaviour_starts",
             "score_feedback",
+            "scorecard_history",
         ] {
             let count: i64 = db.with_connection(|conn| {
                 conn.query_row(
@@ -1593,6 +1607,7 @@ mod tests {
                 "behaviour_app_hour" => "PRAGMA table_info(behaviour_app_hour)",
                 "behaviour_starts" => "PRAGMA table_info(behaviour_starts)",
                 "score_feedback" => "PRAGMA table_info(score_feedback)",
+                "scorecard_history" => "PRAGMA table_info(scorecard_history)",
                 _ => unreachable!(),
             };
             db.with_connection(|conn| {
@@ -1656,6 +1671,15 @@ mod tests {
                 ("label".to_string(), 0),
                 ("features".to_string(), 0),
                 ("ts".to_string(), 0)
+            ]
+        );
+        assert_eq!(
+            columns("scorecard_history"),
+            [
+                ("item_key".to_string(), 1),
+                ("day".to_string(), 2),
+                ("score".to_string(), 0),
+                ("band".to_string(), 0)
             ]
         );
     }

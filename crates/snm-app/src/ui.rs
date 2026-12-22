@@ -113,6 +113,8 @@ slint::slint! {
         lines: int,
         action_url: string,
         action_label: string,
+        history_heights: [int],
+        history_bands: [int],
     }
 
     export struct AssistantMutedRow {
@@ -808,7 +810,7 @@ slint::slint! {
                     spacing: 0px;
                     for row in root.detail_rows: Rectangle {
                         property <bool> expanded: false;
-                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px));
+                        height: row.is_section ? 39px : (row.lines > 8 && !expanded ? 150px : (30px + row.lines * 22px + (row.history_heights.length > 0 ? 42px : 0px)));
                         background: transparent;
                         clip: true;
                         if row.is_section: HorizontalLayout {
@@ -839,11 +841,35 @@ slint::slint! {
                                 font-size: 14px;
                                 vertical-alignment: top;
                             }
-                            SelectableText {
-                                text: row.value;
+                            VerticalLayout {
                                 horizontal-stretch: 1;
-                                enabled: true;
-                                font-size: 15.5px;
+                                spacing: 4px;
+                                SelectableText {
+                                    text: row.value;
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    enabled: true;
+                                    font-size: 15.5px;
+                                }
+                                if row.history_heights.length > 0: Rectangle {
+                                    height: 38px;
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        alignment: start;
+                                        for bar_height[index] in row.history_heights: Rectangle {
+                                            width: 5px;
+                                            height: 34px;
+                                            background: transparent;
+                                            Rectangle {
+                                                width: parent.width;
+                                                height: bar_height * 1px;
+                                                y: parent.height - self.height;
+                                                border-radius: 1.5px;
+                                                background: row.history_bands[index] == 2 ? ItSpaceTheme.danger : row.history_bands[index] == 1 ? ItSpaceTheme.warning : ItSpaceTheme.success;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if row.lines > 8: Rectangle {
                                 width: 58px;
@@ -5450,7 +5476,7 @@ slint::slint! {
                                         if root.settings_category_safe == 5: VerticalLayout {
                                             spacing: 9px;
                                             Panel {
-                                                height: 210px;
+                                                height: 220px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 7px;
@@ -5472,7 +5498,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        height: 72px;
+                                                        height: 82px;
                                                         text: root.scorecard_learning_disclosure + " Learning is off by default. When enough local history exists, baseline factors and unusualness also score destinations; until then those checks are explicitly listed as unavailable.";
                                                         color: ItSpaceTheme.foreground.transparentize(0.24);
                                                         font-size: 11.5px;
@@ -5481,7 +5507,7 @@ slint::slint! {
                                                 }
                                             }
                                             Panel {
-                                                height: 150px;
+                                                height: 180px;
                                                 VerticalLayout {
                                                     padding: 11px;
                                                     spacing: 8px;
@@ -5497,7 +5523,7 @@ slint::slint! {
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
                                                     Text {
-                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows and feedback decisions on this computer." : "Clear learned data asks for confirmation and removes both learned rows and feedback decisions. Reset suggestions removes only the local suggestion model; decisions stay and can train it again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
+                                                        text: root.scorecard_clear_confirm ? "Click Confirm clear again within a few seconds to erase learned scorecard rows, feedback decisions, and daily score history on this computer." : "Clear learned data asks for confirmation and removes learned rows, feedback decisions, and daily score history. Reset suggestions removes the local suggestion model and daily score history; decisions stay and can train the model again only if they change. Suggestions never change score or band; only explicit Looks fine/Suspicious decisions affect R02/R03. Tray count and notification preferences take effect immediately; notifications are advice only and repeat for the same item at most once every 24 hours.";
                                                         color: root.scorecard_clear_confirm ? ItSpaceTheme.warning-text : ItSpaceTheme.foreground.transparentize(0.3);
                                                         font-size: 11.5px;
                                                         wrap: word-wrap;
