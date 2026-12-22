@@ -374,6 +374,7 @@ mod tests {
             decision: -1,
             suggestion: String::new(),
             features: [0.0; PREFERENCE_FEATURE_COUNT],
+            context_facts: crate::scorecard::ContextFacts::default(),
         }
     }
 

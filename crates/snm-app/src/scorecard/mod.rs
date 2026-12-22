@@ -1,5 +1,6 @@
 mod baseline;
 mod context;
+mod context_lines;
 mod factors;
 mod model;
 mod score;
@@ -11,6 +12,9 @@ pub use baseline::{Baseline, LEARNING_MIN_CONNECTIONS, LEARNING_MIN_DAYS};
 pub use context::{
     BlacklistHit, CatalogConfidence, CatalogInfo, ConnectionObservation, ItemContext, ObservedPort,
     Prefetch, build_item_contexts,
+};
+pub use context_lines::{
+    CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, ContextLine, context_lines,
 };
 pub use factors::{FACTORS, FactorDef, FactorHit, FactorLink};
 pub use model::{

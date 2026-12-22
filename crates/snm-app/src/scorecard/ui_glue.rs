@@ -6,11 +6,15 @@ use crate::geo::GeoResolver;
 use crate::models::Connection;
 use crate::security::BlacklistMatcher;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::context::{
     CatalogConfidence, ConnectionObservation, ItemContext, Prefetch, build_item_contexts,
+};
+use super::context_lines::{
+    CONTEXT_LINES_NOTE, CONTEXT_SECTION_TITLE, ContextFacts, context_lines,
+    expected_destination_fact, install_folder_fact, program_file_changed_fact,
 };
 use super::model::{
     PreferenceFeatures, insufficient_suggestion, preference_features, suggestion_text,
@@ -97,6 +101,10 @@ pub struct ScoredItem {
     pub decision: i32,
     pub suggestion: String,
     pub features: PreferenceFeatures,
+    /// Compact display-only context derived strictly after scoring. It is not
+    /// part of the score result and is never fed back into scoring,
+    /// preference features, firewall decisions, automatic rules, or defaults.
+    pub context_facts: ContextFacts,
 }
 
 impl ScoredItem {
@@ -510,6 +518,18 @@ pub fn score_detail_rows(item: Option<&ScoredItem>, learning_enabled: bool) -> V
                 .collect::<Vec<_>>()
                 .join("\n"),
         ));
+    }
+    let context_rows = context_lines(item, &item.context_facts);
+    if !context_rows.is_empty() {
+        rows.push(ScoreDetailRow {
+            is_section: true,
+            label: CONTEXT_SECTION_TITLE.into(),
+            value: String::new(),
+        });
+        for line in context_rows.iter().take(5) {
+            rows.push(detail_row(line.label, line.value.clone()));
+        }
+        rows.push(detail_row("", CONTEXT_LINES_NOTE));
     }
     rows.push(detail_row("Learning", item.learning_status.clone()));
     rows.push(detail_row(
@@ -1032,6 +1052,18 @@ fn run_scoring(
     }
 
     let contexts = build_item_contexts(&observations, &prefetch);
+    let assistant_baseline_app_keys = contexts
+        .iter()
+        .map(|context| context.app_key.clone())
+        .filter(|key| !key.is_empty())
+        .collect::<BTreeSet<_>>();
+    let assistant_baseline_apps =
+        if assistant_baseline_app_keys.is_empty() || !crate::assistant::learn_normal_enabled(db) {
+            HashMap::new()
+        } else {
+            crate::assistant::baseline_apps_for_keys(db, &assistant_baseline_app_keys)
+                .unwrap_or_default()
+        };
     let mut additive_fact_cache =
         HashMap::<String, Option<crate::catalog::CatalogEntryAdditiveFacts>>::new();
     let mut file_name_match_cache = HashMap::<(String, String), bool>::new();
@@ -1085,6 +1117,11 @@ fn run_scoring(
                 .as_ref()
                 .map(|catalog| catalog.entry_name.clone())
                 .unwrap_or_default();
+            let catalog_category = context
+                .catalog
+                .as_ref()
+                .map(|catalog| catalog.category.clone())
+                .unwrap_or_default();
             let catalog_additive_facts = if catalog_entry_name.is_empty() {
                 None
             } else {
@@ -1110,7 +1147,7 @@ fn run_scoring(
                         )
                     })
             };
-            let catalog_expected_domain_suffixes = catalog_additive_facts
+            let catalog_expected_domain_suffixes: Vec<String> = catalog_additive_facts
                 .as_ref()
                 .map(|facts| {
                     facts
@@ -1139,6 +1176,48 @@ fn run_scoring(
                         .domain_purpose_tags_for_domain(&context.host_key)
                 })
                 .clone();
+            let mut destination_purposes = Vec::new();
+            for purpose in catalog_domain_purpose_tags
+                .iter()
+                .map(|tag| tag.purpose.clone())
+            {
+                if !destination_purposes.contains(&purpose) {
+                    destination_purposes.push(purpose);
+                }
+            }
+            let program_file_changed =
+                assistant_baseline_apps
+                    .get(&context.app_key)
+                    .and_then(|baseline| {
+                        program_file_changed_fact(
+                            &context.exe,
+                            &baseline.exe_path,
+                            baseline.file_observed,
+                            baseline.file_change_detected,
+                            baseline.file_size.is_some()
+                                && baseline.file_modified_unix_ns.is_some(),
+                        )
+                    });
+            let context_facts = ContextFacts {
+                expected_destination: expected_destination_fact(
+                    &context.host_key,
+                    &catalog_expected_domain_suffixes,
+                ),
+                destination_purposes,
+                dual_use: catalog_additive_facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.dual_use),
+                remote_access: catalog_category.eq_ignore_ascii_case("remote-access"),
+                security_program: catalog_category.eq_ignore_ascii_case("security"),
+                install_folder_usual: install_folder_fact(
+                    &context.exe,
+                    &prepared_install_folders.folders,
+                    prepared_install_folders.current_os_hint_count,
+                    prepared_install_folders.unresolved_hint_count,
+                    catalog_os,
+                ),
+                program_file_changed,
+            };
             ScoredItem {
                 item_key: context.item_key.clone(),
                 app_key: context.app_key.clone(),
@@ -1160,11 +1239,7 @@ fn run_scoring(
                     .map(|geo| geo.asn_org.clone())
                     .unwrap_or_default(),
                 service: context.service.clone(),
-                catalog_category: context
-                    .catalog
-                    .as_ref()
-                    .map(|catalog| catalog.category.clone())
-                    .unwrap_or_default(),
+                catalog_category,
                 catalog_entry_name,
                 catalog_expected_domain_suffixes,
                 catalog_protected_path: context.catalog.as_ref().is_some_and(|catalog| {
@@ -1196,6 +1271,7 @@ fn run_scoring(
                 decision,
                 suggestion,
                 features,
+                context_facts,
             }
         })
         .collect::<Vec<_>>();
@@ -1297,6 +1373,7 @@ mod tests {
             decision: -1,
             suggestion: "-".into(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+            context_facts: crate::scorecard::ContextFacts::default(),
         }
     }
 
@@ -1531,6 +1608,67 @@ mod tests {
         );
         assert!(scored.iter().any(|row| row.value.contains("60 of 100")));
         assert!(scored.iter().any(|row| row.value.contains("not a verdict")));
+    }
+
+    #[test]
+    fn details_context_section_shows_at_most_five_lines_with_exact_note() {
+        let mut scored = item("app|host", "App", "host.example", 30);
+        scored.catalog_entry_name = "example-entry".into();
+        scored.catalog_category = "security".into();
+        scored.context_facts = crate::scorecard::ContextFacts {
+            expected_destination: Some(true),
+            destination_purposes: vec!["update".into()],
+            dual_use: true,
+            remote_access: false,
+            security_program: true,
+            install_folder_usual: Some(false),
+            program_file_changed: Some(false),
+        };
+        let rows = score_detail_rows(Some(&scored), false);
+        let section = rows
+            .iter()
+            .position(|row| row.is_section && row.label == "Context (not scored)")
+            .expect("context section is visible");
+        let labels = rows[section + 1..section + 7]
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            vec![
+                "Expected destinations",
+                "Destination purpose",
+                "Program type",
+                "Install folder",
+                "Program file",
+                "",
+            ]
+        );
+        assert!(labels.len() <= 6);
+        assert!(
+            rows.iter()
+                .any(|row| row.value == crate::scorecard::CONTEXT_LINES_NOTE)
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.value == "Information only. These lines do not change the score.")
+        );
+    }
+
+    #[test]
+    fn details_context_section_is_hidden_when_no_context_facts_are_known() {
+        let scored = item("app|host", "App", "host.example", 30);
+        let rows = score_detail_rows(Some(&scored), false);
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.is_section && row.label == "Context (not scored)")
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.value == crate::scorecard::CONTEXT_LINES_NOTE)
+        );
     }
 
     #[test]

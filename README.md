@@ -98,6 +98,8 @@ The former optional language-model experiment has been removed completely. There
 
 The Scorecard is local advice, not a verdict and never an automatic block. It uses offline catalog/GeoIP/threat data, exact capture byte counts when available, and optional learned behavior stored only in the local database. Its regular-beaconing factor uses the bounded recent start-time rows; no Scorecard component performs network lookups.
 
+When catalog or local program-file facts are available, item details can show up to five zero-point context lines for expected destinations, destination purpose, program type, install folder, and program-file change state. Unknown facts are omitted, and the section is explicitly labelled as information that does not change the score.
+
 When the Scorecard tray setting is enabled, completed scoring runs publish `Review: N`, counting both Review and High-attention rows, to the quick activity panel and to the Linux tray menu. The Linux menu also has `Open Scorecard tab`; the legacy XEmbed menu uses the same Scorecard entries as the modern StatusNotifier menu. Windows and macOS native tray menus are deliberately unchanged, so the quick activity panel is their only Scorecard tray count surface.
 
 Scorecard notifications are off by default. When enabled, scoring may run periodically while the main window is hidden. The first completed run establishes the comparison baseline; after that, a row that first appears in, or escalates to, Review/High attention can produce advice-only notification text using the item key with a 24-hour cooldown. The same text is written to Events. Existing notification privacy still hides application/destination names when configured. Notifications do not include the learned factor-detail lines.

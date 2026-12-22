@@ -2532,6 +2532,7 @@ mod tests {
             decision: 1,
             suggestion: String::new(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+            context_facts: crate::scorecard::ContextFacts::default(),
         };
         let items = [item];
         let snapshot = collect_facts(
@@ -2717,6 +2718,7 @@ mod tests {
             decision: -1,
             suggestion: String::new(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+            context_facts: crate::scorecard::ContextFacts::default(),
         };
         item.catalog_domain_purpose_tags[1].source_ref = "duplicate-fixture".into();
         let items = [item];
