@@ -635,61 +635,55 @@ fn load_additive_facts(conn: &Connection, entry_id: i64) -> CatalogEntryAdditive
     let mut facts = CatalogEntryAdditiveFacts::default();
     if let Ok(mut stmt) = conn.prepare(
         "SELECT if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile_compat WHERE entry_id=?1",
-    ) {
-        if let Ok(Some(row_values)) = stmt
-            .query_row([entry_id], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, i64>(6)?,
-                    row.get::<_, String>(7)?,
-                    row.get::<_, String>(8)?,
-                ))
-            })
-            .optional()
-        {
-            facts.if_blocked = row_values.0;
-            facts.if_blocked_source_type = row_values.1;
-            facts.if_blocked_source_ref = row_values.2;
-            facts.background_class = row_values.3;
-            facts.background_class_source_type = row_values.4;
-            facts.background_class_source_ref = row_values.5;
-            facts.dual_use = row_values.6 != 0;
-            facts.dual_use_source_type = row_values.7;
-            facts.dual_use_source_ref = row_values.8;
-        }
+    ) && let Ok(Some(row_values)) = stmt
+        .query_row([entry_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, String>(8)?,
+            ))
+        })
+        .optional()
+    {
+        facts.if_blocked = row_values.0;
+        facts.if_blocked_source_type = row_values.1;
+        facts.if_blocked_source_ref = row_values.2;
+        facts.background_class = row_values.3;
+        facts.background_class_source_type = row_values.4;
+        facts.background_class_source_ref = row_values.5;
+        facts.dual_use = row_values.6 != 0;
+        facts.dual_use_source_type = row_values.7;
+        facts.dual_use_source_ref = row_values.8;
     }
     if let Ok(mut stmt) = conn.prepare(
         "SELECT domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains_compat WHERE entry_id=?1 ORDER BY domain_suffix,purpose",
-    ) {
-        if let Ok(rows) = stmt.query_map([entry_id], |row| {
-            Ok(CatalogExpectedDomainFact {
-                domain_suffix: row.get(0)?,
-                purpose: row.get(1)?,
-                source_type: row.get(2)?,
-                source_ref: row.get(3)?,
-            })
-        }) {
-            facts.expected_domains = rows.flatten().collect();
-        }
+    ) && let Ok(rows) = stmt.query_map([entry_id], |row| {
+        Ok(CatalogExpectedDomainFact {
+            domain_suffix: row.get(0)?,
+            purpose: row.get(1)?,
+            source_type: row.get(2)?,
+            source_ref: row.get(3)?,
+        })
+    }) {
+        facts.expected_domains = rows.flatten().collect();
     }
     if let Ok(mut stmt) = conn.prepare(
         "SELECT os,install_folder,source_type,source_ref FROM entry_location_hints_compat WHERE entry_id=?1 ORDER BY os,install_folder",
-    ) {
-        if let Ok(rows) = stmt.query_map([entry_id], |row| {
-            Ok(CatalogLocationHintFact {
-                os: row.get(0)?,
-                install_folder: row.get(1)?,
-                source_type: row.get(2)?,
-                source_ref: row.get(3)?,
-            })
-        }) {
-            facts.location_hints = rows.flatten().collect();
-        }
+    ) && let Ok(rows) = stmt.query_map([entry_id], |row| {
+        Ok(CatalogLocationHintFact {
+            os: row.get(0)?,
+            install_folder: row.get(1)?,
+            source_type: row.get(2)?,
+            source_ref: row.get(3)?,
+        })
+    }) {
+        facts.location_hints = rows.flatten().collect();
     }
     facts
 }

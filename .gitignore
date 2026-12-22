@@ -25,7 +25,8 @@
 .devin/__pycache__/
 docs/archive/model-evaluation/__pycache__/
 .devin/*.log
-# Task-input packages are local by default; the assistant requirements are
-# tracked because exact approved wording is part of the implementation contract.
+# Task-input packages are local by default; the assistant and catalog requirements
+# are tracked because exact approved wording/evidence is part of the implementation contract.
 .devin/task-inputs/*
 !.devin/task-inputs/assistant/
+!.devin/task-inputs/catalog/

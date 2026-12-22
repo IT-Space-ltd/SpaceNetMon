@@ -348,10 +348,10 @@ fn format_integer_fact(fact_id: &str, number: i64, facts: &FactMap) -> String {
     if is_port_fact(fact_id) && (0..=65535).contains(&number) {
         return format_port_list(&number.to_string(), protocol_context(facts));
     }
-    if fact_id.ends_with("_bytes") || fact_id == "bytes" {
-        if let Ok(bytes) = u64::try_from(number) {
-            return format_bytes(bytes);
-        }
+    if (fact_id.ends_with("_bytes") || fact_id == "bytes")
+        && let Ok(bytes) = u64::try_from(number)
+    {
+        return format_bytes(bytes);
     }
     if fact_id == "confidence" || fact_id.ends_with("_percent") {
         return format!("{number}%");

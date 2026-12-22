@@ -128,10 +128,13 @@ Wireshark, the pre-existing endpoint-security entries extended in CB01j, and
 the pre-existing Linux Samba `smbd` ownership boundary.
 
 The exhaustive per-product source URLs, evidence types, OS/version notes, and
-identifier lists for CB01j/CB01k/CB01l remain in their detail sections in
-`.devin/SpaceNetMon-Task.md`; the three closeout sections below record the
-durable batch-level evidence, omissions, exact artifact transitions, and
-verification outcomes without duplicating hundreds of identifier rows.
+identifier lists were originally recorded in the 1.0.2 hotfix task-detail
+sections. On `feature/2.0.0`, the CB01j endpoint-security evidence is preserved
+in `docs/catalog-cb01j-reconciliation.md`; CB01k/CB01l detail evidence remains
+in the 1.0.2 hotfix task history until their own reconciliation rows. The three
+closeout sections below record the durable batch-level evidence, omissions,
+exact artifact transitions, and verification outcomes without duplicating
+hundreds of identifier rows.
 
 ## CB01j closeout: antivirus and endpoint-security vendors
 
@@ -201,6 +204,13 @@ and release build all passed; cgroup peak was exactly 4,096 MiB. The first
 rounds exposed unrelated head-of-branch compile/static issues, which were
 repaired with semantics-preserving compile/lint corrections before the gates
 could pass.
+
+Feature/2.0.0 reconciliation note: HF102 already carried this complete batch
+into the current branch. The later CB01j row therefore adds no duplicate catalog
+rows; `docs/catalog-cb01j-reconciliation.md` preserves the exhaustive evidence,
+exact frozen row manifest, current schema-4 context, remaining platform gaps,
+and the row-specific audit contract. The measurements above remain historical
+schema-2 1.0.2 artifact evidence rather than current schema-4 artifact hashes.
 
 ## CB01k closeout: defender-side monitoring and logging tools
 
