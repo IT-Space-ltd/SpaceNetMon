@@ -198,6 +198,86 @@ if [ "$ID" = "DT07" ]; then
     run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt07-gui" || exit 1
 fi
 
+if [ "$ID" = "DT08" ]; then
+    echo
+    echo "==> DT08 inspect catalog schema before rebuild"
+    if ! before_schema=$(python3 - <<'PYINNER'
+import sqlite3
+from pathlib import Path
+path = Path('crates/snm-app/assets/catalog.sqlite')
+if not path.is_file():
+    raise SystemExit('catalog.sqlite is missing before the DT08 rebuild')
+conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+metadata = dict(conn.execute('SELECT key,value FROM meta'))
+conn.close()
+schema = metadata.get('schema_version')
+if schema not in {'2', '3'}:
+    raise SystemExit(f'unexpected pre-DT08 catalog schema {schema!r}')
+print(schema)
+PYINNER
+    ); then
+        echo "<== FAIL: DT08 inspect catalog schema before rebuild"
+        exit 1
+    fi
+    echo "DT08 catalog schema before rebuild: $before_schema"
+    echo "<== PASS: DT08 inspect catalog schema before rebuild"
+
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+
+    echo
+    echo "==> DT08 inspect schema 3 additive output"
+    if ! after_report=$(python3 - <<'PYINNER'
+import sqlite3
+from pathlib import Path
+expected_tables = {
+    'entry_expected_domains': ['entry_id', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
+    'entry_location_hints': ['entry_id', 'os', 'install_folder', 'source_type', 'source_ref'],
+    'entry_profile': ['entry_id', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref'],
+}
+failures = []
+reports = []
+for name in ('catalog.sqlite', 'catalog-ccbysa.sqlite'):
+    path = Path('crates/snm-app/assets') / name
+    if not path.is_file():
+        failures.append(f'{name} missing after rebuild')
+        continue
+    conn = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+    metadata = dict(conn.execute('SELECT key,value FROM meta'))
+    if metadata.get('schema_version') != '3':
+        failures.append(f'{name} schema_version={metadata.get("schema_version")!r}, expected 3')
+    for table, expected_columns in expected_tables.items():
+        columns = [row[1] for row in conn.execute(f'PRAGMA table_info({table})')]
+        if columns != expected_columns:
+            failures.append(f'{name} {table} columns={columns!r}')
+        try:
+            count = conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+        except sqlite3.Error:
+            count = -1
+        if count != 0:
+            failures.append(f'{name} {table} has {count} rows; DT08 ships schema support only')
+    reports.append(f'{name}:schema={metadata.get("schema_version")}')
+    conn.close()
+if failures:
+    for failure in failures:
+        print(failure)
+    raise SystemExit(1)
+print('; '.join(reports))
+PYINNER
+    ); then
+        echo "<== FAIL: DT08 inspect schema 3 additive output"
+        exit 1
+    fi
+    echo "$after_report"
+    echo "DT08 catalog schema version before/after: before=$before_schema after=3"
+    echo "<== PASS: DT08 inspect schema 3 additive output"
+
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step cargo test -p snm-app --bin catalog-builder -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::local_application_metadata_has_no_scorecard_decision_input -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::factors::tests::catalog_additive_facts_have_no_scorecard_decision_input -- --test-threads=1 || exit 1
+fi
+
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi

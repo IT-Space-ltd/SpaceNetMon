@@ -793,6 +793,28 @@ mod tests {
     }
 
     #[test]
+    fn catalog_additive_facts_have_no_scorecard_decision_input() {
+        // DT08 regression boundary: schema-3 explanatory facts intentionally
+        // have no representation anywhere in the pure scorecard context or
+        // factor evaluator. Keep the spellings split here so this regression
+        // test can scan its own source without matching the test itself.
+        for source in [include_str!("context.rs"), include_str!("factors.rs")] {
+            for forbidden in [
+                concat!("if", "_blocked"),
+                concat!("background", "_class"),
+                concat!("dual", "_use"),
+                concat!("expected", "_domains"),
+                concat!("location", "_hints"),
+            ] {
+                assert!(
+                    !source.contains(forbidden),
+                    "scorecard decision input unexpectedly references {forbidden}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn s04_fires_does_not_fire_and_is_inactive() {
         let baseline = ready_baseline();
         let mut context = context_with_baseline(Some(&baseline));

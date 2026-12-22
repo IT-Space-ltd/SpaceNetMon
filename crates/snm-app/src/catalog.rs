@@ -15,6 +15,41 @@ pub struct CatalogServiceEntry {
     pub domains: Vec<(String, bool)>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CatalogEntryAdditiveFacts {
+    /// Factual user-visible effect when the application is blocked. Empty
+    /// means no sourced project-curated effect exists.
+    pub if_blocked: String,
+    pub if_blocked_source_type: String,
+    pub if_blocked_source_ref: String,
+    /// One of the schema-controlled background-class values, or empty when
+    /// no sourced fact exists.
+    pub background_class: String,
+    pub background_class_source_type: String,
+    pub background_class_source_ref: String,
+    pub dual_use: bool,
+    pub dual_use_source_type: String,
+    pub dual_use_source_ref: String,
+    pub expected_domains: Vec<CatalogExpectedDomainFact>,
+    pub location_hints: Vec<CatalogLocationHintFact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogExpectedDomainFact {
+    pub domain_suffix: String,
+    pub purpose: String,
+    pub source_type: String,
+    pub source_ref: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogLocationHintFact {
+    pub os: String,
+    pub install_folder: String,
+    pub source_type: String,
+    pub source_ref: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct CatalogMatch {
     pub kind: String,
@@ -472,6 +507,34 @@ impl Catalog {
         entries
     }
 
+    /// Return the schema-3 additive project-curated facts for an entry.
+    ///
+    /// These facts are explanatory review metadata only. They are deliberately
+    /// outside `CatalogMatch`'s existing identity path so they cannot become a
+    /// firewall input or an implicit Scorecard decision input by accident.
+    /// Legacy schema-1/2 catalogs expose empty fact collections through the
+    /// compatibility views rather than being rewritten or migrated in place.
+    pub fn additive_facts_for_entry(&self, entry_name: &str) -> Option<CatalogEntryAdditiveFacts> {
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let entry_id = conn
+                .query_row(
+                    "SELECT id FROM entry_compat WHERE name=?1 LIMIT 1",
+                    [entry_name],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .ok()
+                .flatten();
+            if let Some(entry_id) = entry_id {
+                return Some(load_additive_facts(conn, entry_id));
+            }
+        }
+        None
+    }
+
     pub fn lookup_domain(&self, domain: &str) -> Option<CatalogMatch> {
         let domain = domain.trim().trim_end_matches('.').to_lowercase();
         if domain.is_empty() {
@@ -510,6 +573,69 @@ impl Catalog {
             "port_only",
         )
     }
+}
+
+fn load_additive_facts(conn: &Connection, entry_id: i64) -> CatalogEntryAdditiveFacts {
+    let mut facts = CatalogEntryAdditiveFacts::default();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile_compat WHERE entry_id=?1",
+    ) {
+        if let Ok(Some(row_values)) = stmt
+            .query_row([entry_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                ))
+            })
+            .optional()
+        {
+            facts.if_blocked = row_values.0;
+            facts.if_blocked_source_type = row_values.1;
+            facts.if_blocked_source_ref = row_values.2;
+            facts.background_class = row_values.3;
+            facts.background_class_source_type = row_values.4;
+            facts.background_class_source_ref = row_values.5;
+            facts.dual_use = row_values.6 != 0;
+            facts.dual_use_source_type = row_values.7;
+            facts.dual_use_source_ref = row_values.8;
+        }
+    }
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains_compat WHERE entry_id=?1 ORDER BY domain_suffix,purpose",
+    ) {
+        if let Ok(rows) = stmt.query_map([entry_id], |row| {
+            Ok(CatalogExpectedDomainFact {
+                domain_suffix: row.get(0)?,
+                purpose: row.get(1)?,
+                source_type: row.get(2)?,
+                source_ref: row.get(3)?,
+            })
+        }) {
+            facts.expected_domains = rows.flatten().collect();
+        }
+    }
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT os,install_folder,source_type,source_ref FROM entry_location_hints_compat WHERE entry_id=?1 ORDER BY os,install_folder",
+    ) {
+        if let Ok(rows) = stmt.query_map([entry_id], |row| {
+            Ok(CatalogLocationHintFact {
+                os: row.get(0)?,
+                install_folder: row.get(1)?,
+                source_type: row.get(2)?,
+                source_ref: row.get(3)?,
+            })
+        }) {
+            facts.location_hints = rows.flatten().collect();
+        }
+    }
+    facts
 }
 
 pub fn identity_catalog_bundle_id(identity: &crate::identify::ItemIdentity) -> Option<String> {
@@ -928,12 +1054,20 @@ fn catalog_content_checksum(conn: &Connection) -> Option<String> {
         // unchanged so previously imported valid catalogs remain readable.
         "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id"
     };
-    let mut hasher = Sha256::new();
-    for sql in [
+    let mut queries = vec![
         entry_sql,
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
-    ] {
+    ];
+    if matches!(additive_table_shape(conn).ok()?, AdditiveTableShape::Exact) {
+        queries.extend([
+            "SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref",
+            "SELECT CAST(entry_id AS TEXT),os,install_folder,source_type,source_ref FROM entry_location_hints ORDER BY entry_id,os,install_folder,source_type,source_ref",
+            "SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id",
+        ]);
+    }
+    let mut hasher = Sha256::new();
+    for sql in queries {
         let mut stmt = conn.prepare(sql).ok()?;
         let column_count = stmt.column_count();
         let rows = stmt
@@ -965,16 +1099,12 @@ fn open_valid_catalog(path: &Path) -> Option<Connection> {
             |row| row.get::<_, String>(0),
         )
         .unwrap_or_default();
-    let has_icon = entry_table_has_icon(&conn).ok()?;
-    let supported_schema = match schema.as_str() {
-        "1" => !has_icon,
-        "2" => has_icon,
-        _ => false,
-    };
+    let supported_schema = catalog_shape_supported(&conn, &schema).ok()?;
     if !supported_schema || !checksum_valid(&conn) {
         return None;
     }
     install_entry_compat_view(&conn).ok()?;
+    install_additive_compat_views(&conn).ok()?;
     Some(conn)
 }
 
@@ -989,9 +1119,159 @@ fn entry_table_has_icon(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(false)
 }
 
+fn table_column_names(conn: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    // All callers pass schema-internal constant table names; SQLite does not
+    // support binding object names in PRAGMA statements.
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    rows.collect()
+}
+
+fn table_columns_match(
+    conn: &Connection,
+    table: &str,
+    expected: &[&str],
+) -> rusqlite::Result<bool> {
+    let columns = table_column_names(conn, table)?;
+    Ok(columns.len() == expected.len()
+        && columns
+            .iter()
+            .map(String::as_str)
+            .zip(expected.iter().copied())
+            .all(|(actual, expected)| actual == expected))
+}
+
+fn base_catalog_shape_valid(conn: &Connection, has_icon: bool) -> rusqlite::Result<bool> {
+    let mut entry_columns = vec![
+        "id",
+        "kind",
+        "platform",
+        "name",
+        "display_name",
+        "summary",
+        "description",
+        "publisher",
+        "category",
+        "homepage_url",
+        "os_versions",
+        "default_startup",
+        "recommendation",
+        "source_id",
+        "source_url",
+        "source_version",
+        "licence",
+        "attribution",
+    ];
+    if has_icon {
+        entry_columns.push("icon");
+    }
+    Ok(table_columns_match(conn, "meta", &["key", "value"])?
+        && table_columns_match(conn, "entry", &entry_columns)?
+        && table_columns_match(
+            conn,
+            "identifier",
+            &["entry_id", "id_type", "value", "protocol", "platform"],
+        )?
+        && table_columns_match(
+            conn,
+            "related",
+            &["entry_id", "related_entry_id", "relation"],
+        )?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdditiveTableShape {
+    Absent,
+    Exact,
+    Invalid,
+}
+
+fn additive_table_shape(conn: &Connection) -> rusqlite::Result<AdditiveTableShape> {
+    let expected_tables: [(&str, &[&str]); 3] = [
+        (
+            "entry_expected_domains",
+            &[
+                "entry_id",
+                "domain_suffix",
+                "purpose",
+                "source_type",
+                "source_ref",
+            ],
+        ),
+        (
+            "entry_location_hints",
+            &[
+                "entry_id",
+                "os",
+                "install_folder",
+                "source_type",
+                "source_ref",
+            ],
+        ),
+        (
+            "entry_profile",
+            &[
+                "entry_id",
+                "if_blocked",
+                "if_blocked_source_type",
+                "if_blocked_source_ref",
+                "background_class",
+                "background_class_source_type",
+                "background_class_source_ref",
+                "dual_use",
+                "dual_use_source_type",
+                "dual_use_source_ref",
+            ],
+        ),
+    ];
+    let mut present = 0usize;
+    let mut exact = true;
+    for (table, columns) in expected_tables {
+        let actual = table_column_names(conn, table)?;
+        if actual.is_empty() {
+            exact = false;
+            continue;
+        }
+        present += 1;
+        if actual.len() != columns.len()
+            || !actual
+                .iter()
+                .map(String::as_str)
+                .zip(columns.iter().copied())
+                .all(|(actual, expected)| actual == expected)
+        {
+            exact = false;
+        }
+    }
+    Ok(if present == 0 {
+        AdditiveTableShape::Absent
+    } else if present == expected_tables.len() && exact {
+        AdditiveTableShape::Exact
+    } else {
+        AdditiveTableShape::Invalid
+    })
+}
+
+fn catalog_shape_supported(conn: &Connection, schema: &str) -> rusqlite::Result<bool> {
+    let has_icon = entry_table_has_icon(conn)?;
+    if !base_catalog_shape_valid(conn, has_icon)? {
+        return Ok(false);
+    }
+    let additive = additive_table_shape(conn)?;
+    Ok(match (schema, has_icon, additive) {
+        // Schema 1/2 remain readable unchanged. Schema 3 is additive only:
+        // the base tables keep the schema-2 shape and all three fact tables
+        // must exist with their exact column sets.
+        ("1", false, AdditiveTableShape::Absent) => true,
+        ("2", true, AdditiveTableShape::Absent) => true,
+        ("3", true, AdditiveTableShape::Exact) => true,
+        _ => false,
+    })
+}
+
 fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
     // All read queries use this compatibility view. Schema 1 catalogs get an
-    // empty icon column while schema 2 exposes the curated brand mapping.
+    // empty icon column while schema 2/3 exposes the curated brand mapping.
     // The view is temporary and therefore works for read-only catalog files.
     let sql = if entry_table_has_icon(conn)? {
         "CREATE TEMP VIEW IF NOT EXISTS entry_compat AS
@@ -1001,6 +1281,31 @@ fn install_entry_compat_view(conn: &Connection) -> rusqlite::Result<()> {
          SELECT id,kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution,'' AS icon FROM entry"
     };
     conn.execute_batch(sql)
+}
+
+fn install_additive_compat_views(conn: &Connection) -> rusqlite::Result<()> {
+    if matches!(additive_table_shape(conn)?, AdditiveTableShape::Exact) {
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
+             SELECT entry_id,domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains;
+             CREATE TEMP VIEW IF NOT EXISTS entry_location_hints_compat AS
+             SELECT entry_id,os,install_folder,source_type,source_ref FROM entry_location_hints;
+             CREATE TEMP VIEW IF NOT EXISTS entry_profile_compat AS
+             SELECT entry_id,if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,dual_use,dual_use_source_type,dual_use_source_ref FROM entry_profile",
+        )
+    } else {
+        // Schema 1/2 catalogs are never migrated in place. These empty
+        // temporary views give schema-3 fact readers one stable query shape
+        // while returning no additive facts for legacy files.
+        conn.execute_batch(
+            "CREATE TEMP VIEW IF NOT EXISTS entry_expected_domains_compat AS
+             SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS domain_suffix, CAST(NULL AS TEXT) AS purpose, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0;
+             CREATE TEMP VIEW IF NOT EXISTS entry_location_hints_compat AS
+             SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS os, CAST(NULL AS TEXT) AS install_folder, CAST(NULL AS TEXT) AS source_type, CAST(NULL AS TEXT) AS source_ref WHERE 0;
+             CREATE TEMP VIEW IF NOT EXISTS entry_profile_compat AS
+             SELECT CAST(NULL AS INTEGER) AS entry_id, CAST(NULL AS TEXT) AS if_blocked, CAST(NULL AS TEXT) AS if_blocked_source_type, CAST(NULL AS TEXT) AS if_blocked_source_ref, CAST(NULL AS TEXT) AS background_class, CAST(NULL AS TEXT) AS background_class_source_type, CAST(NULL AS TEXT) AS background_class_source_ref, CAST(NULL AS INTEGER) AS dual_use, CAST(NULL AS TEXT) AS dual_use_source_type, CAST(NULL AS TEXT) AS dual_use_source_ref WHERE 0",
+        )
+    }
 }
 
 fn catalog_path(file_name: &str) -> Option<PathBuf> {
@@ -1060,14 +1365,12 @@ pub fn validate_catalog_file(path: &Path) -> Result<(), String> {
             |row| row.get::<_, String>(0),
         )
         .map_err(|err| err.to_string())?;
-    let has_icon = entry_table_has_icon(&conn).map_err(|err| err.to_string())?;
-    let supported_schema = match schema.as_str() {
-        "1" => !has_icon,
-        "2" => has_icon,
-        _ => false,
-    };
+    let supported_schema =
+        catalog_shape_supported(&conn, &schema).map_err(|err| err.to_string())?;
     if !supported_schema {
-        return Err(format!("unsupported catalog schema version {schema}"));
+        return Err(format!(
+            "unsupported catalog schema version or table shape {schema}"
+        ));
     }
     if !checksum_valid(&conn) {
         return Err("catalog checksum verification failed".into());
@@ -2224,6 +2527,66 @@ mod tests {
             .unwrap();
     }
 
+    fn create_schema_three_test_tables(conn: &Connection) {
+        conn.execute_batch(
+            "CREATE TABLE entry_expected_domains (
+               entry_id INTEGER NOT NULL REFERENCES entry(id),
+               domain_suffix TEXT NOT NULL,
+               purpose TEXT NOT NULL,
+               source_type TEXT NOT NULL,
+               source_ref TEXT NOT NULL,
+               UNIQUE(entry_id, domain_suffix)
+             );
+             CREATE TABLE entry_location_hints (
+               entry_id INTEGER NOT NULL REFERENCES entry(id),
+               os TEXT NOT NULL,
+               install_folder TEXT NOT NULL,
+               source_type TEXT NOT NULL,
+               source_ref TEXT NOT NULL,
+               UNIQUE(entry_id, os, install_folder)
+             );
+             CREATE TABLE entry_profile (
+               entry_id INTEGER PRIMARY KEY REFERENCES entry(id),
+               if_blocked TEXT NOT NULL DEFAULT '',
+               if_blocked_source_type TEXT NOT NULL DEFAULT '',
+               if_blocked_source_ref TEXT NOT NULL DEFAULT '',
+               background_class TEXT NOT NULL DEFAULT '',
+               background_class_source_type TEXT NOT NULL DEFAULT '',
+               background_class_source_ref TEXT NOT NULL DEFAULT '',
+               dual_use INTEGER NOT NULL DEFAULT 0,
+               dual_use_source_type TEXT NOT NULL DEFAULT '',
+               dual_use_source_ref TEXT NOT NULL DEFAULT ''
+             );",
+        )
+        .expect("schema 3 additive test tables");
+    }
+
+    fn write_schema_three_test_catalog(path: &Path, include_facts: bool) {
+        write_schema_test_catalog(path, "3", true);
+        let conn = Connection::open(path).expect("open schema 3 compatibility catalog");
+        create_schema_three_test_tables(&conn);
+        if include_facts {
+            conn.execute(
+                "INSERT INTO entry_expected_domains VALUES (1,'example.com','sync','official-doc','https://example.com/docs')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO entry_location_hints VALUES (1,'linux','/opt/example','real-install','install:linux-test-host')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO entry_profile VALUES (1,'Synchronization stops.','official-doc','https://example.com/effect','on-demand','real-install','install:linux-test-host',1,'official-doc','https://example.com/dual-use')",
+                [],
+            )
+            .unwrap();
+        }
+        let checksum = catalog_content_checksum(&conn).expect("schema 3 checksum");
+        conn.execute("UPDATE meta SET value=?1 WHERE key='sha256'", [checksum])
+            .unwrap();
+    }
+
     fn schema_test_path(label: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
             "spacenetmon-catalog-schema-test-{}-{}-{label}.sqlite",
@@ -2247,6 +2610,14 @@ mod tests {
             })
             .expect("compatibility icon column");
         assert_eq!(icon, "");
+        let expected_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM entry_expected_domains_compat",
+                [],
+                |row| row.get(0),
+            )
+            .expect("schema 1 empty expected-domain compatibility view");
+        assert_eq!(expected_count, 0);
         drop(conn);
         let _ = std::fs::remove_file(path);
     }
@@ -2263,6 +2634,12 @@ mod tests {
             })
             .expect("schema 2 icon column");
         assert_eq!(icon, "brand/example");
+        let profile_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM entry_profile_compat", [], |row| {
+                row.get(0)
+            })
+            .expect("schema 2 empty profile compatibility view");
+        assert_eq!(profile_count, 0);
         drop(conn);
 
         let conn = Connection::open(&path).expect("reopen schema 2 catalog");
@@ -2270,6 +2647,68 @@ mod tests {
             .unwrap();
         assert!(validate_catalog_file(&path).is_err());
         drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_three_catalogs_expose_additive_facts_and_checksum_them() {
+        let path = schema_test_path("schema3-facts");
+        write_schema_three_test_catalog(&path, true);
+        assert!(validate_catalog_file(&path).is_ok());
+        let conn = open_valid_catalog(&path).expect("schema 3 catalog opens");
+        let catalog = Catalog {
+            conn: Some(conn),
+            ccbysa_conn: None,
+            status: "ready".into(),
+        };
+        let facts = catalog
+            .additive_facts_for_entry("test")
+            .expect("schema 3 additive facts");
+        assert_eq!(facts.if_blocked, "Synchronization stops.");
+        assert_eq!(facts.if_blocked_source_type, "official-doc");
+        assert_eq!(facts.background_class, "on-demand");
+        assert!(facts.dual_use);
+        assert_eq!(facts.expected_domains.len(), 1);
+        assert_eq!(facts.expected_domains[0].domain_suffix, "example.com");
+        assert_eq!(facts.expected_domains[0].purpose, "sync");
+        assert_eq!(facts.location_hints.len(), 1);
+        assert_eq!(facts.location_hints[0].install_folder, "/opt/example");
+        drop(catalog);
+
+        let conn = Connection::open(&path).expect("reopen schema 3 catalog");
+        conn.execute(
+            "UPDATE entry_expected_domains SET purpose='api' WHERE entry_id=1",
+            [],
+        )
+        .unwrap();
+        assert!(validate_catalog_file(&path).is_err());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_three_shape_and_legacy_boundaries_are_exact() {
+        let path = schema_test_path("schema3-shape-extra");
+        write_schema_three_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open exact schema 3 catalog");
+        conn.execute(
+            "ALTER TABLE entry_expected_domains ADD COLUMN unexpected TEXT",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
+        let _ = std::fs::remove_file(path);
+
+        // Additive tables are not merely optional schema-2 extensions: a file
+        // labelled schema 2 must not silently acquire schema-3 facts.
+        let path = schema_test_path("schema2-with-additive");
+        write_schema_three_test_catalog(&path, false);
+        let conn = Connection::open(&path).expect("open relabelled catalog");
+        conn.execute("UPDATE meta SET value='2' WHERE key='schema_version'", [])
+            .unwrap();
+        drop(conn);
+        assert!(validate_catalog_file(&path).is_err());
         let _ = std::fs::remove_file(path);
     }
 

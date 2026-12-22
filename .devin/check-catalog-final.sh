@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Read-only cumulative catalog consistency gate for CB06/CB07. This does not rebuild
-# or mutate catalog data; it checks final source/artifact consistency,
-# including exact project TSV/SQLite multisets, and prints stable summary lines
-# for the verification report.
+# Read-only cumulative catalog consistency gate for CB06/CB07 and later catalog
+# schema/data rows. This does not rebuild or mutate catalog data; it checks final
+# source/artifact consistency, including exact project TSV/SQLite multisets and
+# schema-3 additive fact tables, and prints stable summary lines for the
+# verification report.
 set -euo pipefail
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
@@ -86,6 +87,14 @@ def rows_checksum(conn):
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         'SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation',
     ]
+    additive_tables = {'entry_expected_domains', 'entry_location_hints', 'entry_profile'}
+    present_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if additive_tables <= present_tables:
+        queries.extend([
+            'SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref',
+            'SELECT CAST(entry_id AS TEXT),os,install_folder,source_type,source_ref FROM entry_location_hints ORDER BY entry_id,os,install_folder,source_type,source_ref',
+            'SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id',
+        ])
     digest = hashlib.sha256()
     for sql in queries:
         for row in conn.execute(sql):
@@ -96,11 +105,17 @@ def rows_checksum(conn):
 entries_header, entries = read_tsv('core-entries.tsv')
 identifiers_header, identifiers = read_tsv('core-identifiers.tsv')
 aliases_header, aliases = read_tsv('core-process-aliases.tsv')
+expected_domains_header, expected_domains = read_tsv('core-expected-domains.tsv')
+location_hints_header, location_hints = read_tsv('core-location-hints.tsv')
+entry_profile_header, entry_profile = read_tsv('core-entry-profile.tsv')
 coverage_header, coverage = read_tsv('coverage-names.tsv')
 expected_headers = {
     'core-entries.tsv': (entries_header, ['kind', 'platform', 'name', 'display_name', 'summary', 'description', 'publisher', 'category', 'homepage_url', 'source_id', 'licence', 'attribution', 'icon']),
     'core-identifiers.tsv': (identifiers_header, ['entry_name', 'id_type', 'value', 'protocol', 'platform']),
     'core-process-aliases.tsv': (aliases_header, ['alias', 'entry_name', 'platform']),
+    'core-expected-domains.tsv': (expected_domains_header, ['entry_name', 'domain_suffix', 'purpose', 'source_type', 'source_ref']),
+    'core-location-hints.tsv': (location_hints_header, ['entry_name', 'os', 'install_folder', 'source_type', 'source_ref']),
+    'core-entry-profile.tsv': (entry_profile_header, ['entry_name', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref']),
     'coverage-names.tsv': (coverage_header, ['platform', 'app_name', 'exe_name_or_bundle_id', 'expected_display_name']),
 }
 for name, (header, expected) in expected_headers.items():
@@ -164,6 +179,121 @@ for line, row in enumerate(coverage, 2):
         fail(f'coverage-names.tsv line {line}: duplicate row')
     coverage_keys.add(key)
 
+fact_source_types = {'official-doc', 'real-install'}
+domain_purposes = {'sync', 'update', 'licence', 'telemetry', 'auth', 'api', 'cdn', 'crash-report'}
+location_oses = {'linux', 'macos', 'windows', 'freebsd'}
+background_classes = {'always-on', 'on-demand', 'scheduled', 'updater', 'interactive'}
+
+def normalize_fact_row(row):
+    return tuple(value.strip() for value in row)
+
+def normalized_hint_path(os_name, value):
+    value = value.strip()
+    return value.lower() if os_name == 'windows' else value
+
+normalized_expected_domains = []
+expected_domain_owners = {}
+for line, row in enumerate(expected_domains, 2):
+    if len(row) != 5:
+        fail(f'core-expected-domains.tsv line {line}: {len(row)} columns')
+        continue
+    entry, domain, purpose, source_type, source_ref = normalize_fact_row(row)
+    entry = entry.lower()
+    domain = domain.rstrip('.').lower()
+    purpose = purpose.lower()
+    source_type = source_type.lower()
+    if entry not in entry_names:
+        fail(f'core-expected-domains.tsv line {line}: missing entry {entry}')
+    if purpose not in domain_purposes:
+        fail(f'core-expected-domains.tsv line {line}: invalid purpose {purpose}')
+    if source_type not in fact_source_types or not source_ref:
+        fail(f'core-expected-domains.tsv line {line}: unsourced or invalidly sourced fact')
+    key = (entry, domain)
+    if key in expected_domain_owners:
+        fail(f'core-expected-domains.tsv line {line}: duplicate/conflicting expected domain {domain}')
+    expected_domain_owners[key] = purpose
+    normalized_expected_domains.append((entry, domain, purpose, source_type, source_ref))
+
+normalized_location_hints = []
+location_hint_keys = set()
+for line, row in enumerate(location_hints, 2):
+    if len(row) != 5:
+        fail(f'core-location-hints.tsv line {line}: {len(row)} columns')
+        continue
+    entry, os_name, folder, source_type, source_ref = normalize_fact_row(row)
+    entry = entry.lower()
+    os_name = os_name.lower()
+    source_type = source_type.lower()
+    folder = normalized_hint_path(os_name, folder)
+    if entry not in entry_names:
+        fail(f'core-location-hints.tsv line {line}: missing entry {entry}')
+    if os_name not in location_oses:
+        fail(f'core-location-hints.tsv line {line}: invalid os {os_name}')
+    if source_type not in fact_source_types or not source_ref:
+        fail(f'core-location-hints.tsv line {line}: unsourced or invalidly sourced fact')
+    key = (entry, os_name, folder)
+    if key in location_hint_keys:
+        fail(f'core-location-hints.tsv line {line}: duplicate location hint {folder}')
+    location_hint_keys.add(key)
+    normalized_location_hints.append((entry, os_name, folder, source_type, source_ref))
+
+normalized_entry_profiles = []
+profile_entries = set()
+for line, row in enumerate(entry_profile, 2):
+    if len(row) != 10:
+        fail(f'core-entry-profile.tsv line {line}: {len(row)} columns')
+        continue
+    values = list(normalize_fact_row(row))
+    entry = values[0].lower()
+    if entry not in entry_names:
+        fail(f'core-entry-profile.tsv line {line}: missing entry {entry}')
+    if entry in profile_entries:
+        fail(f'core-entry-profile.tsv line {line}: duplicate/conflicting profile for {entry}')
+    profile_entries.add(entry)
+    values[2] = values[2].lower()
+    values[5] = values[5].lower()
+    values[8] = values[8].lower()
+    values[4] = values[4].lower()
+    values[7] = values[7].lower()
+    if values[1] and len(values[1]) > 120:
+        fail(f'core-entry-profile.tsv line {line}: if_blocked exceeds 120 characters')
+    if values[4] and values[4] not in background_classes:
+        fail(f'core-entry-profile.tsv line {line}: invalid background_class {values[4]}')
+    if values[7] not in {'', 'true', 'false'}:
+        fail(f'core-entry-profile.tsv line {line}: invalid dual_use value')
+    for fact_index, type_index, ref_index, label in (
+        (1, 2, 3, 'if_blocked'),
+        (4, 5, 6, 'background_class'),
+    ):
+        if values[fact_index] and (values[type_index] not in fact_source_types or not values[ref_index]):
+            fail(f'core-entry-profile.tsv line {line}: unsourced or invalidly sourced {label}')
+        if not values[fact_index] and (values[type_index] or values[ref_index]):
+            fail(f'core-entry-profile.tsv line {line}: source metadata without {label}')
+    if values[7] and (values[8] not in fact_source_types or not values[9]):
+        fail(f'core-entry-profile.tsv line {line}: unsourced or invalidly sourced dual_use')
+    if not values[7] and (values[8] or values[9]):
+        fail(f'core-entry-profile.tsv line {line}: source metadata without dual_use')
+    if not values[1] and not values[4] and not values[7]:
+        fail(f'core-entry-profile.tsv line {line}: row contains no additive facts')
+    normalized_entry_profiles.append((
+        entry,
+        values[1], values[2], values[3],
+        values[4], values[5], values[6],
+        '1' if values[7] == 'true' else '0', values[8], values[9],
+    ))
+
+expected_additive_columns = {
+    'entry_expected_domains': ['entry_id', 'domain_suffix', 'purpose', 'source_type', 'source_ref'],
+    'entry_location_hints': ['entry_id', 'os', 'install_folder', 'source_type', 'source_ref'],
+    'entry_profile': ['entry_id', 'if_blocked', 'if_blocked_source_type', 'if_blocked_source_ref', 'background_class', 'background_class_source_type', 'background_class_source_ref', 'dual_use', 'dual_use_source_type', 'dual_use_source_ref'],
+}
+
+def additive_columns_exact(conn):
+    return all(
+        [row[1] for row in conn.execute(f'PRAGMA table_info({table})')] == columns
+        for table, columns in expected_additive_columns.items()
+    )
+
 main_path = Path('crates/snm-app/assets/catalog.sqlite')
 sa_path = Path('crates/snm-app/assets/catalog-ccbysa.sqlite')
 for path in (main_path, sa_path):
@@ -180,11 +310,14 @@ if main_path.is_file():
     main_entries = conn.execute('SELECT COUNT(*) FROM entry').fetchone()[0]
     main_identifiers = conn.execute('SELECT COUNT(*) FROM identifier').fetchone()[0]
     metadata = dict(conn.execute("SELECT key,value FROM meta"))
+    main_additive_exact = additive_columns_exact(conn)
+    if not main_additive_exact:
+        fail('catalog.sqlite additive schema-3 tables are missing or have unexpected columns')
     checksums[str(main_path)] = rows_checksum(conn)
     if checksums[str(main_path)] != metadata.get('sha256'):
         fail('catalog.sqlite embedded content checksum does not match recomputation')
-    if metadata.get('schema_version') != '2':
-        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '2'")
+    if metadata.get('schema_version') != '3':
+        fail(f"catalog.sqlite schema_version is {metadata.get('schema_version')!r}, expected '3'")
     if not metadata.get('catalog_version'):
         fail('catalog.sqlite lacks catalog_version metadata')
 
@@ -244,17 +377,70 @@ if main_path.is_file():
             f'tsv={sum(tsv_aliases.values())} sqlite={sum(db_aliases.values())} '
             f'tsv_only={sum((tsv_aliases - db_aliases).values())} sqlite_only={sum((db_aliases - tsv_aliases).values())}'
         )
+
+    tsv_expected_domains = Counter(normalized_expected_domains)
+    if main_additive_exact:
+        db_expected_domains = Counter(
+            tuple(str(value or '') for value in row)
+            for row in conn.execute(
+                "SELECT e.name,f.domain_suffix,f.purpose,f.source_type,f.source_ref FROM entry_expected_domains f JOIN entry e ON e.id=f.entry_id WHERE e.source_id='SRC-PROJECT'"
+            )
+        )
+    else:
+        db_expected_domains = Counter()
+    if tsv_expected_domains != db_expected_domains:
+        fail(
+            'catalog.sqlite expected-domain multiset differs from core-expected-domains.tsv: '
+            f'tsv={sum(tsv_expected_domains.values())} sqlite={sum(db_expected_domains.values())} '
+            f'tsv_only={sum((tsv_expected_domains - db_expected_domains).values())} sqlite_only={sum((db_expected_domains - tsv_expected_domains).values())}'
+        )
+
+    tsv_location_hints = Counter(normalized_location_hints)
+    if main_additive_exact:
+        db_location_hints = Counter(
+            tuple(str(value or '') for value in row)
+            for row in conn.execute(
+                "SELECT e.name,f.os,f.install_folder,f.source_type,f.source_ref FROM entry_location_hints f JOIN entry e ON e.id=f.entry_id WHERE e.source_id='SRC-PROJECT'"
+            )
+        )
+    else:
+        db_location_hints = Counter()
+    if tsv_location_hints != db_location_hints:
+        fail(
+            'catalog.sqlite location-hint multiset differs from core-location-hints.tsv: '
+            f'tsv={sum(tsv_location_hints.values())} sqlite={sum(db_location_hints.values())} '
+            f'tsv_only={sum((tsv_location_hints - db_location_hints).values())} sqlite_only={sum((db_location_hints - tsv_location_hints).values())}'
+        )
+
+    tsv_entry_profiles = Counter(normalized_entry_profiles)
+    if main_additive_exact:
+        db_entry_profiles = Counter(
+            tuple(str(value or '') for value in row)
+            for row in conn.execute(
+                "SELECT e.name,f.if_blocked,f.if_blocked_source_type,f.if_blocked_source_ref,f.background_class,f.background_class_source_type,f.background_class_source_ref,CAST(f.dual_use AS TEXT),f.dual_use_source_type,f.dual_use_source_ref FROM entry_profile f JOIN entry e ON e.id=f.entry_id WHERE e.source_id='SRC-PROJECT'"
+            )
+        )
+    else:
+        db_entry_profiles = Counter()
+    if tsv_entry_profiles != db_entry_profiles:
+        fail(
+            'catalog.sqlite entry-profile multiset differs from core-entry-profile.tsv: '
+            f'tsv={sum(tsv_entry_profiles.values())} sqlite={sum(db_entry_profiles.values())} '
+            f'tsv_only={sum((tsv_entry_profiles - db_entry_profiles).values())} sqlite_only={sum((db_entry_profiles - tsv_entry_profiles).values())}'
+        )
     conn.close()
 if sa_path.is_file():
     conn = sqlite3.connect(f'file:{sa_path}?mode=ro', uri=True)
     sa_metadata = dict(conn.execute("SELECT key,value FROM meta"))
+    if not additive_columns_exact(conn):
+        fail('catalog-ccbysa.sqlite additive schema-3 tables are missing or have unexpected columns')
     sa_entries = conn.execute('SELECT COUNT(*) FROM entry').fetchone()[0]
     sa_identifiers = conn.execute('SELECT COUNT(*) FROM identifier').fetchone()[0]
     checksums[str(sa_path)] = rows_checksum(conn)
     if checksums[str(sa_path)] != sa_metadata.get('sha256'):
         fail('catalog-ccbysa.sqlite embedded content checksum does not match recomputation')
-    if sa_metadata.get('schema_version') != '2':
-        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '2'")
+    if sa_metadata.get('schema_version') != '3':
+        fail(f"catalog-ccbysa.sqlite schema_version is {sa_metadata.get('schema_version')!r}, expected '3'")
     if not sa_metadata.get('catalog_version'):
         fail('catalog-ccbysa.sqlite lacks catalog_version metadata')
     conn.close()
@@ -300,6 +486,8 @@ for doc, required in {
         'Protected-path limits',
         'Excluded credential-theft, command-and-control, and tunnelling classes',
         'Verification-source expectations',
+        'Additive schema-3 fact tables',
+        'Expected domains, install locations, and entry profiles',
     ),
     'docs/catalog-final-report.md': (
         'Entries and coverage added per batch',
@@ -335,6 +523,7 @@ for doc, required in {
             fail(f'{doc} lacks required documentation marker {needle!r}')
 
 print(f'catalog-final: core entries={len(entries)} identifiers={len(identifiers)} aliases={len(aliases)} coverage_rows={len(coverage)}')
+print(f'catalog-final: additive expected_domains={len(normalized_expected_domains)} location_hints={len(normalized_location_hints)} profiles={len(normalized_entry_profiles)}')
 print(f'catalog-final: main sqlite entries={main_entries} identifiers={main_identifiers}; ccbysa entries={sa_entries} identifiers={sa_identifiers}; main_bytes={main_size} growth_from_pre_batch={growth} growth_from_pre_program={program_growth}')
 print(f'catalog-final: security batch growth cb01j={cb01j_growth} cb01k={cb01k_growth} cb01l={cb01l_growth} closeout_since_pre_cb01j={security_batch_growth} current_since_pre_cb01j={current_security_growth}; per_batch_limit_bytes={150 * 1024}')
 print(f'catalog-final: sqlite metadata schema={metadata.get("schema_version")} catalog_version={metadata.get("catalog_version")} embedded_sha256={metadata.get("sha256")}')

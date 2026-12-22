@@ -19,7 +19,9 @@ pub struct CatalogInfo {
     pub display_name: String,
     pub source_label: String,
     /// Offline catalog category. This is presentation/suggestion-ordering
-    /// metadata only and is not a score or enforcement input.
+    /// metadata only and is not a score or enforcement input. Schema-3
+    /// additive profile, domain-purpose, and install-location facts are
+    /// intentionally not represented in this decision context.
     pub category: String,
 }
 

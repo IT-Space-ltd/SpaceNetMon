@@ -70,6 +70,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             "SRC-PROJECT bounded process aliases: {}",
             core_stats.aliases
         ));
+        report.push(format!(
+            "SRC-PROJECT additive expected-domain facts: {}",
+            core_stats.expected_domains
+        ));
+        report.push(format!(
+            "SRC-PROJECT additive location hints: {}",
+            core_stats.location_hints
+        ));
+        report.push(format!(
+            "SRC-PROJECT additive entry profiles: {}",
+            core_stats.profiles
+        ));
+        report.push("catalog schema version: before=2 after=3 (additive only)".to_string());
         let iana_count = import_iana(&tx, &sources)?;
         report.push(format!("SRC-IANA port entries: {iana_count}"));
         let msdocs_count = import_microsoft_docs(&tx, &sources)?;
@@ -156,10 +169,43 @@ fn create_schema(conn: &Connection) -> rusqlite::Result<()> {
            related_entry_id INTEGER NOT NULL,
            relation TEXT NOT NULL
          );
+         CREATE TABLE entry_expected_domains (
+           entry_id INTEGER NOT NULL REFERENCES entry(id),
+           domain_suffix TEXT NOT NULL,
+           purpose TEXT NOT NULL CHECK (purpose IN ('sync','update','licence','telemetry','auth','api','cdn','crash-report')),
+           source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
+           source_ref TEXT NOT NULL,
+           UNIQUE(entry_id, domain_suffix)
+         );
+         CREATE TABLE entry_location_hints (
+           entry_id INTEGER NOT NULL REFERENCES entry(id),
+           os TEXT NOT NULL CHECK (os IN ('linux','macos','windows','freebsd')),
+           install_folder TEXT NOT NULL,
+           source_type TEXT NOT NULL CHECK (source_type IN ('official-doc','real-install')),
+           source_ref TEXT NOT NULL,
+           UNIQUE(entry_id, os, install_folder)
+         );
+         CREATE TABLE entry_profile (
+           entry_id INTEGER PRIMARY KEY REFERENCES entry(id),
+           if_blocked TEXT NOT NULL DEFAULT '' CHECK (length(if_blocked) <= 120),
+           if_blocked_source_type TEXT NOT NULL DEFAULT '' CHECK (if_blocked_source_type='' OR if_blocked_source_type IN ('official-doc','real-install')),
+           if_blocked_source_ref TEXT NOT NULL DEFAULT '',
+           background_class TEXT NOT NULL DEFAULT '' CHECK (background_class='' OR background_class IN ('always-on','on-demand','scheduled','updater','interactive')),
+           background_class_source_type TEXT NOT NULL DEFAULT '' CHECK (background_class_source_type='' OR background_class_source_type IN ('official-doc','real-install')),
+           background_class_source_ref TEXT NOT NULL DEFAULT '',
+           dual_use INTEGER NOT NULL DEFAULT 0 CHECK (dual_use IN (0,1)),
+           dual_use_source_type TEXT NOT NULL DEFAULT '' CHECK (dual_use_source_type='' OR dual_use_source_type IN ('official-doc','real-install')),
+           dual_use_source_ref TEXT NOT NULL DEFAULT '',
+           CHECK ((if_blocked='' AND if_blocked_source_type='' AND if_blocked_source_ref='') OR (if_blocked!='' AND if_blocked_source_type!='' AND if_blocked_source_ref!='')),
+           CHECK ((background_class='' AND background_class_source_type='' AND background_class_source_ref='') OR (background_class!='' AND background_class_source_type!='' AND background_class_source_ref!='')),
+           CHECK ((dual_use=0 AND dual_use_source_type='' AND dual_use_source_ref='') OR (dual_use_source_type!='' AND dual_use_source_ref!=''))
+         );
          CREATE INDEX idx_identifier_type_value ON identifier(id_type, value);
          CREATE INDEX idx_identifier_type_value_protocol ON identifier(id_type, value, protocol);
          CREATE INDEX idx_entry_name ON entry(name);
-         CREATE INDEX idx_related ON related(entry_id, relation);",
+         CREATE INDEX idx_related ON related(entry_id, relation);
+         CREATE INDEX idx_expected_domains_entry ON entry_expected_domains(entry_id);
+         CREATE INDEX idx_location_hints_entry ON entry_location_hints(entry_id);",
     )
 }
 
@@ -321,12 +367,75 @@ struct CoreImportStats {
     entries: usize,
     icon_mapped: usize,
     aliases: usize,
+    expected_domains: usize,
+    location_hints: usize,
+    profiles: usize,
 }
 
 struct CoreCatalog {
     entries: Vec<EntrySpec>,
     identifiers: Vec<CoreIdentifierSpec>,
     aliases: Vec<CoreAliasSpec>,
+    expected_domains: Vec<CoreExpectedDomainSpec>,
+    location_hints: Vec<CoreLocationHintSpec>,
+    profiles: Vec<CoreEntryProfileSpec>,
+}
+
+const EXPECTED_DOMAIN_PURPOSES: &[&str] = &[
+    "sync",
+    "update",
+    "licence",
+    "telemetry",
+    "auth",
+    "api",
+    "cdn",
+    "crash-report",
+];
+const BACKGROUND_CLASSES: &[&str] = &[
+    "always-on",
+    "on-demand",
+    "scheduled",
+    "updater",
+    "interactive",
+];
+const FACT_SOURCE_TYPES: &[&str] = &["official-doc", "real-install"];
+const LOCATION_HINT_OSES: &[&str] = &["linux", "macos", "windows", "freebsd"];
+const MAX_EXPECTED_DOMAIN_FACTS: usize = 4096;
+const MAX_EXPECTED_DOMAIN_FACTS_PER_ENTRY: usize = 64;
+const MAX_LOCATION_HINTS: usize = 1024;
+const MAX_LOCATION_HINTS_PER_ENTRY: usize = 16;
+const MAX_FACT_SOURCE_REF_CHARS: usize = 500;
+
+#[derive(Debug)]
+struct CoreExpectedDomainSpec {
+    entry_name: String,
+    domain_suffix: String,
+    purpose: String,
+    source_type: String,
+    source_ref: String,
+}
+
+#[derive(Debug)]
+struct CoreLocationHintSpec {
+    entry_name: String,
+    os: String,
+    install_folder: String,
+    source_type: String,
+    source_ref: String,
+}
+
+#[derive(Debug)]
+struct CoreEntryProfileSpec {
+    entry_name: String,
+    if_blocked: String,
+    if_blocked_source_type: String,
+    if_blocked_source_ref: String,
+    background_class: String,
+    background_class_source_type: String,
+    background_class_source_ref: String,
+    dual_use: bool,
+    dual_use_source_type: String,
+    dual_use_source_ref: String,
 }
 
 #[derive(Debug)]
@@ -597,6 +706,580 @@ fn parse_core_identifiers(
     Ok(identifiers)
 }
 
+type ExactTsvRows = Vec<(usize, Vec<String>)>;
+
+fn parse_exact_tsv_rows(
+    file: &str,
+    text: &str,
+    expected_fields: &[&str],
+) -> Result<ExactTsvRows, Box<dyn Error>> {
+    if text.contains('\r') {
+        return Err(format!("{file}: use LF line endings").into());
+    }
+    let mut lines = text.lines();
+    let Some(header) = lines.next() else {
+        return Err(format!("{file}: missing schema header").into());
+    };
+    let actual = header.split('\t').collect::<Vec<_>>();
+    if actual.as_slice() != expected_fields {
+        let unknown = actual
+            .iter()
+            .filter(|field| !expected_fields.contains(field))
+            .copied()
+            .collect::<Vec<_>>();
+        if !unknown.is_empty() {
+            return Err(format!("{file}: unknown schema fields {}", unknown.join(", ")).into());
+        }
+        let missing = expected_fields
+            .iter()
+            .filter(|field| !actual.contains(field))
+            .copied()
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(format!("{file}: missing schema fields {}", missing.join(", ")).into());
+        }
+        return Err(format!(
+            "{file}: schema fields are out of order; expected {}",
+            expected_fields.join("\t")
+        )
+        .into());
+    }
+    let mut rows = Vec::new();
+    for (index, line) in lines.enumerate() {
+        let line_number = index + 2;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let columns = line.split('\t').map(str::to_string).collect::<Vec<_>>();
+        if columns.len() != expected_fields.len() {
+            return Err(format!(
+                "{file} line {line_number}: expected {} columns, found {}",
+                expected_fields.len(),
+                columns.len()
+            )
+            .into());
+        }
+        rows.push((line_number, columns));
+    }
+    Ok(rows)
+}
+
+fn validate_fact_source(
+    file: &str,
+    line_number: usize,
+    label: &str,
+    source_type: &str,
+    source_ref: &str,
+) -> Result<(), Box<dyn Error>> {
+    if source_type.is_empty() || source_ref.is_empty() {
+        return Err(format!("{file} line {line_number}: unsourced {label} fact").into());
+    }
+    if !FACT_SOURCE_TYPES.contains(&source_type) {
+        return Err(
+            format!("{file} line {line_number}: invalid source_type enum {source_type}").into(),
+        );
+    }
+    if source_ref.chars().count() > MAX_FACT_SOURCE_REF_CHARS
+        || source_ref
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(format!("{file} line {line_number}: malformed source reference").into());
+    }
+    match source_type {
+        "official-doc"
+            if !source_ref.to_ascii_lowercase().starts_with("https://")
+                || source_ref[8..]
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .is_empty() =>
+        {
+            return Err(format!(
+                "{file} line {line_number}: official-doc sources must be non-empty https URLs"
+            )
+            .into());
+        }
+        "real-install"
+            if !source_ref.starts_with("install:") || source_ref.len() <= "install:".len() =>
+        {
+            return Err(format!(
+                "{file} line {line_number}: real-install sources must use install:<evidence-id>"
+            )
+            .into());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn valid_expected_domain_suffix(value: &str) -> bool {
+    if value.len() < 4
+        || value.len() >= 254
+        || !value.contains('.')
+        || value.starts_with('.')
+        || value.ends_with('.')
+        || value.chars().any(|ch| !ch.is_ascii() || ch.is_whitespace())
+        || value.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+    {
+        return false;
+    }
+    value.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+    })
+}
+
+fn normalize_location_hint_path(os: &str, value: &str) -> Result<String, String> {
+    let path = value.trim();
+    let length = path.chars().count();
+    if !(3..=260).contains(&length) {
+        return Err("install folder must be 3-260 characters".into());
+    }
+    if path.chars().any(char::is_control) {
+        return Err("install folder contains a control character".into());
+    }
+    if path.ends_with('/') || path.ends_with('\\') {
+        return Err("install folder must not end in a path separator".into());
+    }
+    if path
+        .split(['/', '\\'])
+        .any(|part| part == "." || part == "..")
+    {
+        return Err("install folder must not contain dot traversal segments".into());
+    }
+    if os == "windows" {
+        if path.contains('/') {
+            return Err("Windows install folders must use backslash separators".into());
+        }
+        if path
+            .chars()
+            .any(|ch| matches!(ch, '<' | '>' | '"' | '|' | '?' | '*'))
+        {
+            return Err("Windows install folder contains a forbidden character".into());
+        }
+        let lower = path.to_lowercase();
+        let bytes = lower.as_bytes();
+        let drive_absolute = bytes.len() >= 3
+            && bytes[0].is_ascii_lowercase()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\';
+        let variable_absolute = [
+            "%programfiles%",
+            "%programfiles(x86)%",
+            "%programdata%",
+            "%localappdata%",
+            "%appdata%",
+            "%userprofile%",
+        ]
+        .iter()
+        .any(|prefix| {
+            lower.starts_with(prefix)
+                && lower.len() > prefix.len()
+                && lower.as_bytes()[prefix.len()] == b'\\'
+        });
+        if !drive_absolute && !variable_absolute {
+            return Err(
+                "Windows install folders must start with a drive or an approved install variable"
+                    .into(),
+            );
+        }
+        let expected_colons = usize::from(drive_absolute);
+        if lower.matches(':').count() != expected_colons {
+            return Err("Windows install folder contains a misplaced colon".into());
+        }
+        if lower.split('\\').any(|part| part.is_empty()) {
+            return Err("Windows install folder contains an empty path segment".into());
+        }
+        return Ok(lower);
+    }
+    if !(path.starts_with('/') || path.starts_with("~/")) {
+        return Err("POSIX install folders must start with / or ~/".into());
+    }
+    if path.contains('\\') {
+        return Err("POSIX install folders must use forward-slash separators".into());
+    }
+    if path.contains("//") {
+        return Err("POSIX install folder contains an empty path segment".into());
+    }
+    Ok(path.to_string())
+}
+
+fn validate_if_blocked_text(
+    file: &str,
+    line_number: usize,
+    text: &str,
+) -> Result<(), Box<dyn Error>> {
+    if text.is_empty() || text.chars().count() > 120 || text.chars().any(char::is_control) {
+        return Err(format!(
+            "{file} line {line_number}: if_blocked must be 1-120 characters without control characters"
+        )
+        .into());
+    }
+    for word in FORBIDDEN_CORE_TEXT_WORDS {
+        if contains_forbidden_core_word(text, word) {
+            return Err(format!(
+                "{file} line {line_number}: if_blocked contains forbidden verdict/marketing word {word}"
+            )
+            .into());
+        }
+    }
+    let lower = text.to_lowercase();
+    for phrase in [
+        "you should",
+        "you can",
+        "you may",
+        "if you want",
+        "make sure",
+        "be sure",
+        "it is recommended",
+        "we recommend",
+    ] {
+        if lower.contains(phrase) {
+            return Err(format!(
+                "{file} line {line_number}: if_blocked must state the factual effect, not advice"
+            )
+            .into());
+        }
+    }
+    let first_word = lower
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .find(|part| !part.is_empty())
+        .unwrap_or_default();
+    if matches!(
+        first_word,
+        "use"
+            | "enable"
+            | "disable"
+            | "allow"
+            | "block"
+            | "review"
+            | "check"
+            | "try"
+            | "avoid"
+            | "consider"
+            | "choose"
+            | "add"
+            | "remove"
+            | "turn"
+    ) {
+        return Err(format!(
+            "{file} line {line_number}: if_blocked must state the factual effect, not advice"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_optional_profile_fact(
+    file: &str,
+    line_number: usize,
+    label: &str,
+    value: &str,
+    source_type: &str,
+    source_ref: &str,
+) -> Result<bool, Box<dyn Error>> {
+    if value.is_empty() && source_type.is_empty() && source_ref.is_empty() {
+        return Ok(false);
+    }
+    if value.is_empty() {
+        return Err(
+            format!("{file} line {line_number}: source metadata without a {label} fact").into(),
+        );
+    }
+    validate_fact_source(file, line_number, label, source_type, source_ref)?;
+    Ok(true)
+}
+
+fn parse_core_expected_domains(
+    text: &str,
+    entry_names: &HashSet<String>,
+) -> Result<Vec<CoreExpectedDomainSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "core-expected-domains.tsv",
+        text,
+        &[
+            "entry_name",
+            "domain_suffix",
+            "purpose",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    if rows.len() > MAX_EXPECTED_DOMAIN_FACTS {
+        return Err(format!(
+            "core-expected-domains.tsv exceeds the {MAX_EXPECTED_DOMAIN_FACTS}-row bound"
+        )
+        .into());
+    }
+    let mut output = Vec::new();
+    let mut purposes: HashMap<(String, String), String> = HashMap::new();
+    let mut per_entry: HashMap<String, usize> = HashMap::new();
+    for (line_number, columns) in rows {
+        let entry_name = normalize(&columns[0]);
+        if !entry_names.contains(&entry_name) {
+            return Err(format!(
+                "core-expected-domains.tsv line {line_number}: fact references missing entry {entry_name}"
+            )
+            .into());
+        }
+        let domain_suffix = columns[1].trim().trim_end_matches('.').to_lowercase();
+        let purpose = columns[2].trim().to_lowercase();
+        let source_type = columns[3].trim().to_lowercase();
+        let source_ref = columns[4].trim().to_string();
+        if !valid_expected_domain_suffix(&domain_suffix) {
+            return Err(format!(
+                "core-expected-domains.tsv line {line_number}: malformed domain suffix {domain_suffix}"
+            )
+            .into());
+        }
+        if !EXPECTED_DOMAIN_PURPOSES.contains(&purpose.as_str()) {
+            return Err(format!(
+                "core-expected-domains.tsv line {line_number}: invalid purpose enum {purpose}"
+            )
+            .into());
+        }
+        validate_fact_source(
+            "core-expected-domains.tsv",
+            line_number,
+            "expected-domain",
+            &source_type,
+            &source_ref,
+        )?;
+        let count = per_entry.entry(entry_name.clone()).or_default();
+        *count += 1;
+        if *count > MAX_EXPECTED_DOMAIN_FACTS_PER_ENTRY {
+            return Err(format!(
+                "core-expected-domains.tsv line {line_number}: entry {entry_name} exceeds the {MAX_EXPECTED_DOMAIN_FACTS_PER_ENTRY}-fact-per-entry bound"
+            )
+            .into());
+        }
+        let key = (entry_name.clone(), domain_suffix.clone());
+        if let Some(existing) = purposes.get(&key) {
+            let message = if existing == &purpose {
+                format!(
+                    "core-expected-domains.tsv line {line_number}: duplicate expected-domain fact {domain_suffix} for {entry_name}"
+                )
+            } else {
+                format!(
+                    "core-expected-domains.tsv line {line_number}: conflicting purposes {existing} and {purpose} for expected-domain fact {domain_suffix} on {entry_name}"
+                )
+            };
+            return Err(message.into());
+        }
+        purposes.insert(key, purpose.clone());
+        output.push(CoreExpectedDomainSpec {
+            entry_name,
+            domain_suffix,
+            purpose,
+            source_type,
+            source_ref,
+        });
+    }
+    Ok(output)
+}
+
+fn parse_core_location_hints(
+    text: &str,
+    entry_names: &HashSet<String>,
+) -> Result<Vec<CoreLocationHintSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "core-location-hints.tsv",
+        text,
+        &[
+            "entry_name",
+            "os",
+            "install_folder",
+            "source_type",
+            "source_ref",
+        ],
+    )?;
+    if rows.len() > MAX_LOCATION_HINTS {
+        return Err(
+            format!("core-location-hints.tsv exceeds the {MAX_LOCATION_HINTS}-row bound").into(),
+        );
+    }
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    let mut per_entry: HashMap<String, usize> = HashMap::new();
+    for (line_number, columns) in rows {
+        let entry_name = normalize(&columns[0]);
+        if !entry_names.contains(&entry_name) {
+            return Err(format!(
+                "core-location-hints.tsv line {line_number}: fact references missing entry {entry_name}"
+            )
+            .into());
+        }
+        let os = columns[1].trim().to_lowercase();
+        let source_type = columns[3].trim().to_lowercase();
+        let source_ref = columns[4].trim().to_string();
+        if !LOCATION_HINT_OSES.contains(&os.as_str()) {
+            return Err(format!(
+                "core-location-hints.tsv line {line_number}: invalid os enum {os}"
+            )
+            .into());
+        }
+        let install_folder = normalize_location_hint_path(&os, &columns[2]).map_err(|error| {
+            format!("core-location-hints.tsv line {line_number}: malformed install folder: {error}")
+        })?;
+        validate_fact_source(
+            "core-location-hints.tsv",
+            line_number,
+            "location-hint",
+            &source_type,
+            &source_ref,
+        )?;
+        let count = per_entry.entry(entry_name.clone()).or_default();
+        *count += 1;
+        if *count > MAX_LOCATION_HINTS_PER_ENTRY {
+            return Err(format!(
+                "core-location-hints.tsv line {line_number}: entry {entry_name} exceeds the {MAX_LOCATION_HINTS_PER_ENTRY}-hint-per-entry bound"
+            )
+            .into());
+        }
+        let key = (entry_name.clone(), os.clone(), install_folder.clone());
+        if !seen.insert(key) {
+            return Err(format!(
+                "core-location-hints.tsv line {line_number}: duplicate location hint {install_folder} for {entry_name} on {os}"
+            )
+            .into());
+        }
+        output.push(CoreLocationHintSpec {
+            entry_name,
+            os,
+            install_folder,
+            source_type,
+            source_ref,
+        });
+    }
+    Ok(output)
+}
+
+fn parse_core_entry_profiles(
+    text: &str,
+    entry_names: &HashSet<String>,
+) -> Result<Vec<CoreEntryProfileSpec>, Box<dyn Error>> {
+    let rows = parse_exact_tsv_rows(
+        "core-entry-profile.tsv",
+        text,
+        &[
+            "entry_name",
+            "if_blocked",
+            "if_blocked_source_type",
+            "if_blocked_source_ref",
+            "background_class",
+            "background_class_source_type",
+            "background_class_source_ref",
+            "dual_use",
+            "dual_use_source_type",
+            "dual_use_source_ref",
+        ],
+    )?;
+    let mut output = Vec::new();
+    let mut seen = HashSet::new();
+    for (line_number, columns) in rows {
+        let entry_name = normalize(&columns[0]);
+        if !entry_names.contains(&entry_name) {
+            return Err(format!(
+                "core-entry-profile.tsv line {line_number}: fact references missing entry {entry_name}"
+            )
+            .into());
+        }
+        if !seen.insert(entry_name.clone()) {
+            return Err(format!(
+                "core-entry-profile.tsv line {line_number}: duplicate/conflicting profile facts for {entry_name}"
+            )
+            .into());
+        }
+        let if_blocked = columns[1].trim().to_string();
+        let if_blocked_source_type = columns[2].trim().to_lowercase();
+        let if_blocked_source_ref = columns[3].trim().to_string();
+        let background_class = columns[4].trim().to_lowercase();
+        let background_class_source_type = columns[5].trim().to_lowercase();
+        let background_class_source_ref = columns[6].trim().to_string();
+        let dual_use_text = columns[7].trim().to_lowercase();
+        let dual_use_source_type = columns[8].trim().to_lowercase();
+        let dual_use_source_ref = columns[9].trim().to_string();
+
+        let has_if_blocked = validate_optional_profile_fact(
+            "core-entry-profile.tsv",
+            line_number,
+            "if_blocked",
+            &if_blocked,
+            &if_blocked_source_type,
+            &if_blocked_source_ref,
+        )?;
+        if has_if_blocked {
+            validate_if_blocked_text("core-entry-profile.tsv", line_number, &if_blocked)?;
+        }
+        let has_background_class = validate_optional_profile_fact(
+            "core-entry-profile.tsv",
+            line_number,
+            "background_class",
+            &background_class,
+            &background_class_source_type,
+            &background_class_source_ref,
+        )?;
+        if has_background_class && !BACKGROUND_CLASSES.contains(&background_class.as_str()) {
+            return Err(format!(
+                "core-entry-profile.tsv line {line_number}: invalid background_class enum {background_class}"
+            )
+            .into());
+        }
+        let mut dual_use = false;
+        let mut has_dual_use_fact = false;
+        if !dual_use_text.is_empty() {
+            dual_use = match dual_use_text.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return Err(format!(
+                        "core-entry-profile.tsv line {line_number}: dual_use must be true or false"
+                    )
+                    .into());
+                }
+            };
+            has_dual_use_fact = true;
+            validate_fact_source(
+                "core-entry-profile.tsv",
+                line_number,
+                "dual_use",
+                &dual_use_source_type,
+                &dual_use_source_ref,
+            )?;
+        } else if !dual_use_source_type.is_empty() || !dual_use_source_ref.is_empty() {
+            return Err(format!(
+                "core-entry-profile.tsv line {line_number}: source metadata without a dual_use fact"
+            )
+            .into());
+        }
+        if !has_if_blocked && !has_background_class && !has_dual_use_fact {
+            return Err(format!(
+                "core-entry-profile.tsv line {line_number}: row contains no additive facts"
+            )
+            .into());
+        }
+        output.push(CoreEntryProfileSpec {
+            entry_name,
+            if_blocked,
+            if_blocked_source_type,
+            if_blocked_source_ref,
+            background_class,
+            background_class_source_type,
+            background_class_source_ref,
+            dual_use,
+            dual_use_source_type,
+            dual_use_source_ref,
+        });
+    }
+    Ok(output)
+}
+
 fn valid_icon_id(id: &str) -> bool {
     id.starts_with("brand/")
         && id.len() <= 160
@@ -739,16 +1422,25 @@ fn load_core_catalog(
     let entries_text = fs::read_to_string(sources.join("core-entries.tsv"))?;
     let identifiers_text = fs::read_to_string(sources.join("core-identifiers.tsv"))?;
     let aliases_text = fs::read_to_string(sources.join("core-process-aliases.tsv"))?;
+    let expected_domains_text = fs::read_to_string(sources.join("core-expected-domains.tsv"))?;
+    let location_hints_text = fs::read_to_string(sources.join("core-location-hints.tsv"))?;
+    let profiles_text = fs::read_to_string(sources.join("core-entry-profile.tsv"))?;
     let (entries, names) =
         parse_core_entries(&entries_text, &recorded_retrieval_date("core-entries.tsv"))?;
     validate_entry_icons(&entries, pack_icon_ids)?;
     let identifiers = parse_core_identifiers(&identifiers_text, &names)?;
     let aliases = parse_core_aliases(&aliases_text, &names)?;
+    let expected_domains = parse_core_expected_domains(&expected_domains_text, &names)?;
+    let location_hints = parse_core_location_hints(&location_hints_text, &names)?;
+    let profiles = parse_core_entry_profiles(&profiles_text, &names)?;
     validate_core_entries_have_identifiers(&entries, &identifiers)?;
     Ok(CoreCatalog {
         entries,
         identifiers,
         aliases,
+        expected_domains,
+        location_hints,
+        profiles,
     })
 }
 
@@ -766,6 +1458,9 @@ fn import_core_entries(
             .filter(|entry| !entry.icon.is_empty())
             .count(),
         aliases: catalog.aliases.len(),
+        expected_domains: catalog.expected_domains.len(),
+        location_hints: catalog.location_hints.len(),
+        profiles: catalog.profiles.len(),
     };
     let mut entry_ids = HashMap::new();
     for entry in &catalog.entries {
@@ -794,6 +1489,65 @@ fn import_core_entries(
         conn.execute(
             "INSERT INTO identifier (entry_id,id_type,value,protocol,platform) VALUES (?1,'process_alias',?2,'',?3)",
             params![entry_id, alias.alias, alias.platform],
+        )?;
+    }
+    for expected in catalog.expected_domains {
+        let entry_id = *entry_ids.get(&expected.entry_name).ok_or_else(|| {
+            format!(
+                "internal catalog error: missing inserted entry {}",
+                expected.entry_name
+            )
+        })?;
+        conn.execute(
+            "INSERT INTO entry_expected_domains (entry_id,domain_suffix,purpose,source_type,source_ref) VALUES (?1,?2,?3,?4,?5)",
+            params![
+                entry_id,
+                expected.domain_suffix,
+                expected.purpose,
+                expected.source_type,
+                expected.source_ref
+            ],
+        )?;
+    }
+    for hint in catalog.location_hints {
+        let entry_id = *entry_ids.get(&hint.entry_name).ok_or_else(|| {
+            format!(
+                "internal catalog error: missing inserted entry {}",
+                hint.entry_name
+            )
+        })?;
+        conn.execute(
+            "INSERT INTO entry_location_hints (entry_id,os,install_folder,source_type,source_ref) VALUES (?1,?2,?3,?4,?5)",
+            params![
+                entry_id,
+                hint.os,
+                hint.install_folder,
+                hint.source_type,
+                hint.source_ref
+            ],
+        )?;
+    }
+    for profile in catalog.profiles {
+        let entry_id = *entry_ids.get(&profile.entry_name).ok_or_else(|| {
+            format!(
+                "internal catalog error: missing inserted entry {}",
+                profile.entry_name
+            )
+        })?;
+        conn.execute(
+            "INSERT INTO entry_profile (entry_id,if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,dual_use,dual_use_source_type,dual_use_source_ref) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                entry_id,
+                profile.if_blocked,
+                profile.if_blocked_source_type,
+                profile.if_blocked_source_ref,
+                profile.background_class,
+                profile.background_class_source_type,
+                profile.background_class_source_ref,
+                if profile.dual_use { 1 } else { 0 },
+                profile.dual_use_source_type,
+                profile.dual_use_source_ref
+            ],
         )?;
     }
     Ok(stats)
@@ -1323,10 +2077,13 @@ fn validate_sources(conn: &Connection) -> rusqlite::Result<()> {
 fn write_meta(conn: &Connection) -> rusqlite::Result<()> {
     let checksum = catalog_content_checksum(conn)?;
     for (key, value) in [
-        // Schema 2 adds entry.icon. Schema-1 catalogs remain readable as
-        // legacy assets with empty icon ids; see snm-app::catalog for the
-        // read-side compatibility view and checksum rule.
-        ("schema_version", "2".to_string()),
+        // Schema 2 added entry.icon. Schema 3 is additive-only: it keeps the
+        // schema-2 base table shape and adds sourced expected-domain,
+        // location-hint, and entry-profile fact tables. Schema-1/2 catalogs
+        // remain readable as legacy assets without rewriting them; see
+        // snm-app::catalog for the read-side compatibility views and checksum
+        // rules.
+        ("schema_version", "3".to_string()),
         (
             "catalog_version",
             time::OffsetDateTime::now_utc().date().to_string(),
@@ -1355,12 +2112,23 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
         // so already-imported valid catalogs remain accepted read-only.
         "SELECT kind,platform,name,display_name,summary,description,publisher,category,homepage_url,os_versions,default_startup,recommendation,source_id,source_url,source_version,licence,attribution FROM entry ORDER BY id"
     };
-    let mut hasher = Sha256::new();
-    for sql in [
+    let mut queries = vec![
         entry_sql,
         "SELECT CAST(entry_id AS TEXT),id_type,value,COALESCE(protocol,''),COALESCE(platform,'') FROM identifier ORDER BY entry_id,id_type,value,COALESCE(protocol,'')",
         "SELECT CAST(entry_id AS TEXT),CAST(related_entry_id AS TEXT),relation FROM related ORDER BY entry_id,related_entry_id,relation",
-    ] {
+    ];
+    if catalog_table_exists(conn, "entry_expected_domains")?
+        && catalog_table_exists(conn, "entry_location_hints")?
+        && catalog_table_exists(conn, "entry_profile")?
+    {
+        queries.extend([
+            "SELECT CAST(entry_id AS TEXT),domain_suffix,purpose,source_type,source_ref FROM entry_expected_domains ORDER BY entry_id,domain_suffix,purpose,source_type,source_ref",
+            "SELECT CAST(entry_id AS TEXT),os,install_folder,source_type,source_ref FROM entry_location_hints ORDER BY entry_id,os,install_folder,source_type,source_ref",
+            "SELECT CAST(entry_id AS TEXT),if_blocked,if_blocked_source_type,if_blocked_source_ref,background_class,background_class_source_type,background_class_source_ref,CAST(dual_use AS TEXT),dual_use_source_type,dual_use_source_ref FROM entry_profile ORDER BY entry_id",
+        ]);
+    }
+    let mut hasher = Sha256::new();
+    for sql in queries {
         let mut stmt = conn.prepare(sql)?;
         let column_count = stmt.column_count();
         let rows = stmt.query_map([], |row| {
@@ -1375,6 +2143,14 @@ fn catalog_content_checksum(conn: &Connection) -> rusqlite::Result<String> {
         }
     }
     Ok(snm_core::hex_lower(hasher.finalize()))
+}
+
+fn catalog_table_exists(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get::<_, bool>(0),
+    )
 }
 
 fn entry_table_has_icon(conn: &Connection) -> rusqlite::Result<bool> {
@@ -1597,8 +2373,21 @@ fn quality_report(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     let identifiers: i64 =
         conn.query_row("SELECT COUNT(*) FROM identifier", [], |row| row.get(0))?;
     let entries: i64 = conn.query_row("SELECT COUNT(*) FROM entry", [], |row| row.get(0))?;
+    let expected_domains: i64 =
+        conn.query_row("SELECT COUNT(*) FROM entry_expected_domains", [], |row| {
+            row.get(0)
+        })?;
+    let location_hints: i64 =
+        conn.query_row("SELECT COUNT(*) FROM entry_location_hints", [], |row| {
+            row.get(0)
+        })?;
+    let profiles: i64 =
+        conn.query_row("SELECT COUNT(*) FROM entry_profile", [], |row| row.get(0))?;
     Ok(vec![
         format!("build report: {entries} entries, {identifiers} identifiers"),
+        format!(
+            "build report: {expected_domains} expected-domain facts, {location_hints} location hints, {profiles} entry profiles"
+        ),
         format!(
             "build report: {missing_descriptions} non-port entries without bundled descriptions"
         ),
@@ -1627,6 +2416,7 @@ fn retrieval_date() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn missing_license_is_rejected() {
@@ -1902,9 +2692,362 @@ mod tests {
     }
 
     #[test]
-    fn schema_two_entry_table_contains_icon_column() {
+    fn schema_three_entry_table_contains_icon_column() {
         let conn = Connection::open_in_memory().expect("memory db");
         create_schema(&conn).expect("schema");
         assert!(entry_table_has_icon(&conn).expect("entry table inspection"));
+    }
+
+    fn expected_domains_header() -> &'static str {
+        "entry_name\tdomain_suffix\tpurpose\tsource_type\tsource_ref\n"
+    }
+
+    fn location_hints_header() -> &'static str {
+        "entry_name\tos\tinstall_folder\tsource_type\tsource_ref\n"
+    }
+
+    fn profile_header() -> &'static str {
+        "entry_name\tif_blocked\tif_blocked_source_type\tif_blocked_source_ref\tbackground_class\tbackground_class_source_type\tbackground_class_source_ref\tdual_use\tdual_use_source_type\tdual_use_source_ref\n"
+    }
+
+    fn valid_expected_domains_text() -> String {
+        format!(
+            "{}test-app\tExample.COM.\tsync\tofficial-doc\thttps://example.com/docs\n",
+            expected_domains_header()
+        )
+    }
+
+    fn valid_location_hints_text() -> String {
+        format!(
+            "{}test-app\twindows\t%ProgramFiles%\\Test App\treal-install\tinstall:windows-test-host\n",
+            location_hints_header()
+        )
+    }
+
+    fn valid_profile_text() -> String {
+        format!(
+            "{}test-app\tSynchronization stops.\tofficial-doc\thttps://example.com/effect\ton-demand\treal-install\tinstall:windows-test-host\ttrue\tofficial-doc\thttps://example.com/dual-use\n",
+            profile_header()
+        )
+    }
+
+    #[test]
+    fn additive_header_only_inputs_are_valid_empty_data() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        assert!(
+            parse_core_expected_domains(expected_domains_header(), &names)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            parse_core_location_hints(location_hints_header(), &names)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            parse_core_entry_profiles(profile_header(), &names)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn additive_unknown_schema_fields_are_rejected() {
+        let error = parse_exact_tsv_rows(
+            "core-expected-domains.tsv",
+            "entry_name\tdomain_suffix\tpurpose\tsource_type\tsource_ref\tunexpected\n",
+            &[
+                "entry_name",
+                "domain_suffix",
+                "purpose",
+                "source_type",
+                "source_ref",
+            ],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("unknown schema fields unexpected"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn valid_additive_rows_are_normalized_and_accepted() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let domains = parse_core_expected_domains(&valid_expected_domains_text(), &names).unwrap();
+        assert_eq!(domains.len(), 1);
+        assert_eq!(domains[0].domain_suffix, "example.com");
+        assert_eq!(domains[0].purpose, "sync");
+        let hints = parse_core_location_hints(&valid_location_hints_text(), &names).unwrap();
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].install_folder, "%programfiles%\\test app");
+        let profiles = parse_core_entry_profiles(&valid_profile_text(), &names).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].if_blocked, "Synchronization stops.");
+        assert_eq!(profiles[0].background_class, "on-demand");
+        assert!(profiles[0].dual_use);
+    }
+
+    #[test]
+    fn additive_lint_rejects_unsourced_rows() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let text = format!(
+            "{}test-app\texample.com\tsync\t\t\n",
+            expected_domains_header()
+        );
+        let error = parse_core_expected_domains(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unsourced expected-domain fact"), "{error}");
+
+        let text = format!(
+            "{}test-app\tSynchronization stops.\t\t\t\t\t\t\t\t\n",
+            profile_header()
+        );
+        let error = parse_core_entry_profiles(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unsourced if_blocked fact"), "{error}");
+    }
+
+    #[test]
+    fn additive_lint_rejects_invalid_enums() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        for (text, expected) in [
+            (
+                format!(
+                    "{}test-app\texample.com\tads\tofficial-doc\thttps://example.com/docs\n",
+                    expected_domains_header()
+                ),
+                "invalid purpose enum",
+            ),
+            (
+                format!(
+                    "{}test-app\texample.com\tsync\tblog\thttps://example.com/docs\n",
+                    expected_domains_header()
+                ),
+                "invalid source_type enum",
+            ),
+        ] {
+            let error = parse_core_expected_domains(&text, &names)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        let text = format!(
+            "{}test-app\thaiku\t/opt/test-app\treal-install\tinstall:test-host\n",
+            location_hints_header()
+        );
+        let error = parse_core_location_hints(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid os enum"), "{error}");
+
+        let text = valid_profile_text().replace("\ton-demand\t", "\tbackground\t");
+        let error = parse_core_entry_profiles(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid background_class enum"), "{error}");
+    }
+
+    #[test]
+    fn additive_lint_rejects_malformed_domain_suffixes_and_paths() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        for domain in [
+            "example",
+            "-bad-example.com",
+            "bad..example.com",
+            "bad_example.com",
+            "*.example.com",
+            "1.2.3.4",
+        ] {
+            let text = format!(
+                "{}test-app\t{domain}\tsync\tofficial-doc\thttps://example.com/docs\n",
+                expected_domains_header()
+            );
+            let error = parse_core_expected_domains(&text, &names)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("malformed domain suffix"),
+                "{domain}: {error}"
+            );
+        }
+        for (os, path_value) in [
+            ("windows", "C:/Program Files/Test App"),
+            ("windows", "%TEMP%\\Test App"),
+            ("windows", "C:\\Program Files\\..\\Test App"),
+            ("linux", "opt/test-app"),
+            ("linux", "/opt//test-app"),
+            ("macos", "/Applications\\Test.app"),
+        ] {
+            let text = format!(
+                "{}test-app\t{os}\t{path_value}\treal-install\tinstall:test-host\n",
+                location_hints_header()
+            );
+            let error = parse_core_location_hints(&text, &names)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("malformed install folder"),
+                "{os} {path_value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn additive_lint_rejects_duplicate_and_conflicting_facts() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let row = "test-app\texample.com\tsync\tofficial-doc\thttps://example.com/docs\n";
+        let conflict = "test-app\texample.com\tapi\tofficial-doc\thttps://example.com/other\n";
+        let text = format!("{}{}{}", expected_domains_header(), row, row);
+        let error = parse_core_expected_domains(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("duplicate expected-domain fact"), "{error}");
+        let text = format!("{}{}{}", expected_domains_header(), row, conflict);
+        let error = parse_core_expected_domains(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("conflicting purposes"), "{error}");
+
+        let hint = "test-app\twindows\t%ProgramFiles%\\Test App\treal-install\tinstall:windows-test-host\n";
+        let case_duplicate =
+            "test-app\twindows\t%programfiles%\\test app\treal-install\tinstall:other-host\n";
+        let text = format!("{}{}{}", location_hints_header(), hint, case_duplicate);
+        let error = parse_core_location_hints(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("duplicate location hint"), "{error}");
+
+        let profile_row = valid_profile_text().lines().nth(1).unwrap().to_string();
+        let text = format!("{}{}\n{}\n", profile_header(), profile_row, profile_row);
+        let error = parse_core_entry_profiles(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("duplicate/conflicting profile facts"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn if_blocked_lint_enforces_length_and_no_advice_boundary() {
+        let (_, names) = parse_core_entries(valid_entries_text(), "test").unwrap();
+        let long = "x".repeat(121);
+        let text = valid_profile_text().replace("Synchronization stops.", &long);
+        let error = parse_core_entry_profiles(&text, &names)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("1-120 characters"), "{error}");
+
+        for advice in [
+            "Use a different sync service.",
+            "You should disable the application.",
+            "Consider another product.",
+        ] {
+            let text = valid_profile_text().replace("Synchronization stops.", advice);
+            let error = parse_core_entry_profiles(&text, &names)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("factual effect, not advice"),
+                "{advice}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema_three_builder_tables_and_metadata_are_created() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        assert!(catalog_table_exists(&conn, "entry_expected_domains").unwrap());
+        assert!(catalog_table_exists(&conn, "entry_location_hints").unwrap());
+        assert!(catalog_table_exists(&conn, "entry_profile").unwrap());
+        write_meta(&conn).expect("metadata");
+        let schema: String = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(schema, "3");
+    }
+
+    fn additive_import_source_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "spacenetmon-additive-catalog-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("additive test source dir");
+        std::fs::write(dir.join("core-entries.tsv"), valid_entries_text()).unwrap();
+        std::fs::write(dir.join("core-identifiers.tsv"), valid_identifiers_text()).unwrap();
+        std::fs::write(
+            dir.join("core-process-aliases.tsv"),
+            "alias\tentry_name\tplatform\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("core-expected-domains.tsv"),
+            valid_expected_domains_text(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("core-location-hints.tsv"),
+            valid_location_hints_text(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("core-entry-profile.tsv"), valid_profile_text()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn additive_rows_import_into_schema_three_tables() {
+        let dir = additive_import_source_dir();
+        let conn = Connection::open_in_memory().expect("memory db");
+        create_schema(&conn).expect("schema");
+        let icons = HashSet::from(["brand/example".to_string()]);
+        let stats = import_core_entries(&conn, &dir, &icons).expect("import additive rows");
+        assert_eq!(stats.expected_domains, 1);
+        assert_eq!(stats.location_hints, 1);
+        assert_eq!(stats.profiles, 1);
+        let domain: (String, String, String) = conn
+            .query_row(
+                "SELECT domain_suffix,purpose,source_ref FROM entry_expected_domains",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            domain,
+            (
+                "example.com".to_string(),
+                "sync".to_string(),
+                "https://example.com/docs".to_string()
+            )
+        );
+        let profile: (String, String, i64) = conn
+            .query_row(
+                "SELECT if_blocked,background_class,dual_use FROM entry_profile",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            profile,
+            (
+                "Synchronization stops.".to_string(),
+                "on-demand".to_string(),
+                1
+            )
+        );
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -22,6 +22,12 @@ Curated project data lives in these tab-separated files under `catalog-sources/`
   `value`, `protocol`, and `platform`.
 - `core-process-aliases.tsv` — bounded process aliases with `alias`,
   `entry_name`, and `platform`.
+- `core-expected-domains.tsv` — schema-3 additive expected-domain facts with
+  `entry_name`, `domain_suffix`, `purpose`, `source_type`, and `source_ref`.
+- `core-location-hints.tsv` — schema-3 additive install-location facts with
+  `entry_name`, `os`, `install_folder`, `source_type`, and `source_ref`.
+- `core-entry-profile.tsv` — schema-3 additive per-entry profile facts with
+  optional sourced `if_blocked`, `background_class`, and `dual_use` columns.
 - `coverage-names.tsv` — regression rows with `platform`, `app_name`,
   `exe_name_or_bundle_id`, and `expected_display_name`.
 - `source-retrieval.tsv` — retrieval/snapshot dates for pinned inputs.
@@ -43,6 +49,58 @@ description of at most 240 characters in one or two sentences ending in
 punctuation, and rejection of token-matched forbidden words such as `safe`,
 `secure`, `malware`, `recommended`, `best`, `fastest`, and similar marketing or
 verdict language.
+
+## Additive schema-3 fact tables
+
+Schema 3 is additive-only: it keeps the schema-2 base entry, identifier,
+related, metadata, and icon shape unchanged and adds three project-curated fact
+tables. Schema-1 and schema-2 catalog files remain readable as legacy files;
+they are not migrated or rewritten in place. The read side validates the exact
+table shape and includes additive rows in the same embedded content checksum as
+the base catalog. Unknown TSV header fields are schema errors rather than
+ignored columns.
+
+These facts explain catalog entries for review and later deterministic
+Assistant evidence. They are not trust verdicts, signatures, firewall inputs,
+or Scorecard decision inputs. Do not wire them into automatic allow/block,
+rule enforcement, scoring, or default-decision logic.
+
+### Expected domains, install locations, and entry profiles
+
+`core-expected-domains.tsv` maps one catalog entry to a lowercase domain suffix
+and exactly one purpose from `sync`, `update`, `licence`, `telemetry`, `auth`,
+`api`, `cdn`, or `crash-report`. A suffix must be a normal DNS name suffix: no
+wildcard, empty label, underscore, whitespace, trailing dot after normalization,
+or label with a leading/trailing hyphen. The same `(entry, suffix)` pair may not
+repeat with the same or a conflicting purpose.
+
+`core-location-hints.tsv` records usual install folders for `linux`, `macos`,
+`windows`, or `freebsd`. These are factual location hints, not protected-path
+identifiers and not signature evidence. POSIX hints must be absolute `/` paths
+or explicit `~/` paths without backslashes, repeated separators, or traversal
+segments. Windows hints must use backslashes and start either with a drive such
+as `C:\` or one of the approved install variables `%ProgramFiles%`,
+`%ProgramFiles(x86)%`, `%ProgramData%`, `%LocalAppData%`, `%AppData%`, or
+`%UserProfile%`; Windows rows are lowercase-normalized because the platform is
+case-insensitive. Duplicate normalized `(entry, os, folder)` facts are rejected.
+
+`core-entry-profile.tsv` has at most one row per entry. `if_blocked` is a fact
+of at most 120 characters stating the user-visible effect when the application
+is blocked, for example that synchronization stops; it must not contain advice,
+instructions, marketing, or safety verdicts. `background_class` must be one of
+`always-on`, `on-demand`, `scheduled`, `updater`, or `interactive`. `dual_use`
+is `true` or `false` when a sourced factual dual-use statement exists; leaving
+the value and its source columns empty means there is no curated dual-use fact.
+Rows that contain no fact at all are rejected.
+
+Every populated additive fact requires `source_type` `official-doc` or
+`real-install` plus a bounded whitespace-free `source_ref`. Official documents
+use an HTTPS URL. Real-install evidence uses `install:<evidence-id>` and the
+corresponding batch report must explain the host/platform evidence. Source
+columns without their fact, facts without source columns, invalid enums,
+malformed suffixes/paths, duplicates/conflicts, and rows exceeding the table
+bounds are builder-lint failures. As with the rest of the catalog, these are
+CC0 project-curated facts; do not copy restricted databases or vendor prose.
 
 ## Durable security and network-tool batch rules
 
@@ -261,11 +319,13 @@ The builder rewrites:
 It validates LF-only input, required columns, unique entry names, identifier
 types and ownership, protected-path locations, Windows `.exe` shape, category
 and text lint, HTTPS homepages, at least one primary identifier per entry,
-bounded aliases, and the existence of referenced icon ids. It also writes schema
-and content checksum metadata. `catalog_version` is the UTC date of the builder
-run, while `source-retrieval.tsv` records the pinned input dates. Commit source
-TSV changes, retrieval-date updates, and regenerated artifacts together; do not
-mix hand-edited database content with builder output.
+bounded aliases, the existence of referenced icon ids, and the additive fact
+rules described above. It also writes schema and content checksum metadata; the
+current builder reports the additive schema transition as schema version 2 to
+schema version 3. `catalog_version` is the UTC date of the builder run, while
+`source-retrieval.tsv` records the pinned input dates. Commit source TSV
+changes, retrieval-date updates, and regenerated artifacts together; do not mix
+hand-edited database content with builder output.
 
 Useful focused checks are:
 

@@ -6,12 +6,30 @@ by CB07. It is a local/offline catalog evidence report, not a claim that
 cataloged software is trustworthy. Catalog and application-supplied metadata
 are informational only and never drive automatic allow/block/trust decisions.
 
+## DT08 schema-3 additive-support note
+
+The batch measurements in this report remain the historical CB07/schema-2
+catalog evidence. DT08 subsequently changed only the catalog schema, builder,
+lint, compatibility validation, and documentation: the current builder reports
+the exact transition schema version 2 → 3 and creates empty additive
+`entry_expected_domains`, `entry_location_hints`, and `entry_profile` tables.
+No additive data rows were added in DT08, so the CB07 entry, identifier,
+coverage, and batch-growth evidence below remains the latest catalog-data
+baseline until a later data batch records new counts.
+
+Schema-3 additive facts are CC0 project-curated explanatory metadata with
+official-document or real-install sources. They are not signatures, trust
+verdicts, firewall inputs, or Scorecard decision inputs. Schema-1/schema-2
+catalogs remain readable through compatibility views without being migrated in
+place; schema-3 additive rows are covered by the same embedded content
+checksum validation as the base catalog.
+
 ## Final catalog state after CB01l
 
-The current authoritative artifact is the externally rebuilt and validated
-CB01l catalog. `catalog_version` is still `2026-12-19` because CB01g-2 through
-CB01l were all built on the same UTC date; the build timestamp and content
-checksums below distinguish the artifacts.
+The authoritative artifact at the end of CB01l was the externally rebuilt and
+validated schema-2 catalog. `catalog_version` is still `2026-12-19` because
+CB01g-2 through CB01l were all built on the same UTC date; the build timestamp
+and content checksums below distinguish the artifacts.
 
 | Measure | Value |
 |---|---:|
