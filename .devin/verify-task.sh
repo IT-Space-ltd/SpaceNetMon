@@ -328,6 +328,17 @@ if [ "$ID" = "CB01l" ]; then
     run_step ./.devin/check-static.sh || exit 1
 fi
 
+if [ "$ID" = "CB07" ]; then
+    semantic_dir=$(mktemp -d "${TMPDIR:-/tmp}/snm-cb07-semantic.XXXXXX") || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py snapshot "$semantic_dir" || exit 1
+    run_step cargo run -p snm-app --bin catalog-builder || exit 1
+    run_step python3 ./.devin/catalog-semantic-hash.py compare "$semantic_dir" || exit 1
+    rm -f "$semantic_dir/semantic-snapshot.json"
+    rmdir "$semantic_dir" 2>/dev/null || true
+    run_step ./.devin/check-catalog-final.sh || exit 1
+    run_step ./.devin/check-cb07-closeout.sh || exit 1
+fi
+
 if [ "$ID" = "AI05" ] || [ "$ID" = "AI15" ]; then
     run_step cargo run -p snm-app --bin playbook-lint || exit 1
 fi

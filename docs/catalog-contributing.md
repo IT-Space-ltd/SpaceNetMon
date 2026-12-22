@@ -361,6 +361,33 @@ schema version 4. `catalog_version` is the UTC date of the builder run, while
 changes, retrieval-date updates, and regenerated artifacts together; do not mix
 hand-edited database content with builder output.
 
+### Semantic reproducibility audit
+
+The builder is not byte-for-byte reproducible in the strong reproducible-build
+sense. SQLite page layout, numeric row ids/insertion order, build timestamps,
+and page packing are artifact-layout details; embedded checksum values can also
+vary with row-id or insertion-order layout even though they remain
+corruption-validation evidence. The required logical reproducibility standard
+is the complete semantic row multiset
+implemented by `.devin/catalog-semantic-hash.py`:
+
+```sh
+snapshot_dir=$(mktemp -d)
+python3 .devin/catalog-semantic-hash.py snapshot "$snapshot_dir"
+cargo run -p snm-app --bin catalog-builder
+python3 .devin/catalog-semantic-hash.py compare "$snapshot_dir"
+```
+
+A semantic mismatch is a build/input regression and must not be committed as a
+successful rebuild. Byte equality is reported as useful extra evidence but is
+not required; numeric row ids and insertion order are not logical catalog
+content. `.devin/check-catalog-final.sh` still validates the embedded content
+checksum actually stored in each artifact. `.devin/check-cb07-closeout.sh`
+freezes the CB01j/CB01k/CB01l security/network corpus, license payload,
+packaging markers, service-overlap accounting, and threat-feed documentation
+boundary; run it after any change that intentionally affects those areas and
+update its exact evidence only as part of a reviewed catalog closeout change.
+
 Useful focused checks are:
 
 ```sh

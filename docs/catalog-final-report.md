@@ -6,6 +6,18 @@ by CB07. It is a local/offline catalog evidence report, not a claim that
 cataloged software is trustworthy. Catalog and application-supplied metadata
 are informational only and never drive automatic allow/block/trust decisions.
 
+## Feature/2.0.0 CB07 reconciliation closeout
+
+The current feature/2.0.0 CB07 row is a schema-4 reconciliation and audit
+closeout, not a repeat of the historical 1.0.2 CB07 release-quality gate. Its
+consolidated current evidence, semantic reproducibility contract, license and
+packaging audit, exact duplicate/conflict accounting, consolidated skipped-item
+list, and threat-feed consistency audit are in
+`docs/catalog-cb07-closeout.md`. The rest of this report intentionally preserves
+historical schema-2 1.0.2 measurements plus later schema-3/4 context; schema-2
+artifact hashes and byte counts below must not be read as current schema-4
+artifact measurements.
+
 ## DT08/DT09/DT10 additive-schema and catalog-data note
 
 The batch measurements in this report remain the historical CB07/schema-2
@@ -45,12 +57,12 @@ describe documented infrastructure purposes only; advertising, telemetry, and
 crash-report tags are not block recommendations, and update, authentication,
 CDN, or cloud-API tags are not allow recommendations.
 
-## Final catalog state after CB01l
+## Historical schema-2 catalog state after CB01l
 
-The authoritative artifact at the end of CB01l was the externally rebuilt and
-validated schema-2 catalog. `catalog_version` is still `2026-12-19` because
-CB01g-2 through CB01l were all built on the same UTC date; the build timestamp
-and content checksums below distinguish the artifacts.
+The authoritative 1.0.2 artifact at the historical end of CB01l was the
+externally rebuilt and validated schema-2 catalog. `catalog_version` is still
+`2026-12-19` because CB01g-2 through CB01l were all built on the same UTC
+date; the build timestamp and content checksums below distinguish the artifacts.
 
 | Measure | Value |
 |---|---:|
@@ -586,13 +598,15 @@ the indexed lookup/cache path, while positive XML/binary-plist and desktop-entry
 parsing correctness is covered by fixtures rather than presented as Windows/macOS
 runtime performance evidence.
 
-## CB07 final catalog quality-gate wiring
+## Historical 1.0.2 CB07 final catalog quality-gate wiring
 
-CB06 established the catalog-final gate. CB07 does not duplicate ad hoc quality
-commands: `.devin/verify-task.sh` delegates this closeout row to the generalized
-`.devin/final-quality-gate.sh` with `SNM_FINAL_GATE_ROW=CB07`. CB07 mode reuses
-the same audit machinery and unconditional evidence sequence as CB06 catalog
-mode: formatting, workspace check, complete workspace tests, the read-only
+This section is preserved 1.0.2 evidence, not the current feature/2.0.0 CB07
+reconciliation closeout. CB06 established the catalog-final gate. The historical
+1.0.2 CB07 did not duplicate ad hoc quality commands: `.devin/verify-task.sh`
+delegated that closeout row to the generalized `.devin/final-quality-gate.sh`
+with `SNM_FINAL_GATE_ROW=CB07`. That historical CB07 mode reused the same audit
+machinery and unconditional evidence sequence as CB06 catalog mode: formatting,
+workspace check, complete workspace tests, the read-only
 catalog static consistency gate, both serial cache-miss budget tests, Windows
 cross-target compile checks, TLS feature-on/feature-off checks, release build,
 `.devin/quality-gate.sh` (static clippy, leak, CPU/RSS/wake-up, and security
@@ -695,10 +709,14 @@ CB01j/CB01k/CB01l each reran the catalog builder, catalog consistency gate,
 coverage/catalog/identify tests, warnings-denied clippy, workspace check,
 workspace tests, and release build as summarized in their sections above. Their
 final workspace aggregate remained **784 passed, 0 failed, 8 ignored, 95
-filtered across 24 test-target summaries**. The current final catalog static
-consistency evidence is exact TSV/SQLite multisets, zero normalized duplicate
-core identifiers, matching recomputed content checksums, 751 core entries,
-2,290 non-alias identifiers, 112 aliases, and 1,131 coverage rows.
+filtered across 24 test-target summaries**. The base curated-core portion of
+the current catalog static consistency evidence is exact TSV/SQLite multisets,
+zero normalized duplicate core identifiers, matching recomputed content
+checksums, 751 core entries, 2,290 non-alias identifiers, 112 aliases, and
+1,131 coverage rows. In the current schema-4 branch those base checks are
+accompanied by exactly 235 expected-domain, 49 install-location, 300
+entry-profile, and 300 domain-purpose rows; the consolidated current closeout
+is `docs/catalog-cb07-closeout.md`.
 
 The first CB06 verification attempts exposed real gate failures rather than
 being hidden: Rust 1.99 clippy rejected several pre-existing/newly touched lint
