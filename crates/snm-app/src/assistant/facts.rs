@@ -1735,6 +1735,36 @@ fn collect_scorecard_facts(
                 "catalog_protected_path",
                 FactValue::Boolean(item.catalog_protected_path),
             ),
+            (
+                "catalog_file_name_match",
+                FactValue::Boolean(item.catalog_file_name_match),
+            ),
+            (
+                "catalog_dual_use",
+                FactValue::Boolean(item.catalog_dual_use),
+            ),
+            (
+                "catalog_install_folders",
+                FactValue::TextList(sanitize_list(item.catalog_install_folders.clone())),
+            ),
+            (
+                "catalog_location_hint_count",
+                integer_usize(item.catalog_location_hint_count),
+            ),
+            (
+                "catalog_unresolved_location_hint_count",
+                integer_usize(item.catalog_unresolved_location_hint_count),
+            ),
+            ("active_now", FactValue::Boolean(item.active_now)),
+            (
+                "active_leaves_computer",
+                FactValue::Boolean(item.active_leaves_computer),
+            ),
+            (
+                "active_outbound_initiation_observed",
+                FactValue::Boolean(item.active_outbound_initiation_observed),
+            ),
+            ("is_local", FactValue::Boolean(item.is_local)),
             ("first_seen", timestamp_seconds(item.first_seen)),
             ("last_seen", timestamp_seconds(item.last_seen)),
             (
@@ -2391,6 +2421,15 @@ mod tests {
             catalog_entry_name: "example-entry".into(),
             catalog_expected_domain_suffixes: vec!["Example.COM".into(), "example.com".into()],
             catalog_protected_path: true,
+            catalog_file_name_match: true,
+            catalog_dual_use: true,
+            catalog_install_folders: vec!["/opt/example".into()],
+            catalog_location_hint_count: 1,
+            catalog_unresolved_location_hint_count: 0,
+            active_now: true,
+            active_leaves_computer: true,
+            active_outbound_initiation_observed: true,
+            is_local: false,
             first_seen: 90,
             last_seen: 100,
             conn: crate::models::Connection::default(),
@@ -2465,6 +2504,72 @@ mod tests {
                 "catalog_protected_path"
             ),
             Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_file_name_match"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "catalog_dual_use"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_install_folders"
+            ),
+            Some(&FactValue::TextList(vec!["/opt/example".into()]))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_location_hint_count"
+            ),
+            Some(&FactValue::Integer(1))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "catalog_unresolved_location_hint_count"
+            ),
+            Some(&FactValue::Integer(0))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "active_now"),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "active_leaves_computer"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(
+                &snapshot,
+                "scorecard_item",
+                "app|host",
+                "active_outbound_initiation_observed"
+            ),
+            Some(&FactValue::Boolean(true))
+        );
+        assert_eq!(
+            entity_value(&snapshot, "scorecard_item", "app|host", "is_local"),
+            Some(&FactValue::Boolean(false))
         );
         assert!(
             !snapshot

@@ -8,9 +8,11 @@ This closeout report is generated only from repository source data. It is a cove
 
 | Input | Purpose | SHA-256 |
 |---|---|---|
-| `crates/snm-app/src/assistant/playbooks/cards.json` | embedded playbook cards | `9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf` |
+| `crates/snm-app/src/assistant/playbooks/cards.json` | original embedded playbook cards | `9382d1b171cd236874a1ddfc452c53b9b1d5c21010f731c364009f7bcb27aacf` |
+| `crates/snm-app/src/assistant/playbooks/catalog-cards.json` | catalog embedded playbook cards | `be8070ad3ff4f177e81ff3f075db5e8bb4ce38b9e80cce8f51f479a195f8135e` |
 | `crates/snm-app/src/assistant/rules_policy.rs` | rules/policy evaluator and deferred inventory | `2ecb9a7cd0cee7eb7173824a65f01a15507c819981a0e13b24850cee4e9c0e88` |
-| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `420cded432baa606e073ee26c718bcae8e367c9068bc64da375398affd76f012` |
+| `crates/snm-app/src/assistant/threats_dns_network_tls.rs` | threats/DNS/network/TLS evaluator and deferred inventory | `f4410272fafdf007574c2eb5810347300c627e6c04f2bb79c5e884fa9254d253` |
+| `crates/snm-app/src/assistant/catalog.rs` | catalog evaluator | `dbf515fe14744720007ef3f2be54f0832c42ddc04b1817e4950c89284b952e97` |
 | `crates/snm-app/src/assistant/store.rs` | local coverage/store bound | `62d502369ae5d522ff56e7f4d0b71333b426eb41d34579c52e7126d699a9a035` |
 | `crates/snm-app/src/assistant/baseline.rs` | normal-behaviour baseline bound | `ad9a26778e0c292d17a16475c5e5a1f0bc92233f3b5801ea36c1ccefa2c747d9` |
 
@@ -18,10 +20,10 @@ This closeout report is generated only from repository source data. It is a cove
 
 | Result | Count |
 |---|---:|
-| Embedded owner-approved cards | 150 |
-| Implemented deterministic evaluator kinds | 126 |
+| Embedded owner-approved cards | 155 |
+| Implemented deterministic evaluator kinds | 131 |
 | Deferred cards with exact missing facts | 24 |
-| Implemented-card coverage of the embedded inventory | 84.0% |
+| Implemented-card coverage of the embedded inventory | 84.5% |
 
 Implemented means the card id is present in production evaluator source outside test-only code and the embedded card schema/lint inventory contains exactly one card for the same kind. This generated syntactic cross-check is necessary consistency evidence, not semantic proof by itself; the focused evaluator and workspace tests are the behavioral evidence. Implemented does not mean the finding can fire in every installation: bounded, unavailable, platform-specific, or negative evidence still suppresses findings honestly. Deferred means no evaluator ships for the card because the exact facts needed to prove its condition are absent; inference from weak evidence is deliberately forbidden.
 
@@ -32,8 +34,9 @@ Implemented means the card id is present in production evaluator source outside 
 | DNS | 25 | 5 | 30 |
 | Network | 25 | 0 | 25 |
 | TLS | 10 | 3 | 13 |
+| Catalog | 5 | 0 | 5 |
 
-The Catalog, Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows in this table. Their DT14-series cards are not embedded or implemented because owner-approved wording is not present in the repository; DT15-DT17 remain blocked rather than being silently counted as either implemented or deferred playbook coverage. Their Settings checkboxes are honest no-ops until owner-approved cards and evaluators ship.
+The Protocol, Baseline, Purpose, and Hygiene groups intentionally have zero rows in this table. The baseline/purpose cards in DT16 are owner-approved but remain pending implementation in their own task row; the hygiene row DT17 is done as deferred because exact historical prompt-count facts are unavailable and PB-S03 remains a removed duplicate. They are not silently counted as either implemented or deferred playbook coverage. Their Settings checkboxes are honest no-ops until owner-approved cards and evaluators ship. The Catalog group now contains the five owner-approved DT15 cards; PB-C02 was never approved as a card id, while PB-P02/PB-P05 remain deferred outside the embedded inventory and PB-P03 remains removed as a duplicate.
 
 ## Deferred cards and exact missing facts
 
@@ -64,11 +67,11 @@ The Catalog, Protocol, Baseline, Purpose, and Hygiene groups intentionally have 
 | PB-L02 | Sensitive site is being inspected | sensitive-category mapping for each domain<br>proof that the domain is actually in inspected scope/state<br>explicit user-confirmed inspection intent |
 | PB-L03 | Certificate errors | structured certificate-error kind per domain<br>exact rolling one-hour certificate-error count |
 
-These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
+These are the same 24 original deferred cards inventoried in `docs/assistant-fact-report.md`; that older report additionally explains possible future homes and owner decisions. No batch-2 card is deferred: all 106 owner-approved batch-2 kinds are implemented. The five catalog-batch cards are implemented. PB-T08 remains deferred even though expected-destination suppression is already implemented as a negative evaluator condition, because its positive evidence requirements are still missing.
 
 ## Runtime coverage data boundary
 
-Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 150 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
+Runtime coverage is a quality counter, not a report of user behavior. A completed review increments `assistant_coverage.count` once per observed finding occurrence for a playbook kind and updates `last_seen`. There is one row per kind at most, so the current embedded inventory bounds coverage rows to 155 independent of subject count. The logical-size contribution is the kind bytes plus 16 bytes per row. The table is included in the assistant-local 10 MiB logical SQLite-content bound; eviction order is residual legacy cache rows, oldest baseline rows, oldest feedback, derived coverage/first-seen state, least-persistent dismissals, then oldest app mutes.
 
 Normal-behaviour baseline bounds used by the same local store are:
 
@@ -237,6 +240,11 @@ Baseline learning is local-only, default-on by owner decision, aggregated in the
 | PB-L11 | TLS | batch 2 | Pass-through overlaps inspected domain | implemented | — |
 | PB-L12 | TLS | batch 2 | TLS scope list is at capacity | implemented | — |
 | PB-L13 | TLS | batch 2 | TLS flow evidence is truncated | implemented | — |
+| PB-C01 | Catalog | catalog batch | Known app, destination not on its expected list | implemented | — |
+| PB-C03 | Catalog | catalog batch | Name matches a known program, but not its usual folder | implemented | — |
+| PB-C04 | Catalog | catalog batch | A tool used by administrators and attackers is connecting | implemented | — |
+| PB-C05 | Catalog | catalog batch | A remote access program is connected | implemented | — |
+| PB-C06 | Catalog | catalog batch | Security program connecting outside its expected list | implemented | — |
 
 ## Interpretation limits
 

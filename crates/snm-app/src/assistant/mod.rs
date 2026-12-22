@@ -1,10 +1,12 @@
 pub mod adjust;
 pub mod baseline;
+pub mod catalog;
 pub mod cleanup;
 pub mod evidence;
 pub mod facts;
 pub mod findings;
 pub mod glossary;
+pub mod host_match;
 pub mod mute;
 pub mod playbooks;
 pub mod review;
@@ -26,6 +28,7 @@ pub use baseline::{
     BASELINE_MIN_CONNECTIONS, BaselineFileStamp, baseline_app, baseline_destinations,
     baseline_hours, baseline_ready, clear_learned_data, executable_file_stamp,
 };
+pub use catalog::{CatalogEvalContext, CatalogEvaluation, evaluate_catalog};
 pub use evidence::{
     EvidenceConfidence, EvidenceFactLine, EvidencePresentation, confidence_for_lines,
     declared_evidence_ids, evidence_lines_for_card, format_duration_ms, format_fact_value,
@@ -36,6 +39,9 @@ pub use facts::{
     FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text, scoped_fact_key,
 };
 pub use findings::{Finding, FindingId, FindingKind, Severity, StableKey, Subject, SubjectKind};
+pub use host_match::{
+    host_matches_exact_or_dot_boundary, normalize_host_for_exact_or_dot_boundary_match,
+};
 pub use mute::{
     MAX_APP_MUTE_KEY_BYTES, canonical_app_mute_key, finding_app_key_candidates,
     finding_matches_muted_app, primary_app_mute_key, primary_app_mute_key_for_findings,

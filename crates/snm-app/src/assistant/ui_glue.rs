@@ -1,3 +1,4 @@
+use super::catalog::{CatalogEvalContext, evaluate_catalog};
 use super::evidence::{evidence_lines_for_card, present_evidence};
 use super::facts::{
     FactCollectorInput, FactSource, FactValue, UnixMillis, collect_facts, sanitize_fact_text,
@@ -369,8 +370,15 @@ pub fn run_review(db: &Db, request: &AssistantReviewRequest) -> AssistantReviewR
             sensitivity,
         },
     );
+    let catalog = evaluate_catalog(
+        &snapshot,
+        CatalogEvalContext {
+            prior_first_seen: Some(&prior_first_seen),
+        },
+    );
     let mut findings = rules.findings;
     findings.extend(threats.findings);
+    findings.extend(catalog.findings);
     // Finding-group checkboxes and the Low-sensitivity informational rule
     // filter evaluator emission only. Filtered kinds are not emitted at all:
     // they persist no first-seen state and record no coverage, exactly as if
@@ -1059,6 +1067,15 @@ pub fn scorecard_review_signature(items: &[ScoredItem]) -> u64 {
         signature_update_text(&mut hasher, &item.catalog_entry_name);
         signature_update_json(&mut hasher, &item.catalog_expected_domain_suffixes);
         signature_update_json(&mut hasher, &item.catalog_protected_path);
+        signature_update_json(&mut hasher, &item.catalog_file_name_match);
+        signature_update_json(&mut hasher, &item.catalog_dual_use);
+        signature_update_json(&mut hasher, &item.catalog_install_folders);
+        signature_update_json(&mut hasher, &item.catalog_location_hint_count);
+        signature_update_json(&mut hasher, &item.catalog_unresolved_location_hint_count);
+        signature_update_json(&mut hasher, &item.active_now);
+        signature_update_json(&mut hasher, &item.active_leaves_computer);
+        signature_update_json(&mut hasher, &item.active_outbound_initiation_observed);
+        signature_update_json(&mut hasher, &item.is_local);
         signature_update_json(&mut hasher, &item.first_seen);
         signature_update_json(&mut hasher, &item.last_seen);
         signature_update_json(&mut hasher, &item.result.rule_score);
@@ -1150,6 +1167,63 @@ mod tests {
             daemon_status: None,
             tls_status: None,
             scorecard_items: None,
+            network_inventory: None,
+        }
+    }
+
+    fn informational_catalog_item() -> ScoredItem {
+        ScoredItem {
+            item_key: "example|cdn.example.com".into(),
+            app_key: "example".into(),
+            host_key: "cdn.example.com".into(),
+            app_name: "Example App".into(),
+            exe: "/opt/example/bin/example".into(),
+            destination: "cdn.example.com".into(),
+            remote_ip: "198.51.100.20".into(),
+            proto: "tcp".into(),
+            ports: vec![443],
+            country: String::new(),
+            asn: String::new(),
+            service: "https".into(),
+            catalog_category: "remote-access".into(),
+            catalog_entry_name: "example-entry".into(),
+            catalog_expected_domain_suffixes: vec!["example.com".into()],
+            catalog_protected_path: false,
+            catalog_file_name_match: true,
+            catalog_dual_use: true,
+            catalog_install_folders: vec!["/opt/example".into()],
+            catalog_location_hint_count: 1,
+            catalog_unresolved_location_hint_count: 0,
+            active_now: true,
+            active_leaves_computer: true,
+            active_outbound_initiation_observed: true,
+            is_local: false,
+            first_seen: 90,
+            last_seen: 100,
+            conn: crate::models::Connection::default(),
+            result: crate::scorecard::ScoreResult {
+                rule_score: 0,
+                attention_score: 0,
+                band: crate::scorecard::ScoreBand::Low,
+                hits: Vec::new(),
+                not_checked: Vec::new(),
+                unusualness: None,
+            },
+            learning_status: "ready".into(),
+            decision: -1,
+            suggestion: String::new(),
+            features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
+        }
+    }
+
+    fn manual_catalog_review_request(item: ScoredItem) -> AssistantReviewRequest {
+        AssistantReviewRequest {
+            trigger: AssistantReviewTrigger::Manual,
+            firewall_status: None,
+            adblock_status: None,
+            daemon_status: None,
+            tls_status: None,
+            scorecard_items: Some(vec![item]),
             network_inventory: None,
         }
     }
@@ -2098,6 +2172,71 @@ mod tests {
         assert_eq!(
             unrelated_group.active_findings, 1,
             "disabling an unrelated group leaves Rules findings untouched"
+        );
+    }
+
+    #[test]
+    fn catalog_informational_cards_obey_sensitivity_and_group_before_persistence() {
+        let normal_db = Db::open_in_memory().expect("in-memory database opens");
+        let normal = run_review(
+            &normal_db,
+            &manual_catalog_review_request(informational_catalog_item()),
+        );
+        for kind in ["PB-C04", "PB-C05"] {
+            assert!(
+                store::finding_first_seen_map(&normal_db)
+                    .expect("first-seen state loads")
+                    .keys()
+                    .any(|key| key.as_str().starts_with(&format!("{kind}|"))),
+                "{kind} is emitted at Normal sensitivity"
+            );
+        }
+        assert_eq!(normal.active_findings, 2);
+
+        let low_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_sensitivity(
+            &low_db,
+            super::super::settings::AssistantSensitivity::Low,
+        );
+        let low = run_review(
+            &low_db,
+            &manual_catalog_review_request(informational_catalog_item()),
+        );
+        assert_eq!(
+            low.active_findings, 0,
+            "PB-C04/PB-C05 are fixed informational cards hidden at Low sensitivity"
+        );
+        assert!(
+            store::coverage_entries(&low_db)
+                .expect("coverage loads")
+                .is_empty()
+        );
+        assert!(
+            store::finding_first_seen_map(&low_db)
+                .expect("first-seen state loads")
+                .is_empty()
+        );
+
+        let disabled_db = Db::open_in_memory().expect("in-memory database opens");
+        super::super::settings::set_finding_group_enabled(
+            &disabled_db,
+            super::super::settings::AssistantFindingGroup::Catalog,
+            false,
+        );
+        let disabled = run_review(
+            &disabled_db,
+            &manual_catalog_review_request(informational_catalog_item()),
+        );
+        assert_eq!(disabled.active_findings, 0);
+        assert!(
+            store::coverage_entries(&disabled_db)
+                .expect("coverage loads")
+                .is_empty()
+        );
+        assert!(
+            store::finding_first_seen_map(&disabled_db)
+                .expect("first-seen state loads")
+                .is_empty()
         );
     }
 

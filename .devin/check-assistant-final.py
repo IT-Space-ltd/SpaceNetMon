@@ -178,21 +178,21 @@ def documentation_consistency(audit: Audit) -> None:
         "docs/assistant.md": (
             "does not use a cloud service, language model, helper inference process, model package, or model download",
             "There is no telemetry or upload channel",
-            "The 24 original deferred cards remain deferred; Catalog/Protocol/Baseline/Purpose/Hygiene settings groups remain honest no-ops",
+            "The 24 original deferred cards remain deferred. The Catalog group is active for the five DT15 cards; Protocol/Baseline/Purpose/Hygiene settings groups remain honest no-op filters",
             "Linux compile/unit/Xvfb evidence",
         ),
         "README.md": (
-            "150 embedded owner-approved cards: 126 implemented deterministic kinds and 24 original cards still deferred",
+            "155 embedded owner-approved cards: 131 implemented deterministic kinds and 24 original cards still deferred",
             "There is no helper executable, inference runtime, model download/removal control",
             "Historical FLAN-T5 evaluation evidence is archived in `docs/archive/model-evaluation/`",
         ),
         "REQUIREMENTS.md": (
             "no telemetry, chat, cloud assistance, language-model runtime, helper process, model download",
-            "exactly 150 embedded owner-approved cards, 126 implemented deterministic evaluator kinds, and the 24 original cards still deferred",
+            "exactly 155 embedded owner-approved cards, 131 implemented deterministic evaluator kinds, and the 24 original cards still deferred",
             "Linux Xvfb Assistant budget evidence",
         ),
         "crates/snm-app/src/main.rs": (
-            "150 embedded owner-approved cards: 126 implemented deterministic kinds",
+            "155 embedded owner-approved cards: 131 implemented deterministic kinds",
             "does not start a model helper, infer with a language model, download model files, use a network service",
         ),
     }
@@ -204,8 +204,8 @@ def documentation_consistency(audit: Audit) -> None:
 
     coverage = read("docs/assistant-coverage-report.md")
     expected_counts = {
-        "Embedded owner-approved cards": 150,
-        "Implemented deterministic evaluator kinds": 126,
+        "Embedded owner-approved cards": 155,
+        "Implemented deterministic evaluator kinds": 131,
         "Deferred cards with exact missing facts": 24,
     }
     for label, expected in expected_counts.items():
@@ -214,9 +214,11 @@ def documentation_consistency(audit: Audit) -> None:
             audit.fail(f"coverage report is missing count row: {label}")
         elif int(match.group(1)) != expected:
             audit.fail(f"coverage report count for {label} is {match.group(1)}, expected {expected}")
-    if "DT15-DT17 remain blocked rather than being silently counted" not in coverage:
-        audit.fail("coverage report does not expose the terminal DT15-DT17 owner-wording gap")
-    audit.note("coverage-summary: cards=150 implemented_kinds=126 deferred_original_cards=24")
+    if "baseline/purpose cards in DT16 are owner-approved but remain pending implementation" not in coverage:
+        audit.fail("coverage report does not expose the DT16 pending-implementation boundary")
+    if "hygiene row DT17 is done as deferred" not in coverage:
+        audit.fail("coverage report does not expose the DT17 done-as-deferred boundary")
+    audit.note("coverage-summary: cards=155 implemented_kinds=131 deferred_original_cards=24")
 
 
 def release_workflow_audit(audit: Audit) -> None:

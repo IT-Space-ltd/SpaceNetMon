@@ -132,10 +132,20 @@ cards = json.loads(
 )["cards"]
 ids = [card["id"] for card in cards]
 if len(ids) != 150 or len(set(ids)) != 150:
-    error(f"embedded playbook inventory is not exactly 150 unique cards: {len(ids)}")
+    error(f"original embedded playbook inventory is not exactly 150 unique cards: {len(ids)}")
 letters = {card_id[3] for card_id in ids}
 if letters != {"R", "T", "D", "N", "L"}:
-    error(f"unexpected embedded playbook families: {sorted(letters)}")
+    error(f"unexpected original embedded playbook families: {sorted(letters)}")
+catalog_cards = json.loads(
+    (ROOT / "crates/snm-app/src/assistant/playbooks/catalog-cards.json").read_text(
+        encoding="utf-8"
+    )
+)["cards"]
+catalog_ids = [card["id"] for card in catalog_cards]
+if catalog_ids != ["PB-C01", "PB-C03", "PB-C04", "PB-C05", "PB-C06"]:
+    error(f"catalog playbook inventory mismatch: {catalog_ids}")
+if len(ids + catalog_ids) != 155 or len(set(ids + catalog_ids)) != 155:
+    error("combined embedded playbook inventory is not exactly 155 unique cards")
 
 # 7. AI16 documentation, evidence, harness, and verification wiring remain
 # present. These checks intentionally validate committed aggregate evidence and
@@ -169,7 +179,7 @@ for relative, needle_text in [
     ("README.md", "docs/assistant-coverage-report.md"),
     ("README.md", "docs/assistant-budgets.md"),
     ("README.md", "docs/assistant-dependencies.md"),
-    ("REQUIREMENTS.md", "126 implemented deterministic evaluator kinds"),
+    ("REQUIREMENTS.md", "131 implemented deterministic evaluator kinds"),
     ("docs/assistant.md", "docs/assistant-coverage-report.md"),
     ("docs/assistant.md", "docs/assistant-budgets.md"),
     ("HANDOVER.md", "AI16 is complete and externally verified"),
@@ -180,7 +190,7 @@ for relative, needle_text in [
 
 main_source = (ROOT / "crates/snm-app/src/main.rs").read_text(encoding="utf-8")
 for needle_text in [
-    "150 embedded owner-approved cards: 126 implemented deterministic kinds",
+    "155 embedded owner-approved cards: 131 implemented deterministic kinds",
     "docs/assistant-budgets.md records exact numbers",
 ]:
     if needle_text not in main_source:

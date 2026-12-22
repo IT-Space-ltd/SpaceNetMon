@@ -36,7 +36,7 @@ pub use ui_glue::{
     SCORECARD_TAB_ID, ScoreDetailRow, ScoreSort, ScorecardRunRequest, ScorecardRunResult,
     ScoredItem, SharedBlacklistMatcher, app_score_rows, attention_escalated, band_index,
     build_table_rows, is_stale_run, item_key_for_connection, item_matches_filter,
-    merge_stable_order, needs_review_count, score_detail_rows, scorecard_help_rows,
-    scorecard_notification_message, settings_subtitle, settings_title, should_request_run,
-    should_request_run_with_notifications, start_worker,
+    merge_stable_order, needs_review_count, refresh_outbound_initiation_evidence,
+    score_detail_rows, scorecard_help_rows, scorecard_notification_message, settings_subtitle,
+    settings_title, should_request_run, should_request_run_with_notifications, start_worker,
 };

@@ -306,6 +306,54 @@ impl Catalog {
         self.lookup_process_with_bundle_id(app, exe, bundle_id.as_deref())
     }
 
+    /// Strict post-scoring evidence for PB-C03: does the observed executable
+    /// file name (or its extensionless stem) itself identify this exact entry?
+    /// This deliberately excludes application/process aliases, bundle IDs,
+    /// signing identifiers, service identifiers, and protected-path identity,
+    /// because the owner-approved card wording claims a file-name match only.
+    pub fn exe_file_name_matches_entry_for_platform(
+        &self,
+        entry_name: &str,
+        exe: &str,
+        platform: &str,
+    ) -> bool {
+        let entry_name = entry_name.trim();
+        if entry_name.is_empty() {
+            return false;
+        }
+        let file = cross_platform_file_name(exe).trim().to_lowercase();
+        if file.is_empty() {
+            return false;
+        }
+        let stem = cross_platform_file_stem(&file).trim().to_lowercase();
+        let mut values = Vec::new();
+        push_process_name_value(&mut values, &file);
+        push_process_name_value(&mut values, &stem);
+        for conn in [self.conn.as_ref(), self.ccbysa_conn.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            for value in &values {
+                let matched = conn
+                    .query_row(
+                        "SELECT 1 FROM identifier i JOIN entry_compat e ON e.id=i.entry_id
+                         WHERE i.id_type='exe_name' AND i.value=?1 AND e.name=?2
+                           AND (i.platform='any' OR i.platform=?3) LIMIT 1",
+                        rusqlite::params![value, entry_name, platform],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if matched {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub fn lookup_process_with_bundle_id(
         &self,
         app: &str,
@@ -2275,6 +2323,72 @@ mod tests {
             .expect("protected path match");
         assert_eq!(found.name, "path-entry");
         assert_eq!(found.confidence, "protected_path");
+        drop(catalog);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn strict_exe_file_name_match_excludes_alias_bundle_wrong_entry_and_platform() {
+        let path = lookup_test_path("strict-exe-name-evidence");
+        write_lookup_test_catalog(
+            &path,
+            &[
+                ("name-entry", "Name entry"),
+                ("bundle-entry", "Bundle entry"),
+                ("alias-entry", "Alias entry"),
+            ],
+            &[
+                (
+                    1,
+                    "exe_name".to_string(),
+                    "ordered".to_string(),
+                    "linux".to_string(),
+                ),
+                (
+                    2,
+                    "bundle_id".to_string(),
+                    "com.example.ordered".to_string(),
+                    "linux".to_string(),
+                ),
+                (
+                    3,
+                    "process_alias".to_string(),
+                    "ordered".to_string(),
+                    "linux".to_string(),
+                ),
+            ],
+        );
+        let catalog = open_lookup_test_catalog(&path);
+        assert!(catalog.exe_file_name_matches_entry_for_platform(
+            "name-entry",
+            "/tmp/portable/ordered",
+            "linux"
+        ));
+        assert!(catalog.exe_file_name_matches_entry_for_platform(
+            "name-entry",
+            "/tmp/portable/ordered.exe",
+            "linux"
+        ));
+        assert!(!catalog.exe_file_name_matches_entry_for_platform(
+            "bundle-entry",
+            "/tmp/portable/ordered",
+            "linux"
+        ));
+        assert!(!catalog.exe_file_name_matches_entry_for_platform(
+            "alias-entry",
+            "/tmp/portable/ordered",
+            "linux"
+        ));
+        assert!(!catalog.exe_file_name_matches_entry_for_platform(
+            "name-entry",
+            "/tmp/portable/ordered",
+            "windows"
+        ));
+        assert!(!catalog.exe_file_name_matches_entry_for_platform(
+            "other-entry",
+            "/tmp/portable/ordered",
+            "linux"
+        ));
         drop(catalog);
         let _ = std::fs::remove_file(path);
     }

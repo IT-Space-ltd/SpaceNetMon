@@ -1,5 +1,6 @@
 use super::facts::{FactKey, FactMap, FactSnapshot, FactValue, UnixMillis};
 use super::findings::{Finding, FindingKind, Severity, StableKey, Subject, SubjectKind};
+use super::host_match::host_matches_exact_or_dot_boundary;
 use super::playbooks::playbook_reference_for_finding;
 use super::review::ordered_findings;
 use super::rules_policy::DeferredPolicyCard;
@@ -1253,22 +1254,6 @@ fn singleton_text_list(snapshot: &FactSnapshot, collection: &str, field: &str) -
     }
 }
 
-fn normalized_domain_for_expected_match(value: &str) -> String {
-    value.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
-fn domain_matches_expected_suffix(destination: &str, expected_suffix: &str) -> bool {
-    let destination = normalized_domain_for_expected_match(destination);
-    let expected_suffix = normalized_domain_for_expected_match(expected_suffix);
-    if destination.is_empty() || expected_suffix.is_empty() {
-        return false;
-    }
-    destination == expected_suffix
-        || destination
-            .strip_suffix(&expected_suffix)
-            .is_some_and(|prefix| prefix.ends_with('.'))
-}
-
 fn expected_destination_suppression_matches(
     kind: &str,
     catalog_entry_name: &str,
@@ -1279,7 +1264,7 @@ fn expected_destination_suppression_matches(
         && !catalog_entry_name.trim().is_empty()
         && expected_suffixes
             .iter()
-            .any(|suffix| domain_matches_expected_suffix(host_key, suffix))
+            .any(|suffix| host_matches_exact_or_dot_boundary(host_key, suffix))
 }
 
 fn expected_destination_suppressed_card(kind: &str, item: &CollectedScorecardItem) -> bool {
@@ -2649,6 +2634,15 @@ mod tests {
             catalog_entry_name: String::new(),
             catalog_expected_domain_suffixes: Vec::new(),
             catalog_protected_path: false,
+            catalog_file_name_match: false,
+            catalog_dual_use: false,
+            catalog_install_folders: Vec::new(),
+            catalog_location_hint_count: 0,
+            catalog_unresolved_location_hint_count: 0,
+            active_now: false,
+            active_leaves_computer: false,
+            active_outbound_initiation_observed: false,
+            is_local: false,
             first_seen: NOW / 1000 - 100,
             last_seen: NOW / 1000,
             conn: crate::models::Connection::default(),
@@ -3240,7 +3234,7 @@ mod tests {
             ("cdn.example.com.", "example.com"),
         ] {
             assert!(
-                domain_matches_expected_suffix(destination, suffix),
+                host_matches_exact_or_dot_boundary(destination, suffix),
                 "{destination} must match expected suffix {suffix}"
             );
         }
@@ -3253,7 +3247,7 @@ mod tests {
             ("example.com", ""),
         ] {
             assert!(
-                !domain_matches_expected_suffix(destination, suffix),
+                !host_matches_exact_or_dot_boundary(destination, suffix),
                 "{destination} must not match expected suffix {suffix}"
             );
         }

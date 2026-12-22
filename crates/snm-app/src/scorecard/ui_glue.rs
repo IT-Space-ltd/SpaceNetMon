@@ -1,11 +1,12 @@
 use crate::capture::SharedCaptureState;
 use crate::catalog::Catalog;
+use crate::catalog_install::{current_catalog_os, prepare_install_folder_hints};
 use crate::db::Db;
 use crate::geo::GeoResolver;
 use crate::models::Connection;
 use crate::security::BlacklistMatcher;
 use crossbeam_channel::{Receiver, Sender, bounded};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::context::{
@@ -47,6 +48,39 @@ pub struct ScoredItem {
     /// must never become score, firewall, automatic-rule, or default-decision input.
     pub catalog_expected_domain_suffixes: Vec<String>,
     pub catalog_protected_path: bool,
+    /// Strict executable-file-name identifier evidence for PB-C03. This is
+    /// copied after scoring and deliberately excludes aliases, bundle IDs,
+    /// service identifiers, and protected-path matches.
+    pub catalog_file_name_match: bool,
+    /// Additional schema-3/4/5 explanatory facts copied after scoring for the
+    /// deterministic Assistant catalog cards. They are display/review metadata
+    /// only and must never enter ItemContext, preference features, score
+    /// weights, firewall decisions, automatic rules, or default decisions.
+    pub catalog_dual_use: bool,
+    pub catalog_install_folders: Vec<String>,
+    pub catalog_location_hint_count: usize,
+    pub catalog_unresolved_location_hint_count: usize,
+    /// Whether at least one row for this scorecard item was present in the
+    /// live socket-table snapshot submitted to the worker. This is copied
+    /// after scoring as Assistant review metadata only.
+    pub active_now: bool,
+    /// Whether at least one live row has a remote endpoint outside this
+    /// computer. Loopback, endpoint-less listener rows, and exact local
+    /// interface addresses do not count; private LAN addresses do count
+    /// because they do not stay on this computer. This shape does not prove
+    /// connection direction or initiation. Copied only after scoring.
+    pub active_leaves_computer: bool,
+    /// Positive-only outbound-initiation evidence for at least one live
+    /// off-computer row. The GUI marks a connection only after observing its
+    /// TCP SYN_SENT state and keeps that mark only while the row remains
+    /// active; already-established rows at application startup and rows whose
+    /// transient SYN_SENT state was missed remain false rather than guessed.
+    /// Copied only after scoring as Assistant review metadata.
+    pub active_outbound_initiation_observed: bool,
+    /// Whether every aggregated row for this item is local. This mirrors the
+    /// already-existing scorecard evidence as review metadata; it is not a new
+    /// score or enforcement input.
+    pub is_local: bool,
     pub first_seen: i64,
     pub last_seen: i64,
     pub conn: Connection,
@@ -76,6 +110,10 @@ pub struct LiveScorecardConnection {
     pub conn: Connection,
     pub first_seen: i64,
     pub last_seen: i64,
+    /// True only when the current live row was positively observed in TCP
+    /// SYN_SENT during this continuous row lifetime. This is deliberately not
+    /// a direction inference for established sockets.
+    pub outbound_initiation_observed: bool,
 }
 
 #[derive(Clone)]
@@ -851,12 +889,79 @@ fn capture_bytes_for(
         .collect()
 }
 
+pub const MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS: usize = 4096;
+
+/// Refreshes positive-only TCP outbound-initiation evidence for currently
+/// active rows. SYN_SENT is the one socket-table state that positively shows
+/// the local endpoint initiated a TCP open; ESTABLISHED does not encode which
+/// side initiated, and accepted inbound TCP connections must therefore stay
+/// unmarked. Evidence is retained across the rest of that row's continuous
+/// active lifetime, but is cleared as soon as the row disappears so it cannot
+/// leak onto a later socket that happens to reuse the display key.
+pub fn refresh_outbound_initiation_evidence(
+    evidence: &mut HashSet<String>,
+    rows: &HashMap<String, Connection>,
+) {
+    evidence.retain(|key| rows.contains_key(key));
+    for conn in rows.values() {
+        if conn.proto.eq_ignore_ascii_case("tcp")
+            && conn.state.eq_ignore_ascii_case("SYN_SENT")
+            && conn.remote_port != 0
+            && !conn.remote_ip.is_empty()
+            && (evidence.len() < MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS
+                || evidence.contains(&conn.key))
+        {
+            evidence.insert(conn.key.clone());
+        }
+    }
+}
+
+fn normalized_ip_for_same_host_compare(value: &str) -> Option<std::net::IpAddr> {
+    match value.trim().parse::<std::net::IpAddr>().ok()? {
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(std::net::IpAddr::V4)
+            .or(Some(std::net::IpAddr::V6(v6))),
+        v4 => Some(v4),
+    }
+}
+
+fn live_connection_leaves_this_computer(conn: &Connection) -> bool {
+    if conn.remote_port == 0 {
+        return false;
+    }
+    let Some(remote) = normalized_ip_for_same_host_compare(&conn.remote_ip) else {
+        return false;
+    };
+    if remote.is_loopback() {
+        return false;
+    }
+    if normalized_ip_for_same_host_compare(&conn.local_ip).is_some_and(|local| local == remote) {
+        return false;
+    }
+    true
+}
+
 fn run_scoring(
     db: &Db,
     capture_state: &SharedCaptureState,
     resources: &WorkerResources,
     request: &ScorecardRunRequest,
 ) -> ScorecardRunResult {
+    let mut active_item_keys = std::collections::HashSet::new();
+    let mut active_leaves_computer_keys = std::collections::HashSet::new();
+    let mut active_outbound_initiation_keys = std::collections::HashSet::new();
+    for live in &request.live_connections {
+        if let Some(key) = item_key_for_connection(&live.conn) {
+            active_item_keys.insert(key.clone());
+            if live_connection_leaves_this_computer(&live.conn) {
+                active_leaves_computer_keys.insert(key.clone());
+                if live.outbound_initiation_observed {
+                    active_outbound_initiation_keys.insert(key);
+                }
+            }
+        }
+    }
     let stored = db.connection_activity_since(request.cutoff_unix);
     let mut connections = Vec::with_capacity(stored.len() + request.live_connections.len());
     let mut spans = Vec::with_capacity(stored.len() + request.live_connections.len());
@@ -919,7 +1024,11 @@ fn run_scoring(
     }
 
     let contexts = build_item_contexts(&observations, &prefetch);
-    let mut expected_domain_cache = HashMap::<String, Vec<String>>::new();
+    let mut additive_fact_cache =
+        HashMap::<String, Option<crate::catalog::CatalogEntryAdditiveFacts>>::new();
+    let mut file_name_match_cache = HashMap::<(String, String), bool>::new();
+    let catalog_os = current_catalog_os();
+    let home = std::env::var("HOME").ok();
     let mut items = contexts
         .iter()
         .map(|context| {
@@ -966,26 +1075,52 @@ fn run_scoring(
                 .as_ref()
                 .map(|catalog| catalog.entry_name.clone())
                 .unwrap_or_default();
-            let catalog_expected_domain_suffixes = if catalog_entry_name.is_empty() {
-                Vec::new()
+            let catalog_additive_facts = if catalog_entry_name.is_empty() {
+                None
             } else {
-                expected_domain_cache
+                additive_fact_cache
                     .entry(catalog_entry_name.clone())
                     .or_insert_with(|| {
                         resources
                             .catalog
                             .additive_facts_for_entry(&catalog_entry_name)
-                            .map(|facts| {
-                                facts
-                                    .expected_domains
-                                    .into_iter()
-                                    .map(|fact| fact.domain_suffix)
-                                    .collect()
-                            })
-                            .unwrap_or_default()
                     })
                     .clone()
             };
+            let catalog_file_name_match = if catalog_entry_name.is_empty() {
+                false
+            } else {
+                *file_name_match_cache
+                    .entry((catalog_entry_name.clone(), context.exe.clone()))
+                    .or_insert_with(|| {
+                        resources.catalog.exe_file_name_matches_entry_for_platform(
+                            &catalog_entry_name,
+                            &context.exe,
+                            catalog_os,
+                        )
+                    })
+            };
+            let catalog_expected_domain_suffixes = catalog_additive_facts
+                .as_ref()
+                .map(|facts| {
+                    facts
+                        .expected_domains
+                        .iter()
+                        .map(|fact| fact.domain_suffix.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let prepared_install_folders = catalog_additive_facts
+                .as_ref()
+                .map(|facts| {
+                    prepare_install_folder_hints(
+                        &facts.location_hints,
+                        catalog_os,
+                        |name| std::env::var(name).ok(),
+                        home.as_deref(),
+                    )
+                })
+                .unwrap_or_default();
             ScoredItem {
                 item_key: context.item_key.clone(),
                 app_key: context.app_key.clone(),
@@ -1017,6 +1152,19 @@ fn run_scoring(
                 catalog_protected_path: context.catalog.as_ref().is_some_and(|catalog| {
                     catalog.confidence == CatalogConfidence::ProtectedExePath
                 }),
+                catalog_file_name_match,
+                catalog_dual_use: catalog_additive_facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.dual_use),
+                catalog_install_folders: prepared_install_folders.folders,
+                catalog_location_hint_count: prepared_install_folders.current_os_hint_count,
+                catalog_unresolved_location_hint_count: prepared_install_folders
+                    .unresolved_hint_count,
+                active_now: active_item_keys.contains(&context.item_key),
+                active_leaves_computer: active_leaves_computer_keys.contains(&context.item_key),
+                active_outbound_initiation_observed: active_outbound_initiation_keys
+                    .contains(&context.item_key),
+                is_local: context.is_local,
                 first_seen: context.first_seen,
                 last_seen: context.last_seen,
                 conn,
@@ -1079,6 +1227,15 @@ mod tests {
             catalog_entry_name: String::new(),
             catalog_expected_domain_suffixes: Vec::new(),
             catalog_protected_path: false,
+            catalog_file_name_match: false,
+            catalog_dual_use: false,
+            catalog_install_folders: Vec::new(),
+            catalog_location_hint_count: 0,
+            catalog_unresolved_location_hint_count: 0,
+            active_now: false,
+            active_leaves_computer: false,
+            active_outbound_initiation_observed: false,
+            is_local: false,
             first_seen: 10,
             last_seen: 20,
             conn: Connection {
@@ -1116,6 +1273,158 @@ mod tests {
             suggestion: "-".into(),
             features: [0.0; crate::scorecard::PREFERENCE_FEATURE_COUNT],
         }
+    }
+
+    #[test]
+    fn outbound_initiation_evidence_is_positive_only_and_does_not_cross_row_lifetime() {
+        let mut evidence = HashSet::new();
+        let mut rows = HashMap::new();
+        let conn = Connection {
+            key: "inbound".into(),
+            proto: "TCP".into(),
+            local_ip: "192.0.2.10".into(),
+            local_port: 443,
+            remote_ip: "198.51.100.20".into(),
+            remote_port: 51_234,
+            state: "ESTABLISHED".into(),
+            ..Connection::default()
+        };
+        rows.insert(conn.key.clone(), conn.clone());
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(
+            evidence.is_empty(),
+            "an accepted inbound-shaped established socket is not outbound-initiation evidence"
+        );
+
+        let mut syn_received = conn.clone();
+        syn_received.key = "inbound-syn-received".into();
+        syn_received.state = "SYN_RECEIVED".into();
+        rows.insert(syn_received.key.clone(), syn_received);
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(
+            evidence.is_empty(),
+            "SYN_RECEIVED is the passive side of a TCP open, not outbound initiation"
+        );
+
+        let mut outbound = conn.clone();
+        outbound.key = "outbound".into();
+        outbound.local_port = 51_234;
+        outbound.remote_port = 443;
+        outbound.state = "SYN_SENT".into();
+        rows.insert(outbound.key.clone(), outbound.clone());
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(evidence.contains("outbound"));
+
+        let mut established = outbound;
+        established.state = "ESTABLISHED".into();
+        rows.insert(established.key.clone(), established);
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(
+            evidence.contains("outbound"),
+            "positive evidence remains valid while the same row stays active after connect"
+        );
+
+        rows.remove("outbound");
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(
+            !evidence.contains("outbound"),
+            "evidence ends with the active row and cannot leak onto a reused key"
+        );
+
+        let mut udp = conn.clone();
+        udp.key = "udp".into();
+        udp.proto = "UDP".into();
+        udp.state = "SYN_SENT".into();
+        rows.insert(udp.key.clone(), udp);
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(
+            !evidence.contains("udp"),
+            "UDP socket tables do not expose outbound-initiation proof"
+        );
+
+        let mut reused = conn;
+        reused.key = "outbound".into();
+        rows.insert(reused.key.clone(), reused);
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert!(!evidence.contains("outbound"));
+    }
+
+    #[test]
+    fn outbound_initiation_evidence_is_bounded_fail_closed() {
+        let mut evidence = HashSet::new();
+        let mut rows = HashMap::new();
+        for index in 0..MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS {
+            let key = format!("outbound-{index}");
+            rows.insert(
+                key.clone(),
+                Connection {
+                    key,
+                    proto: "TCP".into(),
+                    remote_ip: "198.51.100.20".into(),
+                    remote_port: 443,
+                    state: "SYN_SENT".into(),
+                    ..Connection::default()
+                },
+            );
+        }
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert_eq!(evidence.len(), MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS);
+
+        rows.insert(
+            "overflow".into(),
+            Connection {
+                key: "overflow".into(),
+                proto: "TCP".into(),
+                remote_ip: "198.51.100.21".into(),
+                remote_port: 443,
+                state: "SYN_SENT".into(),
+                ..Connection::default()
+            },
+        );
+        refresh_outbound_initiation_evidence(&mut evidence, &rows);
+        assert_eq!(evidence.len(), MAX_OUTBOUND_INITIATION_EVIDENCE_KEYS);
+        assert!(
+            !evidence.contains("overflow"),
+            "once the bounded evidence set is full, unproven rows fail closed"
+        );
+    }
+
+    #[test]
+    fn same_computer_detection_is_ip_based_and_does_not_treat_lan_as_localhost() {
+        let mut conn = Connection {
+            local_ip: "192.168.1.20".into(),
+            remote_ip: "192.168.1.20".into(),
+            remote_port: 443,
+            ..Connection::default()
+        };
+        assert!(
+            !live_connection_leaves_this_computer(&conn),
+            "an exact local interface address is this computer"
+        );
+
+        conn.remote_ip = "127.0.0.1".into();
+        assert!(!live_connection_leaves_this_computer(&conn));
+        conn.remote_ip = "::1".into();
+        assert!(!live_connection_leaves_this_computer(&conn));
+        conn.remote_ip = "::ffff:127.0.0.1".into();
+        assert!(
+            !live_connection_leaves_this_computer(&conn),
+            "IPv4-mapped loopback is normalized before comparison"
+        );
+
+        conn.remote_ip = "192.168.1.30".into();
+        assert!(
+            live_connection_leaves_this_computer(&conn),
+            "another private LAN address leaves this computer"
+        );
+        conn.remote_ip = "198.51.100.30".into();
+        assert!(live_connection_leaves_this_computer(&conn));
+
+        conn.remote_port = 0;
+        assert!(
+            !live_connection_leaves_this_computer(&conn),
+            "endpoint-less listener rows are not outbound connections"
+        );
     }
 
     #[test]

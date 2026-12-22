@@ -2215,6 +2215,7 @@ struct AppState {
     interfaces: Vec<crate::models::NetworkInterfaceInfo>,
     lan_devices: Vec<crate::models::LanDeviceInfo>,
     activity: LruCache<String, ConnectionActivity>,
+    outbound_initiations: HashSet<String>,
     visible_conns: Vec<VisibleConn>,
     visible_apps: Vec<String>,
     expanded_apps: HashSet<String>,
@@ -2340,6 +2341,7 @@ impl AppState {
             interfaces: Vec::new(),
             lan_devices: Vec::new(),
             activity: LruCache::new(CONNECTION_ACTIVITY_ENTRIES),
+            outbound_initiations: HashSet::new(),
             visible_conns: Vec::new(),
             visible_apps: Vec::new(),
             expanded_apps: HashSet::new(),
@@ -11026,6 +11028,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 crate::capture::apply_passive_dns_names(&mut rows, &state.capture_state);
                 crate::capture::apply_capture_hostnames(&mut rows, &state.capture_state);
                 crate::mdns::apply_mdns_connection_names(&mut rows, &mdns_inventory);
+                scorecard::refresh_outbound_initiation_evidence(
+                    &mut state.outbound_initiations,
+                    &rows,
+                );
                 let mdns_evidence = network::mdns_evidence(&mdns_inventory);
                 let active_evidence = state.lan_discovery.evidence_snapshot();
                 let inventory_signature = network_inventory_signature(
@@ -11715,6 +11721,7 @@ fn submit_scorecard_run(
                 conn: conn.clone(),
                 first_seen,
                 last_seen,
+                outbound_initiation_observed: state.outbound_initiations.contains(&conn.key),
             }
         })
         .collect();
@@ -16854,7 +16861,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Sensitivity and finding groups",
-                    "Settings → Assistant offers Low, Normal, and High sensitivity. The choice multiplies only the centralized detection thresholds in thresholds.rs: direct count, age, duration, share, and port-span thresholds double at Low so fewer borderline findings fire, and halve at High so findings fire earlier. Inverse-direction confidence, renewal-warning, and recency windows scale oppositely so High remains more sensitive. Evidence windows written into approved card text, sample-size minimums, and list-parser shape limits are fixed and never scale. At Low, the purely informational cards (the purpose series and the dual-use/remote-access catalog cards) stay hidden when those deferred cards ship. The finding-group checkboxes control evaluator emission for Rules, Threats, DNS, Network, TLS, Catalog, Protocol, Baseline, Purpose, and Hygiene: an unchecked group is not emitted at all and stores no first-seen state or coverage, exactly as if the evaluator had not produced it. Neither control ever changes fact collection, severity ordering, enforcement, or approved card wording.",
+                    "Settings → Assistant offers Low, Normal, and High sensitivity. The choice multiplies only the centralized detection thresholds in thresholds.rs: direct count, age, duration, share, and port-span thresholds double at Low so fewer borderline findings fire, and halve at High so findings fire earlier. Inverse-direction confidence, renewal-warning, and recency windows scale oppositely so High remains more sensitive. Evidence windows written into approved card text, sample-size minimums, and list-parser shape limits are fixed and never scale. At Low, the purely informational cards (the still-pending purpose series plus the implemented dual-use/remote-access catalog cards) stay hidden. The finding-group checkboxes control evaluator emission for Rules, Threats, DNS, Network, TLS, Catalog, Protocol, Baseline, Purpose, and Hygiene: an unchecked group is not emitted at all and stores no first-seen state or coverage, exactly as if the evaluator had not produced it. Neither control ever changes fact collection, severity ordering, enforcement, or approved card wording.",
                 ),
                 detail_section("Adjust safely"),
                 detail_row(
@@ -16867,7 +16874,7 @@ fn show_help_details(app: &AppWindow, tab: i32, icon: slint::Image) {
                 ),
                 detail_row(
                     "Coverage and deferred cards",
-                    "The machine-checked inventory contains 150 embedded owner-approved cards: 126 implemented deterministic kinds and 24 original cards still deferred because current facts cannot prove their conditions honestly. docs/assistant-coverage-report.md lists exact implemented/deferred kinds and input hashes; docs/assistant-fact-report.md explains the original fact gaps. Catalog, Protocol, Baseline, Purpose, and Hygiene groups remain no-op filters while owner-approved card wording is absent. Missing evidence is reported as unavailable rather than treated as safe.",
+                    "The machine-checked inventory contains 155 embedded owner-approved cards: 131 implemented deterministic kinds and 24 original cards still deferred because current facts cannot prove their conditions honestly. docs/assistant-coverage-report.md lists exact implemented/deferred kinds and input hashes; docs/assistant-fact-report.md explains the original fact gaps. The Catalog group has five implemented owner-approved cards. Protocol, Baseline, Purpose, and Hygiene groups remain no-op filters because their deterministic evaluators or required fact plumbing are not implemented in this build, or their rows are explicitly deferred. Missing evidence is reported as unavailable rather than treated as safe.",
                 ),
                 detail_row(
                     "Budget evidence",
@@ -17092,7 +17099,7 @@ ASN: https://db-ip.com/db/download/ip-to-asn-lite",
                 detail_section("Assistant"),
                 detail_row(
                     "Deterministic review",
-                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts, a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording, and click-only suggested next steps with matching consequences. The review uses no chat, cloud service, model, or automatic changes. If offline catalog identity is known and the destination exactly matches that entry's documented expected-domain suffix or a dot-boundary subdomain, the affected new-destination/network-owner/country threat cards are suppressed without changing Scorecard or firewall behavior.",
+                    "The top-bar Assistant button opens a local deterministic review of firewall, adblock, scorecard, TLS, and network-inventory facts already held by the application. Review is on by default and can be switched off in Settings → Assistant; while off, new reviews stop and stale results are hidden. When on, it runs on app start, manual Re-run, and firewall/adblock/scorecard state changes, at most once per minute. Expanded findings show What we saw evidence facts, a Low/Medium/High evidence-confidence label that never changes severity, ordering, dismissal, or approved wording, and click-only suggested next steps with matching consequences. The review uses no chat, cloud service, model, or automatic changes. If offline catalog identity is known and the destination exactly matches that entry's documented expected-domain suffix or a dot-boundary subdomain, the affected new-destination/network-owner/country threat cards are suppressed without changing Scorecard or firewall behavior. The dual-use catalog card uses positive-only outbound evidence: a TCP row must have been observed in SYN_SENT during its continuous active lifetime, so accepted inbound rows never count, while already-established rows at startup or rows whose SYN was missed between periodic socket-table polls (slower while hidden) conservatively do not fire; the bounded 4,096-row evidence cache fails closed when full. The remote-access catalog card requires only an active off-computer connection.",
                 ),
                 detail_row(
                     "Dismiss and feedback",

@@ -217,7 +217,9 @@ pub const STARTING_PLAYBOOK_IDS: &[&str] = &[
     "PB-N01", "PB-N02", "PB-N03", "PB-N04", "PB-N05", "PB-L01", "PB-L02", "PB-L03",
 ];
 
-pub const EMBEDDED_PLAYBOOK_COUNT: usize = 150;
+pub const ORIGINAL_PLAYBOOK_COUNT: usize = 150;
+pub const CATALOG_PLAYBOOK_COUNT: usize = 5;
+pub const EMBEDDED_PLAYBOOK_COUNT: usize = ORIGINAL_PLAYBOOK_COUNT + CATALOG_PLAYBOOK_COUNT;
 
 pub const EMBEDDED_PLAYBOOK_IDS: &[&str] = &[
     "PB-R01", "PB-R02", "PB-R03", "PB-R04", "PB-R05", "PB-R06", "PB-R07", "PB-R08", "PB-R09",
@@ -236,7 +238,8 @@ pub const EMBEDDED_PLAYBOOK_IDS: &[&str] = &[
     "PB-D28", "PB-D29", "PB-D30", "PB-N06", "PB-N07", "PB-N08", "PB-N09", "PB-N10", "PB-N11",
     "PB-N12", "PB-N13", "PB-N14", "PB-N15", "PB-N16", "PB-N17", "PB-N18", "PB-N19", "PB-N20",
     "PB-N21", "PB-N22", "PB-N23", "PB-N24", "PB-N25", "PB-L04", "PB-L05", "PB-L06", "PB-L07",
-    "PB-L08", "PB-L09", "PB-L10", "PB-L11", "PB-L12", "PB-L13",
+    "PB-L08", "PB-L09", "PB-L10", "PB-L11", "PB-L12", "PB-L13", "PB-C01", "PB-C03", "PB-C04",
+    "PB-C05", "PB-C06",
 ];
 
 pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
@@ -262,6 +265,7 @@ pub const KNOWN_ADJUST_TARGETS: &[&str] = &[
 ];
 
 const EMBEDDED_CARDS_JSON: &str = include_str!("cards.json");
+const EMBEDDED_CATALOG_CARDS_JSON: &str = include_str!("catalog-cards.json");
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -292,6 +296,7 @@ pub enum PlaybookGroup {
     DnsAdblock,
     Network,
     TlsInspection,
+    Catalog,
 }
 
 impl PlaybookGroup {
@@ -306,6 +311,8 @@ impl PlaybookGroup {
             Some(Self::Network)
         } else if id.starts_with("PB-L") {
             Some(Self::TlsInspection)
+        } else if id.starts_with("PB-C") {
+            Some(Self::Catalog)
         } else {
             None
         }
@@ -336,6 +343,11 @@ impl PlaybookGroup {
             Self::TlsInspection => ConsequenceLabels {
                 if_allowed: "If you keep it on",
                 if_blocked: "If you change it",
+                if_ignored: "If you ignore this",
+            },
+            Self::Catalog => ConsequenceLabels {
+                if_allowed: "If you allow it",
+                if_blocked: "If you block it",
                 if_ignored: "If you ignore this",
             },
         }
@@ -608,7 +620,20 @@ pub fn playbook_reference_for_finding(kind: &FindingKind) -> Option<PlaybookRefe
 }
 
 fn load_embedded_playbooks() -> Result<PlaybookSet, PlaybookLoadError> {
-    let set = load_playbook_cards_json(EMBEDDED_CARDS_JSON)?;
+    let original = load_playbook_cards_json(EMBEDDED_CARDS_JSON)?;
+    let catalog = load_playbook_cards_json(EMBEDDED_CATALOG_CARDS_JSON)?;
+    if original.len() != ORIGINAL_PLAYBOOK_COUNT || catalog.len() != CATALOG_PLAYBOOK_COUNT {
+        return Err(PlaybookLoadError {
+            issues: vec![PlaybookValidationIssue::document(format!(
+                "embedded playbook source count mismatch: original {}, catalog {}",
+                original.len(),
+                catalog.len()
+            ))],
+        });
+    }
+    let mut cards = original.cards;
+    cards.extend(catalog.cards);
+    let set = PlaybookSet::new(cards);
     let actual: BTreeSet<&str> = set.iter().map(|card| card.id.as_str()).collect();
     let expected: BTreeSet<&str> = EMBEDDED_PLAYBOOK_IDS.iter().copied().collect();
     if actual != expected || set.len() != EMBEDDED_PLAYBOOK_COUNT {
@@ -2008,11 +2033,11 @@ mod tests {
     fn embedded_playbooks_load_exactly_once() {
         let set = embedded_playbooks().expect("embedded playbooks lint clean");
         assert_eq!(set.len(), EMBEDDED_PLAYBOOK_COUNT);
-        assert_eq!(set.len(), 150);
+        assert_eq!(set.len(), 155);
         let ids: Vec<&str> = set.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids.as_slice(), EMBEDDED_PLAYBOOK_IDS);
-        for id in EMBEDDED_PLAYBOOK_IDS {
-            let card = set.get(id).expect("embedded card");
+        for id in &EMBEDDED_PLAYBOOK_IDS[..ORIGINAL_PLAYBOOK_COUNT] {
+            let card = set.get(id).expect("embedded original card");
             assert_eq!(card.schema_version, 1);
             assert!(card.evidence.is_empty());
             assert!(card.confidence_rule.is_empty());
@@ -2020,7 +2045,77 @@ mod tests {
             assert!(card.false_positive.is_none());
             assert!(card.suggest.is_empty());
         }
+        for id in ["PB-C01", "PB-C03", "PB-C04", "PB-C05", "PB-C06"] {
+            let card = set.get(id).expect("embedded catalog card");
+            assert_eq!(card.schema_version, 2);
+            assert_eq!(card.group(), Some(PlaybookGroup::Catalog));
+            assert!(card.false_positive.is_some());
+        }
         assert!(set.iter().all(|card| card.consequence_labels().is_some()));
+    }
+
+    #[test]
+    fn catalog_cards_preserve_owner_approved_prose_bytes() {
+        let approved: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.devin/task-inputs/assistant/dt14-review/batch-01-catalog-approved.json"
+        )))
+        .expect("owner approval input parses");
+        let approved_cards = approved["cards"].as_array().expect("approval cards array");
+        let catalog = load_playbook_cards_json(EMBEDDED_CATALOG_CARDS_JSON)
+            .expect("embedded catalog cards lint clean");
+        assert_eq!(catalog.len(), approved_cards.len());
+        for (card, approved_card) in catalog.iter().zip(approved_cards) {
+            assert_eq!(card.id, approved_card["id"].as_str().expect("approved id"));
+            assert_eq!(
+                card.vars,
+                approved_card["placeholder_inventory"]
+                    .as_array()
+                    .expect("approved placeholder inventory")
+                    .iter()
+                    .map(|value| value.as_str().expect("approved placeholder").to_string())
+                    .collect::<Vec<_>>()
+            );
+            for (actual, field) in [
+                (&card.title, "title"),
+                (&card.fires_when, "fires_when"),
+                (&card.not_when, "not_when"),
+                (&card.meaning, "meaning"),
+                (&card.why, "why"),
+                (&card.if_allowed, "if_allowed"),
+                (&card.if_blocked, "if_blocked"),
+                (&card.if_ignored, "if_ignored"),
+            ] {
+                assert_eq!(
+                    actual,
+                    approved_card[field].as_str().expect("approved prose"),
+                    "{} {} must preserve owner-approved bytes",
+                    card.id,
+                    field
+                );
+            }
+            assert_eq!(
+                card.steps,
+                approved_card["steps"]
+                    .as_array()
+                    .expect("approved steps")
+                    .iter()
+                    .map(|value| value.as_str().expect("approved step").to_string())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                card.false_positive.as_deref(),
+                approved_card["false_positive"].as_str()
+            );
+            assert_eq!(
+                card.consequence_labels().expect("catalog labels"),
+                ConsequenceLabels {
+                    if_allowed: "If you allow it",
+                    if_blocked: "If you block it",
+                    if_ignored: "If you ignore this",
+                }
+            );
+        }
     }
 
     #[test]
@@ -2048,6 +2143,14 @@ mod tests {
         assert_eq!(
             PlaybookGroup::TlsInspection.consequence_labels().if_ignored,
             "If you ignore this"
+        );
+        assert_eq!(
+            PlaybookGroup::Catalog.consequence_labels(),
+            ConsequenceLabels {
+                if_allowed: "If you allow it",
+                if_blocked: "If you block it",
+                if_ignored: "If you ignore this",
+            }
         );
     }
 
@@ -2479,9 +2582,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn all_embedded_cards_render_stable_golden_output() {
-        let set = embedded_playbooks().expect("embedded playbooks");
+    fn stable_output_for_set(set: &PlaybookSet) -> String {
         let mut actual = String::new();
         for card in set.iter() {
             let rendered = render_playbook_card(card, &sample_facts(card))
@@ -2489,7 +2590,29 @@ mod tests {
             let _ = writeln!(actual, "=== {} ===", card.id);
             actual.push_str(&stable_rendered_output(&rendered));
         }
-        assert_eq!(actual, include_str!("golden-renders.txt"));
+        actual
+    }
+
+    #[test]
+    fn original_embedded_cards_keep_byte_locked_stable_golden_output() {
+        let set =
+            load_playbook_cards_json(EMBEDDED_CARDS_JSON).expect("original embedded playbooks");
+        assert_eq!(set.len(), ORIGINAL_PLAYBOOK_COUNT);
+        assert_eq!(
+            stable_output_for_set(&set),
+            include_str!("golden-renders.txt")
+        );
+    }
+
+    #[test]
+    fn catalog_cards_render_stable_output_in_separate_golden_file() {
+        let set = load_playbook_cards_json(EMBEDDED_CATALOG_CARDS_JSON)
+            .expect("catalog embedded playbooks");
+        assert_eq!(set.len(), CATALOG_PLAYBOOK_COUNT);
+        assert_eq!(
+            stable_output_for_set(&set),
+            include_str!("catalog-golden-renders.txt")
+        );
     }
 
     #[test]

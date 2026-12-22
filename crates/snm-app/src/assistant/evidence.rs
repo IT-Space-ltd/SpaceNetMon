@@ -266,6 +266,7 @@ pub fn fact_label(fact_id: &str) -> String {
         "mdns_service_count" => return "mDNS service count".into(),
         "ipv4_address_count" => return "IPv4 address count".into(),
         "tls_scope_count" => return "TLS scope count".into(),
+        "active_outbound_initiation_observed" => return "Outbound initiation observed".into(),
         _ => {}
     }
     let mut words = Vec::new();

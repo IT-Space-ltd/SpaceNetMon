@@ -4,6 +4,7 @@ pub mod assistant;
 pub mod attention;
 pub mod capture;
 pub mod catalog;
+pub mod catalog_install;
 pub mod catalog_report;
 pub mod chart;
 pub mod collector;

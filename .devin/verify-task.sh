@@ -349,6 +349,38 @@ if [ "$ID" = "DT12" ]; then
     run_step cargo test -p snm-app --lib assistant::ui_glue::tests::settings_category_seven_is_assistant_without_moving_existing_indexes -- --test-threads=1 || exit 1
 fi
 
+if [ "$ID" = "DT15" ]; then
+    run_step ./.devin/check-assistant-closeout.sh || exit 1
+    run_step cargo run -p snm-app --bin playbook-lint || exit 1
+    run_step git diff --exit-code HEAD -- crates/snm-app/src/assistant/playbooks/cards.json crates/snm-app/src/assistant/playbooks/golden-renders.txt || exit 1
+
+    echo
+    echo "==> DT15 owner-approved catalog input keeps its approved bytes"
+    approved_hash=$(sha256sum .devin/task-inputs/assistant/dt14-review/batch-01-catalog-approved.json | awk '{print $1}')
+    echo "batch-01-catalog-approved.json sha256: $approved_hash"
+    if [ "$approved_hash" != "e6d61777829eb09f381efab5cf2545fe237dcc61f89e9c40fbd62ae45ee2a194" ]; then
+        echo "<== FAIL: DT15 owner-approved catalog input hash mismatch"
+        exit 1
+    fi
+    echo "<== PASS: DT15 owner-approved catalog input keeps its approved bytes"
+
+    run_step cargo test -p snm-app --lib assistant::catalog::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog_install::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib catalog::tests::strict_exe_file_name_match_excludes_alias_bundle_wrong_entry_and_platform -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::host_match::tests -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::catalog_cards_preserve_owner_approved_prose_bytes -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::original_embedded_cards_keep_byte_locked_stable_golden_output -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::playbooks::tests::catalog_cards_render_stable_output_in_separate_golden_file -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::facts::tests::scorecard_items_expose_typed_factor_and_decision_facts -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::ui_glue::tests::catalog_informational_cards_obey_sensitivity_and_group_before_persistence -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::same_computer_detection_is_ip_based_and_does_not_treat_lan_as_localhost -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::outbound_initiation_evidence_is_positive_only_and_does_not_cross_row_lifetime -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib scorecard::ui_glue::tests::outbound_initiation_evidence_is_bounded_fail_closed -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::threats_dns_network_tls::tests::expected_domain_suffix_matching_is_exact_dot_bounded_and_case_normalized -- --test-threads=1 || exit 1
+    run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
+    run_step ./.devin/gui-smoke-assistant.sh "$ROOT/.devin/verification/dt15-gui" || exit 1
+fi
+
 if [ "$ID" = "DT18" ]; then
     run_step ./.devin/check-dt18-assistant-settings.sh || exit 1
     run_step cargo test -p snm-app --lib assistant::settings::tests -- --test-threads=1 || exit 1
